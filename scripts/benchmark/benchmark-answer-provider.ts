@@ -33,6 +33,27 @@ export function benchmarkAnswerModelName(
 }
 
 /**
+ * The custom-harness answer temperature. Unset sends no temperature, so the
+ * provider default applies (the custom-v1 to custom-v4 history); a set value
+ * must be a plain decimal from 0 to 2 and is sent on every answer call. It is
+ * a covered configuration env key, so a run at another value has another
+ * identity.
+ */
+export function resolveBenchmarkAnswerTemperature(
+	env: Record<string, string | undefined>,
+): number | undefined {
+	const raw = env.MEMONGO_BENCHMARK_ANSWER_TEMPERATURE?.trim()
+	if (raw === undefined || raw === "") return undefined
+	const value = Number(raw)
+	if (!/^\d+(\.\d+)?$/.test(raw) || value > 2) {
+		throw new Error(
+			`MEMONGO_BENCHMARK_ANSWER_TEMPERATURE must be a decimal from 0 to 2, got ${JSON.stringify(raw)}`,
+		)
+	}
+	return value
+}
+
+/**
  * F-B1-2: which provider config the answerer resolved from, recorded in the
  * run configuration manifest so a fallback run is never mistaken for a
  * dedicated-answerer run.

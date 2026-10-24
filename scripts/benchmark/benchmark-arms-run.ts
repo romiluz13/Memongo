@@ -204,6 +204,9 @@ export async function runArmScenarioQa(params: {
 		model: params.setup.model,
 		answerModel: params.setup.model,
 		judgeModel: params.setup.judgeModel,
+		...(params.setup.answerTemperature === undefined
+			? {}
+			: { answerTemperature: params.setup.answerTemperature }),
 		cases,
 		protocol: params.arm.protocol,
 		decoyPool: params.decoyPool,

@@ -70,13 +70,15 @@ describe("reader contract identity", () => {
 		}
 	})
 
-	// Hashes computed at 2ab6bdc4af, before custom-v4 existed.
+	// Hashes computed at 2ab6bdc4af, before custom-v4 existed, then recomputed
+	// once for coverage b02-keyed-v10 (the answer temperature key, unset). The
+	// custom-v3 requests themselves are pinned by the request snapshots.
 	it("leaves custom-v3 manifests and their hashes unchanged", () => {
 		const v3 = producedRunConfiguration({
 			MEMONGO_BENCHMARK_QA_PROTOCOL: "custom-v3",
 		})
 		expect(v3.configurationHash).toBe(
-			"df22a40620cb7d9db2a388b263dfe07c60fc669761d467b5ca76140c832b335a",
+			"72812ed7661efd0a8be0ef5e0bcdc677ee445507b2766e00714c9fc3de71870d",
 		)
 		const run = producedRunConfiguration().configuration
 		const arm = (name: string, sessionTurnRecall: boolean) =>
@@ -86,11 +88,11 @@ describe("reader contract identity", () => {
 				sessionTurnRecall,
 			}).configurationHash
 		expect(arm("v3", false)).toBe(
-			"81319f18a79b52353cbf99047c1ecde619c8cf96233e10df800a44989ca75e62",
+			"c86efdeb0a51cb7de1806ebb570b463dadbc0b447eae7670abaef4a9fcd35958",
 		)
 		expect(arm("v3r", true)).toBe(
-			"d96542efd0e90603250031edfec1ae7aabf59e71963f1b6e12e745a0d3a37294",
+			"28977b7aa7491b8ba88fd16e6cc7af865e5a65d18c89b5906d036c5712993aca",
 		)
-		expect(BENCHMARK_CONFIGURATION_COVERAGE).toBe("b02-keyed-v9")
+		expect(BENCHMARK_CONFIGURATION_COVERAGE).toBe("b02-keyed-v10")
 	})
 })

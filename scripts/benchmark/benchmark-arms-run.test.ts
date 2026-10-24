@@ -223,6 +223,38 @@ describe("runArmScenarioQa decoy probes", () => {
 		expect(qa.judge).toBeNull()
 		expect(qa.decoyProbes).toBeNull()
 	})
+
+	it("hands the setup's answer temperature to the answer call only", async () => {
+		const temperatures: Array<[string, number | undefined]> = []
+		const recording: EnrichmentProvider = {
+			name: "recording",
+			chatCompletion: async (call) => {
+				const user =
+					call.messages.find((message) => message.role === "user")?.content ??
+					""
+				temperatures.push([
+					user.includes("GOLD ANSWER:") ? "judge" : "answer",
+					call.temperature,
+				])
+				return provider.chatCompletion(call)
+			},
+		}
+		await runArmScenarioQa({
+			arm: ARMS[0] as BenchmarkArm,
+			materials: [material("s1", "violet")],
+			decoyPool,
+			setup: { ...setup, provider: recording, answerTemperature: 1 },
+			accounting: accounting(),
+		})
+		expect(temperatures.filter(([kind]) => kind === "answer")).toEqual([
+			["answer", 1],
+		])
+		expect(
+			temperatures
+				.filter(([kind]) => kind === "judge")
+				.every(([, temperature]) => temperature !== 1),
+		).toBe(true)
+	})
 })
 
 describe("buildArmResults", () => {

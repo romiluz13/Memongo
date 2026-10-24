@@ -383,9 +383,8 @@ recorded as `http-status` with that error's status; production fetch never
 throws one. A token-budget stop whose message carried no content string has
 `contentMissing: true`, so it is not mistaken for an empty string. Request
 settings are not repeated per call: the run configuration pins the models,
-token parameter, auth style, provider and timeout, and the answer cap,
-`json_object` and the absent temperature are source constants under
-`executableDigest`. Known gaps: in the OpenAI-compatible provider a timeout while
+token parameter, auth style, provider, timeout and answer temperature, and the
+answer cap and `json_object` are source constants under `executableDigest`. Known gaps: in the OpenAI-compatible provider a timeout while
 the body is read is recorded as `malformed-body`, not `timeout`, and only a
 `latencyMs` near the configured timeout shows it; the Anthropic provider does
 not set `contentMissing`; prompt-level block fields wait for the Gemini block
@@ -399,13 +398,29 @@ custom-v4 runs have different configuration hashes and never resume each other's
 checkpoints. Accepting `custom-v2` added a known value, not a covered key, so
 coverage stayed `b02-keyed-v5`; a reader built before `custom-v2` refuses such a
 manifest. Accepting `custom-v4` likewise added a known value and no key, so
-coverage stays `b02-keyed-v9`, and custom-v3's manifests and hashes are
-unchanged; resume already refuses a changed `executableDigest`. custom-v3 also
+coverage stayed `b02-keyed-v9`, and custom-v3's manifests and hashes were
+unchanged; resume already refuses a changed `executableDigest`. The answer
+temperature key later moved coverage to `b02-keyed-v10` (see Answer
+temperature). custom-v3 also
 records `readerBudgetEstimatedTokens` and
 `readerBudgetTokenizer` in every run configuration (see the coverage marker
 below). No custom protocol writes a prediction sidecar, so `b2-join.ts` cannot
 compare them, and none is the official protocol: a full500 publishable run and
 the durable sidecar path refuse all four by name.
+
+### Answer temperature (custom-v1 to custom-v4)
+
+`MEMONGO_BENCHMARK_ANSWER_TEMPERATURE` sets the temperature of every custom
+answer call. Unset, no temperature is sent and the provider default applies, as
+in every custom run before it. A set value is a plain decimal from 0 to 2; the
+CLI refuses anything else, and refuses the knob with the official and
+custom-judge protocols, which pin their own answer settings, before the run
+starts. Judge and decoy-judge calls never carry it. The raw value is the covered
+key `env.MEMONGO_BENCHMARK_ANSWER_TEMPERATURE`, so adding it moved coverage to
+`b02-keyed-v10` and changed every configuration hash once. With the key unset
+the request bytes are unchanged (the request snapshots still pass). A fixed
+temperature pins the setting, not the output: a sampled answer can still differ
+between runs.
 
 ### Answer and judge token caps (custom-v1 to custom-v4)
 
@@ -696,7 +711,7 @@ QA protocol only with a judge model, key and endpoint. A self-consistent hash
 over an incomplete or malformed manifest is refused, and schema validity says
 nothing about whether the values are authentic. `-0` counts as `0`, as it
 hashes. The marker sits inside the hash, so a manifest copied from an older
-run cannot verify. Coverage (`b02-keyed-v9`) includes the judge model, auth
+run cannot verify. Coverage (`b02-keyed-v10`) includes the judge model, auth
 style, token parameter and QA protocol, keyed fingerprints of every supported
 credential, the configured MongoDB connection inputs described below, the
 extraction-job drain stall window (`MEMONGO_BENCHMARK_JOB_DRAIN_STALL_MS`, raw
@@ -708,7 +723,9 @@ turns-per-session bounds), and the custom-v3 reader budget
 (`readerBudgetEstimatedTokens`, `readerBudgetTokenizer`), and paired arms
 (`MEMONGO_BENCHMARK_ARMS` raw, `benchmarkArm`, `benchmarkArmQaProtocol`), and
 the custom QA answer and judge token caps (`customQaAnswerMaxTokens`,
-`customQaJudgeMaxTokens`), so a `b02-keyed-v8` manifest does not resume.
+`customQaJudgeMaxTokens`), and the custom answer temperature
+(`MEMONGO_BENCHMARK_ANSWER_TEMPERATURE` raw), so a `b02-keyed-v9` manifest does
+not resume.
 Checkpoints without a valid manifest, including every earlier run, every
 `b02-keyed-v1` run without connection inputs and every `b02-judge-v1` run with
 plain sha256 fingerprints, stay descriptive and are refused for resume: equal hashes alone once missed a

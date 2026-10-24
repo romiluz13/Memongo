@@ -191,6 +191,8 @@ export async function runE2eQa(params: {
 	model: string
 	answerModel?: string
 	judgeModel?: string
+	/** Absent sends no temperature on answer calls (the provider default). */
+	answerTemperature?: number
 	cases: E2eQaCase[]
 	/** Absent runs custom-v1. */
 	protocol?: E2eQaProtocol
@@ -312,6 +314,9 @@ export async function runE2eQa(params: {
 			question: testCase.question,
 			content,
 			contract,
+			...(params.answerTemperature === undefined
+				? {}
+				: { temperature: params.answerTemperature }),
 			onProviderCall: (outcome, usage, call) => {
 				if (outcome !== "attempted") {
 					answerUsage.inputTokens = usage ? usage.inputTokens : null

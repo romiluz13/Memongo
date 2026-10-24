@@ -21,6 +21,7 @@ import { createSubsystemLogger } from "@memongo/lib"
 import {
 	benchmarkAnswerModelName,
 	resolveBenchmarkAnswerProvider,
+	resolveBenchmarkAnswerTemperature,
 } from "./benchmark-answer-provider.js"
 import type { Pass0ContextDiagnostics } from "./benchmark-context-diagnostics.js"
 import type { BenchmarkRunAccounting } from "./benchmark-parity-envelope.js"
@@ -208,6 +209,7 @@ export type JudgedAnswerSetup = {
 	provider: EnrichmentProvider
 	model: string
 	judgeModel: string
+	answerTemperature?: number
 }
 
 /**
@@ -253,7 +255,13 @@ export function resolveJudgedAnswerSetup(
 				"MEMONGO_BENCHMARK_JUDGE_MODEL must differ from the benchmark answer model (MEMONGO_BENCHMARK_ANSWER_MODEL or the MEMONGO_ENRICHMENT_MODEL fallback): a judge cannot grade its own answers, so judged answer accuracy was not measured",
 		}
 	}
-	return { provider, model, judgeModel }
+	const answerTemperature = resolveBenchmarkAnswerTemperature(env)
+	return {
+		provider,
+		model,
+		judgeModel,
+		...(answerTemperature === undefined ? {} : { answerTemperature }),
+	}
 }
 
 /**
@@ -344,6 +352,9 @@ export async function runBenchmarkJudgedAnswers(params: {
 		model: setup.model,
 		answerModel: setup.model,
 		judgeModel: setup.judgeModel,
+		...(setup.answerTemperature === undefined
+			? {}
+			: { answerTemperature: setup.answerTemperature }),
 		cases,
 		...(params.protocol ? { protocol: params.protocol } : {}),
 		...(params.accounting

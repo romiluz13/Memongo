@@ -215,6 +215,7 @@ export async function generateAnswer(params: {
 	question: string
 	content: AnswerContent
 	contract: ReaderContract
+	temperature?: number
 	onFailure?: (error: Error) => void
 	onAttempt?: (attempt: BenchmarkAnswerAttempt) => void
 	onProviderCall?: ProviderCallObserver
@@ -240,6 +241,9 @@ export async function generateAnswer(params: {
 			],
 			responseFormat: { type: "json_object" },
 			maxTokens: CUSTOM_QA_ANSWER_MAX_TOKENS,
+			...(params.temperature === undefined
+				? {}
+				: { temperature: params.temperature }),
 		})
 	} catch (error) {
 		recordProviderCall(params.onProviderCall, "failed", undefined, {

@@ -12,7 +12,7 @@ import {
 } from "./longmemeval-official-scoring.js"
 
 /** Hash-bound coverage marker; a manifest of another coverage never verifies. */
-export const BENCHMARK_CONFIGURATION_COVERAGE = "b02-keyed-v9"
+export const BENCHMARK_CONFIGURATION_COVERAGE = "b02-keyed-v10"
 
 /** Raw env inputs, recorded trimmed or null as `env.<KEY>`. */
 export const BENCHMARK_CONFIGURATION_ENV_KEYS = [
@@ -22,6 +22,7 @@ export const BENCHMARK_CONFIGURATION_ENV_KEYS = [
 	"MEMONGO_BENCHMARK_ANSWER_AUTH_STYLE",
 	"MEMONGO_BENCHMARK_ANSWER_MODEL",
 	"MEMONGO_BENCHMARK_ANSWER_PROVIDER",
+	"MEMONGO_BENCHMARK_ANSWER_TEMPERATURE",
 	"MEMONGO_BENCHMARK_ANSWER_TOKEN_PARAM",
 	"MEMONGO_BENCHMARK_ARMS",
 	"MEMONGO_BENCHMARK_STRICT",

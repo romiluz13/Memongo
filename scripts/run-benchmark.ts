@@ -48,6 +48,7 @@ import {
 import {
 	benchmarkAnswerModelName,
 	resolveBenchmarkAnswerProvider,
+	resolveBenchmarkAnswerTemperature,
 } from "./benchmark/benchmark-answer-provider.js"
 import { describeLatencyBasis } from "./benchmark/mongodb-benchmark-runner.js"
 import { MongoDBManagerBenchmarkOps } from "./benchmark/mongodb-manager-benchmark.js"
@@ -100,6 +101,34 @@ export function benchmarkJudgeConfigError(
 			"(MEMONGO_BENCHMARK_ANSWER_MODEL or the MEMONGO_ENRICHMENT_MODEL fallback): " +
 			"a judge cannot grade its own answers"
 		)
+	}
+	return null
+}
+
+/**
+ * The custom-harness answer temperature is first read when a question is
+ * answered, tens of minutes into a run, so a bad value is refused here in
+ * seconds. The official and custom-judge answer calls pin their own
+ * settings, so the knob is refused with them rather than silently ignored.
+ */
+export function benchmarkAnswerTemperatureError(
+	env: Record<string, string | undefined>,
+): string | null {
+	let temperature: number | undefined
+	try {
+		temperature = resolveBenchmarkAnswerTemperature(env)
+	} catch (error) {
+		return error instanceof Error ? error.message : String(error)
+	}
+	if (temperature === undefined) return null
+	let protocol: ReturnType<typeof resolveBenchmarkQaProtocol>
+	try {
+		protocol = resolveBenchmarkQaProtocol(env)
+	} catch (error) {
+		return error instanceof Error ? error.message : String(error)
+	}
+	if (protocol === "official" || protocol === "custom-judge") {
+		return `MEMONGO_BENCHMARK_ANSWER_TEMPERATURE applies to the custom harness protocols only; MEMONGO_BENCHMARK_QA_PROTOCOL=${protocol} pins its own answer settings`
 	}
 	return null
 }
@@ -606,6 +635,11 @@ export async function main(
 					"  satisfied without the answer/judge provider.",
 			)
 		}
+	}
+
+	const temperatureError = benchmarkAnswerTemperatureError(process.env)
+	if (temperatureError) {
+		fail(temperatureError)
 	}
 
 	console.log("")
