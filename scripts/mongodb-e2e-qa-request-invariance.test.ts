@@ -146,4 +146,30 @@ describe("runE2eQa request invariance per protocol", () => {
 			"./__snapshots__/mongodb-e2e-qa-requests.custom-v4.base-2ab6bdc4af.json",
 		)
 	})
+
+	// Same fixtures as custom-v4: the v5 answer and judge requests are the v4
+	// bytes (the render happens after the answer call), and
+	// mongodb-e2e-qa-reader-v5.test.ts pins that parity at run time.
+	it("sends byte-identical custom-v5 answer, judge and decoy-judge requests", async () => {
+		const { provider, calls } = recordingProvider()
+		await runE2eQa({
+			provider,
+			model: "fixture-answer-model",
+			answerModel: "fixture-answer-model",
+			judgeModel: "fixture-judge-model",
+			cases: [
+				heronCase({
+					contextPassages: ["The heron nested by Quillmarsh pond"],
+					passageDates: [["2031/01/20 (Mon) 10:00"]],
+					passageRoles: ["user"],
+				}),
+				decoy,
+			],
+			protocol: "custom-v5",
+		})
+		expect(calls).toHaveLength(6)
+		await expect(`${JSON.stringify(calls, null, "\t")}\n`).toMatchFileSnapshot(
+			"./__snapshots__/mongodb-e2e-qa-requests.custom-v5.base-2ab6bdc4af.json",
+		)
+	})
 })

@@ -86,6 +86,7 @@ export type BenchmarkQaProtocol =
 	| "custom-v2"
 	| "custom-v3"
 	| "custom-v4"
+	| "custom-v5"
 	| "official"
 	| "custom-judge"
 
@@ -95,7 +96,9 @@ export type BenchmarkQaProtocol =
  * keep the legacy harness, "custom-v2" runs the legacy harness with dated,
  * role-labeled passages, "custom-v3" runs it with budgeted round units in
  * official session form, "custom-v4" sends custom-v3's content under the v4
- * reader contract, and anything else fails preflight before any paid work.
+ * reader contract, "custom-v5" adds custom-v4's fixed abstention sentence
+ * after the answer call, and anything else fails preflight before any paid
+ * work.
  */
 export function resolveBenchmarkQaProtocol(
 	env: Record<string, string | undefined>,
@@ -108,13 +111,14 @@ export function resolveBenchmarkQaProtocol(
 		value === "custom-v2" ||
 		value === "custom-v3" ||
 		value === "custom-v4" ||
+		value === "custom-v5" ||
 		value === "official" ||
 		value === "custom-judge"
 	) {
 		return value
 	}
 	throw new Error(
-		`MEMONGO_BENCHMARK_QA_PROTOCOL must be one of "custom-v1", "custom-v2", "custom-v3", "custom-v4", "official", "custom-judge", got ${JSON.stringify(value)}`,
+		`MEMONGO_BENCHMARK_QA_PROTOCOL must be one of "custom-v1", "custom-v2", "custom-v3", "custom-v4", "custom-v5", "official", "custom-judge", got ${JSON.stringify(value)}`,
 	)
 }
 

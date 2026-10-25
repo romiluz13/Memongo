@@ -98,3 +98,63 @@ describe("reader contract identity", () => {
 		expect(BENCHMARK_CONFIGURATION_COVERAGE).toBe("b02-keyed-v10")
 	})
 })
+
+// custom-v5 widens the protocol value lists and changes only how a chosen
+// abstention is rendered at run time: no settings key moves, so the marker
+// stays and resume already refuses a changed executable.
+describe("abstention render identity", () => {
+	it("records a custom-v5 run manifest as covered, distinct from custom-v4", () => {
+		const v4 = producedRunConfiguration({
+			MEMONGO_BENCHMARK_QA_PROTOCOL: "custom-v4",
+		})
+		const v5 = producedRunConfiguration({
+			MEMONGO_BENCHMARK_QA_PROTOCOL: "custom-v5",
+		})
+		const settings = v5.configuration.settings
+		expect(settings["env.MEMONGO_BENCHMARK_QA_PROTOCOL"]).toBe("custom-v5")
+		expect(hasCompleteConfigurationCoverage(settings)).toBe(true)
+		expect(v5.configurationHash).not.toBe(v4.configurationHash)
+	})
+
+	it("records custom-v5 arm manifests as covered", () => {
+		const run = producedRunConfiguration().configuration
+		for (const sessionTurnRecall of [false, true]) {
+			const arm = benchmarkArmConfiguration(run, {
+				name: sessionTurnRecall ? "v5r" : "v5",
+				protocol: "custom-v5",
+				sessionTurnRecall,
+			})
+			expect(arm.configuration.settings.benchmarkArmQaProtocol).toBe(
+				"custom-v5",
+			)
+			expect(hasCompleteConfigurationCoverage(arm.configuration.settings)).toBe(
+				true,
+			)
+		}
+	})
+
+	// Hashes computed after custom-v5 widened the protocol value lists, with
+	// coverage still b02-keyed-v10 and the custom-v3 pins above unchanged.
+	it("pins the custom-v5 run and arm hashes", () => {
+		const v5 = producedRunConfiguration({
+			MEMONGO_BENCHMARK_QA_PROTOCOL: "custom-v5",
+		})
+		expect(v5.configurationHash).toBe(
+			"fad0d57a6d93ee49f61ea5a9ef0b56be82c264a32cbc4009f1ddfcc8e527dc56",
+		)
+		const run = producedRunConfiguration().configuration
+		const arm = (name: string, sessionTurnRecall: boolean) =>
+			benchmarkArmConfiguration(run, {
+				name,
+				protocol: "custom-v5",
+				sessionTurnRecall,
+			}).configurationHash
+		expect(arm("v5", false)).toBe(
+			"e5971dc87a9aeaa3d696ec3d1f69a61cd5c365af316ab0a089b1e6d9a5a5489b",
+		)
+		expect(arm("v5r", true)).toBe(
+			"d267dfb19e5af96b298abf15245c48093be8985c44b10db7123ebd751ab19f4e",
+		)
+		expect(BENCHMARK_CONFIGURATION_COVERAGE).toBe("b02-keyed-v10")
+	})
+})

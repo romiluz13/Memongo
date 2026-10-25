@@ -1080,7 +1080,7 @@ export class MongoDBManagerBenchmarkOps {
 		// dated answer prompts, anscheck-verified hypotheses persisted to a
 		// sidecar beside the checkpoint. Only the exact env values "official"
 		// and "custom-judge" opt in; "custom-v1" (or unset), "custom-v2",
-		// "custom-v3" and "custom-v4" keep the legacy harness, and any other value fails here, before any
+		// "custom-v3", "custom-v4" and "custom-v5" keep the legacy harness, and any other value fails here, before any
 		// scenario or provider work is paid for. Custom-judge runs dispatch through the SAME
 		// durable scoring path as official runs (preflight, per-scenario
 		// scoring, checkpoint gating, summary); only the judge provenance

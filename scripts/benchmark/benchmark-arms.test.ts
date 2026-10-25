@@ -36,6 +36,13 @@ describe("parseBenchmarkArms", () => {
 		])
 	})
 
+	it("selects custom-v5 with and without recall", () => {
+		expect(parseBenchmarkArms("v5=custom-v5,v5r=custom-v5+recall")).toEqual([
+			{ name: "v5", protocol: "custom-v5", sessionTurnRecall: false },
+			{ name: "v5r", protocol: "custom-v5", sessionTurnRecall: true },
+		])
+	})
+
 	it("ignores whitespace around entries", () => {
 		expect(
 			parseBenchmarkArms(" a = custom-v1 , b = custom-v3 + recall "),

@@ -87,8 +87,14 @@ const E2E_QA_READER_BUDGET_JUDGE_VERSION = "v3"
 // custom-v4 changes the answer system prompt and return line (the reader
 // contract); the judge request stays identical to custom-v1 to custom-v3.
 const E2E_QA_READER_CONTRACT_JUDGE_VERSION = "v4"
+// custom-v5 sends custom-v4's requests and changes only what the harness
+// does after the answer call; it is recorded under its own version.
+const E2E_QA_ABSTAIN_RENDER_JUDGE_VERSION = "v5"
+// The fixed sentence custom-v5 writes for a chosen abstention: the model
+// returned the empty answer the v4 contract instructs, with no failure.
+export const E2E_QA_ABSTENTION_SENTENCE = "I don't know"
 
-/** custom-v3 and custom-v4 add the harness-side reader budget records to the envelope. */
+/** custom-v3 to custom-v5 add the harness-side reader budget records to the envelope. */
 export type E2eQaEnvelope = BenchmarkE2eQaEnvelope & {
 	readerBudgetCalibration?: ReaderBudgetCalibration
 	readerPositionTerciles?: ReaderPositionTerciles
@@ -96,13 +102,13 @@ export type E2eQaEnvelope = BenchmarkE2eQaEnvelope & {
 	decoyProbes?: { probes: number; passes: number }
 }
 
-/** Passage dates and roles render only under custom-v2; the question date under custom-v2 to custom-v4. */
+/** Passage dates and roles render only under custom-v2; the question date under custom-v2 to custom-v5. */
 export type E2eQaCase = DatedAnswerPassages & {
 	caseId: string
 	question: string
 	goldAnswer: string
 	questionDate?: string
-	/** custom-v3 and custom-v4 only: every candidate unit, before admission. */
+	/** custom-v3 to custom-v5 only: every candidate unit, before admission. */
 	readerUnits?: ReaderUnit[]
 	abstention?: boolean
 	upstreamFailure?: string
@@ -227,18 +233,20 @@ export async function runE2eQa(params: {
 	const dated = params.protocol === "custom-v2"
 	const budgeted = isReaderBudgetProtocol(params.protocol)
 	const contract =
-		params.protocol === "custom-v4"
+		params.protocol === "custom-v4" || params.protocol === "custom-v5"
 			? V4_READER_CONTRACT
 			: ANSWER_READER_CONTRACT
 	const judgeVersion =
 		params.judgeVersion ??
-		(params.protocol === "custom-v4"
-			? E2E_QA_READER_CONTRACT_JUDGE_VERSION
-			: budgeted
-				? E2E_QA_READER_BUDGET_JUDGE_VERSION
-				: dated
-					? E2E_QA_DATED_JUDGE_VERSION
-					: E2E_QA_JUDGE_VERSION)
+		(params.protocol === "custom-v5"
+			? E2E_QA_ABSTAIN_RENDER_JUDGE_VERSION
+			: params.protocol === "custom-v4"
+				? E2E_QA_READER_CONTRACT_JUDGE_VERSION
+				: budgeted
+					? E2E_QA_READER_BUDGET_JUDGE_VERSION
+					: dated
+						? E2E_QA_DATED_JUDGE_VERSION
+						: E2E_QA_JUDGE_VERSION)
 	if (budgeted) {
 		const bare = cases.find(
 			(testCase) => !testCase.upstreamFailure && !testCase.readerUnits,
@@ -331,6 +339,18 @@ export async function runE2eQa(params: {
 			},
 		})
 
+		// custom-v5: a chosen abstention is the model returning the empty
+		// answer the v4 contract instructs, with no failure. Render it as a
+		// fixed sentence so the judge and adapters see an explicit
+		// hypothesis; a failure keeps its empty answer and error, and is
+		// never rendered.
+		const renderedCandidate =
+			params.protocol === "custom-v5" &&
+			answerAttempt?.status === "empty-answer" &&
+			!caseError
+				? E2E_QA_ABSTENTION_SENTENCE
+				: candidate
+
 		const diagnostics = caseDiagnostics(testCase, reader)
 		const readerBudget = reader
 			? readerBudgetCaseRecord(
@@ -346,11 +366,11 @@ export async function runE2eQa(params: {
 			// Correct behavior for an abstention case is to decline, not to match a
 			// gold fact — grade by refusal. No decoy probe (there is no wrong fact
 			// to plant against a "no answer" gold).
-			const correct = !caseError && isAbstaining(candidate)
+			const correct = !caseError && isAbstaining(renderedCandidate)
 			const latencyMs = Date.now() - startedAt
 			caseResults.push({
 				caseId: testCase.caseId,
-				candidateAnswer: candidate,
+				candidateAnswer: renderedCandidate,
 				correct,
 				abstention: true,
 				latencyMs,
@@ -370,7 +390,7 @@ export async function runE2eQa(params: {
 				model: judgeModel,
 				question: testCase.question,
 				goldAnswer: testCase.goldAnswer,
-				candidateAnswer: candidate,
+				candidateAnswer: renderedCandidate,
 				onProviderCall: (outcome, usage, call) =>
 					params.onProviderCall?.("answer-judge", outcome, usage, call),
 				onFailure: (error) => {
@@ -406,7 +426,7 @@ export async function runE2eQa(params: {
 		const latencyMs = Date.now() - startedAt
 		caseResults.push({
 			caseId: testCase.caseId,
-			candidateAnswer: candidate,
+			candidateAnswer: renderedCandidate,
 			correct,
 			abstention: false,
 			latencyMs,
@@ -450,7 +470,7 @@ export async function runE2eQa(params: {
  * What an envelope reports about a set of judged case results: accuracy and
  * mean latency over every case (a failure stays attempted and deflates
  * accuracy), the decoy false-positive rate, case counts and, under
- * custom-v3 and custom-v4, the reader budget records.
+ * custom-v3 to custom-v5, the reader budget records.
  */
 export function measureE2eQaCases(params: {
 	caseResults: BenchmarkE2eQaEnvelope["caseResults"]

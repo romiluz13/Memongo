@@ -704,7 +704,7 @@ describe("resolveBenchmarkQaProtocol", () => {
 			expect(() =>
 				resolveBenchmarkQaProtocol({ MEMONGO_BENCHMARK_QA_PROTOCOL: value }),
 			).toThrow(
-				`MEMONGO_BENCHMARK_QA_PROTOCOL must be one of "custom-v1", "custom-v2", "custom-v3", "custom-v4", "official", "custom-judge", got ${JSON.stringify(value)}`,
+				`MEMONGO_BENCHMARK_QA_PROTOCOL must be one of "custom-v1", "custom-v2", "custom-v3", "custom-v4", "custom-v5", "official", "custom-judge", got ${JSON.stringify(value)}`,
 			)
 		}
 	})
@@ -739,7 +739,7 @@ describe("custom-v3 protocol (reader budget)", () => {
 			expect(() =>
 				resolveBenchmarkQaProtocol({ MEMONGO_BENCHMARK_QA_PROTOCOL: value }),
 			).toThrow(
-				`MEMONGO_BENCHMARK_QA_PROTOCOL must be one of "custom-v1", "custom-v2", "custom-v3", "custom-v4", "official", "custom-judge", got ${JSON.stringify(value)}`,
+				`MEMONGO_BENCHMARK_QA_PROTOCOL must be one of "custom-v1", "custom-v2", "custom-v3", "custom-v4", "custom-v5", "official", "custom-judge", got ${JSON.stringify(value)}`,
 			)
 		}
 	})
@@ -774,7 +774,7 @@ describe("custom-v4 protocol (reader contract)", () => {
 			expect(() =>
 				resolveBenchmarkQaProtocol({ MEMONGO_BENCHMARK_QA_PROTOCOL: value }),
 			).toThrow(
-				`MEMONGO_BENCHMARK_QA_PROTOCOL must be one of "custom-v1", "custom-v2", "custom-v3", "custom-v4", "official", "custom-judge", got ${JSON.stringify(value)}`,
+				`MEMONGO_BENCHMARK_QA_PROTOCOL must be one of "custom-v1", "custom-v2", "custom-v3", "custom-v4", "custom-v5", "official", "custom-judge", got ${JSON.stringify(value)}`,
 			)
 		}
 	})
@@ -794,6 +794,41 @@ describe("custom-v4 protocol (reader contract)", () => {
 			}),
 		).rejects.toThrow(
 			"MEMONGO_BENCHMARK_QA_PROTOCOL=custom-v4 does not use the durable scoring path",
+		)
+	})
+})
+
+describe("custom-v5 protocol (abstention render)", () => {
+	it("opts into custom-v5 only with the exact value", () => {
+		expect(
+			resolveBenchmarkQaProtocol({
+				MEMONGO_BENCHMARK_QA_PROTOCOL: "custom-v5",
+			}),
+		).toBe("custom-v5")
+		for (const value of ["custom-v5 ", "Custom-v5", "v5", "custom-unknown"]) {
+			expect(() =>
+				resolveBenchmarkQaProtocol({ MEMONGO_BENCHMARK_QA_PROTOCOL: value }),
+			).toThrow(
+				`MEMONGO_BENCHMARK_QA_PROTOCOL must be one of "custom-v1", "custom-v2", "custom-v3", "custom-v4", "custom-v5", "official", "custom-judge", got ${JSON.stringify(value)}`,
+			)
+		}
+	})
+
+	it("keeps custom-v5 off the durable scoring path", async () => {
+		await expect(
+			prepareOfficialQa({
+				env: { ...BASE_ENV, MEMONGO_BENCHMARK_QA_PROTOCOL: "custom-v5" },
+				checkpointPath: path.join(os.tmpdir(), "never-written.json"),
+				runId: "run-1",
+				configurationHash: "b".repeat(64),
+				datasetSha256: "a".repeat(64),
+				resolveProviders: () => ({
+					answer: answerProvider(),
+					judge: judgeProvider(),
+				}),
+			}),
+		).rejects.toThrow(
+			"MEMONGO_BENCHMARK_QA_PROTOCOL=custom-v5 does not use the durable scoring path",
 		)
 	})
 })

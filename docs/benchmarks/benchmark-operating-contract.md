@@ -191,6 +191,7 @@ provider work.
 | `custom-v2` | Legacy harness | custom-v1 plus the question date and each passage's date(s) and role | `judgeVersion: "v2"` |
 | `custom-v3` | Legacy harness | Round units admitted under a 16,000 estimated-token budget, rendered as official dated sessions | `judgeVersion: "v3"`, `readerBudget` per case, `readerBudgetCalibration` |
 | `custom-v4` | Legacy harness | custom-v3's reader content under the v4 reader contract (system prompt and return line) | `judgeVersion: "v4"` (judge request identical to custom-v1 to v3), `readerBudget` per case, `readerBudgetCalibration` |
+| `custom-v5` | Legacy harness | custom-v4's answer requests; a chosen abstention (`empty-answer` attempt, no failure) is rendered as `I don't know` after the answer call | `judgeVersion: "v5"`, `readerBudget` per case, `readerBudgetCalibration` |
 | `official` | Durable sidecar path | Dated, chronological chain-of-note prompt; pinned judge | `official` block |
 | `custom-judge` | Durable sidecar path | As `official`, with a non-pinned judge | `customJudge` block |
 
@@ -350,6 +351,26 @@ Offline tests prove the request bytes and the parsing, not accuracy. Whether
 the v4 contract changes accuracy or false abstentions is untested until a run
 on unseen questions.
 
+### custom-v5: abstention render
+
+custom-v5 keeps everything of custom-v4 (retrieval, reader budget,
+admission, presentation, contract and judge requests) and changes only
+what the harness does after the answer call. When the answer attempt is
+`empty-answer` and the case has no error (the model chose to abstain by
+returning the empty string the v4 contract instructs), the harness writes
+`I don't know` as the candidate answer before judging. The answer
+requests stay byte-identical to custom-v4's, pinned in unit tests, and
+the judge request template is the same; its candidate line carries the
+rendered sentence exactly when a chosen abstention renders. Answers are
+samplings, so no answer-byte identity is claimed across runs.
+A failed answer keeps its empty string and its error and is never
+rendered, and a model-written sentence passes through unchanged. A
+rendered abstention is non-empty, so it counts in `phraseAbstentions`
+while failed cases stay excluded from abstention validity. The judge
+scores the rendered sentence, so an adapter reads an explicit hypothesis
+rather than an empty one; a custom judge is still not the pinned
+LongMemEval judge.
+
 In all custom protocols every answer, judge and decoy-judge call ends in one
 fixed status, decided by the first layer that fails: transport, envelope, then
 content. A token-budget stop (`length` shape, or finish reason `length` or
@@ -393,22 +414,25 @@ and the allowlisted finish reasons; judge calls and the official protocol carry
 no per-call record; and the request content has no per-call digest.
 
 The run configuration records the raw value as
-`env.MEMONGO_BENCHMARK_QA_PROTOCOL`, so custom-v1, custom-v2, custom-v3 and
-custom-v4 runs have different configuration hashes and never resume each other's
-checkpoints. Accepting `custom-v2` added a known value, not a covered key, so
-coverage stayed `b02-keyed-v5`; a reader built before `custom-v2` refuses such a
-manifest. Accepting `custom-v4` likewise added a known value and no key, so
-coverage stayed `b02-keyed-v9`, and custom-v3's manifests and hashes were
-unchanged; resume already refuses a changed `executableDigest`. The answer
+`env.MEMONGO_BENCHMARK_QA_PROTOCOL`, so custom-v1, custom-v2, custom-v3,
+custom-v4 and custom-v5 runs have different configuration hashes and never
+resume each other's checkpoints. Accepting `custom-v2` added a known value,
+not a covered key, so coverage stayed `b02-keyed-v5`; a reader built before
+`custom-v2` refuses such a manifest. Accepting `custom-v4` likewise added a
+known value and no key, so coverage stayed `b02-keyed-v9`, and custom-v3's
+manifests and hashes were unchanged; accepting `custom-v5` likewise added a
+known value and no key, so coverage stayed `b02-keyed-v10`, and the pinned
+custom-v3 hashes were unchanged; resume already refuses a changed
+`executableDigest`. The answer
 temperature key later moved coverage to `b02-keyed-v10` (see Answer
 temperature). custom-v3 also
 records `readerBudgetEstimatedTokens` and
 `readerBudgetTokenizer` in every run configuration (see the coverage marker
 below). No custom protocol writes a prediction sidecar, so `b2-join.ts` cannot
 compare them, and none is the official protocol: a full500 publishable run and
-the durable sidecar path refuse all four by name.
+the durable sidecar path refuse all five by name.
 
-### Answer temperature (custom-v1 to custom-v4)
+### Answer temperature (custom-v1 to custom-v5)
 
 `MEMONGO_BENCHMARK_ANSWER_TEMPERATURE` sets the temperature of every custom
 answer call. Unset, no temperature is sent and the provider default applies, as
@@ -422,7 +446,7 @@ the request bytes are unchanged (the request snapshots still pass). A fixed
 temperature pins the setting, not the output: a sampled answer can still differ
 between runs.
 
-### Answer and judge token caps (custom-v1 to custom-v4)
+### Answer and judge token caps (custom-v1 to custom-v5)
 
 Every custom answer, judge and decoy-judge request sends `maxTokens` 8192
 (`CUSTOM_QA_ANSWER_MAX_TOKENS` and `CUSTOM_QA_JUDGE_MAX_TOKENS` in
@@ -457,7 +481,7 @@ counted the same way. Each paired arm reports the same totals, and also
 `lengthFinishAnswers`: its answers whose finish reason is `length` or
 `max_tokens`.
 
-### Reader-cut metrics (custom-v1 to custom-v4)
+### Reader-cut metrics (custom-v1 to custom-v5)
 
 A custom-protocol run adds `e2eQa.readerCut` (pooled and per question type) and
 a `readerCut` block on each matching `questionTypeBreakdown` row. Gold-turn
@@ -475,7 +499,8 @@ Three terms keep "abstention" apart:
 - **Abstaining answer:** `isAbstaining(answer)` is true: the empty string, or
   one of its fixed phrases ("i don't know", "not mentioned", "unknown" and the
   like). It grades abstention questions and counts false abstentions in every
-  protocol; custom-v4 instructs the empty string but the rule is unchanged.
+  protocol; custom-v4 instructs the empty string and custom-v5 renders a
+  chosen abstention as the fixed sentence, but the rule is unchanged.
 - **Empty answer:** answer-attempt status `empty-answer`.
 
 `abstention.phraseAbstentions` counts non-empty abstaining answers (a phrase,
@@ -510,7 +535,8 @@ MEMONGO_BENCHMARK_ARMS=v1=custom-v1,v2=custom-v2,v3=custom-v3,v3r=custom-v3+reca
 
 Each comma-separated entry is `name=protocol[+recall]`. The name matches
 `[A-Za-z0-9][A-Za-z0-9_-]{0,31}`; the protocol is `custom-v1`, `custom-v2`,
-`custom-v3` or `custom-v4` (for example `v3r=custom-v3+recall,v4r=custom-v4+recall`);
+`custom-v3`, `custom-v4` or `custom-v5` (for example
+`v3r=custom-v3+recall,v4r=custom-v4+recall,v5r=custom-v5+recall`);
 `+recall` turns session turn recall on for that arm's searches,
 and its absence turns it off. The first arm is the baseline. Unset, the run
 behaves exactly as before. The CLI refuses, before it reads the dataset: an
@@ -534,7 +560,7 @@ run, as the unpaired harness does after the run.
 
 Each arm keeps its own case results, retrieval metrics (pass 0), miss ledger,
 case diagnostics, reader-cut metrics, reader-budget calibration and terciles
-(custom-v3, custom-v4), and configuration identity: `benchmarkArmConfiguration` sets
+(custom-v3 to custom-v5), and configuration identity: `benchmarkArmConfiguration` sets
 `benchmarkArm`, `benchmarkArmQaProtocol` and `effectiveSessionTurnRecall` on
 the run settings and hashes them, so no two arms share a hash. The run's
 top-level result and `e2eQa` are the baseline arm's. A question is
@@ -654,7 +680,7 @@ configured API key; this is sensitive opt-in evidence, not anonymized output.
 Do not commit it or attach it to public issues/PRs. Disabling capture retains
 the prior prompts, prediction sidecar, call accounting and scoring behavior.
 This facility covers `official` and `custom-judge`, not `custom-v1`,
-`custom-v2`, `custom-v3` or `custom-v4`.
+`custom-v2`, `custom-v3`, `custom-v4` or `custom-v5`.
 
 Use this evidence to select an experiment before changing answer prompts or
 retrieval. The current durable answer path already passes full retrieved text

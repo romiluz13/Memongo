@@ -34,7 +34,7 @@ export function benchmarkAnswerModelName(
 
 /**
  * The custom-harness answer temperature. Unset sends no temperature, so the
- * provider default applies (the custom-v1 to custom-v4 history); a set value
+ * provider default applies (the custom-v1 to custom-v5 history); a set value
  * must be a plain decimal from 0 to 2 and is sent on every answer call. It is
  * a covered configuration env key, so a run at another value has another
  * identity.
