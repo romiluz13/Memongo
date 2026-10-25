@@ -198,7 +198,7 @@ describe("MongoDB benchmark retry boundary", () => {
 		expect(output).not.toHaveBeenCalled()
 	})
 
-	it("still fails loudly when the outage outlives the default retry window", async () => {
+	it("keeps retrying instantly failing transient errors for the whole default window in fake time", async () => {
 		const output = vi.spyOn(console, "error").mockImplementation(() => {})
 		const error = Object.freeze(
 			Object.assign(new Error("server selection failed"), {
@@ -206,21 +206,62 @@ describe("MongoDB benchmark retry boundary", () => {
 			}),
 		)
 		const operation = vi.fn<() => Promise<never>>().mockRejectedValue(error)
-		const sleep = vi.fn(async () => {})
+		let clock = 0
+		const sleep = vi.fn(async (delayMs: number) => {
+			clock += delayMs
+		})
 
 		await expect(
-			withMongoBenchmarkRetry("search", operation, { sleep }),
+			withMongoBenchmarkRetry("search", operation, { sleep, now: () => clock }),
 		).rejects.toBe(error)
-		expect(operation).toHaveBeenCalledTimes(64)
+		expect(operation).toHaveBeenCalledTimes(230)
+		expect(sleep).toHaveBeenCalledTimes(229)
+		expect(sleep).toHaveBeenLastCalledWith(4_000)
+		expect(clock).toBe(903_750)
 		expect(output).toHaveBeenCalledExactlyOnceWith(
 			`[memory:mongodb:benchmark-failure] ${JSON.stringify({
 				operation: "search",
-				attempt: 64,
-				maxAttempts: 64,
+				attempt: 230,
+				maxAttempts: null,
 				errorType: "MongoServerSelectionError",
 				reason: "unclassified",
 			})}`,
 		)
+	})
+
+	it("still caps attempts when MEMONGO_BENCHMARK_RETRY_ATTEMPTS is set", async () => {
+		const output = vi.spyOn(console, "error").mockImplementation(() => {})
+		const name = "MEMONGO_BENCHMARK_RETRY_ATTEMPTS"
+		const saved = process.env[name]
+		process.env[name] = "5"
+		const error = Object.freeze(
+			Object.assign(new Error("connection pool cleared"), {
+				name: "MongoPoolClearedError",
+			}),
+		)
+		const operation = vi.fn<() => Promise<never>>().mockRejectedValue(error)
+		const sleep = vi.fn(async () => {})
+		try {
+			await expect(
+				withMongoBenchmarkRetry("search", operation, {
+					sleep,
+					now: () => 0,
+				}),
+			).rejects.toBe(error)
+			expect(operation).toHaveBeenCalledTimes(5)
+			expect(output).toHaveBeenCalledExactlyOnceWith(
+				`[memory:mongodb:benchmark-failure] ${JSON.stringify({
+					operation: "search",
+					attempt: 5,
+					maxAttempts: 5,
+					errorType: "MongoPoolClearedError",
+					reason: "unclassified",
+				})}`,
+			)
+		} finally {
+			if (saved === undefined) delete process.env[name]
+			else process.env[name] = saved
+		}
 	})
 
 	it("does not report a terminal failure after a successful retry", async () => {

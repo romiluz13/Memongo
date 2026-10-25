@@ -34,10 +34,8 @@ export function sleepUnlessAborted(
 }
 
 export const JOB_DRAIN_POLL_MS = 5_000
-// A ten-minute window failed a run through the ~11-minute transient Atlas
-// outage of 2025-10-25 even with retries; twenty minutes rides such outages
-// out while staying below the run-level no-output guard (30 minutes), so a
-// persistent outage still fails loudly here rather than by outer stall.
+// Twenty minutes rides out the observed ~11-minute transient Atlas outage
+// (2026-10-25) while staying below the 30-minute run-level no-output guard.
 export const JOB_DRAIN_STALL_DEFAULT_MS = 1_200_000
 
 /** The value is never echoed: the error names the variable and the rule. */
