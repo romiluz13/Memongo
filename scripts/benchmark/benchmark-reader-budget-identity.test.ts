@@ -71,14 +71,16 @@ describe("reader contract identity", () => {
 	})
 
 	// Hashes computed at 2ab6bdc4af, before custom-v4 existed, then recomputed
-	// once for coverage b02-keyed-v10 (the answer temperature key, unset). The
-	// custom-v3 requests themselves are pinned by the request snapshots.
+	// once for coverage b02-keyed-v10 (the answer temperature key, unset), and
+	// again when the Atlas outage fix raised the unset job-drain stall window
+	// (600000 to 1200000 ms). The custom-v3 requests themselves are pinned by
+	// the request snapshots.
 	it("leaves custom-v3 manifests and their hashes unchanged", () => {
 		const v3 = producedRunConfiguration({
 			MEMONGO_BENCHMARK_QA_PROTOCOL: "custom-v3",
 		})
 		expect(v3.configurationHash).toBe(
-			"72812ed7661efd0a8be0ef5e0bcdc677ee445507b2766e00714c9fc3de71870d",
+			"b5071e44efc9ffe8968f65cc52ea0a3befde86eccf1996dc977503ba792aed87",
 		)
 		const run = producedRunConfiguration().configuration
 		const arm = (name: string, sessionTurnRecall: boolean) =>
@@ -88,10 +90,10 @@ describe("reader contract identity", () => {
 				sessionTurnRecall,
 			}).configurationHash
 		expect(arm("v3", false)).toBe(
-			"c86efdeb0a51cb7de1806ebb570b463dadbc0b447eae7670abaef4a9fcd35958",
+			"ee1808e792e220b9ae94bbd0bb5ecf6242450543d6dd8b5a858f7365c072b95e",
 		)
 		expect(arm("v3r", true)).toBe(
-			"28977b7aa7491b8ba88fd16e6cc7af865e5a65d18c89b5906d036c5712993aca",
+			"e654227552117334dc47a9bc0bba098b8bc1437f9a96fd20d774994aaddbf8e6",
 		)
 		expect(BENCHMARK_CONFIGURATION_COVERAGE).toBe("b02-keyed-v10")
 	})

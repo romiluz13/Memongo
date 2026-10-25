@@ -112,6 +112,36 @@ describe("awaitBenchmarkJobsDrained", () => {
 		expect(await outcome(drain())).toEqual({ state: "resolved" })
 	})
 
+	it("keeps waiting through a count read paused by an Atlas outage longer than the old stall window", async () => {
+		const name = "MEMONGO_BENCHMARK_JOB_DRAIN_STALL_MS"
+		const saved = process.env[name]
+		delete process.env[name]
+		try {
+			const drain = () =>
+				awaitBenchmarkJobsDrained(
+					{
+						countJobs: () =>
+							new Promise<JobCounts>((resolve) =>
+								setTimeout(() => resolve(counts(0, 412)), 700_000),
+							),
+						wake: () => {},
+						workerPromise: () => Promise.resolve(),
+						sleep: sleepUnlessAborted,
+						now: () => Date.now(),
+					},
+					{
+						agentId: "agent-q4",
+						pollMs: 5_000,
+						stallMs: resolveJobDrainStallMs(),
+					},
+				)
+			expect(await outcome(drain())).toEqual({ state: "resolved" })
+		} finally {
+			if (saved === undefined) delete process.env[name]
+			else process.env[name] = saved
+		}
+	})
+
 	it("fails loudly when outstanding jobs make no progress for the stall window", async () => {
 		const { drain } = fixture([counts(3, 409)], { stallMs: 20_000 })
 		expect(rejection(await outcome(drain()))).toMatch(
@@ -168,7 +198,9 @@ describe("job drain stall identity", () => {
 		expect(
 			unset.configuration.settings["env.MEMONGO_BENCHMARK_JOB_DRAIN_STALL_MS"],
 		).toBeNull()
-		expect(unset.configuration.settings.effectiveJobDrainStallMs).toBe(600_000)
+		expect(unset.configuration.settings.effectiveJobDrainStallMs).toBe(
+			1_200_000,
+		)
 		expect(hasCompleteConfigurationCoverage(unset.configuration.settings)).toBe(
 			true,
 		)
@@ -202,9 +234,9 @@ describe("job drain stall setting", () => {
 		else process.env[name] = saved
 	})
 
-	it("uses the 600000ms default when unset", () => {
+	it("uses the 1200000ms default when unset", () => {
 		delete process.env[name]
-		expect(resolveJobDrainStallMs()).toBe(600_000)
+		expect(resolveJobDrainStallMs()).toBe(1_200_000)
 	})
 
 	it.each(["", "  "])("throws on a set but blank value %j", (raw) => {

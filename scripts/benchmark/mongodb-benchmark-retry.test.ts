@@ -168,6 +168,61 @@ describe("MongoDB benchmark retry boundary", () => {
 		)
 	})
 
+	it("rides out an Atlas outage longer than the old four-attempt budget", async () => {
+		const output = vi.spyOn(console, "error").mockImplementation(() => {})
+		const outageError = () =>
+			Object.assign(new Error("server selection failed"), {
+				name: "MongoServerSelectionError",
+				errorLabels: ["SystemOverloadedError", "RetryableError", "ResetPool"],
+			})
+		let failures = 0
+		const operation = vi
+			.fn<() => Promise<string>>()
+			.mockImplementation(async () => {
+				if (failures < 12) {
+					failures += 1
+					throw outageError()
+				}
+				return "ok"
+			})
+		const sleep = vi.fn(async () => {})
+
+		await expect(
+			withMongoBenchmarkRetry("extraction jobs for scenario", operation, {
+				sleep,
+			}),
+		).resolves.toBe("ok")
+		expect(operation).toHaveBeenCalledTimes(13)
+		expect(sleep).toHaveBeenCalledTimes(12)
+		expect(sleep).toHaveBeenLastCalledWith(4_000)
+		expect(output).not.toHaveBeenCalled()
+	})
+
+	it("still fails loudly when the outage outlives the default retry window", async () => {
+		const output = vi.spyOn(console, "error").mockImplementation(() => {})
+		const error = Object.freeze(
+			Object.assign(new Error("server selection failed"), {
+				name: "MongoServerSelectionError",
+			}),
+		)
+		const operation = vi.fn<() => Promise<never>>().mockRejectedValue(error)
+		const sleep = vi.fn(async () => {})
+
+		await expect(
+			withMongoBenchmarkRetry("search", operation, { sleep }),
+		).rejects.toBe(error)
+		expect(operation).toHaveBeenCalledTimes(64)
+		expect(output).toHaveBeenCalledExactlyOnceWith(
+			`[memory:mongodb:benchmark-failure] ${JSON.stringify({
+				operation: "search",
+				attempt: 64,
+				maxAttempts: 64,
+				errorType: "MongoServerSelectionError",
+				reason: "unclassified",
+			})}`,
+		)
+	})
+
 	it("does not report a terminal failure after a successful retry", async () => {
 		const output = vi.spyOn(console, "error").mockImplementation(() => {})
 		const operation = vi

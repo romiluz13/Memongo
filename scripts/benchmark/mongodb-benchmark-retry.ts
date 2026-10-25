@@ -141,10 +141,17 @@ export async function withMongoBenchmarkRetry<T>(
 		}) => void
 	} = {},
 ): Promise<T> {
+	// A transient Atlas outage lasts minutes, not the few seconds four
+	// attempts cover (the 2025-10-25 outage: ~11 minutes of ECONNREFUSED
+	// selection failures at ~10s per attempt). Sixty-four attempts ride out
+	// ~15 minutes of them (each attempt is bounded by the ~10s engine
+	// server-selection timeout plus the capped backoff), still below the
+	// job-drain stall window so a persistent outage fails loudly, not by
+	// stalling the run.
 	const maxAttempts = Math.max(
 		1,
 		options.maxAttempts ??
-			positiveInteger(process.env.MEMONGO_BENCHMARK_RETRY_ATTEMPTS, 4),
+			positiveInteger(process.env.MEMONGO_BENCHMARK_RETRY_ATTEMPTS, 64),
 	)
 	const baseDelayMs = Math.max(
 		0,
