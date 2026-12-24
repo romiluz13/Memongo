@@ -19,6 +19,7 @@ import {
 	requireTenantIdentity,
 	type TenantIdentity,
 } from "./mongodb-tenant-identity.js"
+import type { MemoryEventRecord } from "./types.js"
 
 /**
  * M2 T13 (#120): every locator that reads a tenant-owned document carries the
@@ -628,23 +629,59 @@ export class MongoDBManagerReadOps {
 		}
 	}
 
+	async getEvent(params: {
+		eventId: string
+		scope?: MemoryScope
+		scopeRef?: string
+		sessionKey?: string
+	}): Promise<MemoryEventRecord | null> {
+		const identity = this.host.resolveSearchIdentity({
+			scope: params.scope,
+			scopeRef: params.scopeRef,
+			sessionKey: params.sessionKey,
+		})
+		const event = await this.findCanonicalEvent(params.eventId, identity)
+		if (!event) {
+			return null
+		}
+		return {
+			eventId: String(event.eventId),
+			role: typeof event.role === "string" ? event.role : "unknown-role",
+			body: typeof event.body === "string" ? event.body : "",
+			timestamp:
+				event.timestamp instanceof Date ? event.timestamp.toISOString() : "",
+			scope: identity.scope,
+			scopeRef: identity.scopeRef,
+			...(event.validAt instanceof Date
+				? { validAt: event.validAt.toISOString() }
+				: {}),
+		}
+	}
+
+	private async findCanonicalEvent(
+		eventId: string,
+		identity: { scope: MemoryScope; scopeRef: string },
+		session?: ClientSession,
+	): Promise<Document | null> {
+		return eventsCollection(this.host.db, this.host.prefix).findOne(
+			{
+				agentId: this.host.agentId,
+				eventId,
+				scope: identity.scope,
+				scopeRef: identity.scopeRef,
+				...buildUnexpiredClause(),
+			},
+			...(session ? [{ session }] : []),
+		)
+	}
+
 	async readCanonicalEvent(
 		eventId: string,
 		rawPath: string,
 		session?: ClientSession,
 	): Promise<ManagerReadResult> {
 		const tenant = requireLocatorTenant(this.host.agentId, rawPath)
-		const event = await eventsCollection(
-			this.host.db,
-			this.host.prefix,
-		).findOne(
-			{
-				...tenant,
-				eventId,
-				...buildUnexpiredClause(),
-			},
-			...(session ? [{ session }] : []),
-		)
+		const event = await this.findCanonicalEvent(eventId, tenant, session)
 		if (!event) {
 			return {
 				text: "",
