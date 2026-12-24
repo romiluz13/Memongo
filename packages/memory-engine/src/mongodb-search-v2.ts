@@ -143,6 +143,16 @@ import {
 	stripSessionSummaryTurnProvenance,
 } from "./mongodb-search-ranking.js"
 import {
+	attachRoundPartners,
+	markRoundPartnerLookupFailed,
+} from "./mongodb-round-partner.js"
+import {
+	insertRecalledTurns,
+	isSessionTurnRecallEnabled,
+	recallSessionTurns,
+	type SessionTurnRecallMergeSummary,
+} from "./mongodb-session-turn-recall.js"
+import {
 	isConversationEvidenceQuery,
 	orderTimelineAfterSourceEvidence,
 } from "./mongodb-search-temporal.js"
@@ -190,6 +200,8 @@ export type V2SearchMetadata = {
 	reranked?: boolean
 	queryRewritten?: boolean
 	laneControls?: ReturnType<typeof applyLaneAwareResultControls>["summary"]
+	/** C-1 stage 2: what the capped merge of recalled turns kept and dropped. */
+	sessionTurnRecall?: SessionTurnRecallMergeSummary
 	/** #66: wall-clock ms per executed lane, hybrid sub-lane, and serial backstop. */
 	latencyByPath?: Record<string, number>
 	/**
@@ -480,6 +492,13 @@ export type SearchV2Context = {
 		graphMaxDepth?: number
 		searchConfig?: ResolvedSearchConfig
 		questionDate?: Date
+		/** C-2: attach each conversation turn's round partner (opt-in). */
+		includeRoundPartner?: boolean
+		/**
+		 * C-1 stage 2 for this search only; absent, MEMONGO_SESSION_TURN_RECALL
+		 * decides. Lets paired benchmark arms differ inside one process.
+		 */
+		sessionTurnRecall?: boolean
 		operationRunContext?: OperationRunContext
 		/** P3.2: per-request cost budget overrides (resolved over defaults). */
 		budget?: Partial<SearchBudgetLimits>
@@ -2359,9 +2378,12 @@ async function searchV2WithBudget(
 		latencyByPath["phase:precision-merge"] =
 			Date.now() - precisionMergeStartedAt
 		const laneControlsStartedAt = Date.now()
+		const sessionTurnRecall =
+			context.searchOptions?.sessionTurnRecall ?? isSessionTurnRecallEnabled()
 		const laneControlled = applyLaneAwareResultControls({
 			query,
 			results: precisionScored,
+			sessionTurnRecall,
 			classification: classifyExecutorSearch({
 				query,
 				timeRange: context.searchOptions?.timeRange,
@@ -2374,16 +2396,63 @@ async function searchV2WithBudget(
 		})
 		latencyByPath["phase:lane-controls"] = Date.now() - laneControlsStartedAt
 
-		const finalResults = laneControlled.results
+		// C-1 stage 2, opt-in: unset, no query runs and no row is recorded.
+		const recalledTurns = sessionTurnRecall
+			? await timeLane("phase:session-turn-recall", () =>
+					runLane("session-turn-recall", (onTierOutcome) =>
+						recallSessionTurns({
+							onTierOutcome,
+							db,
+							prefix,
+							query: searchQuery,
+							questionDate: context.searchOptions?.questionDate,
+							namespace: { agentId, scope, scopeRef: agentScopeRef },
+							results: laneControlled.results,
+							capabilities,
+							embeddingMode,
+							queryEmbeddingModel,
+						}),
+					),
+				)
+			: []
+		const recallMerge =
+			recalledTurns.length > 0
+				? insertRecalledTurns(laneControlled.results, recalledTurns, maxResults)
+				: undefined
+		const finalResults = recallMerge?.results ?? laneControlled.results
 		const laneControlSummary = laneControlled.summary
 
 		// Ranking boosts run after lane normalization and can compound above 1.
 		// Preserve their ordering and relative score gaps while enforcing the
 		// public searchV2 score contract for every lane.
 		const finalNormalizeStartedAt = Date.now()
-		const sliced = normalizeFinalSearchScores(finalResults).slice(0, maxResults)
+		const normalized = normalizeFinalSearchScores(finalResults).slice(
+			0,
+			maxResults,
+		)
 		latencyByPath["phase:final-normalize"] =
 			Date.now() - finalNormalizeStartedAt
+
+		// C-2, opt-in: one batched partner query over the returned turns. A
+		// failure is the lane's failed row, and every turn says lookup-failed.
+		let sliced = normalized
+		if (context.searchOptions?.includeRoundPartner === true) {
+			let partnered: MemorySearchResult[] | undefined
+			await timeLane("phase:round-partner", () =>
+				runLane("round-partner", async (onTierOutcome) => {
+					partnered = await attachRoundPartners({
+						onTierOutcome,
+						db,
+						prefix,
+						namespace: { agentId, scope, scopeRef: agentScopeRef },
+						questionDate: context.searchOptions?.questionDate,
+						results: normalized,
+					})
+					return partnered.filter((result) => result.roundPartner)
+				}),
+			)
+			sliced = partnered ?? markRoundPartnerLookupFailed(normalized)
+		}
 
 		// Phase 9: Tiered retrieval — strip text for ids-only projection mode
 		const projectionMode = context.searchOptions?.projection ?? "full"
@@ -2403,6 +2472,7 @@ async function searchV2WithBudget(
 				reranked: false,
 				queryRewritten: wasQueryRewritten,
 				laneControls: laneControlSummary,
+				...(recallMerge ? { sessionTurnRecall: recallMerge.summary } : {}),
 				latencyByPath,
 				// #101: per-lane outcome rows and the request status computed
 				// from them (section 5): required lanes are the executed plan

@@ -21,10 +21,19 @@ import { createSubsystemLogger } from "@memongo/lib"
 import {
 	benchmarkAnswerModelName,
 	resolveBenchmarkAnswerProvider,
+	resolveBenchmarkAnswerTemperature,
 } from "./benchmark-answer-provider.js"
+import type { Pass0ContextDiagnostics } from "./benchmark-context-diagnostics.js"
 import type { BenchmarkRunAccounting } from "./benchmark-parity-envelope.js"
-import type { E2eQaCase } from "../mongodb-e2e-qa.js"
+import type { EnrichmentProvider } from "../../packages/memory-engine/src/mongodb-llm-enrichment.js"
+import type { ReaderUnit } from "./reader-budget.js"
+import type {
+	E2eQaCase,
+	E2eQaEnvelope,
+	E2eQaProtocol,
+} from "../mongodb-e2e-qa.js"
 import { runE2eQa } from "../mongodb-e2e-qa.js"
+import { hiddenOutputTokensMetadata } from "../mongodb-e2e-qa-calls.js"
 import type {
 	BenchmarkE2eQaEnvelope,
 	MemoryBenchmarkDatasetKind,
@@ -39,13 +48,12 @@ const log = createSubsystemLogger("benchmark:answer-quality")
  * `contextPassages` are the snippets of the pass-0 search results; the gold
  * answer and abstention flag come from the dataset's evaluation metadata.
  *
- * Official-mode fields (populated when the benchmark runs with
- * MEMONGO_BENCHMARK_QA_PROTOCOL=official): `questionType` routes the judge
- * template, `questionDate` and `passageDates` (index-aligned with
- * `contextPassages`, `[]` when a passage has no resolved session dates) feed
- * the dated answer prompt, and `passageRoles` (index-aligned, `undefined`
- * when the source lane has no turn-level authorship) labels each passage
- * with its speaking role so the prompt can render User:/Assistant:.
+ * `questionType` routes the official judge template. `questionDate` and
+ * `passageDates` (index-aligned with `contextPassages`, `[]` when a passage
+ * has no resolved session dates) feed the dated answer prompt of the
+ * official and custom-v2 protocols, and `passageRoles` (index-aligned,
+ * `undefined` when the source lane has no turn-level authorship) labels each
+ * passage with its speaking role so the prompt can render User:/Assistant:.
  */
 export type BenchmarkJudgedAnswerMaterial = {
 	caseId: string
@@ -58,13 +66,18 @@ export type BenchmarkJudgedAnswerMaterial = {
 	questionDate?: string
 	passageDates?: string[][]
 	passageRoles?: Array<MemoryResultRole | undefined>
+	/** custom-v3 only: every candidate reader unit, before admission. */
+	readerUnits?: ReaderUnit[]
+	/** Legacy custom-v1 path only. */
+	diagnostics?: Pass0ContextDiagnostics
+	diagnosticsError?: string
 }
 
 /** All-null envelope with the reason accuracy was not measured. */
 export function buildUnavailableE2eQaEnvelope(params: {
 	reason: string
 	eligibleCases: number
-}): BenchmarkE2eQaEnvelope {
+}): E2eQaEnvelope {
 	return {
 		answerModel: null,
 		judge: null,
@@ -172,13 +185,111 @@ export function buildJudgedAnswerCases(
 			question: material.question,
 			goldAnswer: material.goldAnswer,
 			contextPassages: material.contextPassages,
+			...(material.questionDate !== undefined
+				? { questionDate: material.questionDate }
+				: {}),
+			...(material.passageDates ? { passageDates: material.passageDates } : {}),
+			...(material.passageRoles ? { passageRoles: material.passageRoles } : {}),
+			...(material.readerUnits ? { readerUnits: material.readerUnits } : {}),
 			...(material.abstention ? { abstention: true } : {}),
 			...(material.upstreamFailure
 				? { upstreamFailure: material.upstreamFailure }
 				: {}),
+			...(material.diagnostics ? { diagnostics: material.diagnostics } : {}),
+			...(material.diagnosticsError !== undefined
+				? { diagnosticsError: material.diagnosticsError }
+				: {}),
 		})
 	}
 	return { cases, excludedNoGold }
+}
+
+/** The answerer and its distinct judge, resolved from env. */
+export type JudgedAnswerSetup = {
+	provider: EnrichmentProvider
+	model: string
+	judgeModel: string
+	answerTemperature?: number
+}
+
+/**
+ * The answer provider, answer model and distinct judge model, or the reason
+ * judged answers cannot be measured. The contract requires a judge model
+ * DISTINCT from the answer model on the same provider: a model grading its
+ * own answers is self-judging. Pure env read; no provider call.
+ */
+export function resolveJudgedAnswerSetup(
+	env: Record<string, string | undefined>,
+): JudgedAnswerSetup | { reason: string } {
+	let provider: EnrichmentProvider | null = null
+	try {
+		provider = resolveBenchmarkAnswerProvider(env)
+	} catch (error) {
+		return {
+			reason: `benchmark answer provider misconfigured: ${error instanceof Error ? error.message : String(error)}`,
+		}
+	}
+	if (!provider) {
+		return {
+			reason:
+				"no benchmark answer provider configured (set MEMONGO_BENCHMARK_ANSWER_API_KEY, MEMONGO_BENCHMARK_ANSWER_BASE_URL, MEMONGO_BENCHMARK_ANSWER_MODEL, or the MEMONGO_ENRICHMENT_* fallback): judged answer accuracy not measured",
+		}
+	}
+	const model = benchmarkAnswerModelName(env)
+	if (!model) {
+		return {
+			reason:
+				"MEMONGO_BENCHMARK_ANSWER_MODEL (or the MEMONGO_ENRICHMENT_MODEL fallback) is not set, so the answer model is unknown",
+		}
+	}
+	const judgeModel = env.MEMONGO_BENCHMARK_JUDGE_MODEL?.trim() ?? ""
+	if (!judgeModel) {
+		return {
+			reason:
+				"MEMONGO_BENCHMARK_JUDGE_MODEL is not set: a judge model distinct from the answer model is required for the answer-accuracy contract, so judged answer accuracy was not measured",
+		}
+	}
+	if (judgeModel === model) {
+		return {
+			reason:
+				"MEMONGO_BENCHMARK_JUDGE_MODEL must differ from the benchmark answer model (MEMONGO_BENCHMARK_ANSWER_MODEL or the MEMONGO_ENRICHMENT_MODEL fallback): a judge cannot grade its own answers, so judged answer accuracy was not measured",
+		}
+	}
+	const answerTemperature = resolveBenchmarkAnswerTemperature(env)
+	return {
+		provider,
+		model,
+		judgeModel,
+		...(answerTemperature === undefined ? {} : { answerTemperature }),
+	}
+}
+
+/**
+ * Per-role attribution: answer-generation bills the answer model;
+ * answer-judge/decoy-judge bill the judge model. Usage reported by the
+ * transport is forwarded unchanged, and a missing usage stays missing (never
+ * zeroed). The fixed call outcome feeds the per-operation status counters.
+ */
+export function judgedAnswerCallObserver(
+	setup: JudgedAnswerSetup,
+	accounting: BenchmarkRunAccounting,
+): NonNullable<Parameters<typeof runE2eQa>[0]["onProviderCall"]> {
+	return (operation, outcome, usage, call) => {
+		const metadata = {
+			provider: setup.provider.name,
+			model: operation === "answer-generation" ? setup.model : setup.judgeModel,
+			...(usage ?? {}),
+			...(call ?? {}),
+			...(outcome === "attempted" ? {} : hiddenOutputTokensMetadata(usage)),
+		}
+		if (outcome === "attempted") {
+			accounting.recordAttempt(operation, metadata)
+		} else if (outcome === "succeeded") {
+			accounting.recordSuccess(operation, metadata)
+		} else {
+			accounting.recordFailure(operation, metadata)
+		}
+	}
 }
 
 /**
@@ -193,6 +304,8 @@ export async function runBenchmarkJudgedAnswers(params: {
 	datasetKind?: MemoryBenchmarkDatasetKind | "legacy-query"
 	materialByCaseId: Map<string, BenchmarkJudgedAnswerMaterial>
 	resumedFromCheckpoint: boolean
+	/** Absent runs custom-v1. */
+	protocol?: E2eQaProtocol
 	/** B08:C06: run-level ingest failures, checkpoint-restored scenarios included. */
 	ingest?: BenchmarkIngestFailureCounts
 	accounting?: BenchmarkRunAccounting
@@ -222,81 +335,30 @@ export async function runBenchmarkJudgedAnswers(params: {
 			eligibleCases: 0,
 		})
 	}
-	let provider = null
-	try {
-		provider = resolveBenchmarkAnswerProvider(process.env)
-	} catch (error) {
+	const setup = resolveJudgedAnswerSetup(process.env)
+	if ("reason" in setup) {
 		return buildUnavailableE2eQaEnvelope({
-			reason: `benchmark answer provider misconfigured: ${error instanceof Error ? error.message : String(error)}`,
-			eligibleCases: cases.length,
-		})
-	}
-	if (!provider) {
-		return buildUnavailableE2eQaEnvelope({
-			reason:
-				"no benchmark answer provider configured (set MEMONGO_BENCHMARK_ANSWER_API_KEY, MEMONGO_BENCHMARK_ANSWER_BASE_URL, MEMONGO_BENCHMARK_ANSWER_MODEL, or the MEMONGO_ENRICHMENT_* fallback): judged answer accuracy not measured",
-			eligibleCases: cases.length,
-		})
-	}
-	const model = benchmarkAnswerModelName(process.env)
-	if (!model) {
-		return buildUnavailableE2eQaEnvelope({
-			reason:
-				"MEMONGO_BENCHMARK_ANSWER_MODEL (or the MEMONGO_ENRICHMENT_MODEL fallback) is not set, so the answer model is unknown",
-			eligibleCases: cases.length,
-		})
-	}
-	// The answer-accuracy contract requires a judge model DISTINCT from the
-	// answer model on the same provider: a model grading its own answers is
-	// self-judging. Refuse before any QA call so no tokens are billed for a
-	// run that cannot satisfy the contract.
-	const judgeModel = process.env.MEMONGO_BENCHMARK_JUDGE_MODEL?.trim() ?? ""
-	if (!judgeModel) {
-		return buildUnavailableE2eQaEnvelope({
-			reason:
-				"MEMONGO_BENCHMARK_JUDGE_MODEL is not set: a judge model distinct from the answer model is required for the answer-accuracy contract, so judged answer accuracy was not measured",
-			eligibleCases: cases.length,
-		})
-	}
-	if (judgeModel === model) {
-		return buildUnavailableE2eQaEnvelope({
-			reason:
-				"MEMONGO_BENCHMARK_JUDGE_MODEL must differ from the benchmark answer model (MEMONGO_BENCHMARK_ANSWER_MODEL or the MEMONGO_ENRICHMENT_MODEL fallback): a judge cannot grade its own answers, so judged answer accuracy was not measured",
+			reason: setup.reason,
 			eligibleCases: cases.length,
 		})
 	}
 	log.info("benchmark judged answers: generating and judging", {
 		cases: cases.length,
-		model,
-		judgeModel,
+		model: setup.model,
+		judgeModel: setup.judgeModel,
 	})
 	const envelope = await runE2eQa({
-		provider,
-		model,
-		answerModel: model,
-		judgeModel,
+		provider: setup.provider,
+		model: setup.model,
+		answerModel: setup.model,
+		judgeModel: setup.judgeModel,
+		...(setup.answerTemperature === undefined
+			? {}
+			: { answerTemperature: setup.answerTemperature }),
 		cases,
+		...(params.protocol ? { protocol: params.protocol } : {}),
 		...(params.accounting
-			? {
-					onProviderCall: (operation, outcome, usage) => {
-						// Per-role attribution: answer-generation bills the answer
-						// model; answer-judge/decoy-judge bill the judge model. Usage
-						// reported by the transport is forwarded unchanged, and a
-						// missing usage stays missing (never zeroed).
-						const metadata = {
-							provider: provider?.name,
-							model: operation === "answer-generation" ? model : judgeModel,
-							...(usage ?? {}),
-						}
-						if (outcome === "attempted") {
-							params.accounting?.recordAttempt(operation, metadata)
-						} else if (outcome === "succeeded") {
-							params.accounting?.recordSuccess(operation, metadata)
-						} else {
-							params.accounting?.recordFailure(operation, metadata)
-						}
-					},
-				}
+			? { onProviderCall: judgedAnswerCallObserver(setup, params.accounting) }
 			: {}),
 	})
 	log.info("benchmark judged answers complete", {

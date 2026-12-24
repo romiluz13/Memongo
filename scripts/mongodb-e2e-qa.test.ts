@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from "vitest"
 import {
 	E2E_QA_JUDGE_VERSION,
+	type E2eQaEnvelope,
 	generateAnswer,
 	judgeAnswer,
 	runE2eQa,
 } from "./mongodb-e2e-qa.js"
 import type { EnrichmentProvider } from "../packages/memory-engine/src/mongodb-llm-enrichment.js"
+import { ANSWER_READER_CONTRACT } from "./mongodb-e2e-qa-calls.js"
 
 // A scripted provider whose response depends on the system prompt, so answer
 // generation and judging can be driven independently in one mock. Optional
@@ -34,8 +36,12 @@ describe("generateAnswer", () => {
 		const answer = await generateAnswer({
 			provider,
 			model: "m",
+			contract: ANSWER_READER_CONTRACT,
 			question: "Where does the user live?",
-			contextPassages: ["The user lives in Berlin."],
+			content: {
+				kind: "passages",
+				contextPassages: ["The user lives in Berlin."],
+			},
 		})
 		expect(answer).toBe("Berlin")
 	})
@@ -45,8 +51,9 @@ describe("generateAnswer", () => {
 		const answer = await generateAnswer({
 			provider,
 			model: "m",
+			contract: ANSWER_READER_CONTRACT,
 			question: "Q",
-			contextPassages: [],
+			content: { kind: "passages", contextPassages: [] },
 		})
 		expect(answer).toBe("")
 	})
@@ -62,8 +69,9 @@ describe("generateAnswer", () => {
 		const answer = await generateAnswer({
 			provider,
 			model: "m",
+			contract: ANSWER_READER_CONTRACT,
 			question: "Q",
-			contextPassages: ["p"],
+			content: { kind: "passages", contextPassages: ["p"] },
 			onProviderCall: (outcome, reported) =>
 				calls.push({ outcome, usage: reported }),
 			onFailure: (error) => failures.push(error),
@@ -90,8 +98,9 @@ describe("generateAnswer", () => {
 		const answer = await generateAnswer({
 			provider,
 			model: "m",
+			contract: ANSWER_READER_CONTRACT,
 			question: "Q",
-			contextPassages: ["p"],
+			content: { kind: "passages", contextPassages: ["p"] },
 			onProviderCall: (outcome, reported) =>
 				calls.push({ outcome, usage: reported }),
 			onFailure: (error) => failures.push(error),
@@ -112,8 +121,9 @@ describe("generateAnswer", () => {
 		const answer = await generateAnswer({
 			provider,
 			model: "m",
+			contract: ANSWER_READER_CONTRACT,
 			question: "Where?",
-			contextPassages: ["Berlin"],
+			content: { kind: "passages", contextPassages: ["Berlin"] },
 			onProviderCall: () => {
 				if (throwOnce) {
 					throwOnce = false
@@ -359,6 +369,44 @@ describe("runE2eQa", () => {
 		// Vacuous probe must not read as a perfectly-calibrated judge.
 		expect(envelope.judgeFalsePositiveRate).toBeNull()
 		expect(envelope.accuracy).toBe(1)
+		expect(envelope).not.toHaveProperty("decoyProbes")
+	})
+
+	it("draws a single case's decoy from the pool and reports the probe counts", async () => {
+		const judged: string[] = []
+		const provider = scriptedProvider((sys, user) => {
+			if (sys.includes("answer the QUESTION")) {
+				return JSON.stringify({ answer: "Berlin" })
+			}
+			const candidate = user.match(/CANDIDATE ANSWER:\s*(.*)/)?.[1] ?? ""
+			judged.push(candidate)
+			return JSON.stringify({ correct: candidate === "Berlin", rationale: "x" })
+		})
+		const one = {
+			caseId: "1",
+			question: "Where does the user live?",
+			goldAnswer: "Berlin",
+			contextPassages: ["Berlin"],
+		}
+		const envelope = await runE2eQa({
+			provider,
+			model: "m",
+			cases: [one],
+			decoyPool: [
+				{ caseId: "0", question: "Q0", goldAnswer: "Oslo" },
+				one,
+				{ caseId: "2", question: "Q2", goldAnswer: "MongoDB" },
+			],
+		})
+		expect(judged).toEqual(["Berlin", "MongoDB"])
+		expect((envelope as E2eQaEnvelope).decoyProbes).toEqual({
+			probes: 1,
+			passes: 0,
+		})
+		expect(envelope.judgeFalsePositiveRate).toBe(0)
+		await expect(
+			runE2eQa({ provider, model: "m", cases: [one], decoyPool: [] }),
+		).rejects.toThrow("case 1 is not in the decoy pool")
 	})
 
 	it("grades an abstention case by refusal, not fact-match", async () => {

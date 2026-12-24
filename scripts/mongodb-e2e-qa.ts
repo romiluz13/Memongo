@@ -3,7 +3,55 @@ import type {
 	EnrichmentChatUsage,
 	EnrichmentProvider,
 } from "../packages/memory-engine/src/mongodb-llm-enrichment.js"
-import type { BenchmarkE2eQaEnvelope } from "../packages/memory-engine/src/types.js"
+import type {
+	BenchmarkAnswerAttempt,
+	BenchmarkCaseContextDiagnostics,
+	BenchmarkE2eQaEnvelope,
+} from "../packages/memory-engine/src/types.js"
+import {
+	buildCaseContextDiagnostics,
+	describeDiagnosticsFailure,
+	type Pass0ContextDiagnostics,
+} from "./benchmark/benchmark-context-diagnostics.js"
+import type { DatedAnswerPassages } from "./benchmark/dated-answer-context.js"
+import {
+	buildReaderContext,
+	READER_BUDGET_ESTIMATED_TOKENS,
+	type ReaderContext,
+	type ReaderUnit,
+} from "./benchmark/reader-budget.js"
+import {
+	ANSWER_READER_CONTRACT,
+	type AnswerContent,
+	type E2eQaCallResult,
+	type E2eQaProviderOperation,
+	generateAnswer,
+	judgeAnswer,
+	MAX_CONTEXT_PASSAGES,
+	type ProviderCallOutcome,
+	V4_READER_CONTRACT,
+} from "./mongodb-e2e-qa-calls.js"
+import {
+	type E2eQaProtocol,
+	isReaderBudgetProtocol,
+} from "./mongodb-e2e-qa-protocol.js"
+import {
+	type AnswerCallUsage,
+	buildReaderCaseDiagnostics,
+	type ReaderBudgetCalibration,
+	type ReaderBudgetCaseRecord,
+	type ReaderPositionTerciles,
+	readerBudgetCalibration,
+	readerBudgetCaseRecord,
+	readerPositionTerciles,
+} from "./mongodb-e2e-qa-reader-budget.js"
+
+export {
+	type E2eQaCallResult,
+	generateAnswer,
+	judgeAnswer,
+} from "./mongodb-e2e-qa-calls.js"
+export type { E2eQaProtocol } from "./mongodb-e2e-qa-protocol.js"
 
 /**
  * End-to-end QA: answer generation + LLM judge (issue #24 / Wave 4).
@@ -30,192 +78,78 @@ const log = createSubsystemLogger("memory:mongodb:e2e-qa")
 
 // Bump when the answer/judge prompts change so runs remain comparable.
 export const E2E_QA_JUDGE_VERSION = "v1"
+// custom-v2 changes only the answer user content (question and passage
+// dates, passage roles); it is recorded under its own version.
+const E2E_QA_DATED_JUDGE_VERSION = "v2"
+// custom-v3 changes the answer user content again (budgeted round units in
+// official session form).
+const E2E_QA_READER_BUDGET_JUDGE_VERSION = "v3"
+// custom-v4 changes the answer system prompt and return line (the reader
+// contract); the judge request stays identical to custom-v1 to custom-v3.
+const E2E_QA_READER_CONTRACT_JUDGE_VERSION = "v4"
+// custom-v5 sends custom-v4's requests and changes only what the harness
+// does after the answer call; it is recorded under its own version.
+const E2E_QA_ABSTAIN_RENDER_JUDGE_VERSION = "v5"
+// The fixed sentence custom-v5 writes for a chosen abstention: the model
+// returned the empty answer the v4 contract instructs, with no failure.
+export const E2E_QA_ABSTENTION_SENTENCE = "I don't know"
 
-const ANSWER_MAX_TOKENS = 512
-const JUDGE_MAX_TOKENS = 512
-const MAX_CONTEXT_PASSAGES = 20
-
-type E2eQaProviderOperation =
-	| "answer-generation"
-	| "answer-judge"
-	| "decoy-judge"
-type ProviderCallOutcome = "attempted" | "succeeded" | "failed"
-
-// Observer errors are swallowed on purpose: a broken observer must never
-// fail (or retry) a provider call that actually succeeded or failed.
-function recordProviderCall(
-	observer:
-		| ((outcome: ProviderCallOutcome, usage?: EnrichmentChatUsage) => void)
-		| undefined,
-	outcome: ProviderCallOutcome,
-	usage?: EnrichmentChatUsage,
-): void {
-	try {
-		observer?.(outcome, usage)
-	} catch (error) {
-		log.warn("E2E QA provider-call observer failed", { error })
-	}
+/** custom-v3 to custom-v5 add the harness-side reader budget records to the envelope. */
+export type E2eQaEnvelope = BenchmarkE2eQaEnvelope & {
+	readerBudgetCalibration?: ReaderBudgetCalibration
+	readerPositionTerciles?: ReaderPositionTerciles
+	/** Only with a decoy pool: the probe counts behind judgeFalsePositiveRate. */
+	decoyProbes?: { probes: number; passes: number }
 }
 
-const ANSWER_SYSTEM_PROMPT = `You answer the QUESTION using ONLY the provided context passages from a user's memory.
-Rules:
-- Be concise and factual; answer with just the fact asked for.
-- If the context does not contain enough information to answer, return an empty answer string.
-- Do not use outside knowledge.
-Return JSON only: {"answer":"<concise answer, or empty string>"}`
-
-const JUDGE_SYSTEM_PROMPT = `You are a strict grader for a memory QA benchmark.
-Decide whether the CANDIDATE ANSWER correctly answers the QUESTION, using the GOLD ANSWER as ground truth.
-Rules:
-- Semantic equivalence counts as correct (paraphrases, extra correct detail are fine).
-- A wrong fact, a missing required fact, or an unsupported guess is incorrect.
-- Judge only against the gold answer; do not invent new criteria.
-Return JSON only: {"correct":true|false,"rationale":"<one sentence>"}`
-
-function stripFences(content: string): string {
-	return content.replace(/^```(?:json)?\s*\n?/i, "").replace(/\n?```\s*$/i, "")
-}
-
-export async function generateAnswer(params: {
-	provider: EnrichmentProvider
-	model: string
-	question: string
-	contextPassages: string[]
-	onFailure?: (error: Error) => void
-	onProviderCall?: (
-		outcome: ProviderCallOutcome,
-		usage?: EnrichmentChatUsage,
-	) => void
-}): Promise<string> {
-	const context = params.contextPassages
-		.slice(0, MAX_CONTEXT_PASSAGES)
-		.map((p, i) => `[${i + 1}] ${p}`)
-		.join("\n")
-	const user = [
-		`QUESTION: ${params.question}`,
-		"<context>",
-		context,
-		"</context>",
-		'Return only {"answer":"..."}.',
-	].join("\n")
-
-	recordProviderCall(params.onProviderCall, "attempted")
-	let response: Awaited<ReturnType<EnrichmentProvider["chatCompletion"]>>
-	try {
-		response = await params.provider.chatCompletion({
-			model: params.model,
-			messages: [
-				{ role: "system", content: ANSWER_SYSTEM_PROMPT },
-				{ role: "user", content: user },
-			],
-			responseFormat: { type: "json_object" },
-			maxTokens: ANSWER_MAX_TOKENS,
-		})
-	} catch (err) {
-		recordProviderCall(params.onProviderCall, "failed")
-		const error = err instanceof Error ? err : new Error(String(err))
-		params.onFailure?.(error)
-		log.warn("answer generation failed", {
-			error: error.message,
-		})
-		return ""
-	}
-	// The transport succeeded: record success — with any usage it reported —
-	// BEFORE parsing the body, so a malformed response neither loses billed
-	// usage nor double-counts as a transport failure.
-	recordProviderCall(params.onProviderCall, "succeeded", response.usage)
-	try {
-		const parsed = JSON.parse(stripFences(response.content)) as {
-			answer?: unknown
-		}
-		return typeof parsed.answer === "string" ? parsed.answer.trim() : ""
-	} catch (err) {
-		const error = err instanceof Error ? err : new Error(String(err))
-		params.onFailure?.(error)
-		log.warn("answer generation returned unparseable output", {
-			error: error.message,
-		})
-		return ""
-	}
-}
-
-export async function judgeAnswer(params: {
-	provider: EnrichmentProvider
-	model: string
-	question: string
-	goldAnswer: string
-	candidateAnswer: string
-	onFailure?: (error: Error) => void
-	onProviderCall?: (
-		outcome: ProviderCallOutcome,
-		usage?: EnrichmentChatUsage,
-	) => void
-}): Promise<{ correct: boolean; rationale: string }> {
-	const user = [
-		`QUESTION: ${params.question}`,
-		`GOLD ANSWER: ${params.goldAnswer}`,
-		`CANDIDATE ANSWER: ${params.candidateAnswer}`,
-		'Return only {"correct":...,"rationale":"..."}.',
-	].join("\n")
-
-	recordProviderCall(params.onProviderCall, "attempted")
-	let response: Awaited<ReturnType<EnrichmentProvider["chatCompletion"]>>
-	try {
-		response = await params.provider.chatCompletion({
-			model: params.model,
-			messages: [
-				{ role: "system", content: JUDGE_SYSTEM_PROMPT },
-				{ role: "user", content: user },
-			],
-			responseFormat: { type: "json_object" },
-			maxTokens: JUDGE_MAX_TOKENS,
-		})
-	} catch (err) {
-		recordProviderCall(params.onProviderCall, "failed")
-		const error = err instanceof Error ? err : new Error(String(err))
-		params.onFailure?.(error)
-		log.warn("answer judging failed", {
-			error: error.message,
-		})
-		return { correct: false, rationale: "judge-error" }
-	}
-	// Transport success (with reported usage) is recorded before parsing, so an
-	// unparseable verdict keeps billed usage and is not re-counted as a
-	// transport failure; it degrades to INCORRECT below, never a silent pass.
-	recordProviderCall(params.onProviderCall, "succeeded", response.usage)
-	try {
-		const parsed = JSON.parse(stripFences(response.content)) as {
-			correct?: unknown
-			rationale?: unknown
-		}
-		return {
-			// An unparseable/ambiguous verdict is never a silent pass.
-			correct: parsed.correct === true,
-			rationale:
-				typeof parsed.rationale === "string" ? parsed.rationale.trim() : "",
-		}
-	} catch (err) {
-		const error = err instanceof Error ? err : new Error(String(err))
-		params.onFailure?.(error)
-		log.warn("answer judging returned unparseable output", {
-			error: error.message,
-		})
-		return { correct: false, rationale: "judge-error" }
-	}
-}
-
-export type E2eQaCase = {
+/** Passage dates and roles render only under custom-v2; the question date under custom-v2 to custom-v5. */
+export type E2eQaCase = DatedAnswerPassages & {
 	caseId: string
 	question: string
 	goldAnswer: string
-	contextPassages: string[]
+	questionDate?: string
+	/** custom-v3 to custom-v5 only: every candidate unit, before admission. */
+	readerUnits?: ReaderUnit[]
 	abstention?: boolean
 	upstreamFailure?: string
+	diagnostics?: Pass0ContextDiagnostics
+	diagnosticsError?: string
+}
+
+function caseDiagnostics(
+	testCase: E2eQaCase,
+	reader: ReaderContext | undefined,
+): BenchmarkCaseContextDiagnostics {
+	if (testCase.diagnosticsError !== undefined) {
+		return { diagnosticsError: testCase.diagnosticsError }
+	}
+	if (!testCase.diagnostics) return {}
+	try {
+		if (reader) {
+			return buildReaderCaseDiagnostics(
+				testCase.readerUnits as ReaderUnit[],
+				testCase.diagnostics,
+				reader,
+			)
+		}
+		return buildCaseContextDiagnostics({
+			contextPassages: testCase.contextPassages,
+			maxPassages: MAX_CONTEXT_PASSAGES,
+			diagnostics: testCase.diagnostics,
+		})
+	} catch (error) {
+		const message = describeDiagnosticsFailure(error)
+		log.warn("case context diagnostics failed", {
+			caseId: testCase.caseId,
+			error: message,
+		})
+		return { diagnosticsError: message }
+	}
 }
 
 // Common phrasings for "I have no answer" — the correct response to an
 // abstention case, graded by refusal rather than fact-match.
-function isAbstaining(answer: string): boolean {
+export function isAbstaining(answer: string): boolean {
 	const a = answer.trim().toLowerCase()
 	if (a === "") return true
 	return /\b(i don'?t know|no information|not (mentioned|available|specified|stated|in the context)|cannot answer|unknown|unsure|no relevant)\b/.test(
@@ -223,13 +157,22 @@ function isAbstaining(answer: string): boolean {
 	)
 }
 
+/** A decoy source: another case's question and gold answer. */
+export type E2eQaDecoyCandidate = Pick<
+	E2eQaCase,
+	"caseId" | "question" | "goldAnswer"
+>
+
 // A KNOWN-WRONG answer for the false-positive probe: the gold answer from a case
 // with BOTH a different question and a different gold, so it should not satisfy
 // this question. Returns null when no such decoy exists (e.g. a single case or a
 // homogeneous set) — the FP metric is then reported as "not measured" (null)
 // rather than a falsely-reassuring 0 obtained from nonsense the judge trivially
 // rejects.
-function pickDecoy(cases: E2eQaCase[], index: number): string | null {
+function pickDecoy(
+	cases: readonly E2eQaDecoyCandidate[],
+	index: number,
+): string | null {
 	const mineGold = cases[index].goldAnswer.trim().toLowerCase()
 	const mineQuestion = cases[index].question.trim().toLowerCase()
 	for (let offset = 1; offset < cases.length; offset++) {
@@ -254,18 +197,66 @@ export async function runE2eQa(params: {
 	model: string
 	answerModel?: string
 	judgeModel?: string
+	/** Absent sends no temperature on answer calls (the provider default). */
+	answerTemperature?: number
 	cases: E2eQaCase[]
+	/** Absent runs custom-v1. */
+	protocol?: E2eQaProtocol
 	judgeVersion?: string
+	/**
+	 * Decoys come from this pool instead of `cases`, so judging one question
+	 * at a time probes the decoy a whole-run batch would. Every case must be
+	 * in it.
+	 */
+	decoyPool?: readonly E2eQaDecoyCandidate[]
 	onProviderCall?: (
 		operation: E2eQaProviderOperation,
 		outcome: ProviderCallOutcome,
 		usage?: EnrichmentChatUsage,
+		call?: E2eQaCallResult,
 	) => void
-}): Promise<BenchmarkE2eQaEnvelope> {
+}): Promise<E2eQaEnvelope> {
 	const { provider, model, cases } = params
+	const decoyPool = params.decoyPool ?? cases
+	const decoyIndex = (testCase: E2eQaCase, index: number) =>
+		params.decoyPool
+			? params.decoyPool.findIndex((entry) => entry.caseId === testCase.caseId)
+			: index
+	const outsidePool = cases.find(
+		(testCase, index) => decoyIndex(testCase, index) < 0,
+	)
+	if (outsidePool) {
+		throw new Error(`case ${outsidePool.caseId} is not in the decoy pool`)
+	}
 	const answerModel = params.answerModel ?? model
 	const judgeModel = params.judgeModel ?? model
-	const judgeVersion = params.judgeVersion ?? E2E_QA_JUDGE_VERSION
+	const dated = params.protocol === "custom-v2"
+	const budgeted = isReaderBudgetProtocol(params.protocol)
+	const contract =
+		params.protocol === "custom-v4" || params.protocol === "custom-v5"
+			? V4_READER_CONTRACT
+			: ANSWER_READER_CONTRACT
+	const judgeVersion =
+		params.judgeVersion ??
+		(params.protocol === "custom-v5"
+			? E2E_QA_ABSTAIN_RENDER_JUDGE_VERSION
+			: params.protocol === "custom-v4"
+				? E2E_QA_READER_CONTRACT_JUDGE_VERSION
+				: budgeted
+					? E2E_QA_READER_BUDGET_JUDGE_VERSION
+					: dated
+						? E2E_QA_DATED_JUDGE_VERSION
+						: E2E_QA_JUDGE_VERSION)
+	if (budgeted) {
+		const bare = cases.find(
+			(testCase) => !testCase.upstreamFailure && !testCase.readerUnits,
+		)
+		if (bare) {
+			throw new Error(
+				`${params.protocol} case ${bare.caseId} has no reader units`,
+			)
+		}
+	}
 	if (cases.length === 0) {
 		return {
 			answerModel: null,
@@ -280,12 +271,8 @@ export async function runE2eQa(params: {
 		}
 	}
 
-	let correctCount = 0
 	let decoyProbes = 0
 	let decoyPasses = 0
-	let totalLatency = 0
-	let completedCases = 0
-	let failedCases = 0
 	let answerGenerationAttempts = 0
 	let answerJudgeAttempts = 0
 	let decoyJudgeAttempts = 0
@@ -295,7 +282,6 @@ export async function runE2eQa(params: {
 		const testCase = cases[i]
 		const startedAt = Date.now()
 		if (testCase.upstreamFailure) {
-			failedCases += 1
 			caseResults.push({
 				caseId: testCase.caseId,
 				candidateAnswer: "",
@@ -307,36 +293,91 @@ export async function runE2eQa(params: {
 			continue
 		}
 		let caseError: string | undefined
+		let answerAttempt: BenchmarkAnswerAttempt | undefined
 		answerGenerationAttempts += 1
+		const reader = budgeted
+			? buildReaderContext({
+					units: testCase.readerUnits as ReaderUnit[],
+					question: testCase.question,
+					questionDate: testCase.questionDate,
+					budget: READER_BUDGET_ESTIMATED_TOKENS,
+					returnLine: contract.returnLine,
+				})
+			: undefined
+		const answerUsage: AnswerCallUsage = { inputTokens: null }
+		const content: AnswerContent = reader
+			? { kind: "reader", userContent: reader.userContent }
+			: dated
+				? {
+						kind: "dated-passages",
+						questionDate: testCase.questionDate,
+						contextPassages: testCase.contextPassages,
+						passageDates: testCase.passageDates,
+						passageRoles: testCase.passageRoles,
+					}
+				: { kind: "passages", contextPassages: testCase.contextPassages }
 		const candidate = await generateAnswer({
 			provider,
 			model: answerModel,
 			question: testCase.question,
-			contextPassages: testCase.contextPassages,
-			onProviderCall: (outcome, usage) =>
-				params.onProviderCall?.("answer-generation", outcome, usage),
+			content,
+			contract,
+			...(params.answerTemperature === undefined
+				? {}
+				: { temperature: params.answerTemperature }),
+			onProviderCall: (outcome, usage, call) => {
+				if (outcome !== "attempted") {
+					answerUsage.inputTokens = usage ? usage.inputTokens : null
+				}
+				params.onProviderCall?.("answer-generation", outcome, usage, call)
+			},
+			onAttempt: (attempt) => {
+				answerAttempt = attempt
+			},
 			onFailure: (error) => {
 				caseError = `answer-generation: ${error.message}`
 			},
 		})
 
+		// custom-v5: a chosen abstention is the model returning the empty
+		// answer the v4 contract instructs, with no failure. Render it as a
+		// fixed sentence so the judge and adapters see an explicit
+		// hypothesis; a failure keeps its empty answer and error, and is
+		// never rendered.
+		const renderedCandidate =
+			params.protocol === "custom-v5" &&
+			answerAttempt?.status === "empty-answer" &&
+			!caseError
+				? E2E_QA_ABSTENTION_SENTENCE
+				: candidate
+
+		const diagnostics = caseDiagnostics(testCase, reader)
+		const readerBudget = reader
+			? readerBudgetCaseRecord(
+					reader,
+					answerUsage,
+					diagnostics,
+					contract.systemPrompt,
+				)
+			: undefined
+		const budgetRecord = readerBudget ? { readerBudget } : {}
+
 		if (testCase.abstention) {
 			// Correct behavior for an abstention case is to decline, not to match a
 			// gold fact — grade by refusal. No decoy probe (there is no wrong fact
 			// to plant against a "no answer" gold).
-			const correct = !caseError && isAbstaining(candidate)
-			if (correct) correctCount += 1
+			const correct = !caseError && isAbstaining(renderedCandidate)
 			const latencyMs = Date.now() - startedAt
-			totalLatency += latencyMs
-			if (caseError) failedCases += 1
-			else completedCases += 1
 			caseResults.push({
 				caseId: testCase.caseId,
-				candidateAnswer: candidate,
+				candidateAnswer: renderedCandidate,
 				correct,
 				abstention: true,
 				latencyMs,
 				...(caseError ? { error: caseError } : {}),
+				...(answerAttempt ? { answerAttempt } : {}),
+				...diagnostics,
+				...budgetRecord,
 			})
 			continue
 		}
@@ -349,21 +390,20 @@ export async function runE2eQa(params: {
 				model: judgeModel,
 				question: testCase.question,
 				goldAnswer: testCase.goldAnswer,
-				candidateAnswer: candidate,
-				onProviderCall: (outcome, usage) =>
-					params.onProviderCall?.("answer-judge", outcome, usage),
+				candidateAnswer: renderedCandidate,
+				onProviderCall: (outcome, usage, call) =>
+					params.onProviderCall?.("answer-judge", outcome, usage, call),
 				onFailure: (error) => {
 					caseError = `answer-judge: ${error.message}`
 				},
 			})
 			correct = !caseError && verdict.correct
-			if (correct) correctCount += 1
 		}
 
 		// Calibration probe: a genuinely-wrong decoy should be judged incorrect.
 		// Only run it when a viable decoy exists, so the FP rate reflects real
 		// probes rather than trivially-rejected nonsense.
-		const decoy = pickDecoy(cases, i)
+		const decoy = pickDecoy(decoyPool, decoyIndex(testCase, i))
 		if (decoy !== null && !caseError) {
 			decoyJudgeAttempts += 1
 			const decoyVerdict = await judgeAnswer({
@@ -372,8 +412,8 @@ export async function runE2eQa(params: {
 				question: testCase.question,
 				goldAnswer: testCase.goldAnswer,
 				candidateAnswer: decoy,
-				onProviderCall: (outcome, usage) =>
-					params.onProviderCall?.("decoy-judge", outcome, usage),
+				onProviderCall: (outcome, usage, call) =>
+					params.onProviderCall?.("decoy-judge", outcome, usage, call),
 				onFailure: (error) => {
 					caseError = `decoy-judge: ${error.message}`
 				},
@@ -384,41 +424,101 @@ export async function runE2eQa(params: {
 			}
 		}
 		const latencyMs = Date.now() - startedAt
-		totalLatency += latencyMs
-		if (caseError) failedCases += 1
-		else completedCases += 1
 		caseResults.push({
 			caseId: testCase.caseId,
-			candidateAnswer: candidate,
+			candidateAnswer: renderedCandidate,
 			correct,
 			abstention: false,
 			latencyMs,
 			...(caseError ? { error: caseError } : {}),
+			...(answerAttempt ? { answerAttempt } : {}),
+			...diagnostics,
+			...budgetRecord,
 		})
 	}
 
-	return {
+	const measured = measureE2eQaCases({
+		caseResults,
+		decoyProbes: { probes: decoyProbes, passes: decoyPasses },
+		protocol: params.protocol,
+	})
+	const envelope: E2eQaEnvelope = {
 		answerModel,
 		judge: judgeModel,
 		judgeVersion,
 		// Failures remain attempted and deflate accuracy. The empty set returned
 		// above retains explicit unavailable semantics.
-		accuracy: correctCount / cases.length,
-		latencyMs: totalLatency / cases.length,
-		// Null (not 0) when no viable decoy could be constructed — an unmeasured
-		// probe must not read as a perfectly-calibrated judge.
-		judgeFalsePositiveRate: decoyProbes > 0 ? decoyPasses / decoyProbes : null,
-		cases: {
-			eligible: cases.length,
-			attempted: cases.length,
-			completed: completedCases,
-			failed: failedCases,
-		},
+		accuracy: measured.accuracy,
+		latencyMs: measured.latencyMs,
+		judgeFalsePositiveRate: measured.judgeFalsePositiveRate,
+		cases: measured.cases,
 		attempts: {
 			answerGeneration: answerGenerationAttempts,
 			answerJudge: answerJudgeAttempts,
 			decoyJudge: decoyJudgeAttempts,
 		},
 		caseResults,
+		...(params.decoyPool
+			? { decoyProbes: { probes: decoyProbes, passes: decoyPasses } }
+			: {}),
+		...measured.reader,
+	}
+	return envelope
+}
+
+/**
+ * What an envelope reports about a set of judged case results: accuracy and
+ * mean latency over every case (a failure stays attempted and deflates
+ * accuracy), the decoy false-positive rate, case counts and, under
+ * custom-v3 to custom-v5, the reader budget records.
+ */
+export function measureE2eQaCases(params: {
+	caseResults: BenchmarkE2eQaEnvelope["caseResults"]
+	decoyProbes: { probes: number; passes: number }
+	protocol: E2eQaProtocol | undefined
+}): Pick<
+	E2eQaEnvelope,
+	"accuracy" | "latencyMs" | "judgeFalsePositiveRate" | "cases"
+> & {
+	reader: Pick<
+		E2eQaEnvelope,
+		"readerBudgetCalibration" | "readerPositionTerciles"
+	>
+} {
+	const { caseResults, decoyProbes } = params
+	const total = caseResults.length
+	const failed = caseResults.filter((result) => result.error).length
+	return {
+		accuracy:
+			total > 0
+				? caseResults.filter((result) => result.correct).length / total
+				: null,
+		latencyMs:
+			total > 0
+				? caseResults.reduce((sum, result) => sum + result.latencyMs, 0) / total
+				: null,
+		// Null (not 0) when no viable decoy could be constructed — an unmeasured
+		// probe must not read as a perfectly-calibrated judge.
+		judgeFalsePositiveRate:
+			decoyProbes.probes > 0 ? decoyProbes.passes / decoyProbes.probes : null,
+		cases: {
+			eligible: total,
+			attempted: total,
+			completed: total - failed,
+			failed,
+		},
+		reader: isReaderBudgetProtocol(params.protocol)
+			? {
+					readerBudgetCalibration: readerBudgetCalibration(
+						caseResults.flatMap((result) =>
+							result.readerBudget
+								? [result.readerBudget as ReaderBudgetCaseRecord]
+								: [],
+						),
+						READER_BUDGET_ESTIMATED_TOKENS,
+					),
+					readerPositionTerciles: readerPositionTerciles(caseResults),
+				}
+			: {},
 	}
 }

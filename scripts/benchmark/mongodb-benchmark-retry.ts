@@ -119,6 +119,10 @@ export function isTransientMongoBenchmarkError(
 		: false
 }
 
+// The default budget is elapsed time, not attempts (transient errors fail
+// instantly and concurrently); 15 minutes stays below the 20-minute drain stall.
+export const BENCHMARK_RETRY_WINDOW_DEFAULT_MS = 15 * 60_000
+
 function positiveInteger(value: string | undefined, fallback: number): number {
 	const parsed = Number(value)
 	return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback
@@ -132,6 +136,7 @@ export async function withMongoBenchmarkRetry<T>(
 		baseDelayMs?: number
 		maxDelayMs?: number
 		sleep?: (delayMs: number) => Promise<void>
+		now?: () => number
 		onRetry?: (params: {
 			label: string
 			attempt: number
@@ -144,7 +149,10 @@ export async function withMongoBenchmarkRetry<T>(
 	const maxAttempts = Math.max(
 		1,
 		options.maxAttempts ??
-			positiveInteger(process.env.MEMONGO_BENCHMARK_RETRY_ATTEMPTS, 4),
+			positiveInteger(
+				process.env.MEMONGO_BENCHMARK_RETRY_ATTEMPTS,
+				Number.POSITIVE_INFINITY,
+			),
 	)
 	const baseDelayMs = Math.max(
 		0,
@@ -161,12 +169,21 @@ export async function withMongoBenchmarkRetry<T>(
 		(async (delayMs: number) => {
 			await new Promise((resolve) => setTimeout(resolve, delayMs))
 		})
+	// Sampled lazily on the first transient failure, never on the happy path.
+	const now = options.now ?? Date.now
+	let startedAt: number | undefined
 
 	for (let attempt = 1; ; attempt++) {
 		try {
 			return await operation()
 		} catch (error) {
 			if (attempt >= maxAttempts || !isTransientMongoBenchmarkError(error)) {
+				reportTerminalFailure(label, attempt, maxAttempts, error)
+				throw error
+			}
+			const at = now()
+			startedAt ??= at
+			if (at - startedAt >= BENCHMARK_RETRY_WINDOW_DEFAULT_MS) {
 				reportTerminalFailure(label, attempt, maxAttempts, error)
 				throw error
 			}

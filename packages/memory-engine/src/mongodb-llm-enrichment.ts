@@ -57,12 +57,15 @@ type EnrichmentTransportOptions = {
  * absent when the transport does not report usage — spend accounting then
  * degrades to call counts instead of tokens. `reasoningTokens` is surfaced
  * when the gateway reports it (OpenAI completion_tokens_details) so budget
- * decisions (finish_reason=length) are evidence-driven.
+ * decisions (finish_reason=length) are evidence-driven. `totalTokens` is the
+ * gateway's own total_tokens when reported: a thinking model can bill thought
+ * tokens that appear there but not in completion_tokens.
  */
 export type EnrichmentChatUsage = {
 	inputTokens: number
 	outputTokens: number
 	reasoningTokens?: number
+	totalTokens?: number
 }
 
 /**
@@ -112,6 +115,14 @@ export type EnrichmentResponseMeta = {
 	finishReason?: string
 	/** True when the provider explicitly refused the request. */
 	refusal?: boolean
+	/** A length stop whose message carried no content string; content is then "". */
+	contentMissing?: true
+	/** Envelope `id`, kept only when it passes the bounded charset check. */
+	responseId?: string
+	/** Envelope `model`, kept only when it passes the bounded charset check. */
+	responseModel?: string
+	/** Envelope identity fields present but dropped by that check. */
+	droppedEnvelopeFields?: Array<"id" | "model">
 }
 
 export type EnrichmentChatResponse = {
@@ -328,10 +339,15 @@ function classifyOpenAiCompatibleResponse(json: {
 		// content is preserved for diagnosis, but consumers must not treat a
 		// finish_reason=length body as a complete answer (a syntactically
 		// valid-but-truncated JSON payload cannot masquerade as ok).
-		return {
-			content: typeof message.content === "string" ? message.content : "",
-			responseMeta: { shape: "length", finishReason },
-		}
+		return typeof message.content === "string"
+			? {
+					content: message.content,
+					responseMeta: { shape: "length", finishReason },
+				}
+			: {
+					content: "",
+					responseMeta: { shape: "length", finishReason, contentMissing: true },
+				}
 	}
 	if (typeof message.content !== "string") {
 		return {
@@ -351,6 +367,38 @@ function classifyOpenAiCompatibleResponse(json: {
 		content: message.content,
 		responseMeta: { shape: "ok", finishReason },
 	}
+}
+
+// Identity values go into benchmark records, so only short tokens from a
+// fixed charset survive; anything else could carry response text.
+const ENVELOPE_IDENTITY_PATTERN = /^[A-Za-z0-9._:/@+-]{1,128}$/
+
+function envelopeIdentity(json: {
+	id?: unknown
+	model?: unknown
+}): Pick<
+	EnrichmentResponseMeta,
+	"responseId" | "responseModel" | "droppedEnvelopeFields"
+> {
+	const identity: Pick<
+		EnrichmentResponseMeta,
+		"responseId" | "responseModel" | "droppedEnvelopeFields"
+	> = {}
+	const dropped: Array<"id" | "model"> = []
+	for (const [field, value] of [
+		["id", json.id],
+		["model", json.model],
+	] as const) {
+		if (value === undefined || value === null) continue
+		if (typeof value === "string" && ENVELOPE_IDENTITY_PATTERN.test(value)) {
+			if (field === "id") identity.responseId = value
+			else identity.responseModel = value
+		} else {
+			dropped.push(field)
+		}
+	}
+	if (dropped.length > 0) identity.droppedEnvelopeFields = dropped
+	return identity
 }
 
 function resolveAuthStyle(
@@ -509,6 +557,8 @@ export function createHttpProvider(
 				}
 
 				let json: {
+					id?: unknown
+					model?: unknown
 					choices?: Array<{
 						message?: { content?: string; refusal?: string }
 						finish_reason?: unknown
@@ -517,6 +567,7 @@ export function createHttpProvider(
 						prompt_tokens?: number
 						completion_tokens?: number
 						completion_tokens_details?: { reasoning_tokens?: number }
+						total_tokens?: number
 					}
 				}
 				try {
@@ -538,6 +589,10 @@ export function createHttpProvider(
 				}
 				const classified = classifyOpenAiCompatibleResponse(json)
 				const content = classified.content
+				const responseMeta: EnrichmentResponseMeta = {
+					...classified.responseMeta,
+					...envelopeIdentity(json),
+				}
 				// C-017: keep the transport's usage block so spend accounting can
 				// record tokens per call. Numbers are validated — a gateway that
 				// reports non-finite counts must not poison the ledger.
@@ -561,11 +616,15 @@ export function createHttpProvider(
 												json.usage.completion_tokens_details.reasoning_tokens,
 										}
 									: {}),
+								...(typeof json.usage?.total_tokens === "number" &&
+								Number.isFinite(json.usage.total_tokens)
+									? { totalTokens: json.usage.total_tokens }
+									: {}),
 							}
 						: undefined
 				return usage
-					? { content, usage, responseMeta: classified.responseMeta }
-					: { content, responseMeta: classified.responseMeta }
+					? { content, usage, responseMeta }
+					: { content, responseMeta }
 			} catch (err) {
 				throw providerFailure(err, timeoutMs)
 			} finally {
@@ -736,11 +795,13 @@ function providerFailure(err: unknown, timeoutMs: number): Error {
 		return new EnrichmentHttpError(
 			`LLM enrichment request timed out after ${timeoutMs}ms`,
 			408,
+			"timeout",
 		)
 	if (isFetchTransportError(err))
 		return new EnrichmentHttpError(
 			"LLM enrichment transport failed (TypeError)",
 			503,
+			"network",
 		)
 	return withoutRemotePayload(err, "LLM enrichment request")
 }
@@ -762,12 +823,21 @@ function discardBody(response: Response): void {
 }
 
 export class EnrichmentHttpError extends Error {
+	/**
+	 * Set only when this module mapped a timeout or a fetch TypeError to a
+	 * synthetic statusCode, so a reader can tell those from a server's status.
+	 */
+	// declare: no own key on errors that never set it.
+	declare readonly transport?: "timeout" | "network"
+
 	constructor(
 		message: string,
 		public readonly statusCode: number,
+		transport?: "timeout" | "network",
 	) {
 		super(message)
 		this.name = "EnrichmentHttpError"
+		if (transport !== undefined) this.transport = transport
 	}
 }
 

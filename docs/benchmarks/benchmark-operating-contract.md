@@ -179,6 +179,446 @@ CI providers may provide `GITHUB_SHA`, `GITHUB_RUN_ID`,
 `VERCEL_GIT_COMMIT_SHA`, or `VERCEL_DEPLOYMENT_ID`; Memongo reads those as
 fallbacks.
 
+## QA protocols
+
+`MEMONGO_BENCHMARK_QA_PROTOCOL` selects how answers are generated and judged.
+Only these exact values are accepted; any other value fails before scenario or
+provider work.
+
+| Value | Path | Answer request | Envelope |
+|---|---|---|---|
+| unset or `custom-v1` | Legacy harness | `QUESTION:` line, up to 20 passages as `[n] text` in rank order | `judgeVersion: "v1"` |
+| `custom-v2` | Legacy harness | custom-v1 plus the question date and each passage's date(s) and role | `judgeVersion: "v2"` |
+| `custom-v3` | Legacy harness | Round units admitted under a 16,000 estimated-token budget, rendered as official dated sessions | `judgeVersion: "v3"`, `readerBudget` per case, `readerBudgetCalibration` |
+| `custom-v4` | Legacy harness | custom-v3's reader content under the v4 reader contract (system prompt and return line) | `judgeVersion: "v4"` (judge request identical to custom-v1 to v3), `readerBudget` per case, `readerBudgetCalibration` |
+| `custom-v5` | Legacy harness | custom-v4's answer requests; a chosen abstention (`empty-answer` attempt, no failure) is rendered as `I don't know` after the answer call | `judgeVersion: "v5"`, `readerBudget` per case, `readerBudgetCalibration` |
+| `official` | Durable sidecar path | Dated, chronological chain-of-note prompt; pinned judge | `official` block |
+| `custom-judge` | Durable sidecar path | As `official`, with a non-pinned judge | `customJudge` block |
+
+`custom-v2` changes one thing: the answer user content uses the official
+renderer's line format, in rank order. The system prompt, judge prompt and
+judge flow, 20-passage cap, answer and judge token caps and `answerAttempt`
+classification stay those of custom-v1. A passage keeps its own dates and role
+through filtering and the cap; one with no date or role renders without that
+prefix, and a passage that already starts with its role label is not labeled
+twice. For example:
+
+```text
+QUESTION (asked on 2031/02/14 (Fri) 09:30): Where did the heron nest?
+<context>
+[1] [2031/01/20 (Mon) 10:00] User: The heron nested by Quillmarsh pond
+[2] [2030/11/02 (Sat) 18:45; 2030/12/01 (Mon) 08:00] Assistant: The heron nested in Brindlewick reeds
+[3] An undated note with no known speaker
+</context>
+Return only {"answer":"..."}.
+```
+
+### custom-v3: reader budget and session order
+
+`custom-v3` changes what reaches the answerer and how it is laid out; the
+system prompt, judge prompt and flow, answer and judge token caps and
+`answerAttempt` classification stay those of custom-v1. There is no
+20-passage cap: the token budget replaces it.
+
+- **Retrieval.** The benchmark search passes `includeRoundPartner: true`, so a
+  user turn comes back with the next turn of its session and an assistant turn
+  with the previous one. `buildRoundUnits` merges them into round units; a turn
+  without a partner stays a single-turn unit and keeps the engine's
+  `roundPartnerMissing` reason. A case searched another way (a scoped
+  `relevanceExplain` search, query decomposition or the raw-session lane) asks
+  for no partners, so each of its units is marked
+  `roundPartnerMissing: "not-requested"` rather than passing as an ordinary
+  single turn. Each unit carries its best
+  stage-1 rank, its benchmark session and that session's dates, and its first
+  turn index. A unit that resolves to no session is its own undated session.
+  `MEMONGO_SESSION_TURN_RECALL` stays an independent flag.
+- **Budget.** 16,000 estimated tokens of the whole serialized user content,
+  session headers, question lines and return line included. Tokens are counted
+  with `js-tiktoken` 1.0.21 `o200k_base`, which is not the answer provider's
+  tokenizer, so every count is a labeled estimate (`estimatedContextTokens`).
+- **Admission, by relevance, never by date.** Duplicates drop first (same unit
+  id or same text SHA-256; the better-ranked copy stays). Then a breadth pass
+  takes each session's best unit, sessions in the order of that unit's rank,
+  and a depth pass takes the remaining units in rank order; ties break on unit
+  id. A unit is admitted whole when the context with it still fits the budget,
+  so a session header counts when its session's first unit is admitted. A unit
+  that does not fit is skipped with its rank recorded, and admission continues
+  with the next unit. The first unit is always admitted, and
+  `budgetExceededByFirstUnit` records when it alone exceeds the budget. Nothing
+  is cut after the chronological sort, so a well-ranked newest session cannot
+  fall off the end the way a sort-then-truncate reader drops it.
+- **Presentation.** Admitted sessions are numbered in this order: undated
+  sessions first by relevance, with no `Session Date:` line, then dated
+  sessions by date ascending, ties by session id. Units inside a session follow
+  turn order, role-labeled once (B9-2). `Current Date:` is omitted when the
+  question has no date. For example:
+
+```text
+History Chats:
+
+### Session 1:
+Session Content:
+User: An undated note.
+
+### Session 2:
+Session Date: 2030/11/02 (Sat) 18:45
+Session Content:
+User: The ferry to Quillmarsh leaves at noon.
+
+### Session 3:
+Session Date: 2031/01/20 (Mon) 10:00
+Session Content:
+User: The mill sits on Brindle creek.
+User: Did the miller fix the wheel?
+Assistant: Yes, on Tuesday.
+
+Current Date: 2031/02/14 (Fri) 09:30
+Question: When was the wheel fixed?
+Return only {"answer":"..."}.
+```
+
+Each custom-v3 case result carries `readerBudget`: the tokenizer and budget,
+two estimates with that tokenizer (`estimatedContextTokens`, the serialized
+user content the budget applies to, and `estimatedRequestTokens`, the system
+prompt plus that user content), `budgetExceededByFirstUnit`, candidate, admitted,
+deduplicated and skipped unit counts, the stage-1 ranks of skipped units, the
+answer call's provider-reported input tokens (`null` with
+`providerUsageReported: false` when usage is missing, never zero), and for each
+gold turn present in the context its position as a percentile of the estimated
+context tokens, measured at the start of the first admitted unit that holds
+or maps to it, and `admittedRoundPartnerMissing`, the admitted units counted by
+`roundPartnerMissing` reason. Context diagnostics describe the admitted units in presentation
+order. The envelope's `readerBudgetCalibration` divides the summed provider
+input tokens by the summed `estimatedRequestTokens` over answer calls that
+reported usage, and is `complete: false` when any answer call lacked usage.
+Both estimate sums are recorded. Because the request estimate counts the
+system prompt too, the ratio measures tokenizer error plus the provider's chat
+framing only, not the system prompt the budget leaves out. The envelope's
+`readerPositionTerciles` reports accuracy by gold position (D-2.3): a case with
+a gold turn in the context counts in the tercile of its earliest one (`start`
+below 33⅓, `middle` below 66⅔, `end` up to 100, by position percentile);
+a case whose gold was measured but is not in the context (an abstention case,
+or every marked turn proven absent) counts in `noGoldTurnInContext`; a case
+whose gold could not be placed (no diagnostics, a retrieval failure, or an
+`unknown` sent status with none present) counts in `unmeasured`. Each bucket
+has `cases`, `correct` and `accuracy` (`null` when empty), and the five buckets
+add up to every case. It is computed from the judged case results after the
+run and never feeds admission. A custom-v3 case without reader units is refused before
+any provider call. Gold is read only by these diagnostics, after the request is
+built; nothing selects by it.
+
+### custom-v4: reader contract
+
+A protocol's **reader contract** is its answer system prompt plus the return
+line that ends its user content. custom-v1 to custom-v3 share one; `custom-v4`
+keeps everything else of custom-v3 (retrieval, reader budget, admission,
+presentation, `readerBudget`, calibration and terciles) and changes only the
+contract. Its system prompt asks the reader to take dated notes on the
+passages that bear on the question, reason over them, and answer in the form
+the question asks for. Remembered statements come only from the context;
+general knowledge only works with them (counting, adding, comparing or ordering
+dates, applying what the user said to the request). The most recently dated
+statement wins, relative time resolves against the session or current date,
+and the answer is the empty string only when the context does not state a
+fact the answer depends on; a value worked out from the context is not
+missing. It asks for `{"notes":[...],"reasoning":"...","answer":"..."}` and
+the user content ends with
+`Return only {"notes":[...],"reasoning":"...","answer":"..."}.` The prompt is
+the same for every question; nothing branches on question type, id or
+wording. The exact text is `V4_SYSTEM_PROMPT` in
+`scripts/mongodb-e2e-qa-calls.ts`.
+
+- **Admission parity.** Units are admitted on custom-v3's serialization
+  (custom-v3's return line), then the admitted set is rendered with the v4
+  return line. For the same units, custom-v4 admits the same units as
+  custom-v3, and its user content differs only in the last line.
+  `estimatedContextTokens` records the content actually sent, so it can exceed
+  the 16,000 budget by the return-line difference. The calibration's request
+  estimate counts the v4 system prompt.
+- **Parsing.** A response is accepted when it is a JSON object whose `answer`
+  is a string. `notes` and `reasoning` are not required and never recorded,
+  because they quote memory text; the case result keeps `candidateAnswer`, the
+  content digest and the byte count. An empty `answer` is `empty-answer`; no
+  `answer` key is `missing-answer`. The 8192 answer cap is unchanged, so a v4
+  length stop or parse failure stays a case error (incorrect in accuracy,
+  excluded from readerCut) and is a cost of the contract.
+- **Judge.** custom-v4 reports `judgeVersion: "v4"`: the label follows the
+  answer protocol, as it does for v1 to v3. The answer-judge and decoy-judge
+  requests are identical to custom-v1 to custom-v3's for the same case and
+  candidate (pinned by test).
+
+Offline tests prove the request bytes and the parsing, not accuracy. Whether
+the v4 contract changes accuracy or false abstentions is untested until a run
+on unseen questions.
+
+### custom-v5: abstention render
+
+custom-v5 keeps everything of custom-v4 (retrieval, reader budget,
+admission, presentation, contract and judge requests) and changes only
+what the harness does after the answer call. When the answer attempt is
+`empty-answer` and the case has no error (the model chose to abstain by
+returning the empty string the v4 contract instructs), the harness writes
+`I don't know` as the candidate answer before judging. The answer
+requests stay byte-identical to custom-v4's, pinned in unit tests, and
+the judge request template is the same; its candidate line carries the
+rendered sentence exactly when a chosen abstention renders. Answers are
+samplings, so no answer-byte identity is claimed across runs.
+A failed answer keeps its empty string and its error and is never
+rendered, and a model-written sentence passes through unchanged. A
+rendered abstention is non-empty, so it counts in `phraseAbstentions`
+while failed cases stay excluded from abstention validity. The judge
+scores the rendered sentence, so an adapter reads an explicit hypothesis
+rather than an empty one; a custom judge is still not the pinned
+LongMemEval judge.
+
+In all custom protocols every answer, judge and decoy-judge call ends in one
+fixed status, decided by the first layer that fails: transport, envelope, then
+content. A token-budget stop (`length` shape, or finish reason `length` or
+`max_tokens`) whose content does not parse is `truncated`, never
+`invalid-json`. Finish reasons are lowercased and kept when allowlisted,
+Gemini-native values such as `safety`, `recitation` and `other` included; any
+other value is recorded as `unlisted`. The answer attempt also carries the
+provider envelope's `responseId` and `responseModel` when they pass a bounded
+charset check, and `droppedEnvelopeFields` names any that did not. Cost
+accounting counts ended calls per operation in `statusCounts` and
+`finishReasonCounts`. Logs and case errors carry only these fixed values, never
+response or error text.
+
+Each answer attempt also records its one provider call; the custom answer path
+never retries. `latencyMs` is the call's wall time in whole milliseconds,
+transport failures included. `usage` has three states: absent on a transport
+failure; `null` when the transport succeeded but the provider reported no valid
+usage (none at all, or a prompt or completion count missing or not finite,
+which the engine cannot tell apart); otherwise `inputTokens`, `outputTokens`,
+`reasoningTokens`, `totalTokens` and `hiddenOutputTokens`, each count `null`
+when not reported or not derivable, with `hiddenOutputTokensUnavailable` naming
+why. A missing count is never 0. This usage is a diagnostic copy; token totals
+come only from the provider-call observer. A transport failure carries
+`transportFailure`: `timeout` (the provider aborted the call), `network` (the
+fetch rejected with a TypeError), `http-status` (the server answered non-2xx,
+with the status in `httpStatus`) or `other` (DNS-guard, SSRF and redirect
+refusals and any other error). The provider maps a timeout to 408 and a network
+failure to 503 for its retry rules; those codes are never reported as
+`httpStatus`. An injected test fetch that throws an `EnrichmentHttpError` is
+recorded as `http-status` with that error's status; production fetch never
+throws one. A token-budget stop whose message carried no content string has
+`contentMissing: true`, so it is not mistaken for an empty string. Request
+settings are not repeated per call: the run configuration pins the models,
+token parameter, auth style, provider, timeout and answer temperature, and the
+answer cap and `json_object` are source constants under `executableDigest`. Known gaps: in the OpenAI-compatible provider a timeout while
+the body is read is recorded as `malformed-body`, not `timeout`, and only a
+`latencyMs` near the configured timeout shows it; the Anthropic provider does
+not set `contentMissing`; prompt-level block fields wait for the Gemini block
+probe (B2), so block evidence today is the `refusal` and `content-filter` shapes
+and the allowlisted finish reasons; judge calls and the official protocol carry
+no per-call record; and the request content has no per-call digest.
+
+The run configuration records the raw value as
+`env.MEMONGO_BENCHMARK_QA_PROTOCOL`, so custom-v1, custom-v2, custom-v3,
+custom-v4 and custom-v5 runs have different configuration hashes and never
+resume each other's checkpoints. Accepting `custom-v2` added a known value,
+not a covered key, so coverage stayed `b02-keyed-v5`; a reader built before
+`custom-v2` refuses such a manifest. Accepting `custom-v4` likewise added a
+known value and no key, so coverage stayed `b02-keyed-v9`, and custom-v3's
+manifests and hashes were unchanged; accepting `custom-v5` likewise added a
+known value and no key, so coverage stayed `b02-keyed-v10`, and the pinned
+custom-v3 hashes were unchanged; resume already refuses a changed
+`executableDigest`. The answer
+temperature key later moved coverage to `b02-keyed-v10` (see Answer
+temperature). custom-v3 also
+records `readerBudgetEstimatedTokens` and
+`readerBudgetTokenizer` in every run configuration (see the coverage marker
+below). No custom protocol writes a prediction sidecar, so `b2-join.ts` cannot
+compare them, and none is the official protocol: a full500 publishable run and
+the durable sidecar path refuse all five by name.
+
+### Answer temperature (custom-v1 to custom-v5)
+
+`MEMONGO_BENCHMARK_ANSWER_TEMPERATURE` sets the temperature of every custom
+answer call. Unset, no temperature is sent and the provider default applies, as
+in every custom run before it. A set value is a plain decimal from 0 to 2; the
+CLI refuses anything else, and refuses the knob with the official and
+custom-judge protocols, which pin their own answer settings, before the run
+starts. Judge and decoy-judge calls never carry it. The raw value is the covered
+key `env.MEMONGO_BENCHMARK_ANSWER_TEMPERATURE`, so adding it moved coverage to
+`b02-keyed-v10` and changed every configuration hash once. With the key unset
+the request bytes are unchanged (the request snapshots still pass). A fixed
+temperature pins the setting, not the output: a sampled answer can still differ
+between runs.
+
+### Answer and judge token caps (custom-v1 to custom-v5)
+
+Every custom answer, judge and decoy-judge request sends `maxTokens` 8192
+(`CUSTOM_QA_ANSWER_MAX_TOKENS` and `CUSTOM_QA_JUDGE_MAX_TOKENS` in
+`scripts/mongodb-e2e-qa-calls.ts`). The caps are source constants, equal for
+every arm, not settings. The answer model thinks, and its hidden thought
+tokens count against the output limit. When a request hits the limit while the
+model is still thinking, the response is truncated or empty, and those tokens
+are still billed. A live probe with `max_tokens` 16 returned `finish_reason`
+`length` and no content, with `prompt_tokens` 6, `completion_tokens` 0 and
+`total_tokens` 18. The earlier 512 cap lost cases this way. The runs keep the
+model's default thinking, with no thinking or reasoning-effort control. The
+`official` and `custom-judge` protocols keep their own 4096 answer cap
+(`OFFICIAL_ANSWER_MAX_TOKENS`). The run configuration records both custom caps
+as `customQaAnswerMaxTokens` and `customQaJudgeMaxTokens`, so a 512-cap run or
+arm and an 8192-cap run or arm have different hashes. Raising the caps changed
+the custom request bytes only in `maxTokens`, and the per-protocol request
+snapshots pin that.
+
+The OpenAI-compatible transport keeps the provider's `total_tokens` as
+`usage.totalTokens` next to the prompt and completion tokens. For each ended
+answer, judge and decoy-judge call, `hiddenOutputTokens` is total minus
+prompt minus completion. It is recorded only when all three counts are
+reported and the result is at least 0. Otherwise the call has no figure and
+is counted under one fixed reason: `usage-not-reported`,
+`total-tokens-not-reported` (the Anthropic transport reports no total) or
+`total-below-prompt-plus-completion`. A missing figure is never guessed or
+read as zero. The run cost operations (`benchmarkReport.cost`) sum
+`totalTokens` and `hiddenOutputTokens` per operation and count missing figures
+in `hiddenOutputTokensUnavailableCounts`, next to `inputTokens` and
+`outputTokens`. The `official` and `custom-judge` answer and judge calls are
+counted the same way. Each paired arm reports the same totals, and also
+`lengthFinishAnswers`: its answers whose finish reason is `length` or
+`max_tokens`.
+
+### Reader-cut metrics (custom-v1 to custom-v5)
+
+A custom-protocol run adds `e2eQa.readerCut` (pooled and per question type) and
+a `readerCut` block on each matching `questionTypeBreakdown` row. Gold-turn
+recall is the share of marked gold turns whose sent status is `present` under
+`containment-v2`, pooled over the cases whose gold diagnostics apply; `unknown`
+counts as not present and is reported beside it. Abstention validity excludes
+failed cases: correct abstentions over abstention cases, and answers the
+harness's abstention rule classifies as abstaining over answerable cases. A
+rate without a denominator is `null`. Both are computed from the case results
+after the run and never feed retrieval or selection.
+
+Three terms keep "abstention" apart:
+
+- **Abstention question:** a case with `abstention: true` (LongMemEval `_abs`).
+- **Abstaining answer:** `isAbstaining(answer)` is true: the empty string, or
+  one of its fixed phrases ("i don't know", "not mentioned", "unknown" and the
+  like). It grades abstention questions and counts false abstentions in every
+  protocol; custom-v4 instructs the empty string and custom-v5 renders a
+  chosen abstention as the fixed sentence, but the rule is unchanged.
+- **Empty answer:** answer-attempt status `empty-answer`.
+
+`abstention.phraseAbstentions` counts non-empty abstaining answers (a phrase,
+not the empty string) over the same completed cases:
+`{ abstentionCases, answerableCases }`, each at most `correctAbstentions` and
+`falseAbstentions` respectively.
+
+`abstention.falseAbstentionsByEvidence` splits `falseAbstentions` (completed
+answerable cases with an abstaining answer) by the case's gold turns, so a
+retrieval gap can be told from a reader abstention. The first matching rule
+wins, and the four counts sum to `falseAbstentions`:
+
+1. no gold diagnostics, gold not applicable, or zero marked turns: `goldUnknown`;
+2. every marked turn `present`: `allGoldPresent`;
+3. any marked turn `unknown`: `goldUnknown`;
+4. at least one marked turn `present`: `someGoldPresent`;
+5. otherwise, every marked turn `absent`: `noGoldPresent`.
+
+`allGoldPresent` means the gold turn text was sent, not that the evidence
+sufficed: custom-v1 sends no dates, `has_answer` marks can omit context an
+answer needs, and a short turn can match by containment.
+
+### Paired arms (`MEMONGO_BENCHMARK_ARMS`)
+
+A paired run measures several query-time variants against one stored copy of
+each question. Ingestion and enrichment are slow and nondeterministic, so
+separate runs would compare different stores; paired arms compare the same one.
+
+```text
+MEMONGO_BENCHMARK_ARMS=v1=custom-v1,v2=custom-v2,v3=custom-v3,v3r=custom-v3+recall
+```
+
+Each comma-separated entry is `name=protocol[+recall]`. The name matches
+`[A-Za-z0-9][A-Za-z0-9_-]{0,31}`; the protocol is `custom-v1`, `custom-v2`,
+`custom-v3`, `custom-v4` or `custom-v5` (for example
+`v3r=custom-v3+recall,v4r=custom-v4+recall,v5r=custom-v5+recall`);
+`+recall` turns session turn recall on for that arm's searches,
+and its absence turns it off. The first arm is the baseline. Unset, the run
+behaves exactly as before. The CLI refuses, before it reads the dataset: an
+empty or blank value, a malformed entry, an invalid or duplicate name, an
+unknown protocol or modifier, `official` or `custom-judge` (they score through
+the durable sidecar path, which pairs nothing), fewer than two arms, a set
+`MEMONGO_BENCHMARK_QA_PROTOCOL` or `MEMONGO_SESSION_TURN_RECALL` (the arms fix
+both), and the publishable full500 run (use `--questions` or `--sample`). The
+runner then refuses, before the first scenario: quality thresholds, a dataset
+other than LongMemEval, the raw-session lane, query decomposition, and a
+scoped relevance search.
+
+Per question, in this order: ingest and settle once; then for each arm in the
+listed order, every measurement pass searches with that arm's turn recall
+(`sessionTurnRecall` per search, see below), builds that arm's reader input,
+answers and judges; cleanup runs only after the last arm. Search access
+bookkeeping does not enter ranking, so an earlier arm's searches do not change
+a later arm's results. Because each question is judged as soon as its arms
+finish, the decoy probe draws from a pool of every judgeable question in the
+run, as the unpaired harness does after the run.
+
+Each arm keeps its own case results, retrieval metrics (pass 0), miss ledger,
+case diagnostics, reader-cut metrics, reader-budget calibration and terciles
+(custom-v3 to custom-v5), and configuration identity: `benchmarkArmConfiguration` sets
+`benchmarkArm`, `benchmarkArmQaProtocol` and `effectiveSessionTurnRecall` on
+the run settings and hashes them, so no two arms share a hash. The run's
+top-level result and `e2eQa` are the baseline arm's. A question is
+checkpointed only when every arm has a verdict; resume restores a question
+only when every arm is in its checkpoint entry, and re-ingests any other.
+
+`result.pairedArms` is the paired report:
+
+- `arms[]`: name, protocol, `sessionTurnRecall`, `configurationHash`,
+  `questions`, `verdicts`, `correct`, `accuracy`, `parseFailures`,
+  `missingVerdicts`, `lengthFinishAnswers`, and `tokens.answer` and
+  `tokens.judge` (judge includes decoy calls), each `{inputTokens,
+  outputTokens, callsWithoutUsage, totalTokens, hiddenOutputTokens,
+  hiddenOutputTokensUnavailable}` from provider-reported usage (see answer and
+  judge token caps above).
+- `comparisons[]`, each arm against the baseline: `pairs`, `bothCorrect`,
+  `baselineOnly`, `armOnly`, `bothWrong`, `unpaired`, both accuracies, and
+  `mcnemar: {discordant, pTwoSided}`, the exact two-sided McNemar p over the
+  discordant pairs.
+- `perQuestion[]`: each case id with every arm's verdict.
+
+The run's operation accounting (`benchmarkReport.cost`) pools every arm's
+calls, so on a paired run it carries `pooledArms` with every arm's name: its
+totals cover all arms, not the baseline arm. Each arm's own answer and judge
+tokens are `pairedArms.arms[].tokens`.
+
+A verdict is `correct`, `incorrect` or `missing`. An answer or judge call
+that fails after transport (invalid or truncated JSON, for example) counts as
+incorrect and also in `parseFailures`. A retrieval failure or a transport
+failure is `missing`: it is not scored, its question is unpaired, and the
+question is not checkpointed, so a resume retries it. The CLI prints one line per comparison and one per
+arm after the run.
+
+Turn recall per search: `MongoDBMemoryManager.search` accepts
+`sessionTurnRecall?: boolean`. When given, it overrides
+`MEMONGO_SESSION_TURN_RECALL` for that search only; when omitted, the flag
+decides as before.
+
+### Held-out LongMemEval 25
+
+`scripts/benchmark/longmemeval-held25.ids.json` pins 25 LongMemEval_S
+questions no earlier run has seen, for paired-arms measurement. They are
+selected with new25's round-robin-by-type rule over the questions left after
+excluding the five ids new25 excluded, the 25 new25 ids and the B2 frozen-50
+ids (79 distinct ids), all read from their committed pins. The pin records the
+parent dataset SHA-256, the subset SHA-256, the excluded ids and the 25 ids. To
+materialize the gitignored subset file and rewrite the pin from the parent
+dataset:
+
+```bash
+bun scripts/benchmark/longmemeval-held25.ts
+MEMONGO_BENCHMARK_ARMS=v1=custom-v1,v2=custom-v2,v3=custom-v3,v3r=custom-v3+recall \
+  bun run benchmark --questions benchmarks/data/lme_s_held25.json
+```
+
+A regenerated pin that differs from the committed one means the parent dataset
+or a committed exclusion pin changed.
+
 ## Private QA diagnostic capture
 
 For a fresh official or custom-judge QA run, set
@@ -239,7 +679,8 @@ provider capture. Context can contain personal data not recognized as a
 configured API key; this is sensitive opt-in evidence, not anonymized output.
 Do not commit it or attach it to public issues/PRs. Disabling capture retains
 the prior prompts, prediction sidecar, call accounting and scoring behavior.
-This facility covers `official` and `custom-judge`, not legacy `custom-v1`.
+This facility covers `official` and `custom-judge`, not `custom-v1`,
+`custom-v2`, `custom-v3`, `custom-v4` or `custom-v5`.
 
 Use this evidence to select an experiment before changing answer prompts or
 retrieval. The current durable answer path already passes full retrieved text
@@ -296,9 +737,21 @@ QA protocol only with a judge model, key and endpoint. A self-consistent hash
 over an incomplete or malformed manifest is refused, and schema validity says
 nothing about whether the values are authentic. `-0` counts as `0`, as it
 hashes. The marker sits inside the hash, so a manifest copied from an older
-run cannot verify. Coverage (`b02-keyed-v4`) includes the judge model, auth
+run cannot verify. Coverage (`b02-keyed-v10`) includes the judge model, auth
 style, token parameter and QA protocol, keyed fingerprints of every supported
-credential, and the configured MongoDB connection inputs described below.
+credential, the configured MongoDB connection inputs described below, the
+extraction-job drain stall window (`MEMONGO_BENCHMARK_JOB_DRAIN_STALL_MS`, raw
+and resolved; unset resolves to 1200000 ms, and a set value that is blank or not
+a positive, finite number of milliseconds fails the run naming the variable and
+the rule, without echoing the value), and session turn recall (`MEMONGO_SESSION_TURN_RECALL` raw,
+`effectiveSessionTurnRecall`, and its frozen seed-result, seed-session and
+turns-per-session bounds), and the custom-v3 reader budget
+(`readerBudgetEstimatedTokens`, `readerBudgetTokenizer`), and paired arms
+(`MEMONGO_BENCHMARK_ARMS` raw, `benchmarkArm`, `benchmarkArmQaProtocol`), and
+the custom QA answer and judge token caps (`customQaAnswerMaxTokens`,
+`customQaJudgeMaxTokens`), and the custom answer temperature
+(`MEMONGO_BENCHMARK_ANSWER_TEMPERATURE` raw), so a `b02-keyed-v9` manifest does
+not resume.
 Checkpoints without a valid manifest, including every earlier run, every
 `b02-keyed-v1` run without connection inputs and every `b02-judge-v1` run with
 plain sha256 fingerprints, stay descriptive and are refused for resume: equal hashes alone once missed a

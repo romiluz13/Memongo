@@ -21,6 +21,8 @@ export type SearchLane =
 	| "conversation-evidence"
 	| "temporal-coverage"
 	| "turn-precision"
+	| "session-turn-recall"
+	| "round-partner"
 	| "recall"
 	| "backstop:procedural-exact"
 	| "backstop:procedural"

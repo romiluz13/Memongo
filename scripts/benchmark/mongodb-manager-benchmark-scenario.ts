@@ -35,6 +35,13 @@ import {
 } from "./benchmark-run-configuration-schema.js"
 import { withMongoBenchmarkRetry } from "./mongodb-benchmark-retry.js"
 import {
+	JOB_DRAIN_POLL_MS,
+	awaitBenchmarkJobsDrained,
+	countBenchmarkExtractionJobs,
+	resolveJobDrainStallMs,
+	sleepUnlessAborted,
+} from "./benchmark-job-drain.js"
+import {
 	cleanupRegistry,
 	sanitizedCleanupError,
 } from "./benchmark-scenario-cleanup.js"
@@ -45,6 +52,20 @@ import {
 	writeMemoryEvidenceDocuments,
 } from "../../packages/memory-engine/src/mongodb-evidence-mirror.js"
 import { updateLaneCoverage } from "../../packages/memory-engine/src/mongodb-lane-coverage.js"
+import {
+	SESSION_TURN_RECALL_SEED_RESULTS,
+	SESSION_TURN_RECALL_SEED_SESSIONS,
+	SESSION_TURN_RECALL_TURNS_PER_SESSION,
+	isSessionTurnRecallEnabled,
+} from "../../packages/memory-engine/src/mongodb-session-turn-recall.js"
+import {
+	READER_BUDGET_ESTIMATED_TOKENS,
+	READER_BUDGET_TOKENIZER,
+} from "./reader-budget.js"
+import {
+	CUSTOM_QA_ANSWER_MAX_TOKENS,
+	CUSTOM_QA_JUDGE_MAX_TOKENS,
+} from "../mongodb-e2e-qa-calls.js"
 import {
 	BENCHMARK_SCENARIO_COLLECTION_SUFFIXES,
 	benchmarkConvergenceFilter,
@@ -62,6 +83,7 @@ import {
 	chunksCollection,
 	eventsCollection,
 	memoryEvidenceCollection,
+	memoryJobsCollection,
 	sessionChunksCollection,
 } from "../../packages/memory-engine/src/mongodb-schema.js"
 import { resolveScopeRef } from "../../packages/memory-engine/src/mongodb-scope.js"
@@ -265,6 +287,17 @@ export class MongoDBManagerBenchmarkScenarioOps {
 					process.env.MEMONGO_BENCHMARK_EVENT_SEARCH_SETTLE_TIMEOUT_MS,
 				300_000,
 			),
+			effectiveJobDrainStallMs: resolveJobDrainStallMs(),
+			effectiveSessionTurnRecall: isSessionTurnRecallEnabled(),
+			sessionTurnRecallSeedResults: SESSION_TURN_RECALL_SEED_RESULTS,
+			sessionTurnRecallSeedSessions: SESSION_TURN_RECALL_SEED_SESSIONS,
+			sessionTurnRecallTurnsPerSession: SESSION_TURN_RECALL_TURNS_PER_SESSION,
+			readerBudgetEstimatedTokens: READER_BUDGET_ESTIMATED_TOKENS,
+			readerBudgetTokenizer: READER_BUDGET_TOKENIZER,
+			customQaAnswerMaxTokens: CUSTOM_QA_ANSWER_MAX_TOKENS,
+			customQaJudgeMaxTokens: CUSTOM_QA_JUDGE_MAX_TOKENS,
+			benchmarkArm: null,
+			benchmarkArmQaProtocol: null,
 		}
 		for (const name of BENCHMARK_MONGO_CLIENT_SETTING_NAMES) {
 			settings[`configuredMongoClient.${name}`] = mongoCfg[name] ?? null
@@ -345,6 +378,27 @@ export class MongoDBManagerBenchmarkScenarioOps {
 				memoryJobWorkerPromise ===
 					(manager.memoryJobWorkerPromise ?? memoryJobWorkerPromise)
 			) {
+				await awaitBenchmarkJobsDrained(
+					{
+						countJobs: () =>
+							runBenchmarkRead(`extraction jobs for ${manager.agentId}`, () =>
+								countBenchmarkExtractionJobs(
+									memoryJobsCollection(manager.db, manager.prefix),
+									manager.agentId,
+								),
+							),
+						wake: () => manager.startMemoryJobWorker(),
+						workerPromise: () =>
+							manager.memoryJobWorkerPromise ?? Promise.resolve(),
+						sleep: sleepUnlessAborted,
+						now: () => Date.now(),
+					},
+					{
+						agentId: manager.agentId,
+						pollMs: JOB_DRAIN_POLL_MS,
+						stallMs: resolveJobDrainStallMs(),
+					},
+				)
 				return
 			}
 		}

@@ -109,6 +109,49 @@ describe("buildJudgedAnswerCases", () => {
 		expect(cases[0]?.abstention).toBe(true)
 		expect(cases[1]?.upstreamFailure).toBe("search timed out")
 	})
+
+	it("carries the question date and index-aligned passage dates and roles", () => {
+		const material = new Map<string, BenchmarkJudgedAnswerMaterial>([
+			[
+				"case-1",
+				{
+					caseId: "case-1",
+					question: "where did the heron nest?",
+					goldAnswer: "Quillmarsh",
+					abstention: false,
+					contextPassages: ["heron alpha", "heron beta"],
+					questionDate: "2031/02/14 (Fri) 09:30",
+					passageDates: [["2031/01/20 (Mon) 10:00"], []],
+					passageRoles: [undefined, "assistant"],
+				},
+			],
+		])
+		const { cases } = buildJudgedAnswerCases(material)
+		expect(cases[0]).toMatchObject({
+			contextPassages: ["heron alpha", "heron beta"],
+			questionDate: "2031/02/14 (Fri) 09:30",
+			passageDates: [["2031/01/20 (Mon) 10:00"], []],
+			passageRoles: [undefined, "assistant"],
+		})
+	})
+
+	it("carries a diagnostics error through even when its text is empty", () => {
+		const material = new Map<string, BenchmarkJudgedAnswerMaterial>([
+			[
+				"case-1",
+				{
+					caseId: "case-1",
+					question: "what is the project deadline?",
+					goldAnswer: "August 21",
+					abstention: false,
+					contextPassages: ["deadline is August 21"],
+					diagnosticsError: "",
+				},
+			],
+		])
+		const { cases } = buildJudgedAnswerCases(material)
+		expect(cases[0]).toHaveProperty("diagnosticsError", "")
+	})
 })
 
 describe("mergeLongMemEvalAnswerQuality", () => {
@@ -344,6 +387,23 @@ describe("runBenchmarkJudgedAnswers", () => {
 		}
 	})
 
+	it("runs the QA harness under the requested custom protocol", async () => {
+		process.env.MEMONGO_ENRICHMENT_API_KEY = "test-key"
+		process.env.MEMONGO_ENRICHMENT_BASE_URL = "https://bench.example.invalid"
+		process.env.MEMONGO_ENRICHMENT_MODEL = "answer-model"
+		process.env.MEMONGO_BENCHMARK_JUDGE_MODEL = "judge-model"
+		for (const protocol of ["custom-v1", "custom-v2", "custom-v3"] as const) {
+			vi.mocked(runE2eQa).mockClear()
+			await runBenchmarkJudgedAnswers({
+				datasetKind: "longmemeval",
+				materialByCaseId: oneAnswerMaterial(),
+				resumedFromCheckpoint: false,
+				protocol,
+			})
+			expect(vi.mocked(runE2eQa).mock.calls[0]?.[0]?.protocol).toBe(protocol)
+		}
+	})
+
 	it("returns undefined for datasets outside the answer-accuracy contract scope", async () => {
 		const envelope = await runBenchmarkJudgedAnswers({
 			datasetKind: "locomo",
@@ -529,17 +589,85 @@ describe("runBenchmarkJudgedAnswers", () => {
 					model: "answer-model",
 					inputTokens: 11,
 					outputTokens: 7,
+					hiddenOutputTokensUnavailable: "total-tokens-not-reported",
 				},
 			},
 			{
 				kind: "success",
 				operation: "answer-judge",
-				metadata: { provider: providerName, model: "judge-model" },
+				metadata: {
+					provider: providerName,
+					model: "judge-model",
+					hiddenOutputTokensUnavailable: "usage-not-reported",
+				},
 			},
 			{
 				kind: "failure",
 				operation: "decoy-judge",
-				metadata: { provider: providerName, model: "judge-model" },
+				metadata: {
+					provider: providerName,
+					model: "judge-model",
+					hiddenOutputTokensUnavailable: "usage-not-reported",
+				},
+			},
+		])
+	})
+
+	it("forwards each call's fixed outcome into the accounting per role (B5)", async () => {
+		process.env.MEMONGO_ENRICHMENT_API_KEY = "test-key"
+		process.env.MEMONGO_ENRICHMENT_BASE_URL = "https://bench.example.invalid"
+		process.env.MEMONGO_ENRICHMENT_MODEL = "answer-model"
+		process.env.MEMONGO_BENCHMARK_JUDGE_MODEL = "judge-model"
+		const recorded: Array<{ operation: string; metadata: unknown }> = []
+		const record = (operation: string, metadata?: Record<string, unknown>) =>
+			recorded.push({ operation, metadata: { ...metadata } })
+		const accounting = {
+			snapshot: () => {
+				throw new Error("not used in this test")
+			},
+			recordAttempt: () => {},
+			recordSuccess: record,
+			recordFailure: record,
+		} as unknown as BenchmarkRunAccounting
+		vi.mocked(runE2eQa).mockImplementationOnce(async (qaParams) => {
+			qaParams.onProviderCall?.("answer-generation", "succeeded", undefined, {
+				status: "truncated",
+				finishReason: "length",
+			})
+			qaParams.onProviderCall?.("decoy-judge", "failed", undefined, {
+				status: "transport-failure",
+			})
+			return buildUnavailableE2eQaEnvelope({
+				reason: "stubbed",
+				eligibleCases: 1,
+			})
+		})
+		await runBenchmarkJudgedAnswers({
+			datasetKind: "longmemeval",
+			materialByCaseId: oneAnswerMaterial(),
+			resumedFromCheckpoint: false,
+			accounting,
+		})
+		const providerName = vi.mocked(runE2eQa).mock.calls[0]?.[0]?.provider.name
+		expect(recorded).toEqual([
+			{
+				operation: "answer-generation",
+				metadata: {
+					provider: providerName,
+					model: "answer-model",
+					status: "truncated",
+					finishReason: "length",
+					hiddenOutputTokensUnavailable: "usage-not-reported",
+				},
+			},
+			{
+				operation: "decoy-judge",
+				metadata: {
+					provider: providerName,
+					model: "judge-model",
+					status: "transport-failure",
+					hiddenOutputTokensUnavailable: "usage-not-reported",
+				},
 			},
 		])
 	})

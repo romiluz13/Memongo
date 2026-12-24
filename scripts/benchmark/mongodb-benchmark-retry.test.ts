@@ -168,6 +168,102 @@ describe("MongoDB benchmark retry boundary", () => {
 		)
 	})
 
+	it("rides out an Atlas outage longer than the old four-attempt budget", async () => {
+		const output = vi.spyOn(console, "error").mockImplementation(() => {})
+		const outageError = () =>
+			Object.assign(new Error("server selection failed"), {
+				name: "MongoServerSelectionError",
+				errorLabels: ["SystemOverloadedError", "RetryableError", "ResetPool"],
+			})
+		let failures = 0
+		const operation = vi
+			.fn<() => Promise<string>>()
+			.mockImplementation(async () => {
+				if (failures < 12) {
+					failures += 1
+					throw outageError()
+				}
+				return "ok"
+			})
+		const sleep = vi.fn(async () => {})
+
+		await expect(
+			withMongoBenchmarkRetry("extraction jobs for scenario", operation, {
+				sleep,
+			}),
+		).resolves.toBe("ok")
+		expect(operation).toHaveBeenCalledTimes(13)
+		expect(sleep).toHaveBeenCalledTimes(12)
+		expect(sleep).toHaveBeenLastCalledWith(4_000)
+		expect(output).not.toHaveBeenCalled()
+	})
+
+	it("keeps retrying instantly failing transient errors for the whole default window in fake time", async () => {
+		const output = vi.spyOn(console, "error").mockImplementation(() => {})
+		const error = Object.freeze(
+			Object.assign(new Error("server selection failed"), {
+				name: "MongoServerSelectionError",
+			}),
+		)
+		const operation = vi.fn<() => Promise<never>>().mockRejectedValue(error)
+		let clock = 0
+		const sleep = vi.fn(async (delayMs: number) => {
+			clock += delayMs
+		})
+
+		await expect(
+			withMongoBenchmarkRetry("search", operation, { sleep, now: () => clock }),
+		).rejects.toBe(error)
+		expect(operation).toHaveBeenCalledTimes(230)
+		expect(sleep).toHaveBeenCalledTimes(229)
+		expect(sleep).toHaveBeenLastCalledWith(4_000)
+		expect(clock).toBe(903_750)
+		expect(output).toHaveBeenCalledExactlyOnceWith(
+			`[memory:mongodb:benchmark-failure] ${JSON.stringify({
+				operation: "search",
+				attempt: 230,
+				maxAttempts: null,
+				errorType: "MongoServerSelectionError",
+				reason: "unclassified",
+			})}`,
+		)
+	})
+
+	it("still caps attempts when MEMONGO_BENCHMARK_RETRY_ATTEMPTS is set", async () => {
+		const output = vi.spyOn(console, "error").mockImplementation(() => {})
+		const name = "MEMONGO_BENCHMARK_RETRY_ATTEMPTS"
+		const saved = process.env[name]
+		process.env[name] = "5"
+		const error = Object.freeze(
+			Object.assign(new Error("connection pool cleared"), {
+				name: "MongoPoolClearedError",
+			}),
+		)
+		const operation = vi.fn<() => Promise<never>>().mockRejectedValue(error)
+		const sleep = vi.fn(async () => {})
+		try {
+			await expect(
+				withMongoBenchmarkRetry("search", operation, {
+					sleep,
+					now: () => 0,
+				}),
+			).rejects.toBe(error)
+			expect(operation).toHaveBeenCalledTimes(5)
+			expect(output).toHaveBeenCalledExactlyOnceWith(
+				`[memory:mongodb:benchmark-failure] ${JSON.stringify({
+					operation: "search",
+					attempt: 5,
+					maxAttempts: 5,
+					errorType: "MongoPoolClearedError",
+					reason: "unclassified",
+				})}`,
+			)
+		} finally {
+			if (saved === undefined) delete process.env[name]
+			else process.env[name] = saved
+		}
+	})
+
 	it("does not report a terminal failure after a successful retry", async () => {
 		const output = vi.spyOn(console, "error").mockImplementation(() => {})
 		const operation = vi

@@ -1,9 +1,12 @@
 import { createHash } from "node:crypto"
 import type { EnrichmentProvider } from "./mongodb-llm-enrichment.js"
 import type {
+	BenchmarkAnswerFinishReason,
 	BenchmarkCostAccounting,
+	BenchmarkHiddenOutputTokensUnavailableReason,
 	BenchmarkOperationAccounting,
 	BenchmarkOperationName,
+	BenchmarkProviderCallStatus,
 } from "./types.js"
 
 /**
@@ -44,6 +47,18 @@ export type OperationMutation = {
 	 * when the gateway does not report reasoning spend.
 	 */
 	reasoningTokens?: number
+	/** The provider's total_tokens, when reported. */
+	totalTokens?: number
+	/**
+	 * The caller's derived hidden output tokens for the ended calls, or the
+	 * fixed reason it could not derive them; the accounting never derives.
+	 */
+	hiddenOutputTokens?: number
+	hiddenOutputTokensUnavailable?: BenchmarkHiddenOutputTokensUnavailableReason
+	/** Fixed outcome of the ended calls, counted per status. */
+	status?: BenchmarkProviderCallStatus
+	/** Allowlisted finish reason of the ended calls, counted per value. */
+	finishReason?: BenchmarkAnswerFinishReason
 }
 
 export type OperationAccountingEffect = {
@@ -151,7 +166,7 @@ export function createOperationRunContext(params: {
 		if (entry.provider || entry.model) {
 			operations.delete(operationKey(entry.operation))
 		}
-		operations.set(key, { ...entry })
+		operations.set(key, copyOperationEntry(entry))
 	}
 	const measuredOperation = (
 		operation: Exclude<BenchmarkOperationName, "embedding">,
@@ -188,6 +203,72 @@ export function createOperationRunContext(params: {
 		operations.set(key, created)
 		return created
 	}
+	// A call's outcome (status, finish reason and token usage) is recorded
+	// once, when it ends, whether it succeeded or failed: a call can be
+	// billed and still fail downstream.
+	const recordCallOutcome = (
+		entry: BenchmarkOperationAccounting,
+		metadata: OperationMutation | undefined,
+		count: number,
+	) => {
+		if (metadata?.status !== undefined) {
+			const counts = entry.statusCounts ?? {}
+			counts[metadata.status] = (counts[metadata.status] ?? 0) + count
+			entry.statusCounts = counts
+		}
+		if (metadata?.finishReason !== undefined) {
+			const counts = entry.finishReasonCounts ?? {}
+			counts[metadata.finishReason] =
+				(counts[metadata.finishReason] ?? 0) + count
+			entry.finishReasonCounts = counts
+		}
+		// C-017: accumulate transport-reported tokens alongside the call
+		// count so a run snapshot answers "how many tokens" not just
+		// "how many calls". Transports without a usage block leave the
+		// fields untouched (absent = not reported, distinct from 0).
+		const inputTokens = metadata?.inputTokens
+		const outputTokens = metadata?.outputTokens
+		if (
+			inputTokens !== undefined &&
+			Number.isFinite(inputTokens) &&
+			outputTokens !== undefined &&
+			Number.isFinite(outputTokens)
+		) {
+			entry.callsWithUsage = (entry.callsWithUsage ?? 0) + count
+		}
+		if (inputTokens !== undefined && Number.isFinite(inputTokens)) {
+			entry.inputTokens = (entry.inputTokens ?? 0) + inputTokens
+			tokensMeasured = true
+		}
+		if (outputTokens !== undefined && Number.isFinite(outputTokens)) {
+			entry.outputTokens = (entry.outputTokens ?? 0) + outputTokens
+			tokensMeasured = true
+		}
+		const reasoningTokens = metadata?.reasoningTokens
+		if (reasoningTokens !== undefined && Number.isFinite(reasoningTokens)) {
+			entry.reasoningTokens = (entry.reasoningTokens ?? 0) + reasoningTokens
+			tokensMeasured = true
+		}
+		const totalTokens = metadata?.totalTokens
+		if (totalTokens !== undefined && Number.isFinite(totalTokens)) {
+			entry.totalTokens = (entry.totalTokens ?? 0) + totalTokens
+			tokensMeasured = true
+		}
+		const hiddenOutputTokens = metadata?.hiddenOutputTokens
+		if (
+			hiddenOutputTokens !== undefined &&
+			Number.isFinite(hiddenOutputTokens)
+		) {
+			entry.hiddenOutputTokens =
+				(entry.hiddenOutputTokens ?? 0) + hiddenOutputTokens
+		}
+		const unavailable = metadata?.hiddenOutputTokensUnavailable
+		if (unavailable !== undefined) {
+			const counts = entry.hiddenOutputTokensUnavailableCounts ?? {}
+			counts[unavailable] = (counts[unavailable] ?? 0) + count
+			entry.hiddenOutputTokensUnavailableCounts = counts
+		}
+	}
 	return {
 		runId: params.runId,
 		configuration,
@@ -202,7 +283,9 @@ export function createOperationRunContext(params: {
 						: "provider token usage and prices are not instrumented",
 					operations: [
 						{ ...AUTOMATED_EMBEDDING_ACCOUNTING },
-						...Array.from(operations.values(), (entry) => ({ ...entry })),
+						...Array.from(operations.values(), (entry) =>
+							withUsageCompleteness(copyOperationEntry(entry)),
+						),
 					],
 				}
 			},
@@ -217,33 +300,59 @@ export function createOperationRunContext(params: {
 				if (!Number.isFinite(count) || count <= 0) return
 				const entry = measuredOperation(operation, metadata)
 				entry.succeeded = (entry.succeeded ?? 0) + count
-				// C-017: accumulate transport-reported tokens alongside the call
-				// count so a run snapshot answers "how many tokens" not just
-				// "how many calls". Transports without a usage block leave the
-				// fields untouched (absent = not reported, distinct from 0).
-				const inputTokens = metadata?.inputTokens
-				const outputTokens = metadata?.outputTokens
-				if (inputTokens !== undefined && Number.isFinite(inputTokens)) {
-					entry.inputTokens = (entry.inputTokens ?? 0) + inputTokens
-					tokensMeasured = true
-				}
-				if (outputTokens !== undefined && Number.isFinite(outputTokens)) {
-					entry.outputTokens = (entry.outputTokens ?? 0) + outputTokens
-					tokensMeasured = true
-				}
-				const reasoningTokens = metadata?.reasoningTokens
-				if (reasoningTokens !== undefined && Number.isFinite(reasoningTokens)) {
-					entry.reasoningTokens = (entry.reasoningTokens ?? 0) + reasoningTokens
-					tokensMeasured = true
-				}
+				recordCallOutcome(entry, metadata, count)
 			},
 			recordFailure(operation, metadata) {
 				const count = metadata?.count ?? 1
 				if (!Number.isFinite(count) || count <= 0) return
 				const entry = measuredOperation(operation, metadata)
 				entry.failed = (entry.failed ?? 0) + count
+				recordCallOutcome(entry, metadata, count)
 			},
 		},
+	}
+}
+
+// The counter maps are the only nested values; a snapshot or a restored
+// checkpoint must not share them with the live entry.
+function copyOperationEntry(
+	entry: BenchmarkOperationAccounting,
+): BenchmarkOperationAccounting {
+	return {
+		...entry,
+		...(entry.statusCounts ? { statusCounts: { ...entry.statusCounts } } : {}),
+		...(entry.finishReasonCounts
+			? { finishReasonCounts: { ...entry.finishReasonCounts } }
+			: {}),
+		...(entry.hiddenOutputTokensUnavailableCounts
+			? {
+					hiddenOutputTokensUnavailableCounts: {
+						...entry.hiddenOutputTokensUnavailableCounts,
+					},
+				}
+			: {}),
+	}
+}
+
+// Every ended call without a recorded usage block counts as missing, including
+// calls restored from a checkpoint written before usage was counted.
+function withUsageCompleteness(
+	entry: BenchmarkOperationAccounting,
+): BenchmarkOperationAccounting {
+	const {
+		callsWithUsage = 0,
+		callsMissingUsage: _derived,
+		usageComplete: _alsoDerived,
+		...rest
+	} = entry
+	const ended = (rest.succeeded ?? 0) + (rest.failed ?? 0)
+	if (rest.observability !== "measured" || ended === 0) return rest
+	const callsMissingUsage = Math.max(0, ended - callsWithUsage)
+	return {
+		...rest,
+		callsWithUsage,
+		callsMissingUsage,
+		usageComplete: callsMissingUsage === 0,
 	}
 }
 

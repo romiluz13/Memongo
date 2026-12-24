@@ -3,6 +3,7 @@ import type {
 	MemoryMongoDBFusionMethod,
 	MemoryScope,
 } from "@memongo/lib"
+import type { EnrichmentResponseShape } from "./mongodb-llm-enrichment.js"
 import type { ProcedureLifecyclePatch } from "./mongodb-procedures.js"
 import type { SearchBudgetSnapshot } from "./mongodb-search-budget.js"
 import type {
@@ -150,7 +151,36 @@ export type MemorySearchResult = {
 	 * no notion of rank fusion).
 	 */
 	scoreDetails?: MemorySearchScoreDetails
+	/**
+	 * C-2, only with the `includeRoundPartner` search option: the other turn
+	 * of this conversation turn's round (the next turn for a user turn, the
+	 * previous one for an assistant turn), or null with `roundPartnerMissing`.
+	 */
+	roundPartner?: MemoryRoundPartner | null
+	roundPartnerMissing?: MemoryRoundPartnerMissingReason
 }
+
+export type MemoryRoundPartner = {
+	canonicalId: string
+	role?: MemoryResultRole
+	text: string
+	timestamp?: Date
+}
+
+/**
+ * - `session-end`: no adjacent turn in the session at or before the question.
+ * - `partner-excluded`: the adjacent turn exists but fails the lifecycle,
+ *   validity or question-date constraints.
+ * - `turn-not-found`: the result's own turn is not readable in this namespace.
+ * - `no-round-role`: neither a user nor an assistant turn.
+ * - `lookup-failed`: the partner query did not run; the lane row says why.
+ */
+export type MemoryRoundPartnerMissingReason =
+	| "session-end"
+	| "partner-excluded"
+	| "turn-not-found"
+	| "no-round-role"
+	| "lookup-failed"
 
 /**
  * Task 35: rank-fusion per-pipeline contribution for observability.
@@ -1237,6 +1267,55 @@ export type MemoryBenchmarkQuestionTypeMetrics = {
 	rAt5: number
 	rAt10: number
 	ndcgAt10: number
+	/** C-5: present only when the run measured judged answers. */
+	readerCut?: MemoryBenchmarkReaderCutMetrics
+}
+
+/**
+ * C-5 acceptance metrics, computed from case results after the run and never
+ * fed back into selection. Gold-turn recall pools every marked turn of the
+ * cases whose gold diagnostics apply: `present` over `marked`, with `unknown`
+ * counted as not present. Abstention validity excludes failed cases: correct
+ * abstentions over abstention cases, and answers that abstain over answerable
+ * cases. A rate with no denominator is null.
+ */
+export type MemoryBenchmarkReaderCutMetrics = {
+	goldTurns: {
+		cases: number
+		marked: number
+		present: number
+		absent: number
+		unknown: number
+		recall: number | null
+	}
+	abstention: {
+		abstentionCases: number
+		correctAbstentions: number
+		correctAbstentionRate: number | null
+		answerableCases: number
+		falseAbstentions: number
+		falseAbstentionRate: number | null
+		failedCases: number
+		/**
+		 * `falseAbstentions` split by the case's gold turns, first match wins:
+		 * no applicable gold or no marked turn is unknown; every turn present
+		 * is all; any turn unknown is unknown; any turn present is some;
+		 * otherwise none. All present means the gold turn text was sent, not
+		 * that it sufficed. The four sum to `falseAbstentions`.
+		 */
+		falseAbstentionsByEvidence: {
+			allGoldPresent: number
+			someGoldPresent: number
+			noGoldPresent: number
+			goldUnknown: number
+		}
+		/**
+		 * Non-empty answers the abstention rule reads as abstaining (a phrase
+		 * such as "not mentioned"), over the same completed cases: at most
+		 * `correctAbstentions` and `falseAbstentions`.
+		 */
+		phraseAbstentions: { abstentionCases: number; answerableCases: number }
+	}
 }
 
 export type MemoryBenchmarkOfficialRetrievalMetrics = {
@@ -1773,13 +1852,324 @@ export type BenchmarkOperationAccounting = {
 	 * Absent when the gateway does not report reasoning spend.
 	 */
 	reasoningTokens?: number | null
+	/**
+	 * The provider's total_tokens summed across ended calls that reported it,
+	 * and the billed output it did not report as completion tokens (total -
+	 * input - output) summed across calls where that was derivable. Calls
+	 * without a hidden-token figure count per reason, never as zero.
+	 */
+	totalTokens?: number
+	hiddenOutputTokens?: number
+	hiddenOutputTokensUnavailableCounts?: Partial<
+		Record<BenchmarkHiddenOutputTokensUnavailableReason, number>
+	>
+	/**
+	 * Measured calls that ended (succeeded or failed) with and without both
+	 * input and output token counts. The token sums cover only reported
+	 * usage, so `usageComplete` is false whenever any ended call lacked it.
+	 * Absent until a measured call ends.
+	 */
+	callsWithUsage?: number
+	callsMissingUsage?: number
+	usageComplete?: boolean
+	/**
+	 * Ended calls by fixed outcome status and by allowlisted finish reason,
+	 * present once a call reported one (benchmark answer and judge calls).
+	 */
+	statusCounts?: Partial<Record<BenchmarkProviderCallStatus, number>>
+	finishReasonCounts?: Partial<Record<BenchmarkAnswerFinishReason, number>>
 }
+
+/**
+ * Why a call's hidden output tokens (total_tokens minus prompt and completion
+ * tokens) were not derived: never guessed, recorded per reason.
+ */
+export type BenchmarkHiddenOutputTokensUnavailableReason =
+	| "usage-not-reported"
+	| "total-tokens-not-reported"
+	| "total-below-prompt-plus-completion"
+
+export type BenchmarkProviderCallStatus =
+	| BenchmarkAnswerAttemptStatus
+	| BenchmarkJudgeAttemptStatus
 
 export type BenchmarkCostAccounting = {
 	currency: null
 	totalCost: null
 	unavailableReason: string
 	operations: BenchmarkOperationAccounting[]
+	/**
+	 * Paired-arms runs only: the operations pool the calls of every arm named
+	 * here, so their totals cover all arms, not the baseline arm. Each arm's
+	 * own answer and judge tokens are in the paired report.
+	 */
+	pooledArms?: string[]
+}
+
+/** Diagnostics truth value: `"unknown"` propagates and is never read as false. */
+export type BenchmarkDiagnosticTruth = boolean | "unknown"
+
+/**
+ * How completely a retrieved passage traces back to ingested source events:
+ * `complete` when it has source event ids and every one resolves to a session
+ * and a benchmark turn, `partial` when some resolve, `none` when no id exists
+ * or none resolves.
+ */
+export type BenchmarkContextProvenance = "complete" | "partial" | "none"
+
+export type BenchmarkContextPassageDiagnostic = {
+	/** 1-based position in the list sent to the answerer. */
+	sentRank: number
+	/** 1-based position in the search results. */
+	retrievedRank: number
+	memoryId: string
+	sessionIds: string[]
+	turnIds: string[]
+	provenance: BenchmarkContextProvenance
+	score: number
+	sha256: string
+	preview: string
+}
+
+/**
+ * Whether a gold target reached the answerer. `present`: a sent passage holds
+ * the full text. `absent`: proven, because every sent passage has complete
+ * provenance, none maps to the target and none holds its text. `unknown`:
+ * anything else; absence is never inferred from a failed text match or an
+ * empty id list.
+ */
+export type BenchmarkGoldSentStatus = "present" | "absent" | "unknown"
+
+export type BenchmarkGoldSessionDiagnostic = {
+	/** Zero-based position among the scenario's admitted conversations. */
+	admittedSessionIndex: number
+	sessionId: string
+	retrieved: boolean
+	sentStatus: BenchmarkGoldSentStatus
+}
+
+export type BenchmarkGoldTurnDiagnostic = {
+	/** Zero-based position among the scenario's admitted conversations. */
+	admittedSessionIndex: number
+	sessionId: string
+	/** Zero-based turn index in the source session. */
+	turnIndex: number
+	turnId: string
+	/** A search result resolves to this turn or holds its text. */
+	retrieved: boolean
+	/** 1-based rank of the first such search result. */
+	retrievedRank: number | null
+	/** First sent passage that holds this turn's text or resolves to it, 1-based. */
+	sentRank: number | null
+	sentStatus: BenchmarkGoldSentStatus
+	/** The turn's own gold session occurrence appears in the search results. */
+	sessionRetrieved: boolean
+	/** The session was retrieved and the turn is proven absent from what was sent. */
+	candidateDefect: boolean
+}
+
+export type BenchmarkGoldDiagnostics =
+	| {
+			status: "not-applicable"
+			reason: "abstention" | "no-has-answer-marker"
+			sessions: []
+			turns: []
+	  }
+	| {
+			status: "applicable"
+			sessions: BenchmarkGoldSessionDiagnostic[]
+			turns: BenchmarkGoldTurnDiagnostic[]
+			/** Gold turns by status; the four never overlap. */
+			counts: {
+				candidate: number
+				present: number
+				unknown: number
+				/** Proven absent while the turn's session was not retrieved. */
+				absentSessionNotRetrieved: number
+			}
+	  }
+
+/** Optional per-case context diagnostics, present on the legacy custom-v1 path. */
+export type BenchmarkCaseContextDiagnostics = {
+	contextPassages?: BenchmarkContextPassageDiagnostic[]
+	passagesSentCount?: number
+	gold?: BenchmarkGoldDiagnostics
+	goldSessionInContext?: {
+		any: BenchmarkDiagnosticTruth
+		all: BenchmarkDiagnosticTruth
+	}
+	goldTurnInContext?: {
+		any: BenchmarkDiagnosticTruth
+		all: BenchmarkDiagnosticTruth
+	}
+	/** Version of the sent-status rule, e.g. `containment-v2`. */
+	matchRule?: string
+	diagnosticsError?: string
+}
+
+/**
+ * Fixed classification of one custom-v1 answer-generation call. `status` is
+ * decided by the first layer that fails: transport, then the response
+ * envelope, then the content. `shape` and `finishReason` keep the envelope
+ * evidence even when the content decides, so a `length` stop with valid JSON
+ * stays visible. Raw response text and parser messages are never recorded.
+ */
+export type BenchmarkAnswerAttemptStatus =
+	| "transport-failure"
+	| "refusal"
+	| "content-filter"
+	| "missing-choices"
+	| "malformed-message"
+	| "malformed-body"
+	| "empty-body"
+	| "truncated"
+	| "invalid-json"
+	| "missing-answer"
+	| "wrong-answer-type"
+	| "empty-answer"
+	| "answer"
+
+/**
+ * Fixed classification of one answer-judge or decoy-judge call, layered like
+ * the answer attempt. Only `verdict` and `missing-verdict` score; a
+ * missing verdict scores incorrect, as before.
+ */
+export type BenchmarkJudgeAttemptStatus =
+	| "transport-failure"
+	| "refusal"
+	| "content-filter"
+	| "missing-choices"
+	| "malformed-message"
+	| "malformed-body"
+	| "empty-body"
+	| "truncated"
+	| "invalid-json"
+	| "missing-verdict"
+	| "verdict"
+
+export type BenchmarkAnswerFinishReason =
+	| "stop"
+	| "length"
+	| "content_filter"
+	| "tool_calls"
+	| "function_call"
+	| "max_tokens"
+	| "end_turn"
+	// Gemini-native values, lowercased.
+	| "safety"
+	| "recitation"
+	| "language"
+	| "other"
+	| "blocklist"
+	| "prohibited_content"
+	| "spii"
+	| "malformed_function_call"
+	| "malformed_response"
+	| "unexpected_tool_call"
+	/** Any value outside this allowlist. */
+	| "unlisted"
+
+export type BenchmarkAnswerAttempt = {
+	layer: "transport" | "envelope" | "content"
+	status: BenchmarkAnswerAttemptStatus
+	/** Envelope shape from the provider; `unvalidated` when it reported none. */
+	shape?: EnrichmentResponseShape | "unvalidated"
+	/** Lowercased, allowlisted stop signal; any other value is `unlisted`. */
+	finishReason?: BenchmarkAnswerFinishReason
+	contentBytes?: number
+	contentSha256?: string
+	/** Provider envelope identity, for reproducing the call. */
+	responseId?: string
+	responseModel?: string
+	droppedEnvelopeFields?: Array<"id" | "model">
+	/** The finish was a token-budget stop and the message carried no content string. */
+	contentMissing?: true
+	/** Wall time of this one provider call, in whole milliseconds. */
+	latencyMs?: number
+	/**
+	 * Absent on a transport failure; null when the transport succeeded but the
+	 * provider reported no valid usage. A diagnostic copy: run token totals
+	 * come from the provider-call observer, never from this field.
+	 */
+	usage?: BenchmarkAnswerCallUsage | null
+	/** Set on a transport failure only. */
+	transportFailure?: BenchmarkAnswerTransportFailure
+	/**
+	 * Present only with `http-status`: a non-2xx status the server sent, or the
+	 * status of an `EnrichmentHttpError` thrown by an injected fetch, which the
+	 * provider keeps without its message. Production fetch never throws one.
+	 */
+	httpStatus?: number
+}
+
+/** Counts the provider reported for one answer call; a missing count is null, never 0. */
+export type BenchmarkAnswerCallUsage = {
+	inputTokens: number
+	outputTokens: number
+	reasoningTokens: number | null
+	totalTokens: number | null
+	hiddenOutputTokens: number | null
+	hiddenOutputTokensUnavailable?: Exclude<
+		BenchmarkHiddenOutputTokensUnavailableReason,
+		"usage-not-reported"
+	>
+}
+
+/**
+ * timeout: the provider aborted the call. network: the fetch rejected with a
+ * TypeError (connect, reset, TLS). http-status: the server answered non-2xx.
+ * other: DNS-guard, SSRF and redirect refusals and any other error.
+ */
+export type BenchmarkAnswerTransportFailure =
+	| "timeout"
+	| "network"
+	| "http-status"
+	| "other"
+
+/**
+ * custom-v3 (D): what the reader budget admitted for one case. Token counts
+ * are labeled estimates from `tokenizer`, not provider counts; the
+ * provider-reported input tokens of the same answer call sit beside them.
+ */
+export type BenchmarkReaderBudgetCaseRecord = {
+	tokenizer: string
+	budgetEstimatedTokens: number
+	estimatedContextTokens: number
+	budgetExceededByFirstUnit: boolean
+	units: {
+		candidates: number
+		admitted: number
+		deduplicated: number
+		skipped: number
+	}
+	/** Stage-1 ranks of the units skipped for the budget. */
+	skippedRanks: number[]
+	/** Null when the answer call reported no usage or did not complete. */
+	providerInputTokens: number | null
+	providerUsageReported: boolean
+	/**
+	 * Each gold turn present in the context, at the start of the first
+	 * admitted unit that holds or maps to it, as a percentile (0-100) of the
+	 * estimated context tokens.
+	 */
+	goldTurnPositions: Array<{ turnId: string; positionPercentile: number }>
+}
+
+/**
+ * custom-v3 (D): provider input tokens over estimated request tokens (system
+ * prompt plus user content), summed over answer calls that reported usage.
+ * Incomplete when any ended answer call lacked usage.
+ */
+export type BenchmarkReaderBudgetCalibration = {
+	tokenizer: string
+	budgetEstimatedTokens: number
+	answerCalls: number
+	callsWithUsage: number
+	callsMissingUsage: number
+	providerInputTokens: number
+	estimatedContextTokens: number
+	ratio: number | null
+	complete: boolean
 }
 
 /** Gate-5 extension. Populated by Task 5.E2E / Task 5.adv; null at Phase 1. */
@@ -1801,15 +2191,30 @@ export type BenchmarkE2eQaEnvelope = {
 		answerJudge: number
 		decoyJudge: number
 	}
-	caseResults: Array<{
-		caseId: string
-		candidateAnswer: string
-		correct: boolean
-		abstention: boolean
-		latencyMs: number
-		error?: string
-	}>
+	caseResults: Array<
+		{
+			caseId: string
+			candidateAnswer: string
+			correct: boolean
+			abstention: boolean
+			latencyMs: number
+			error?: string
+			answerAttempt?: BenchmarkAnswerAttempt
+			/** custom-v3 only. */
+			readerBudget?: BenchmarkReaderBudgetCaseRecord
+		} & BenchmarkCaseContextDiagnostics
+	>
 	unavailableReason?: string
+	/** custom-v3 only: per-run calibration of the token estimate. */
+	readerBudgetCalibration?: BenchmarkReaderBudgetCalibration
+	/** C-5: reader-cut metrics over the case results, pooled and per category. */
+	readerCut?: {
+		goldTurnMatchRule: string
+		overall: MemoryBenchmarkReaderCutMetrics
+		byQuestionType: Array<
+			{ questionType: string } & MemoryBenchmarkReaderCutMetrics
+		>
+	}
 	/**
 	 * Slice B: official QA protocol summary (separate judge provider, dated
 	 * answer prompts, anscheck-verified hypotheses). Absent means the run

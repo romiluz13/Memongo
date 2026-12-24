@@ -12,7 +12,7 @@ import {
 } from "./longmemeval-official-scoring.js"
 
 /** Hash-bound coverage marker; a manifest of another coverage never verifies. */
-export const BENCHMARK_CONFIGURATION_COVERAGE = "b02-keyed-v4"
+export const BENCHMARK_CONFIGURATION_COVERAGE = "b02-keyed-v10"
 
 /** Raw env inputs, recorded trimmed or null as `env.<KEY>`. */
 export const BENCHMARK_CONFIGURATION_ENV_KEYS = [
@@ -22,7 +22,9 @@ export const BENCHMARK_CONFIGURATION_ENV_KEYS = [
 	"MEMONGO_BENCHMARK_ANSWER_AUTH_STYLE",
 	"MEMONGO_BENCHMARK_ANSWER_MODEL",
 	"MEMONGO_BENCHMARK_ANSWER_PROVIDER",
+	"MEMONGO_BENCHMARK_ANSWER_TEMPERATURE",
 	"MEMONGO_BENCHMARK_ANSWER_TOKEN_PARAM",
+	"MEMONGO_BENCHMARK_ARMS",
 	"MEMONGO_BENCHMARK_STRICT",
 	"MEMONGO_BENCHMARK_DERIVED_WORK_MODE",
 	"MEMONGO_BENCHMARK_EVENT_SEARCH_PROBE_MAX_TIME_MS",
@@ -34,6 +36,7 @@ export const BENCHMARK_CONFIGURATION_ENV_KEYS = [
 	"MEMONGO_BENCHMARK_JUDGE_AUTH_STYLE",
 	"MEMONGO_BENCHMARK_JUDGE_MODEL",
 	"MEMONGO_BENCHMARK_JUDGE_TOKEN_PARAM",
+	"MEMONGO_BENCHMARK_JOB_DRAIN_STALL_MS",
 	"MEMONGO_BENCHMARK_KEEP_SCENARIO_DATA",
 	"MEMONGO_BENCHMARK_MEASUREMENT_PASSES",
 	"MEMONGO_BENCHMARK_QA_PROTOCOL",
@@ -66,6 +69,7 @@ export const BENCHMARK_CONFIGURATION_ENV_KEYS = [
 	"MEMONGO_SCORING_ABLATION",
 	"MEMONGO_SEARCH_MAX_TIME_MS",
 	"MEMONGO_SESSION_EVIDENCE_MODE",
+	"MEMONGO_SESSION_TURN_RECALL",
 	"MEMONGO_TEMPORAL_COVERAGE_MODE",
 	"MEMONGO_USERFACT_EVIDENCE_MODE",
 	"MEMONGO_VECTOR_INDEXING_METHOD",
@@ -183,6 +187,20 @@ const RESOLVED_CONTRACTS: Record<string, Contract> = {
 	userSearchMaxTimeMs: scalar,
 	effectiveTextSearchSettleTimeoutMs: scalar,
 	effectiveVectorSearchSettleTimeoutMs: scalar,
+	effectiveJobDrainStallMs: scalar,
+	effectiveSessionTurnRecall: scalar,
+	sessionTurnRecallSeedResults: scalar,
+	sessionTurnRecallSeedSessions: scalar,
+	sessionTurnRecallTurnsPerSession: scalar,
+	readerBudgetEstimatedTokens: scalar,
+	readerBudgetTokenizer: scalar,
+	customQaAnswerMaxTokens: positiveInteger,
+	customQaJudgeMaxTokens: positiveInteger,
+	// Null on a run; an arm's identity names the arm and its QA protocol.
+	benchmarkArm: nullable(trimmedText),
+	benchmarkArmQaProtocol: nullable(
+		oneOf(["custom-v1", "custom-v2", "custom-v3", "custom-v4", "custom-v5"]),
+	),
 	answerProviderSource: oneOf(["dedicated", "enrichment-fallback"]),
 }
 
@@ -191,6 +209,10 @@ const ENV_CONTRACTS: Partial<Record<string, Contract>> = {
 		"official",
 		"custom-judge",
 		"custom-v1",
+		"custom-v2",
+		"custom-v3",
+		"custom-v4",
+		"custom-v5",
 	]),
 	MEMONGO_BENCHMARK_JUDGE_AUTH_STYLE: oneOf(JUDGE_AUTH_STYLES),
 	MEMONGO_BENCHMARK_JUDGE_TOKEN_PARAM: oneOf(JUDGE_TOKEN_PARAMS),
