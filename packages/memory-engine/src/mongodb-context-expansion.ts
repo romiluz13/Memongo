@@ -386,6 +386,7 @@ export async function findRoundPartners(params: {
 	const hits = sessionTurns(params.results).filter(
 		({ result }) => result.role === "user" || result.role === "assistant",
 	)
+	if (hits.length === 0) return { partners: new Map(), failures: [] }
 	const collection = eventsCollection(params.db, params.prefix)
 	const { found, failures } = await runLookups(
 		hits,
