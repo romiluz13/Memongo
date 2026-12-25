@@ -123,7 +123,7 @@ vi.mock("../../packages/memory-engine/src/mongodb-telemetry.js", async () =>
 	(await kit()).telemetryModuleMock(),
 )
 
-const ARMS = "a=custom-v1,b=custom-v3+recall,c=custom-v2"
+const ARMS = "a=custom-v1,b=custom-v3,c=custom-v2"
 
 beforeEach(() => {
 	probe.state.log = []
@@ -148,8 +148,8 @@ function run(options: {
 describe("paired benchmark arms", () => {
 	it("ingests each question once, then searches, answers and judges every arm in order before cleanup", async () => {
 		await run({})
-		const arm = (recall: boolean, scenarioId: string) => [
-			`search:question ${scenarioId}:recall=${recall}`,
+		const arm = (partner: boolean, scenarioId: string) => [
+			`search:question ${scenarioId}:partner=${partner}`,
 			"answer",
 			"judge",
 			"judge",
@@ -164,19 +164,11 @@ describe("paired benchmark arms", () => {
 		expect(probe.state.log).toEqual([...scenario("s1"), ...scenario("s2")])
 	})
 
-	it("hands each search its arm's turn recall mode and nothing else leaks between arms", async () => {
+	it("asks round partners only for the arm whose reader needs them", async () => {
 		const { search } = await run({})
 		const options = search.mock.calls.map(
 			(call) => call[1] as Record<string, unknown>,
 		)
-		expect(options.map((entry) => entry.sessionTurnRecall)).toEqual([
-			false,
-			true,
-			false,
-			false,
-			true,
-			false,
-		])
 		expect(options.map((entry) => entry.includeRoundPartner)).toEqual([
 			undefined,
 			true,

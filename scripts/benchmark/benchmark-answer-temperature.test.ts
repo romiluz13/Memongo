@@ -143,7 +143,6 @@ describe("benchmark answer temperature", () => {
 		const arm = {
 			name: "v4r",
 			protocol: "custom-v4" as const,
-			sessionTurnRecall: true,
 		}
 		expect(
 			benchmarkArmConfiguration(set.configuration, arm).configurationHash,

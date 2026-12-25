@@ -770,7 +770,7 @@ describe("CLI control flow (parseArgs → publishable → pre-ingest gate)", () 
 	it("refuses paired arms on the full500 run before any external work", async () => {
 		stubFullRunEnv({
 			MEMONGO_BENCHMARK_QA_PROTOCOL: undefined,
-			MEMONGO_BENCHMARK_ARMS: "a=custom-v1,b=custom-v3+recall",
+			MEMONGO_BENCHMARK_ARMS: "a=custom-v1,b=custom-v3",
 		})
 		const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
 		vi.spyOn(console, "log").mockImplementation(() => {})
@@ -807,7 +807,7 @@ describe("CLI control flow (parseArgs → publishable → pre-ingest gate)", () 
 	it("prints the paired arms report of a subset run", async () => {
 		vi.stubEnv("MEMONGO_MONGODB_URI", "mongodb://offline-test")
 		vi.stubEnv("MEMONGO_BENCHMARK_FINGERPRINT_KEY", FINGERPRINT_KEY)
-		vi.stubEnv("MEMONGO_BENCHMARK_ARMS", "a=custom-v1,b=custom-v3+recall")
+		vi.stubEnv("MEMONGO_BENCHMARK_ARMS", "a=custom-v1,b=custom-v3")
 		delete process.env.MEMONGO_BENCHMARK_QA_PROTOCOL
 		const consoleLog = vi.spyOn(console, "log").mockImplementation(() => {})
 		vi.spyOn(console, "error").mockImplementation(() => {})
@@ -832,7 +832,6 @@ describe("CLI control flow (parseArgs → publishable → pre-ingest gate)", () 
 		const arm = (name: string, correct: number) => ({
 			name,
 			protocol: "custom-v1",
-			sessionTurnRecall: false,
 			configurationHash: "a".repeat(64),
 			questions: 8,
 			verdicts: 8,

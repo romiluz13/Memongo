@@ -48,10 +48,6 @@ vi.mock("./mongodb-search-lanes.js", async (original) => ({
 	searchRawWindowEvents: vi.fn(async () => []),
 	searchTemporalCoverageEvents: vi.fn(async () => []),
 }))
-vi.mock("./mongodb-session-turn-recall.js", async (original) => ({
-	...(await original<typeof import("./mongodb-session-turn-recall.js")>()),
-	recallSessionTurns: vi.fn(async () => []),
-}))
 
 import { searchEpisodes } from "./mongodb-episodes.js"
 import { searchEntitiesAutocomplete } from "./mongodb-graph.js"
@@ -68,7 +64,6 @@ import {
 import { executeMongoSearchPlan } from "./mongodb-search-executor.js"
 import { searchV2, type SearchV2Context } from "./mongodb-search-v2.js"
 import { mongoSearch } from "./mongodb-search.js"
-import { recallSessionTurns } from "./mongodb-session-turn-recall.js"
 import { searchStructuredMemory } from "./mongodb-structured-memory.js"
 import { HEALTHY_TEST_CAPABILITIES } from "./test-helpers/search-capabilities.js"
 import type { MemorySearchResult } from "./types.js"
@@ -683,70 +678,6 @@ describe("searchV2: what a request asks for appears", () => {
 
 		expect(response.results).toHaveLength(6)
 		expect(response.results.at(-1)?.path).toBe("episode:e1")
-	})
-})
-
-describe("searchV2: with session turn recall", () => {
-	const sessionTurn = (id: string, score: number) => ({
-		...turn(id, score),
-		sessionId: id,
-	})
-	const turns = Array.from({ length: 10 }, (_, i) =>
-		sessionTurn(`t${i}`, 0.7 - i * 0.01),
-	)
-	beforeEach(() => {
-		vi.mocked(searchEpisodes).mockResolvedValue([])
-		vi.mocked(recallSessionTurns).mockResolvedValue([
-			{
-				...sessionTurn("recalled", 0.02),
-				sessionId: "t0",
-				provenance: { seedRank: 1, inSessionRank: 1 },
-			},
-		])
-	})
-
-	it("holds the cap when the merge cuts the list to maxResults", async () => {
-		store({
-			turns,
-			facts: Array.from({ length: 9 }, (_, i) => fact(`f${i}`, 0.99 - i / 100)),
-		})
-
-		const result = await search("billing", {
-			searchOptions: { sessionTurnRecall: true },
-		})
-
-		expect(result.results).toHaveLength(10)
-		expect(
-			paths(result).filter((path) => path.startsWith("structured:")),
-		).toHaveLength(3)
-	})
-
-	it("keeps the requested place after the merge", async () => {
-		store({
-			turns: turns.map((entry, i) =>
-				i === 9 ? { ...entry, sessionId: "t0" } : entry,
-			),
-		})
-		vi.mocked(searchEpisodes).mockResolvedValue([
-			{
-				episodeId: "e1",
-				title: "Billing week",
-				summary: "Billing was rebuilt",
-				timeRange: { start: new Date(), end: new Date() },
-				sourceEventCount: 4,
-				sourceEventIds: ["a"],
-			},
-		] as never)
-
-		const result = await search("summarize the billing work", {
-			searchOptions: {
-				sessionTurnRecall: true,
-				sourcePreference: ["conversation", "episodic"],
-			},
-		})
-
-		expect(paths(result)).toContain("events/recalled")
-		expect(paths(result).at(-1)).toBe("episode:e1")
 	})
 })
 

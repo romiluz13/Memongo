@@ -35,7 +35,6 @@ const provider: EnrichmentProvider = {
 const arm: BenchmarkArm = {
 	name: "a",
 	protocol: "custom-v1",
-	sessionTurnRecall: false,
 }
 
 describe("arm hidden output tokens", () => {

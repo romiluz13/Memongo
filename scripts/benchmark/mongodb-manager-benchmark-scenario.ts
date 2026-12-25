@@ -53,12 +53,6 @@ import {
 } from "../../packages/memory-engine/src/mongodb-evidence-mirror.js"
 import { updateLaneCoverage } from "../../packages/memory-engine/src/mongodb-lane-coverage.js"
 import {
-	SESSION_TURN_RECALL_SEED_RESULTS,
-	SESSION_TURN_RECALL_SEED_SESSIONS,
-	SESSION_TURN_RECALL_TURNS_PER_SESSION,
-	isSessionTurnRecallEnabled,
-} from "../../packages/memory-engine/src/mongodb-session-turn-recall.js"
-import {
 	READER_BUDGET_ESTIMATED_TOKENS,
 	READER_BUDGET_TOKENIZER,
 } from "./reader-budget.js"
@@ -285,10 +279,6 @@ export class MongoDBManagerBenchmarkScenarioOps {
 				300_000,
 			),
 			effectiveJobDrainStallMs: resolveJobDrainStallMs(),
-			effectiveSessionTurnRecall: isSessionTurnRecallEnabled(),
-			sessionTurnRecallSeedResults: SESSION_TURN_RECALL_SEED_RESULTS,
-			sessionTurnRecallSeedSessions: SESSION_TURN_RECALL_SEED_SESSIONS,
-			sessionTurnRecallTurnsPerSession: SESSION_TURN_RECALL_TURNS_PER_SESSION,
 			readerBudgetEstimatedTokens: READER_BUDGET_ESTIMATED_TOKENS,
 			readerBudgetTokenizer: READER_BUDGET_TOKENIZER,
 			customQaAnswerMaxTokens: CUSTOM_QA_ANSWER_MAX_TOKENS,

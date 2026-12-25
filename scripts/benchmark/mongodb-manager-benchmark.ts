@@ -1812,12 +1812,6 @@ export class MongoDBManagerBenchmarkOps {
 														...(roundPartnerRequested
 															? { includeRoundPartner: true }
 															: {}),
-														...(armRun
-															? {
-																	sessionTurnRecall:
-																		armRun.arm.sessionTurnRecall,
-																}
-															: {}),
 													}),
 											)
 								}

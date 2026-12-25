@@ -78,7 +78,6 @@ export type BenchmarkArmRun = {
 export type BenchmarkArmResult = {
 	name: string
 	protocol: BenchmarkArm["protocol"]
-	sessionTurnRecall: boolean
 	configurationHash: string
 	/** Pass-0 retrieval metrics and ledgers of this arm's searches. */
 	result: Pick<
@@ -433,7 +432,6 @@ export function buildArmResults(params: {
 		return {
 			name: run.arm.name,
 			protocol: run.arm.protocol,
-			sessionTurnRecall: run.arm.sessionTurnRecall,
 			configurationHash: run.configurationHash,
 			result: {
 				cases: summary.cases,

@@ -40,12 +40,10 @@ function result(
 const v1: BenchmarkArm = {
 	name: "v1",
 	protocol: "custom-v1",
-	sessionTurnRecall: false,
 }
 const v3r: BenchmarkArm = {
 	name: "v3r",
 	protocol: "custom-v3",
-	sessionTurnRecall: true,
 }
 
 describe("armCaseVerdict", () => {
@@ -131,7 +129,6 @@ describe("buildPairedArmsReport", () => {
 			{
 				name: "v1",
 				protocol: "custom-v1",
-				sessionTurnRecall: false,
 				configurationHash: "a".repeat(64),
 				questions: 12,
 				verdicts: 12,
@@ -145,7 +142,6 @@ describe("buildPairedArmsReport", () => {
 			{
 				name: "v3r",
 				protocol: "custom-v3",
-				sessionTurnRecall: true,
 				configurationHash: "b".repeat(64),
 				questions: 12,
 				verdicts: 11,

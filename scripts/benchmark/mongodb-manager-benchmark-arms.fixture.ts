@@ -14,8 +14,8 @@ import { MongoDBManagerBenchmarkOps } from "./mongodb-manager-benchmark.js"
 
 /**
  * Offline paired-arms harness: every scenario has one stored conversation
- * and one question. A search with turn recall on finds the gold session and
- * its answer; with recall off it finds a distractor that says "grey".
+ * and one question. A search that asks for round partners finds the gold
+ * session and its answer; any other finds a distractor that says "grey".
  */
 export const GOLD: Record<string, string> = { s1: "violet", s2: "amber" }
 export const queryFor = (scenarioId: string) => `question ${scenarioId}`
@@ -27,9 +27,9 @@ const ACKNOWLEDGED_CLEANUP = {
 	collections: [],
 }
 
-function hit(scenarioId: string, recall: boolean): MemorySearchResult {
-	const sessionId = `${scenarioId}::${recall ? "gold" : "other"}`
-	const text = `the answer is ${recall ? GOLD[scenarioId] : "grey"}`
+function hit(scenarioId: string, gold: boolean): MemorySearchResult {
+	const sessionId = `${scenarioId}::${gold ? "gold" : "other"}`
+	const text = `the answer is ${gold ? GOLD[scenarioId] : "grey"}`
 	return {
 		path: `events/${sessionId}`,
 		startLine: 1,
@@ -118,10 +118,11 @@ export async function runArmsFixture(options: {
 		}
 	})
 	const search = vi.fn(
-		async (query: string, opts?: { sessionTurnRecall?: boolean }) => {
-			options.log.push(`search:${query}:recall=${opts?.sessionTurnRecall}`)
+		async (query: string, opts?: { includeRoundPartner?: boolean }) => {
+			const partner = opts?.includeRoundPartner === true
+			options.log.push(`search:${query}:partner=${partner}`)
 			const scenarioId = query.replace("question ", "")
-			return [hit(scenarioId, opts?.sessionTurnRecall === true)]
+			return [hit(scenarioId, partner)]
 		},
 	)
 	const scenarioManager = {

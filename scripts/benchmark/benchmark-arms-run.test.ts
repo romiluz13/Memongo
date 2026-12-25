@@ -20,8 +20,8 @@ import type { BenchmarkCaseExecution } from "./mongodb-benchmark-runner.js"
 import { producedRunConfiguration } from "./benchmark-run-configuration.fixture.js"
 
 const ARMS: BenchmarkArm[] = [
-	{ name: "a", protocol: "custom-v1", sessionTurnRecall: false },
-	{ name: "b", protocol: "custom-v3", sessionTurnRecall: true },
+	{ name: "a", protocol: "custom-v1" },
+	{ name: "b", protocol: "custom-v3" },
 ]
 const configuration = producedRunConfiguration().configuration
 

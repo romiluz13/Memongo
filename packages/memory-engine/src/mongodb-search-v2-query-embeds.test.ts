@@ -38,7 +38,7 @@ afterEach(() => {
 describe("searchV2: query embeddings per search", () => {
 	const search = async (
 		query: string,
-		options: { sessionTurnRecall?: boolean; chunks?: Document[] } = {},
+		options: { chunks?: Document[] } = {},
 	) => {
 		const { db, embeds } = recordingDb(options.chunks)
 		const result = await searchV2(db, "t_", query, "agent-1", {
@@ -55,7 +55,6 @@ describe("searchV2: query embeddings per search", () => {
 			searchOptions: {
 				capabilities: HEALTHY_TEST_CAPABILITIES,
 				conversationEvidenceMode: "parallel",
-				...(options.sessionTurnRecall ? { sessionTurnRecall: true } : {}),
 			},
 		})
 		return { embeds: embeds.toSorted(), result }
@@ -99,29 +98,15 @@ describe("searchV2: query embeddings per search", () => {
 		sessionId: "s1",
 	}
 
-	it("gives session turn recall its own embed when the request asks for it", async () => {
-		const { embeds, result } = await search("how many trips did we discuss", {
-			sessionTurnRecall: true,
-			chunks: [turn],
-		})
-
-		expect(embeds.filter((name) => name === "t_events")).toHaveLength(2)
-		expect(result.metadata.outcomeStatus).toBe("complete")
-		expect(result.metadata.budget?.maxEmbeds).toBe(
-			DEFAULT_SEARCH_BUDGET.maxEmbeds + 1,
-		)
-	})
-
 	it("gives each configured turn lane its own embed", async () => {
 		vi.stubEnv("MEMONGO_SESSION_EVIDENCE_MODE", "B")
 		vi.stubEnv("MEMONGO_EVIDENCE_MIRROR_MODE", "enabled")
 
 		const { embeds, result } = await search("how many trips did we discuss", {
-			sessionTurnRecall: true,
 			chunks: [turn],
 		})
 
-		expect(embeds).toHaveLength(DEFAULT_SEARCH_BUDGET.maxEmbeds + 3)
+		expect(embeds).toHaveLength(DEFAULT_SEARCH_BUDGET.maxEmbeds + 2)
 		expect(result.metadata.outcomeStatus).toBe("complete")
 	})
 })

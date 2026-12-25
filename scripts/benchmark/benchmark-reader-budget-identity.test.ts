@@ -55,11 +55,10 @@ describe("reader contract identity", () => {
 
 	it("records custom-v4 arm manifests as covered", () => {
 		const run = producedRunConfiguration().configuration
-		for (const sessionTurnRecall of [false, true]) {
+		for (const name of ["v4", "v4r"]) {
 			const arm = benchmarkArmConfiguration(run, {
-				name: sessionTurnRecall ? "v4r" : "v4",
+				name,
 				protocol: "custom-v4",
-				sessionTurnRecall,
 			})
 			expect(arm.configuration.settings.benchmarkArmQaProtocol).toBe(
 				"custom-v4",
@@ -83,16 +82,15 @@ describe("reader contract identity", () => {
 			"b5071e44efc9ffe8968f65cc52ea0a3befde86eccf1996dc977503ba792aed87",
 		)
 		const run = producedRunConfiguration().configuration
-		const arm = (name: string, sessionTurnRecall: boolean) =>
+		const arm = (name: string) =>
 			benchmarkArmConfiguration(run, {
 				name,
 				protocol: "custom-v3",
-				sessionTurnRecall,
 			}).configurationHash
-		expect(arm("v3", false)).toBe(
+		expect(arm("v3")).toBe(
 			"ee1808e792e220b9ae94bbd0bb5ecf6242450543d6dd8b5a858f7365c072b95e",
 		)
-		expect(arm("v3r", true)).toBe(
+		expect(arm("v3r")).toBe(
 			"e654227552117334dc47a9bc0bba098b8bc1437f9a96fd20d774994aaddbf8e6",
 		)
 		expect(BENCHMARK_CONFIGURATION_COVERAGE).toBe("b02-keyed-v10")
@@ -118,11 +116,10 @@ describe("abstention render identity", () => {
 
 	it("records custom-v5 arm manifests as covered", () => {
 		const run = producedRunConfiguration().configuration
-		for (const sessionTurnRecall of [false, true]) {
+		for (const name of ["v5", "v5r"]) {
 			const arm = benchmarkArmConfiguration(run, {
-				name: sessionTurnRecall ? "v5r" : "v5",
+				name,
 				protocol: "custom-v5",
-				sessionTurnRecall,
 			})
 			expect(arm.configuration.settings.benchmarkArmQaProtocol).toBe(
 				"custom-v5",
@@ -143,16 +140,15 @@ describe("abstention render identity", () => {
 			"fad0d57a6d93ee49f61ea5a9ef0b56be82c264a32cbc4009f1ddfcc8e527dc56",
 		)
 		const run = producedRunConfiguration().configuration
-		const arm = (name: string, sessionTurnRecall: boolean) =>
+		const arm = (name: string) =>
 			benchmarkArmConfiguration(run, {
 				name,
 				protocol: "custom-v5",
-				sessionTurnRecall,
 			}).configurationHash
-		expect(arm("v5", false)).toBe(
+		expect(arm("v5")).toBe(
 			"e5971dc87a9aeaa3d696ec3d1f69a61cd5c365af316ab0a089b1e6d9a5a5489b",
 		)
-		expect(arm("v5r", true)).toBe(
+		expect(arm("v5r")).toBe(
 			"d267dfb19e5af96b298abf15245c48093be8985c44b10db7123ebd751ab19f4e",
 		)
 		expect(BENCHMARK_CONFIGURATION_COVERAGE).toBe("b02-keyed-v10")

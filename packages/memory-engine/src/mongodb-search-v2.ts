@@ -143,12 +143,6 @@ import {
 	markRoundPartnerLookupFailed,
 } from "./mongodb-round-partner.js"
 import {
-	insertRecalledTurns,
-	isSessionTurnRecallEnabled,
-	recallSessionTurns,
-	type SessionTurnRecallMergeSummary,
-} from "./mongodb-session-turn-recall.js"
-import {
 	isConversationEvidenceQuery,
 	orderTimelineAfterSourceEvidence,
 } from "./mongodb-search-temporal.js"
@@ -270,8 +264,6 @@ export type V2SearchMetadata = {
 	/** Always false: M2 has no reranker. Native $rerank arrives in M4. */
 	reranked?: boolean
 	queryRewritten?: boolean
-	/** C-1 stage 2: what the capped merge of recalled turns kept and dropped. */
-	sessionTurnRecall?: SessionTurnRecallMergeSummary
 	/** #66: wall-clock ms per executed lane, hybrid sub-lane, and serial backstop. */
 	latencyByPath?: Record<string, number>
 	/**
@@ -516,11 +508,6 @@ export type SearchV2Context = {
 		questionDate?: Date
 		/** C-2: attach each conversation turn's round partner (opt-in). */
 		includeRoundPartner?: boolean
-		/**
-		 * C-1 stage 2 for this search only; absent, MEMONGO_SESSION_TURN_RECALL
-		 * decides. Lets paired benchmark arms differ inside one process.
-		 */
-		sessionTurnRecall?: boolean
 		/** Trusted boundary decision: this request may read the agent's documents. */
 		kbAgentRefAllowed?: boolean
 		/** P3.2: per-request cost budget overrides (resolved over defaults). */
@@ -1787,13 +1774,10 @@ async function searchV2WithBudget(
 					return NO_SEARCH_COST
 			}
 		}
-		const sessionTurnRecall =
-			context.searchOptions?.sessionTurnRecall ?? isSessionTurnRecallEnabled()
 		const hybridTurnLanes = pathsToExecute.includes("hybrid") && vectorOrText
 		for (const [lane, turnedOn] of [
 			["hybrid:session_chunks", hybridTurnLanes && sessionMode === "B"],
 			["hybrid:memory_evidence", hybridTurnLanes && isEvidenceMirrorEnabled()],
-			["session-turn-recall", sessionTurnRecall],
 			["turn-precision", isBenchmarkTurnPrecisionMode()],
 		] as const) {
 			if (turnedOn) grantOptInSearchEmbed(lane)
@@ -2271,36 +2255,11 @@ async function searchV2WithBudget(
 		latencyByPath["phase:precision-merge"] =
 			Date.now() - precisionMergeStartedAt
 
-		// C-1 stage 2, opt-in: unset, no query runs and no row is recorded.
-		const recalledTurns = sessionTurnRecall
-			? await timeLane("phase:session-turn-recall", () =>
-					runLane("session-turn-recall", (onTierOutcome) =>
-						recallSessionTurns({
-							onTierOutcome,
-							db,
-							prefix,
-							query,
-							questionDate: context.searchOptions?.questionDate,
-							namespace: { agentId, scope, scopeRef: agentScopeRef },
-							results: precisionScored,
-							capabilities,
-							embeddingMode,
-							queryEmbeddingModel,
-						}),
-					),
-				)
-			: []
-		// The cap applies before the recall merge cuts the list to maxResults.
 		const capped = limitNonTurns(precisionScored)
-		const recallMerge =
-			recalledTurns.length > 0
-				? insertRecalledTurns(capped, recalledTurns, maxResults)
-				: undefined
-		const finalResults = recallMerge?.results ?? capped
 		const finalNormalizeStartedAt = Date.now()
 		const normalized = normalizeFinalSearchScores(
 			keepRequestedPlaces({
-				served: finalResults.slice(0, maxResults),
+				served: capped.slice(0, maxResults),
 				ranked: capped,
 				lanes: requestedLanes,
 				maxResults,
@@ -2348,7 +2307,6 @@ async function searchV2WithBudget(
 				resultsByPath,
 				reranked: false,
 				queryRewritten: false,
-				...(recallMerge ? { sessionTurnRecall: recallMerge.summary } : {}),
 				latencyByPath,
 				// #101: per-lane outcome rows and the request status computed
 				// from them (section 5): required lanes are the executed plan
