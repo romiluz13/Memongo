@@ -1337,6 +1337,7 @@ export class MongoDBManagerWriteOps {
 			const jobsEnabled = this.host.shouldRunPostWriteDerivedWork()
 			const writeDefaultScope = this.resolveWriteDefaultScope()
 			const prepared: PreparedBatchItem[] = []
+			const batchId = randomUUID()
 			for (const [index, input] of events.entries()) {
 				try {
 					const { scope, scopeRef } = resolveScopeIdentity({
@@ -1377,6 +1378,7 @@ export class MongoDBManagerWriteOps {
 							: {}),
 						projectedAt: new Date(),
 						...(expiresAt ? { expiresAt } : {}),
+						batch: { id: batchId, at: index },
 					}
 					const event = buildCanonicalEventDocument(eventInput)
 					prepared.push({

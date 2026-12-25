@@ -386,7 +386,7 @@ describe("getSessionEventsWithBound", () => {
 		})
 
 		// Sort is desc (-1), so the function must reverse to chronological
-		expect(sortFn).toHaveBeenCalledWith({ timestamp: -1 })
+		expect(sortFn).toHaveBeenCalledWith({ timestamp: -1, _id: -1 })
 		// After reversal, e1 (oldest) should come first
 		expect(result[0].eventId).toBe("e1")
 		expect(result[1].eventId).toBe("e3")

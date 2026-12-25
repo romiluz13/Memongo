@@ -38,6 +38,15 @@ export const EVENTS_SCHEMA: Document = {
 				description: "Resolved concrete namespace for the scope",
 			},
 			timestamp: { bsonType: "date", description: "Event timestamp" },
+			batch: {
+				bsonType: "object",
+				required: ["id", "at"],
+				properties: {
+					id: { bsonType: "string" },
+					at: { bsonType: ["int", "long", "double"] },
+				},
+				description: "The batch call that stored the event and its place in it",
+			},
 			sessionId: { bsonType: "string" },
 			channel: { bsonType: "string" },
 			metadata: { bsonType: "object" },

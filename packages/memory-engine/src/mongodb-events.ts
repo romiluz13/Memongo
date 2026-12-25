@@ -16,6 +16,7 @@ import { eventsCollection, chunksCollection } from "./mongodb-schema.js"
 import { resolveScopeIdentity } from "./mongodb-scope.js"
 import { readSourceEvents } from "./mongodb-source-events.js"
 import { requireTenantIdentity } from "./mongodb-tenant-identity.js"
+import type { EventBatchPlace } from "./mongodb-turn-order.js"
 import { buildUnexpiredClause } from "./mongodb-temporal.js"
 import {
 	captureAdmissionToken,
@@ -166,6 +167,8 @@ export type CanonicalEvent = {
 	 * opt-in search barrier write (see mongodb-search-barrier.ts).
 	 */
 	searchWriteToken?: string
+	/** Set by the batch writers: it orders turns that share a timestamp. */
+	batch?: EventBatchPlace
 }
 
 /**
@@ -483,6 +486,7 @@ export function buildCanonicalEventDocument(
 		...(event.searchWriteToken
 			? { searchWriteToken: event.searchWriteToken }
 			: {}),
+		...(event.batch ? { batch: event.batch } : {}),
 	}
 }
 
@@ -829,9 +833,15 @@ export async function writeEventsBatch(params: {
 		duplicateKey: false,
 		message: "event write not attempted",
 	}))
+	const batchId = randomUUID()
 	for (const [index, event] of events.entries()) {
 		try {
-			docs.push(buildCanonicalEventDocument(event))
+			docs.push(
+				buildCanonicalEventDocument({
+					...event,
+					batch: { id: batchId, at: index },
+				}),
+			)
 			inputs.push(event)
 			docIndexes.push(index)
 		} catch (err) {
@@ -1198,7 +1208,7 @@ export async function getSessionEventsWithBound(params: {
 	const events = (await collection
 		.find(filter)
 		// oxlint-disable-next-line unicorn/no-array-sort -- MongoDB cursor .sort(), not Array
-		.sort({ timestamp: -1 })
+		.sort({ timestamp: -1, _id: -1 })
 		.limit(effectiveBound)
 		.toArray()) as unknown as CanonicalEvent[]
 

@@ -29,6 +29,8 @@ vi.mock("./mongodb-search-v2.js", () => ({
 	}),
 }))
 
+import { findRoundPartners } from "./mongodb-context-expansion.js"
+import { writeEventsBatch } from "./mongodb-events.js"
 import { MongoDBManagerLifecycleOps } from "./mongodb-manager-lifecycle.js"
 import type { MongoDBManagerHost } from "./mongodb-manager-host.js"
 import { mapEventSearchDocToResult } from "./mongodb-search-ranking.js"
@@ -618,6 +620,315 @@ describe("a question too long to show with its reply", () => {
 	})
 })
 
+/** mulberry32: a failing case is the same on every run. */
+function random(seed: number) {
+	let state = seed
+	return (below: number) => {
+		state = (state + 0x6d2b79f5) | 0
+		let t = Math.imul(state ^ (state >>> 15), 1 | state)
+		t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+		return (((t ^ (t >>> 14)) >>> 0) / 4294967296) * below
+	}
+}
+
+/** Sessions of exchanges of very different lengths, and hits on any of them. */
+async function randomSearch(seed: number) {
+	const next = random(seed)
+	const pick = (below: number) => Math.floor(next(below))
+	const length = () =>
+		[20 + pick(200), 200 + pick(600), 800 + pick(3000), 4000 + pick(16_000)][
+			pick(4)
+		]
+	model = createSearchModelDb()
+	events = []
+	for (let s = 0; s < 1 + pick(4); s++) {
+		await session(
+			`s${s}`,
+			Array.from({ length: 2 + pick(8) }, (_, n) => ({
+				id: `s${s}-t${n}`,
+				role: next(1) < 0.5 ? ("user" as const) : ("assistant" as const),
+				body: words(`s${s}t${n}`, length()),
+			})),
+			{ minute: s * 100 },
+		)
+	}
+	const ids = events
+		.map((event) => [next(1), event.eventId as string] as const)
+		.sort(([a], [b]) => a - b)
+		.map(([, id]) => id)
+	hits(...ids.slice(0, 1 + pick(ids.length)))
+	return { maxEvidenceItems: 1 + pick(30) }
+}
+
+const shownInFull = (result: MemoryContextBundle) =>
+	result.sections
+		.filter((section) => section.kind === "query-evidence")
+		.flatMap((section) => section.items)
+		.filter((item) => !item.metadata?.cut)
+		.map((item) => item.path as string)
+
+describe("a larger budget", () => {
+	const budgets = [
+		128, 200, 300, 450, 700, 1000, 1500, 2000, 2500, 3000, 4000, 5500, 8000,
+		12_000, 16_000,
+	]
+
+	// The other sections take up to a quarter of the budget, in whole items, so
+	// with them the room for evidence is sure to grow only from 4/3 the budget.
+	it.each([
+		["shows in full every turn a smaller one showed", false, 1],
+		["does so from four thirds up beside the other sections", true, 4 / 3],
+	])("%s", async (_name, withSlate, step) => {
+		let compared = 0
+		for (let seed = 1; seed <= 60; seed++) {
+			const request = await randomSearch(seed)
+			if (withSlate) await fullSlate()
+			const shownAt: Array<[number, string[]]> = []
+			for (const tokenBudget of budgets) {
+				const result = await bundle({ ...request, tokenBudget })
+				expect(tokensOf(result.rendered)).toBeLessThanOrEqual(tokenBudget)
+				shownAt.push([tokenBudget, shownInFull(result)])
+			}
+			for (const [small, before] of shownAt) {
+				for (const [large, after] of shownAt) {
+					if (large <= small || large < small * step) continue
+					compared += before.length
+					const lost = before.filter((path) => !after.includes(path))
+					expect({ seed, small, large, lost }).toEqual({
+						seed,
+						small,
+						large,
+						lost: [],
+					})
+				}
+			}
+		}
+		expect(compared).toBeGreaterThan(1000)
+	})
+
+	it("is not filled by one long turn ahead of the short ones after it", async () => {
+		await session("s1", [
+			{ id: "u1", role: "user", body: words("paste", 7000) },
+			...Array.from({ length: 8 }, (_, n) => ({
+				id: `u${n + 2}`,
+				role: "user" as const,
+				body: `short note ${n}`,
+			})),
+		])
+		hits("u1", "u2", "u3", "u4", "u5", "u6", "u7", "u8", "u9")
+
+		const small = shownInFull(await bundle({ tokenBudget: 2000 }))
+		const large = shownInFull(await bundle({ tokenBudget: 3000 }))
+
+		expect(small).toEqual(
+			paths("u1", "u2", "u3", "u4", "u5", "u6", "u7", "u8", "u9"),
+		)
+		expect(large).toEqual(small)
+	})
+
+	it("keeps a long turn ranked first, however many short ones follow", async () => {
+		await session(
+			"s1",
+			[
+				{ id: "a1", role: "assistant", body: words("answer", 4000) },
+				...Array.from({ length: 40 }, (_, n) => ({
+					id: `u${n}`,
+					role: "user" as const,
+					body: words(`note${n}`, 300),
+				})),
+			],
+			{ minute: 0 },
+		)
+		hits("a1", ...Array.from({ length: 19 }, (_, n) => `u${n + 1}`))
+
+		expect(shownInFull(await bundle({ tokenBudget: 3000 }))).toContain(
+			"events/a1",
+		)
+	})
+})
+
+type Sent = {
+	id: string
+	role: "user" | "assistant"
+	body?: string
+	/** Minutes after the start; left out, the writer sends no time. */
+	at?: number
+}
+
+/** One call to the batch writer, in the order given. */
+async function send(sessionId: string, turns: Sent[]) {
+	await writeEventsBatch({
+		db: model.db,
+		prefix: "test_",
+		events: turns.map((turn) => ({
+			eventId: turn.id,
+			agentId: AGENT,
+			role: turn.role,
+			body: turn.body ?? `turn ${turn.id}`,
+			scope: "agent",
+			sessionId,
+			...(turn.at === undefined
+				? {}
+				: { timestamp: new Date(START + turn.at * 60_000) }),
+		})),
+	})
+	events = model.fake.collection("events").docs
+}
+
+describe("turns sent in one batch at one time", () => {
+	// Ids that sort against the order sent, as random ids do half the time.
+	const talk: Sent[] = [
+		{ id: "d-q1", role: "user" },
+		{ id: "c-a1", role: "assistant" },
+		{ id: "b-q2", role: "user" },
+		{ id: "a-a2", role: "assistant" },
+	]
+	const sent = paths("d-q1", "c-a1", "b-q2", "a-a2")
+
+	it.each([
+		["one shared time", talk.map((turn) => ({ ...turn, at: 0 }))],
+		["no times", talk],
+	])("are shown as sent, each reply under its question: %s", async (_, turns) => {
+		vi.useFakeTimers({ toFake: ["Date"], now: START })
+		await send("s1", turns)
+		vi.useRealTimers()
+
+		hits("b-q2", "d-q1")
+		expect(evidencePaths(await bundle())).toEqual(sent)
+		hits("a-a2")
+		expect(evidencePaths(await bundle())).toEqual(paths("b-q2", "a-a2"))
+		hits("c-a1")
+		expect(evidencePaths(await bundle())).toEqual(paths("d-q1", "c-a1"))
+	})
+
+	it("are listed newest first where the newest are listed", async () => {
+		await send(
+			"s1",
+			talk.map((turn) => ({ ...turn, at: 0 })),
+		)
+
+		const result = await ops().buildContextBundle({ maxRecentEvents: 3 })
+		const recent = result.sections.find((s) => s.kind === "recent-events")
+		const slate = result.sections.find((s) => s.kind === "active-slate")
+
+		expect(recent?.items.map((item) => item.path)).toEqual(
+			paths("a-a2", "b-q2", "c-a1"),
+		)
+		expect(slate?.items.map((item) => item.path)).toEqual(
+			paths("a-a2", "b-q2", "c-a1", "d-q1").slice(0, slate?.items.length),
+		)
+	})
+
+	it("keeps a reply alone when another write shares its time", async () => {
+		await send("s1", [{ id: "u0", role: "user", at: 0 }])
+		await send("s1", [{ id: "u1", role: "user", at: 0 }])
+		await send("s1", [{ id: "a1", role: "assistant", at: 0 }])
+		await send("s2", [
+			{ id: "u2", role: "user", at: 0 },
+			{ id: "a2", role: "assistant", at: 0 },
+		])
+		await send("s2", [{ id: "u3", role: "user", at: 0 }])
+
+		hits("a1")
+		expect(evidencePaths(await bundle())).toEqual(paths("a1"))
+		hits("a2")
+		expect(evidencePaths(await bundle())).toEqual(paths("a2"))
+		hits("u2")
+		expect(evidencePaths(await bundle())).toEqual(paths("u2"))
+	})
+
+	it("pairs a long batch at one time past the turns a lookup reads", async () => {
+		await send(
+			"s1",
+			Array.from({ length: 60 }, (_, n) => ({
+				id: `t${String(99 - n)}`,
+				role: n % 2 ? ("assistant" as const) : ("user" as const),
+				at: 0,
+			})),
+		)
+
+		hits("t60")
+		expect(evidencePaths(await bundle())).toEqual(paths("t61", "t60"))
+		hits("t59")
+		expect(evidencePaths(await bundle())).toEqual(paths("t59", "t58"))
+	})
+
+	it("never puts a reply under a question that may not be its own", async () => {
+		let paired = 0
+		for (let seed = 1; seed <= 300; seed++) {
+			const next = random(seed)
+			const pick = (below: number) => Math.floor(next(below))
+			model = createSearchModelDb()
+			events = []
+			const written = new Map<
+				string,
+				{ write: number; at: number; time: number; role: string }
+			>()
+			for (let write = 0; write < 1 + pick(5); write++) {
+				const turns: Sent[] = Array.from(
+					{ length: 1 + pick(next(1) < 0.2 ? 30 : 5) },
+					(_, at) => ({
+						id: `${Math.floor(next(1e6))}-${write}-${at}`,
+						role: next(1) < 0.5 ? ("user" as const) : ("assistant" as const),
+						at: pick(3),
+					}),
+				)
+				await send("s1", turns)
+				for (const [at, turn] of turns.entries()) {
+					written.set(turn.id, {
+						write,
+						at,
+						time: turn.at ?? 0,
+						role: turn.role,
+					})
+				}
+			}
+			// Order is known from the caller's times, and within one write.
+			const precedes = (a: string, b: string) => {
+				const x = written.get(a) as { write: number; at: number; time: number }
+				const y = written.get(b) as typeof x
+				return (
+					x.time < y.time ||
+					(x.time === y.time && x.write === y.write && x.at < y.at)
+				)
+			}
+
+			hits(...written.keys())
+			const results = state.hits as Parameters<
+				typeof findRoundPartners
+			>[0]["results"]
+			const { partners } = await findRoundPartners({
+				db: model.db,
+				prefix: "test_",
+				agentId: AGENT,
+				scope: "agent",
+				scopeRef: `agent:${AGENT}`,
+				results,
+			})
+
+			for (const [path, partner] of partners) {
+				const pair = [path, partner.path].map((each) => each.slice(7))
+				const [question, reply] =
+					written.get(pair[0])?.role === "user" ? pair : pair.reverse()
+				const between = [...written].filter(
+					([id, turn]) =>
+						turn.role === "user" &&
+						id !== question &&
+						!precedes(id, question) &&
+						!precedes(reply, id),
+				)
+				expect({
+					seed,
+					ordered: precedes(question, reply),
+					between: between.map(([id]) => id),
+				}).toEqual({ seed, ordered: true, between: [] })
+				paired++
+			}
+		}
+		expect(paired).toBeGreaterThan(300)
+	})
+})
+
 describe("bundles without a query", () => {
 	it("takes no author for a fact from its provenance", async () => {
 		await model.seed("structured_mem", [
@@ -655,6 +966,27 @@ describe("bundles without a query", () => {
 		expect(
 			result.rendered.split("\n").filter((line) => line.startsWith("- ")),
 		).toEqual([...turns, ...turns])
+	})
+
+	it("renders without a query byte for byte as before", async () => {
+		await session("s1", [
+			{ id: "u1", role: "user", body: words("paste", 900) },
+			{ id: "a1", role: "assistant", body: "the answer" },
+		])
+
+		const result = await ops().buildContextBundle({})
+
+		expect(result.rendered).toMatchInlineSnapshot(`
+			"## Active Slate
+			"Highest-salience durable state assembled from structured memory, procedures, and recent anchors."
+			- [agent] [2026-01-01 00:01] "the answer" ("events/a1")
+			- [user] [2026-01-01 00:00] "paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste past" ("events/u1")
+
+			## Recent Events
+			"Most recent conversation anchors in the requested scope."
+			- [agent] [2026-01-01 00:01] "the answer" ("events/a1")
+			- [user] [2026-01-01 00:00] "paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste past" ("events/u1")"
+		`)
 	})
 
 	it("renders the wake-up context byte for byte as before", async () => {

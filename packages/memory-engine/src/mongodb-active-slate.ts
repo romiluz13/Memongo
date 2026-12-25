@@ -26,6 +26,7 @@ import type {
 	MemoryBlockLabel,
 	MemoryBlocks,
 } from "./types.js"
+import { readNearest } from "./mongodb-turn-order.js"
 
 const log = createSubsystemLogger("memory:mongodb:active-slate")
 function emitReadTelemetry(
@@ -374,22 +375,21 @@ export async function hydrateActiveSlate(params: {
 			settled(
 				"recent-anchors",
 				() =>
-					eventsCollection(db, prefix)
-						.find({
-							...scopeFilter,
-							...anchorLifecycleFilter,
-						})
-						.sort({ timestamp: -1 })
-						.limit(sourceLimit)
-						.project({
+					readNearest(
+						eventsCollection(db, prefix),
+						{ ...scopeFilter, ...anchorLifecycleFilter },
+						-1,
+						sourceLimit,
+						{
 							eventId: 1,
 							role: 1,
 							body: 1,
 							timestamp: 1,
 							scope: 1,
 							scopeRef: 1,
-						})
-						.toArray(),
+							batch: 1,
+						},
+					),
 				"raw-window",
 			),
 		])

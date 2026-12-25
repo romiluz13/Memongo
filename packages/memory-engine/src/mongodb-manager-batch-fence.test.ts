@@ -159,6 +159,32 @@ describe("MongoDBManagerWriteOps fenced batch", () => {
 		)
 	})
 
+	it("marks every event of one call with its batch and place in the call", async () => {
+		const collection = createCollection()
+		mocks.eventsCollection.mockReturnValue(collection as unknown as Collection)
+		const { writer } = createWriter()
+		const at = new Date("2026-09-08T12:00:00.000Z")
+
+		await write(writer, [
+			{ role: "user", body: "one", sessionId: "s1", timestamp: at },
+			{ role: "user", body: "two", sessionId: "s2", timestamp: at },
+			{ role: "assistant", body: "three", sessionId: "s1", timestamp: at },
+		])
+		await write(writer, [{ role: "user", body: "four", timestamp: at }])
+
+		const [first, second] = collection.insertMany.mock.calls.map(
+			([docs]) => docs as Document[],
+		)
+		const id = first[0].batch.id
+		expect(first.map((doc) => doc.batch)).toEqual([
+			{ id, at: 0 },
+			{ id, at: 1 },
+			{ id, at: 2 },
+		])
+		expect(first.map((doc) => doc.timestamp)).toEqual([at, at, at])
+		expect(second[0].batch.id).not.toBe(id)
+	})
+
 	it("captures admission before queue delay and reuses the token", async () => {
 		let releaseQueue = () => {}
 		const queuedAhead = new Promise<void>((resolve) => {
