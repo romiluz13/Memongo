@@ -324,6 +324,7 @@ describe("mongodb-ops", () => {
 					jobType: "extraction",
 					status: { $in: ["pending", "running", "failed"] },
 					deadLetterAt: { $exists: false },
+					stagedAt: { $exists: false },
 				},
 				expect.objectContaining({ sort: { createdAt: 1 } }),
 			)

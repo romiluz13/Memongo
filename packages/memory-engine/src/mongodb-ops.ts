@@ -285,11 +285,14 @@ export async function getExtractionBacklog(params: {
 					projection: { extractionJobPendingAt: 1 },
 				},
 			),
+			// A staged job is counted by its message's marker above. Without the
+			// message nothing releases or needs it.
 			jobs.findOne(
 				{
 					...extraction,
 					status: { $in: ["pending", "running", "failed"] },
 					deadLetterAt: { $exists: false },
+					stagedAt: { $exists: false },
 				},
 				{ sort: { createdAt: 1 }, projection: { createdAt: 1 } },
 			),
