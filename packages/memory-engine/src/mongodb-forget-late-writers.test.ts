@@ -107,15 +107,15 @@ describe("consolidation that read its messages before a forget", () => {
 		)
 	}
 
-	it("writes these rows when nothing was forgotten", async () => {
+	it("quarantines the hostile message when nothing was forgotten", async () => {
 		expect(await consolidate(false)).toEqual({
-			structured_mem: 1,
+			structured_mem: 0,
 			memory_quarantine: 1,
-			entities: 1,
+			entities: 0,
 		})
 	})
 
-	it("restores none of them", async () => {
+	it("restores nothing after a forget", async () => {
 		expect(await consolidate(true)).toEqual({
 			structured_mem: 0,
 			memory_quarantine: 0,
