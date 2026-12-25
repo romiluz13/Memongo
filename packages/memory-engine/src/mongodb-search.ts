@@ -854,9 +854,9 @@ export type FusionSibling = {
 }
 
 // A turn's score adds its word match to its similarity, so a turn past the end
-// of the word list loses the match. The lists do not grow with the results asked
-// for, or one turn would score differently in a short answer and a long one.
-// The word list is the longer: a question's common words match most turns.
+// of the word list loses the match. At four times the results asked for, that
+// end came so early that one turn scored differently in a short answer and a
+// long one. The word list is the longer: common words match most turns.
 const SCORED_BY_MEANING = 500
 const SCORED_BY_WORDS = 2000
 
@@ -944,7 +944,7 @@ async function chunkFusionSearch(
 			model: opts.queryEmbeddingModel,
 			indexName: opts.vectorIndexName,
 			numCandidates,
-			// Never more than the caller lets the search examine.
+			// A caller's lower numCandidates holds, down to four times the results.
 			limit: Math.max(
 				subLane.maxResults * 4,
 				kind === "scoreFusion" ? Math.min(SCORED_BY_MEANING, numCandidates) : 0,
