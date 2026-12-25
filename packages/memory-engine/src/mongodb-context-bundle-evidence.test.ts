@@ -1,0 +1,445 @@
+// What the agent receives from a query bundle. The search is stubbed with hits
+// built by the real event mapper; slate, recent events and neighbor lookups run
+// against the modeled Db.
+import type { Document } from "mongodb"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+const state = vi.hoisted(() => ({
+	hits: [] as unknown[],
+	asked: [] as number[],
+}))
+vi.mock("./mongodb-write-fence.js", () => ({
+	captureAdmissionToken: vi.fn(async ({ agentId }: { agentId: string }) => ({
+		kind: "admission",
+		agentId,
+		epoch: 1,
+	})),
+}))
+vi.mock("./mongodb-recall-traces.js", () => ({
+	recordRecallTrace: vi.fn(async () => "trace"),
+}))
+vi.mock("./mongodb-search-v2.js", () => ({
+	searchV2: vi.fn(async (...args: unknown[]) => {
+		const { maxResults } = args[4] as { maxResults: number }
+		state.asked.push(maxResults)
+		return {
+			results: state.hits.slice(0, maxResults),
+			metadata: { pathsExecuted: ["hybrid"], resultsByPath: {} },
+		}
+	}),
+}))
+
+import { MongoDBManagerLifecycleOps } from "./mongodb-manager-lifecycle.js"
+import type { MongoDBManagerHost } from "./mongodb-manager-host.js"
+import { mapEventSearchDocToResult } from "./mongodb-search-ranking.js"
+import {
+	createSearchModelDb,
+	type SearchModelDb,
+} from "./test-helpers/search-model-db.js"
+import type {
+	MemoryContextBundle,
+	MemoryContextBundleRequest,
+} from "./types.js"
+
+const AGENT = "a1"
+const START = Date.parse("2026-01-01T00:00:00Z")
+
+let model: SearchModelDb
+let events: Document[]
+
+function ops() {
+	const host = {
+		db: model.db,
+		prefix: "test_",
+		agentId: AGENT,
+		config: {
+			mongodb: {
+				kb: { enabled: false },
+				episodes: { enabled: false },
+				graph: { enabled: false, maxGraphDepth: 0 },
+				relevance: { telemetry: { queryPrivacyMode: "none" } },
+			},
+		},
+		buildV2AvailablePaths: () => new Set(),
+		buildConversationChunkFilter: () => ({}),
+		buildScopeAwareBridgeChunkFilter: () => ({}),
+		getBridgeChunkBudget: () => 0,
+		requestCapabilities: async () => ({}),
+	}
+	return new MongoDBManagerLifecycleOps(host as unknown as MongoDBManagerHost)
+}
+
+type Turn = { id: string; role: "user" | "assistant"; body: string }
+
+/** One session of turns, one minute apart, in the given scope. */
+async function session(
+	sessionId: string,
+	turns: Turn[],
+	options: {
+		minute?: number
+		scope?: "agent" | "session"
+		override?: Document
+	} = {},
+) {
+	const scope = options.scope ?? "agent"
+	const docs = turns.map((turn, index) => ({
+		agentId: AGENT,
+		scope,
+		scopeRef: scope === "agent" ? `agent:${AGENT}` : `session:${sessionId}`,
+		sessionId,
+		eventId: turn.id,
+		role: turn.role,
+		body: turn.body,
+		timestamp: new Date(START + ((options.minute ?? 0) + index) * 60_000),
+		...options.override,
+	}))
+	events.push(...docs)
+	await model.seed("events", docs)
+}
+
+function hits(...ids: string[]) {
+	state.hits = ids.map((id) => {
+		const doc = events.find((event) => event.eventId === id) as Document
+		return mapEventSearchDocToResult(
+			{ ...doc, score: 0.9 },
+			"turn-fusion",
+		) as unknown
+	})
+}
+
+async function fullSlate() {
+	await model.seed(
+		"structured_mem",
+		[1, 2, 3, 4].map((n) => ({
+			agentId: AGENT,
+			scope: "agent",
+			scopeRef: `agent:${AGENT}`,
+			type: "fact",
+			key: `standing-fact-${n}`,
+			value: `standing fact ${n} `.repeat(40),
+			salience: "critical",
+			state: "active",
+			updatedAt: new Date(START),
+		})),
+	)
+}
+
+const bundle = (request: MemoryContextBundleRequest = {}) =>
+	ops().buildContextBundle({ query: "what did I say?", ...request })
+
+const tokensOf = (text: string) => Math.ceil(text.length / 4)
+const shown = (result: MemoryContextBundle, id: string) =>
+	result.rendered.split(`("events/${id}")`).length - 1
+const evidenceItems = (result: MemoryContextBundle) =>
+	result.sections
+		.filter((section) => section.kind === "query-evidence")
+		.reduce((total, section) => total + section.items.length, 0)
+const words = (word: string, chars: number) =>
+	`${word} `.repeat(Math.ceil(chars / (word.length + 1))).trim()
+
+beforeEach(() => {
+	model = createSearchModelDb()
+	events = []
+	state.hits = []
+	state.asked = []
+	vi.spyOn(console, "warn").mockImplementation(() => {})
+})
+afterEach(() => {
+	model.expectNoModelErrors()
+	vi.restoreAllMocks()
+})
+
+describe("budget", () => {
+	it("shows the whole evidence turn although the slate is full", async () => {
+		await fullSlate()
+		const body = words("pelican", 1500)
+		await session("s1", [{ id: "u1", role: "user", body }])
+		hits("u1")
+
+		const result = await bundle()
+
+		expect(result.metadata.tokenBudget).toBe(4000)
+		expect(result.rendered).toContain(body)
+	})
+
+	it.each([
+		[undefined, 4000],
+		[300, 300],
+		[9000, 9000],
+		[90_000, 16_000],
+	])("tokenBudget %s reports %s and is not exceeded", async (asked, used) => {
+		await fullSlate()
+		await session(
+			"s1",
+			Array.from({ length: 60 }, (_, n) => ({
+				id: `t${n}`,
+				role: n % 2 ? ("assistant" as const) : ("user" as const),
+				body: words(`turn${n}`, 100 + ((n * 977) % 3000)),
+			})),
+		)
+		hits(...Array.from({ length: 50 }, (_, n) => `t${(n * 7) % 60}`))
+
+		const result = await bundle({
+			maxEvidenceItems: 50,
+			...(asked ? { tokenBudget: asked } : {}),
+		})
+
+		expect(result.metadata.tokenBudget).toBe(used)
+		expect(tokensOf(result.rendered)).toBeLessThanOrEqual(used)
+		expect(result.metadata.estimatedTokensUsed).toBe(tokensOf(result.rendered))
+	})
+
+	it("keeps 450 for a bundle with neither query nor wake-up", async () => {
+		const result = await ops().buildContextBundle({})
+		expect(result.metadata.tokenBudget).toBe(450)
+	})
+
+	it("searches 20 candidates and lets the budget decide how many are shown", async () => {
+		await session(
+			"s1",
+			Array.from({ length: 60 }, (_, n) => ({
+				id: `t${n}`,
+				role: "user" as const,
+				body: `short note ${n}`,
+			})),
+		)
+		hits(...events.map((event) => event.eventId as string))
+
+		const result = await bundle()
+
+		expect(state.asked).toEqual([20])
+		expect(evidenceItems(result)).toBe(20)
+	})
+
+	it("caps the hits shown at an explicit maxEvidenceItems, searching up to 50 for it", async () => {
+		await session(
+			"s1",
+			Array.from({ length: 60 }, (_, n) => ({
+				id: `t${n}`,
+				role: "user" as const,
+				body: `short note ${n}`,
+			})),
+		)
+		hits(...events.map((event) => event.eventId as string))
+
+		expect(evidenceItems(await bundle({ maxEvidenceItems: 3 }))).toBe(3)
+		expect(evidenceItems(await bundle({ maxEvidenceItems: 500 }))).toBe(50)
+		expect(state.asked).toEqual([20, 50])
+	})
+
+	it("holds the other sections to a quarter when evidence needs the room", async () => {
+		await fullSlate()
+		await session(
+			"s1",
+			Array.from({ length: 20 }, (_, n) => ({
+				id: `t${n}`,
+				role: "user" as const,
+				body: words(`note${n}`, 800),
+			})),
+		)
+		hits(...events.map((event) => event.eventId as string))
+
+		const result = await bundle({ tokenBudget: 2000 })
+		const others = result.sections
+			.filter((section) => section.kind !== "query-evidence")
+			.reduce((total, section) => total + section.estimatedTokens, 0)
+
+		expect(others).toBeGreaterThan(0)
+		expect(others).toBeLessThanOrEqual(500)
+	})
+
+	it("gives the other sections the room evidence does not need", async () => {
+		await fullSlate()
+		await session("s1", [{ id: "u1", role: "user", body: "one short note" }])
+		hits("u1")
+
+		const result = await bundle({ tokenBudget: 2000 })
+		const slate = result.sections.find((s) => s.kind === "active-slate")
+
+		expect(slate?.items).toHaveLength(4)
+		expect(slate?.estimatedTokens).toBeGreaterThan(500)
+	})
+})
+
+/** Two sessions of two exchanges each, then six later turns that fill recent events. */
+async function conversations(scope: "agent" | "session" = "agent") {
+	const talk = (prefix: string): Turn[] => [
+		{ id: `${prefix}-q1`, role: "user", body: `${prefix} first question` },
+		{ id: `${prefix}-a1`, role: "assistant", body: `${prefix} first reply` },
+		{ id: `${prefix}-q2`, role: "user", body: `${prefix} second question` },
+		{ id: `${prefix}-a2`, role: "assistant", body: `${prefix} second reply` },
+	]
+	await session("older", talk("older"), { scope })
+	await session("newer", talk("newer"), { scope, minute: 100 })
+	await session(
+		"later",
+		Array.from({ length: 6 }, (_, n) => ({
+			id: `later-${n}`,
+			role: n % 2 ? ("assistant" as const) : ("user" as const),
+			body: `later chatter ${n}`,
+		})),
+		{ scope, minute: 200 },
+	)
+}
+
+const evidencePaths = (result: MemoryContextBundle) =>
+	result.sections
+		.filter((section) => section.kind === "query-evidence")
+		.flatMap((section) => section.items.map((item) => item.path))
+const paths = (...ids: string[]) => ids.map((id) => `events/${id}`)
+
+describe("question-and-answer pairs", () => {
+	it("delivers a user hit with the reply that follows it", async () => {
+		await conversations()
+		hits("older-q2")
+
+		const result = await bundle()
+
+		expect(evidencePaths(result)).toEqual(paths("older-q2", "older-a2"))
+		expect(result.rendered).toContain("older second reply")
+		expect(result.metadata.failures).toEqual([])
+	})
+
+	it("delivers an assistant hit with the question before it", async () => {
+		await conversations()
+		hits("older-a1")
+
+		expect(evidencePaths(await bundle())).toEqual(paths("older-q1", "older-a1"))
+	})
+
+	it("pairs in session scope too, without the turns around the exchange", async () => {
+		await conversations("session")
+		hits("older-q2")
+
+		const result = await bundle({ scope: "session", sessionId: "older" })
+
+		expect(evidencePaths(result)).toEqual(paths("older-q2", "older-a2"))
+	})
+
+	it("leaves a hit alone when the neighbor on that side is not its counterpart", async () => {
+		await session("s1", [
+			{ id: "u1", role: "user", body: "first of two questions" },
+			{ id: "u2", role: "user", body: "second of two questions" },
+		])
+		hits("u1")
+
+		expect(evidencePaths(await bundle())).toEqual(paths("u1"))
+	})
+
+	it("never pairs with an expired turn or another tenant's turn", async () => {
+		await session("s1", [{ id: "u1", role: "user", body: "question" }])
+		await session("s1", [{ id: "gone", role: "assistant", body: "expired" }], {
+			minute: 1,
+			override: { expiresAt: new Date(START) },
+		})
+		await session("s2", [{ id: "u2", role: "user", body: "question" }])
+		await session("s2", [{ id: "theirs", role: "assistant", body: "secret" }], {
+			minute: 1,
+			override: { agentId: "a2", scopeRef: "agent:a2" },
+		})
+		hits("u1", "u2")
+
+		const result = await bundle()
+
+		expect(evidencePaths(result)).toEqual(paths("u1", "u2"))
+		expect(result.rendered).not.toContain("secret")
+	})
+
+	it("does not let a partner take a hit's place under maxEvidenceItems", async () => {
+		await conversations()
+		hits("newer-q1", "older-q1")
+
+		const result = await bundle({ maxEvidenceItems: 2 })
+
+		expect(evidencePaths(result)).toEqual(
+			paths("older-q1", "older-a1", "newer-q1", "newer-a1"),
+		)
+	})
+
+	it("drops the partner, not the hit, when only the hit fits", async () => {
+		await session("s1", [
+			{ id: "u1", role: "user", body: "the question" },
+			{ id: "a1", role: "assistant", body: words("long", 4000) },
+		])
+		hits("u1")
+
+		expect(evidencePaths(await bundle({ tokenBudget: 300 }))).toEqual(
+			paths("u1"),
+		)
+	})
+
+	it("renders turns in time order with date and author, whatever the search order", async () => {
+		await conversations()
+		hits("newer-a2", "older-q1")
+
+		const result = await bundle()
+
+		expect(evidencePaths(result)).toEqual(
+			paths("older-q1", "older-a1", "newer-q2", "newer-a2"),
+		)
+		expect(result.rendered).toMatch(
+			/- \[user\] .*\[2026-01-01T00:00:00Z\]: "older first question"/,
+		)
+		expect(result.rendered).toMatch(
+			/- \[agent\] .*\[2026-01-01T00:01:00Z\]: "Assistant: older first reply"/,
+		)
+	})
+
+	it("renders no turn twice across sections", async () => {
+		await conversations()
+		hits("later-4", "later-5", "older-q1", "older-a1")
+
+		const result = await bundle()
+		const rendered = events.map((e) => shown(result, e.eventId))
+
+		expect(Math.max(...rendered)).toBe(1)
+		for (const id of ["later-4", "later-5", "older-q1", "older-a1"]) {
+			expect(shown(result, id)).toBe(1)
+		}
+	})
+
+	it("keeps facts apart from conversation turns, each with its author", async () => {
+		await conversations()
+		hits("older-q1")
+		state.hits.push({
+			path: "structured:fact:pet",
+			startLine: 0,
+			endLine: 0,
+			score: 0.5,
+			snippet: "has a pelican",
+			source: "structured",
+			derivation: "user-extracted",
+		})
+
+		const evidence = (await bundle()).sections.filter(
+			(section) => section.kind === "query-evidence",
+		)
+
+		expect(evidence.map((section) => section.title)).toEqual([
+			"Conversation Evidence",
+			"Direct Evidence",
+		])
+		expect(evidence.map((section) => section.items.length)).toEqual([2, 1])
+	})
+})
+
+describe("bundles without a query", () => {
+	it("renders the wake-up context byte for byte as before", async () => {
+		await fullSlate()
+		await session("s1", [
+			{ id: "u1", role: "user", body: "my pelican is called Kevin" },
+		])
+
+		const result = await ops().buildContextBundle({ mode: "wake-up" })
+
+		expect(result.metadata.tokenBudget).toBe(250)
+		expect(result.rendered).toMatchInlineSnapshot(`
+			"## Active Slate
+			"Highest-salience durable state assembled from structured memory, procedures, and recent anchors."
+			- [unattributed] "standing-fact-1" [2026-01-01T00:00:00Z]: "standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1 standing fact 1" ("structured:fact:standing-fact-1?scope=agent&scopeRef=agent%3Aa1")
+
+			## Recent Events
+			"Most recent conversation anchors in the requested scope.""
+		`)
+	})
+})

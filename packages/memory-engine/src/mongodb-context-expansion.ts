@@ -55,6 +55,140 @@ async function readNearest(
 	return rows.sort((a, b) => direction * compareTurns(a, b)).slice(0, take)
 }
 
+type SessionTurn = {
+	result: MemorySearchResult
+	sessionId: string
+	timestamp: Date
+}
+
+/** The results that are events of a session, so they have neighbors. */
+function sessionTurns(results: MemorySearchResult[]): SessionTurn[] {
+	return results.flatMap((result) =>
+		result.path.startsWith("events/") && result.sessionId && result.timestamp
+			? [{ result, sessionId: result.sessionId, timestamp: result.timestamp }]
+			: [],
+	)
+}
+
+/**
+ * Up to `windowSize` turns on one side of each hit, nearest first. A lookup
+ * that fails is empty and reported, one row per distinct stage and reason.
+ */
+async function readNeighbours(params: {
+	db: Db
+	prefix: string
+	agentId: string
+	scope: MemoryScope
+	scopeRef: string
+	lookups: Array<{ hit: SessionTurn; direction: 1 | -1 }>
+	windowSize: number
+	operation: string
+}): Promise<{ found: Document[][]; failures: SectionFailure[] }> {
+	const { agentId, scope, scopeRef, lookups, windowSize } = params
+	if (lookups.length === 0) return { found: [], failures: [] }
+	const collector = new SectionFailureCollector({
+		log,
+		operation: params.operation,
+	})
+	const collection = eventsCollection(params.db, params.prefix)
+	const lifecycle = buildEventLifecycleClause()
+
+	const fetchSide = async (
+		{ result, sessionId, timestamp }: SessionTurn,
+		direction: 1 | -1,
+	): Promise<Document[]> => {
+		const eventId = result.path.slice("events/".length)
+		const [from, past] = direction === 1 ? ["$gte", "$gt"] : ["$lte", "$lt"]
+		const namespace = { agentId, scope, scopeRef, sessionId }
+		// RET-10: neighbor candidates are events — apply the same lifecycle
+		// guard the events search lanes apply so an expired, invalidated, or
+		// not-yet-valid turn cannot re-enter context as an expanded neighbor.
+		const fromHit = await readNearest(
+			collection,
+			{
+				...namespace,
+				timestamp: { [from]: timestamp },
+				...mergeQueryClauses(lifecycle, {
+					$or: [
+						{ timestamp: { [past]: timestamp } },
+						{ eventId: { [from]: eventId } },
+					],
+				}),
+			},
+			direction,
+			windowSize + 1,
+		)
+		if (fromHit[0]?.eventId === eventId) return fromHit.slice(1)
+		if (
+			!fromHit.some((row) => row.timestamp.getTime() === timestamp.getTime())
+		) {
+			return fromHit.slice(0, windowSize)
+		}
+		// The hit itself is not visible, so its place among same-time turns is
+		// unknown: take only strictly earlier or later ones.
+		return readNearest(
+			collection,
+			{ ...namespace, timestamp: { [past]: timestamp }, ...lifecycle },
+			direction,
+			windowSize,
+		)
+	}
+
+	const found: Document[][] = lookups.map(() => [])
+	let nextLookup = 0
+	const workers = Array.from(
+		{ length: Math.min(CONTEXT_EXPANSION_MAX_CONCURRENCY, lookups.length) },
+		async () => {
+			while (nextLookup < lookups.length) {
+				const index = nextLookup++
+				const { hit, direction } = lookups[index]
+				try {
+					found[index] = await fetchSide(hit, direction)
+				} catch (err) {
+					collector.fail("context-expansion", "lane", err, {
+						lane: "raw-window",
+					})
+				}
+			}
+		},
+	)
+	await Promise.all(workers)
+
+	const seen = new Set<string>()
+	return {
+		found,
+		failures: collector.failures.filter((row) => {
+			const key = `${row.stage}:${row.outcome}:${row.reason}`
+			if (seen.has(key)) return false
+			seen.add(key)
+			return true
+		}),
+	}
+}
+
+function neighbourResult(event: Document, score: number): MemorySearchResult {
+	const eventPath = `events/${event.eventId}`
+	return {
+		path: eventPath,
+		filePath: eventPath,
+		startLine: 0,
+		endLine: 0,
+		score,
+		snippet: renderEventChunkText({
+			role: event.role,
+			body: event.body,
+		}),
+		source: "conversation",
+		sourceType: "conversation",
+		// RET-09: neighboring turns carry their authoring role —
+		// expanded context should classify like the lane results.
+		role: event.role,
+		derivation: derivationFromRole(event.role),
+		sessionId: event.sessionId,
+		timestamp: event.timestamp,
+	}
+}
+
 /**
  * Expand search results by fetching neighbor events (N-1, N+1 by timestamp,
  * then eventId) from the same session for event-based chunks.
@@ -107,115 +241,31 @@ export async function expandSearchContext(params: {
 		windowSize = 1,
 	} = params
 	const maxResults = params.maxResults ?? results.length + 10
-	const collector = new SectionFailureCollector({
-		log,
-		operation: "expandSearchContext",
-	})
-	const distinctFailures = (): SectionFailure[] => {
-		const seen = new Set<string>()
-		return collector.failures.filter((row) => {
-			const key = `${row.stage}:${row.outcome}:${row.reason}`
-			if (seen.has(key)) return false
-			seen.add(key)
-			return true
-		})
-	}
-
-	// Identify event-based chunks that can be expanded
-	const expandable: Array<{
-		result: MemorySearchResult
-		sessionId: string
-		timestamp: Date
-	}> = []
-	const existingPaths = new Set(results.map((r) => r.path))
-
-	for (const r of results) {
-		if (r.path.startsWith("events/") && r.sessionId && r.timestamp) {
-			expandable.push({
-				result: r,
-				sessionId: r.sessionId,
-				timestamp: r.timestamp,
-			})
-		}
-	}
-
-	if (expandable.length === 0) {
+	const hits = sessionTurns(results)
+	if (hits.length === 0) {
 		return { results, failures: [] }
-	}
-
-	const collection = eventsCollection(db, prefix)
-	const lifecycle = buildEventLifecycleClause()
-
-	const fetchSide = async (
-		{ result, sessionId, timestamp }: (typeof expandable)[number],
-		direction: 1 | -1,
-	): Promise<Document[]> => {
-		const eventId = result.path.slice("events/".length)
-		const [from, past] = direction === 1 ? ["$gte", "$gt"] : ["$lte", "$lt"]
-		const namespace = { agentId, scope, scopeRef, sessionId }
-		// RET-10: neighbor candidates are events — apply the same lifecycle
-		// guard the events search lanes apply so an expired, invalidated, or
-		// not-yet-valid turn cannot re-enter context as an expanded neighbor.
-		const fromHit = await readNearest(
-			collection,
-			{
-				...namespace,
-				timestamp: { [from]: timestamp },
-				...mergeQueryClauses(lifecycle, {
-					$or: [
-						{ timestamp: { [past]: timestamp } },
-						{ eventId: { [from]: eventId } },
-					],
-				}),
-			},
-			direction,
-			windowSize + 1,
-		)
-		if (fromHit[0]?.eventId === eventId) return fromHit.slice(1)
-		if (
-			!fromHit.some((row) => row.timestamp.getTime() === timestamp.getTime())
-		) {
-			return fromHit.slice(0, windowSize)
-		}
-		// The hit itself is not visible, so its place among same-time turns is
-		// unknown: take only strictly earlier or later ones.
-		return readNearest(
-			collection,
-			{ ...namespace, timestamp: { [past]: timestamp }, ...lifecycle },
-			direction,
-			windowSize,
-		)
 	}
 
 	// Hits in first-appearance session order, so the output is deterministic
 	// regardless of fetch completion order.
-	const sessionOrder = [...new Set(expandable.map((hit) => hit.sessionId))]
-	const hits = sessionOrder.flatMap((sessionId) =>
-		expandable.filter((hit) => hit.sessionId === sessionId),
-	)
-	const lookups = hits.flatMap((hit) =>
-		([-1, 1] as const).map((direction) => ({ hit, direction })),
-	)
-	const found: Document[][] = lookups.map(() => [])
-	let nextLookup = 0
-	const workers = Array.from(
-		{ length: Math.min(CONTEXT_EXPANSION_MAX_CONCURRENCY, lookups.length) },
-		async () => {
-			while (nextLookup < lookups.length) {
-				const index = nextLookup++
-				const { hit, direction } = lookups[index]
-				try {
-					found[index] = await fetchSide(hit, direction)
-				} catch (err) {
-					collector.fail("context-expansion", "lane", err, {
-						lane: "raw-window",
-					})
-				}
-			}
-		},
-	)
-	await Promise.all(workers)
+	const sessionOrder = [...new Set(hits.map((hit) => hit.sessionId))]
+	const lookups = sessionOrder
+		.flatMap((sessionId) => hits.filter((hit) => hit.sessionId === sessionId))
+		.flatMap((hit) =>
+			([-1, 1] as const).map((direction) => ({ hit, direction })),
+		)
+	const { found, failures } = await readNeighbours({
+		db,
+		prefix,
+		agentId,
+		scope,
+		scopeRef,
+		lookups,
+		windowSize,
+		operation: "expandSearchContext",
+	})
 
+	const existingPaths = new Set(results.map((r) => r.path))
 	const neighbors: MemorySearchResult[] = []
 	for (const [index, { direction, hit }] of lookups.entries()) {
 		// Each side arrives nearest first; emit both in chronological order.
@@ -226,31 +276,12 @@ export async function expandSearchContext(params: {
 				continue // Already in results, skip
 			}
 			existingPaths.add(eventPath)
-
-			neighbors.push({
-				path: eventPath,
-				filePath: eventPath,
-				startLine: 0,
-				endLine: 0,
-				score: hit.result.score * 0.95,
-				snippet: renderEventChunkText({
-					role: event.role,
-					body: event.body,
-				}),
-				source: "conversation",
-				sourceType: "conversation",
-				// RET-09: neighboring turns carry their authoring role —
-				// expanded context should classify like the lane results.
-				role: event.role,
-				derivation: derivationFromRole(event.role),
-				sessionId: event.sessionId,
-				timestamp: event.timestamp,
-			})
+			neighbors.push(neighbourResult(event, hit.result.score * 0.95))
 		}
 	}
 
 	if (neighbors.length === 0) {
-		return { results, failures: distinctFailures() }
+		return { results, failures }
 	}
 
 	// Combine and cap at maxResults (drop lowest-scored tail)
@@ -258,6 +289,52 @@ export async function expandSearchContext(params: {
 	combined.sort((a, b) => b.score - a.score)
 	return {
 		results: combined.slice(0, maxResults),
-		failures: distinctFailures(),
+		failures,
 	}
+}
+
+/**
+ * The other turn of each conversation hit's exchange, keyed by the hit's path:
+ * the reply that follows a user turn, or the user turn before an assistant one.
+ * A partner that is a hit itself is returned as that hit.
+ */
+export async function findRoundPartners(params: {
+	db: Db
+	prefix: string
+	agentId: string
+	scope: MemoryScope
+	scopeRef: string
+	results: MemorySearchResult[]
+}): Promise<{
+	partners: Map<string, MemorySearchResult>
+	failures: SectionFailure[]
+}> {
+	const lookups = sessionTurns(params.results)
+		.filter(
+			({ result }) => result.role === "user" || result.role === "assistant",
+		)
+		.map((hit) => ({
+			hit,
+			direction: hit.result.role === "user" ? (1 as const) : (-1 as const),
+		}))
+	const { found, failures } = await readNeighbours({
+		...params,
+		lookups,
+		windowSize: 1,
+		operation: "findRoundPartners",
+	})
+
+	const hitsByPath = new Map(params.results.map((r) => [r.path, r]))
+	const partners = new Map<string, MemorySearchResult>()
+	for (const [index, { hit }] of lookups.entries()) {
+		const event = found[index][0]
+		const counterpart = hit.result.role === "user" ? "assistant" : "user"
+		if (event?.role !== counterpart) continue
+		partners.set(
+			hit.result.path,
+			hitsByPath.get(`events/${event.eventId}`) ??
+				neighbourResult(event, hit.result.score),
+		)
+	}
+	return { partners, failures }
 }

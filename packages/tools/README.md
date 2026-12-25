@@ -33,6 +33,8 @@ Lifecycle-history tools remain outside this change.
 
 `withMemongo` (Vercel AI SDK) and `createOpenAIMiddleware` (OpenAI SDK) fetch context from the API for each model call. They do not reuse earlier rendered responses, so each call reaches the server's current authorization and retrieval checks. Turn capture sends conversation events with idempotency keys. The `_clearCache` export from `@memongo/tools/vercel` remains a callable no-op for compatibility.
 
+Set `tokenBudget` to size the injected context. Unset, the server default applies: 4,000 tokens for a request with a user query (16,000 at most). A wake-up context is always 250.
+
 Middleware options accept `scope` and `scopeRef`. Vercel calls can override them through `providerOptions.memongo`; OpenAI uses constructor options. Explicit refs are trimmed. A request supplying `scope` must also supply its ref, or use `scope: "user"` with a nonblank `userId`, which derives `user:<trimmed id>`. A request without `scope` can inherit the constructor ref, except that a request supplying `userId` under user scope derives its own user ref. A blank user override cannot inherit the constructor user ref. Context reads and turn writes send the same coordinates. `userId` alone preserves the existing scope default.
 
 These are trusted-host coordinates, not end-user authentication. An unrestricted API key accepts caller-chosen refs; hosts must assign distinct coordinates to their users and enforce authorization. Scoped API-key checks remain server-side. Missing user identity with explicit user scope and no ref remains an API error, reported through the existing middleware failure hook.
