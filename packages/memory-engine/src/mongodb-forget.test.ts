@@ -150,7 +150,6 @@ describe("forget with the preview's token", () => {
 			"structured:fact:locker",
 		])
 		expect(ids(receipt.related)).toEqual([
-			"events/m2",
 			"structured:fact:gym-bag",
 			"structured:fact:routine",
 		])

@@ -34,10 +34,11 @@ async function forget(fake: StatefulMongoFake, ids: string[]) {
 			admission: await admit(fake),
 		})
 	const preview = (await call(ids)) as ForgetPreview
-	return (await call(
+	const receipt = (await call(
 		preview.items.map((item) => item.id),
 		preview.token,
 	)) as ForgetReceipt
+	return { ...receipt, preview }
 }
 
 async function add(
@@ -206,7 +207,12 @@ async function seed(fake: StatefulMongoFake) {
 		sourceEventIds: ["m1"],
 	})
 	await add(fake, "query_cache", { ...OWN, results: [{ snippet: BODY }] })
-	await add(fake, "recall_traces", { ...OWN, traceId: "t1", query: BODY })
+	await add(fake, "recall_traces", {
+		...OWN,
+		traceId: "t1",
+		query: BODY,
+		topHitIds: ["structured:fact:label"],
+	})
 	await add(fake, "access_events", {
 		meta: { agentId: AGENT, collection: "structured_mem" },
 		memoryId: "label",
@@ -380,9 +386,9 @@ describe("forget stays inside its scope", () => {
 			searchText: `Collect a parcel. ${BODY}`,
 		})
 
-		const receipt = await forget(fake, ["events/m1"])
+		const { preview } = await forget(fake, ["events/m1"])
 
-		expect(receipt.related.map((row) => row.id)).toEqual(["procedure:collect"])
+		expect(preview.related.map((row) => row.id)).toEqual(["procedure:collect"])
 	})
 })
 
@@ -398,8 +404,8 @@ describe("literal copies", () => {
 			message("m3", "$500 cash is in drawer 77."),
 		)
 
-		const receipt = await forget(fake, ["events/m1"])
+		const { preview } = await forget(fake, ["events/m1"])
 
-		expect(receipt.related.map((row) => row.id)).toEqual(["events/m2"])
+		expect(preview.related.map((row) => row.id)).toEqual(["events/m2"])
 	})
 })

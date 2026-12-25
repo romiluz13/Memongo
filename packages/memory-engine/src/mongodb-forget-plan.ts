@@ -20,7 +20,8 @@ import {
 	structuredMemRevisionsCollection,
 } from "./mongodb-schema.js"
 
-export type ForgetKind = MemoryId["kind"]
+/** The last two are only ever related: no id of theirs can be passed. */
+export type ForgetKind = MemoryId["kind"] | "document" | "derived"
 
 export type ForgetItem = {
 	id: string
@@ -30,11 +31,14 @@ export type ForgetItem = {
 }
 
 export type ForgetEntry = ForgetItem & {
+	kind: MemoryId["kind"]
 	target: MemoryId
 	doc: Document
 	revision: string
 	/** Deleted with its message, whether or not the caller passes its id. */
 	copy: boolean
+	/** Every message it cites, in its history too. */
+	cites: string[]
 }
 
 export type ForgetPlan = {
@@ -42,10 +46,6 @@ export type ForgetPlan = {
 	related: Map<string, ForgetItem>
 	missing: string[]
 }
-
-// A shorter text such as "yes" occurs inside unrelated rows.
-const MIN_CONTAINED_TEXT = 12
-const MAX_COMPARED_TEXT = 1000
 
 export const strings = (value: unknown): string[] =>
 	Array.isArray(value) ? value.map((item) => String(item)) : []
@@ -57,43 +57,7 @@ export function citedEventIds(doc: Document): string[] {
 	]
 }
 
-// ASCII only, as MongoDB's $toLower is, so both tests below fold alike.
-const fold = (text: string) =>
-	text.replace(/[A-Z]+/g, (run) => run.toLowerCase())
-
-const needleOf = (original: string) => ({
-	wanted: fold(original.slice(0, MAX_COMPARED_TEXT)),
-	contained: original.length >= MIN_CONTAINED_TEXT,
-})
-
-/** Whether `text` repeats `original`: contains it, or for a short one equals it. */
-export function repeats(text: unknown, original: string): boolean {
-	if (typeof text !== "string") return false
-	const { wanted, contained } = needleOf(original)
-	return contained ? fold(text).includes(wanted) : fold(text) === wanted
-}
-
-/**
- * `repeats` as a filter: a literal scan inside the transaction, where Search
- * cannot be read and would lag behind the writes anyway.
- */
-export function repeatsFilter(field: string, original: string): Document {
-	const { wanted, contained } = needleOf(original)
-	const value = {
-		$toLower: {
-			$cond: [{ $eq: [{ $type: `$${field}` }, "string"] }, `$${field}`, ""],
-		},
-	}
-	// $literal: a text that starts with "$" is not a field path.
-	const needle = { $literal: wanted }
-	return {
-		$expr: contained
-			? { $gte: [{ $indexOfCP: [value, needle] }, 0] }
-			: { $eq: [value, needle] },
-	}
-}
-
-function textOf(kind: ForgetKind, doc: Document): string {
+export function textOf(kind: MemoryId["kind"], doc: Document): string {
 	switch (kind) {
 		case "message":
 			return String(doc.body ?? "")
@@ -108,7 +72,7 @@ function textOf(kind: ForgetKind, doc: Document): string {
 	}
 }
 
-function revisionOf(kind: ForgetKind, doc: Document): string {
+function revisionOf(kind: MemoryId["kind"], doc: Document): string {
 	const updated =
 		doc.updatedAt instanceof Date ? doc.updatedAt.toISOString() : ""
 	switch (kind) {
@@ -138,11 +102,26 @@ export function itemDigest(partition: Partition, entry: ForgetEntry): string {
 		.slice(0, 32)
 }
 
-const inPartition = (partition: Partition, doc: Document) =>
+export const inPartition = (partition: Partition, doc: Document) =>
 	(doc.scope ?? "agent") === partition.scope &&
 	(doc.scopeRef ?? `agent:${partition.agentId}`) === partition.scopeRef
 
-type Kind = {
+/** An id in another partition carries it, and keeps its text to itself. */
+export function relatedEntry(
+	partition: Partition,
+	{ id, kind, text }: Pick<ForgetItem, "id" | "kind" | "text">,
+	doc: Document,
+	reason: string,
+): ForgetItem {
+	if (inPartition(partition, doc)) return { id, kind, text, reason }
+	const where = new URLSearchParams({
+		scope: String(doc.scope ?? "agent"),
+		scopeRef: String(doc.scopeRef ?? `agent:${partition.agentId}`),
+	})
+	return { id: `${id}?${where}`, kind, text: "", reason }
+}
+
+export type Kind = {
 	kind: "fact" | "procedure"
 	current: Collection
 	revisions: Collection
@@ -191,7 +170,8 @@ export function derivedKinds(db: Db, prefix: string): [Kind, Kind] {
 
 /**
  * Everything `ids` would take with it in this partition (`items`), and what
- * only mentions it (`related`, never deleted unless the caller asks by id).
+ * cites the same messages (`related`, never deleted unless asked by id). Runs
+ * inside the delete's transaction: ids and keys only, no text.
  */
 export async function planForget(params: {
 	db: Db
@@ -214,6 +194,7 @@ export async function planForget(params: {
 		target: MemoryId,
 		doc: Document,
 		reason: string,
+		cites: string[] = [],
 		copy = false,
 	) => {
 		if (items.has(target.id)) return
@@ -227,23 +208,13 @@ export async function planForget(params: {
 			doc,
 			revision: revisionOf(target.kind, doc),
 			copy,
+			cites,
 		})
 	}
-	// An id in another partition carries it, so it cannot be read as our own.
 	const relate = (target: MemoryId, doc: Document, reason: string) => {
-		const id = inPartition(partition, doc)
-			? target.id
-			: `${target.id}?${new URLSearchParams({
-					scope: String(doc.scope ?? "agent"),
-					scopeRef: String(doc.scopeRef ?? `agent:${agentId}`),
-				})}`
-		if (items.has(id) || related.has(id)) return
-		related.set(id, {
-			id,
-			kind: target.kind,
-			text: textOf(target.kind, doc),
-			reason,
-		})
+		const text = textOf(target.kind, doc)
+		const row = relatedEntry(partition, { ...target, text }, doc, reason)
+		if (!items.has(row.id) && !related.has(row.id)) related.set(row.id, row)
 	}
 	const messageTarget = (doc: Document): MemoryId => ({
 		kind: "message",
@@ -288,12 +259,24 @@ export async function planForget(params: {
 		}
 	}
 	// A correction keeps the older value in history, and that value came from
-	// the older message.
-	const citationsWithHistory = async (kind: Kind, doc: Document) => {
+	// the older message. `introduced` is what the current value added.
+	const sourcesOf = async (kind: Kind, doc: Document) => {
 		const revisions = await kind.revisions
 			.find(kind.identity(doc), options)
+			.sort({ revision: 1 })
 			.toArray()
-		return [...new Set([doc, ...revisions].flatMap(citedEventIds))]
+		const value = (row: Document) => row.value ?? row.searchText
+		const rows = [...revisions, doc]
+		let first = rows.length - 1
+		while (first > 0 && value(rows[first - 1]) === value(doc)) first--
+		const before = new Set(rows.slice(0, first).flatMap(citedEventIds))
+		return {
+			all: [...new Set(rows.flatMap(citedEventIds))],
+			introduced: rows
+				.slice(first)
+				.flatMap(citedEventIds)
+				.filter((id) => !before.has(id)),
+		}
 	}
 
 	const { parsed, foreign } = parseMemoryIds(params.ids, partition)
@@ -305,16 +288,17 @@ export async function planForget(params: {
 			missing.push(target.id)
 			continue
 		}
-		add(target, doc, "requested")
 		const cited =
 			target.kind === "fact"
-				? await citationsWithHistory(facts, doc)
+				? (await sourcesOf(facts, doc)).all
 				: target.kind === "procedure"
-					? await citationsWithHistory(procedures, doc)
-					: target.kind === "quarantine"
-						? strings(doc.sourceEventIds)
-						: []
-		for (const eventId of cited) sources.set(eventId, target.id)
+					? (await sourcesOf(procedures, doc)).all
+					: target.kind === "message"
+						? []
+						: strings(doc.sourceEventIds)
+		add(target, doc, "requested", cited)
+		if (target.kind !== "episode")
+			for (const eventId of cited) sources.set(eventId, target.id)
 	}
 
 	for (const [eventId, citer] of sources) {
@@ -330,9 +314,9 @@ export async function planForget(params: {
 			)
 	}
 
-	const messages = () =>
-		[...items.values()].filter((entry) => entry.kind === "message")
-	const eventIds = messages().map((entry) => String(entry.doc.eventId))
+	const eventIds = [...items.values()]
+		.filter((entry) => entry.kind === "message")
+		.map((entry) => String(entry.doc.eventId))
 	const cited = new Set(eventIds)
 
 	if (eventIds.length > 0) {
@@ -354,29 +338,25 @@ export async function planForget(params: {
 				if (!doc) continue
 				const target = kind.target(doc)
 				if (!inPartition(partition, doc)) {
-					relate(
-						target,
-						doc,
-						"built from a forgotten message, in another scope",
-					)
+					relate(target, doc, "cites a forgotten message, in another scope")
 					continue
 				}
-				const all = await citationsWithHistory(kind, doc)
+				const { all, introduced } = await sourcesOf(kind, doc)
 				const runId = String(doc.sourceAgent?.runId ?? "")
 				if (cited.has(runId)) all.push(runId)
-				if (all.every((eventId) => cited.has(eventId)))
-					add(target, doc, "built only from forgotten messages")
+				const basis = introduced.length > 0 ? introduced : all
+				if (basis.every((eventId) => cited.has(eventId)))
+					add(target, doc, "built only from forgotten messages", all)
 				else relate(target, doc, "also has other sources")
 			}
 		}
 	}
 
-	const values = new Set(
-		[...items.values()]
-			.filter((entry) => entry.kind === "fact")
-			.map((entry) => entry.text),
+	const chosenFacts = [...items.values()].flatMap((entry) =>
+		entry.target.kind === "fact" ? [{ ...entry.target, text: entry.text }] : [],
 	)
-	if (values.size > 0) {
+	if (chosenFacts.length > 0) {
+		const values = new Set(chosenFacts.map((fact) => fact.text))
 		const inferred = await facts.current
 			.find(
 				{ ...partition, "provenance.derivedFrom": { $in: [...values] } },
@@ -388,53 +368,43 @@ export async function planForget(params: {
 				add(facts.target(doc), doc, "inferred only from forgotten facts")
 			else relate(facts.target(doc), doc, "also inferred from other facts")
 		}
+		const pending = await quarantine
+			.find(
+				{
+					agentId,
+					$or: chosenFacts.map((fact) => ({
+						"structuredCandidate.type": fact.type,
+						"structuredCandidate.key": fact.key,
+					})),
+				},
+				options,
+			)
+			.toArray()
+		for (const row of pending)
+			if (inPartition(partition, row))
+				add(
+					quarantineTarget(row),
+					row,
+					"a pending version of a forgotten fact",
+					strings(row.sourceEventIds),
+				)
 	}
 
-	const texts = [
-		...new Set(
-			[...items.values()]
-				.filter((entry) => entry.kind === "message" || entry.kind === "fact")
-				.map((entry) => entry.text)
-				.filter(Boolean),
-		),
-	]
-	const repeatsForgotten = (text: unknown) =>
-		texts.some((original) => repeats(text, original))
-
 	if (eventIds.length > 0) {
-		const quarantined = await quarantine
-			.find({ agentId, sourceEventIds: { $in: eventIds } }, options)
-			.toArray()
-		for (const row of quarantined)
-			add(
+		const citing = { agentId, sourceEventIds: { $in: eventIds } }
+		const copy = (target: MemoryId, row: Document, reason: string) =>
+			inPartition(partition, row)
+				? add(target, row, reason, strings(row.sourceEventIds), true)
+				: relate(target, row, "cites a forgotten message, in another scope")
+		for (const row of await quarantine.find(citing, options).toArray())
+			copy(
 				quarantineTarget(row),
 				row,
 				"holds a forgotten message and is deleted with it",
-				true,
 			)
-	}
-	if (texts.length > 0) {
-		const identities = new Set([...items.keys()])
-		for (const row of await quarantine.find({ agentId }, options).toArray()) {
-			if (!inPartition(partition, row)) continue
-			const candidate = row.structuredCandidate
-			if (
-				repeatsForgotten(row.content) ||
-				repeatsForgotten(candidate?.value) ||
-				(candidate &&
-					identities.has(factId(String(candidate.type), String(candidate.key))))
-			)
-				add(quarantineTarget(row), row, "a pending copy of a forgotten text")
-		}
-	}
-
-	if (eventIds.length > 0) {
-		const summaries = await episodes
-			.find({ agentId, sourceEventIds: { $in: eventIds } }, options)
-			.toArray()
-		for (const row of summaries) {
+		for (const row of await episodes.find(citing, options).toArray()) {
 			const kept = strings(row.sourceEventIds).filter((id) => !cited.has(id))
-			add(
+			copy(
 				{
 					kind: "episode",
 					id: episodeEntryId(String(row.episodeId)),
@@ -442,49 +412,8 @@ export async function planForget(params: {
 				},
 				row,
 				`summarizes a forgotten message and is deleted with it; ${kept.length} other message(s) lose this summary`,
-				true,
 			)
 		}
-	}
-
-	for (const { doc } of messages()) {
-		if (doc.role !== "user" || !doc.sessionId) continue
-		const [reply] = await events
-			.find(
-				{
-					...partition,
-					sessionId: doc.sessionId,
-					$or: [
-						{ timestamp: { $gt: doc.timestamp } },
-						{ timestamp: doc.timestamp, eventId: { $gt: doc.eventId } },
-					],
-				},
-				options,
-			)
-			.sort({ timestamp: 1, eventId: 1 })
-			.limit(1)
-			.toArray()
-		if (reply?.role === "assistant")
-			relate(messageTarget(reply), reply, "the reply to a forgotten message")
-	}
-
-	if (texts.length > 0) {
-		const repeatedIn = async (collection: Collection, field: string) =>
-			collection
-				.find(
-					{
-						...partition,
-						$or: texts.map((original) => repeatsFilter(field, original)),
-					},
-					options,
-				)
-				.toArray()
-		for (const doc of await repeatedIn(events, "body"))
-			relate(messageTarget(doc), doc, "repeats a forgotten text")
-		for (const doc of await repeatedIn(facts.current, "value"))
-			relate(facts.target(doc), doc, "repeats a forgotten text")
-		for (const doc of await repeatedIn(procedures.current, "searchText"))
-			relate(procedures.target(doc), doc, "repeats a forgotten text")
 	}
 
 	return { items, related, missing }

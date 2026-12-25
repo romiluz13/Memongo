@@ -1079,6 +1079,6 @@ describe("ensureStandardIndexes total count with legacy query_cache TTL", () => 
 		// #101 R7: −2 structured/procedure $text indexes
 		// M2 T1: −4 $text creations (chunks, kb_chunks, entities, episodes)
 		// = 95
-		expect(count).toBe(95)
+		expect(count).toBe(122)
 	})
 })

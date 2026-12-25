@@ -230,6 +230,52 @@ describe("forget on a real replica set", () => {
 		expect(await collectionsHolding(db, token)).toEqual([])
 		expect(await collectionsHolding(db, "client-key-1")).toEqual([])
 	})
+
+	it("previews and confirms among 3,000 unrelated and 3,000 repeating rows", async () => {
+		const agentId = "forget-size"
+		const body = "The spare key is under the blue pot."
+		const { eventId } = await writeEvent({
+			db,
+			prefix: PREFIX,
+			event: {
+				eventId: "size-0",
+				agentId,
+				role: "user",
+				body,
+				...PARTITION,
+			},
+		})
+		const events = db.collection(`${PREFIX}events`)
+		const template = await events.findOne(
+			{ eventId },
+			{ projection: { _id: 0 } },
+		)
+		await events.insertMany(
+			Array.from({ length: 6000 }, (_, i) => ({
+				...template,
+				eventId: `size-${i + 1}`,
+				body: i % 2 === 0 ? `Unrelated note ${i}.` : `${body} Copy ${i}.`,
+			})),
+		)
+
+		const previewStart = performance.now()
+		const preview = (await forget(db, agentId, {
+			ids: [`events/${eventId}`],
+		})) as ForgetPreview
+		const confirmStart = performance.now()
+		const receipt = (await forget(db, agentId, {
+			ids: [`events/${eventId}`],
+			token: preview.token,
+		})) as ForgetReceipt
+		console.log(
+			`forget among 6,000 rows: preview ${Math.round(confirmStart - previewStart)} ms, confirm ${Math.round(performance.now() - confirmStart)} ms`,
+		)
+
+		expect(preview.related).toHaveLength(100)
+		expect(preview.moreRelated).toBe(true)
+		expect(receipt.forgotten).toEqual([`events/${eventId}`])
+		expect(await events.countDocuments({ agentId })).toBe(6000)
+	})
 })
 
 type Secret = {
@@ -496,11 +542,14 @@ describe.skipIf(!hasAtlasModelKey(process.env.VOYAGE_API_KEY))(
 					expect(first.related.map((row) => row.id)).toContain(
 						secret.paraphraseId,
 					)
-				// The user adds every related message that carries the token, then
-				// confirms without the neighbor facts.
+				// The user adds every related row that has an id and carries the
+				// token, then confirms without the neighbor facts.
 				const extra = first.related
 					.filter(
-						(row) => row.kind === "message" && row.text.includes(secret.token),
+						(row) =>
+							row.kind !== "document" &&
+							row.kind !== "derived" &&
+							row.text.includes(secret.token),
 					)
 					.map((row) => row.id)
 				const preview = (await manager.forget({
