@@ -34,6 +34,25 @@ const results = await client.search({
 })
 ```
 
+## One memory per user
+
+Pass `userId` on a call, and it means scope `user`, ref `user:<userId>`. A `sessionId` stays a label. The client sends the resolved `scope` and `scopeRef`, so this also holds against an older server.
+
+```ts
+await client.add({ content: "Allergic to peanuts.", userId: "dana" })
+
+const dana = new MemongoClient({ baseUrl, apiKey, userId: "dana" })
+await dana.search({ query: "allergies" })
+```
+
+A client built with `userId` (or `client.withUser(id)`) is pinned. It refuses, before sending, a call naming another user, any `agentId`, a shared scope or another ref, and calls no scope can limit: self edit, erasure, sync, jobs, traces, access analytics and quarantine promotion or rejection. Status, stats and probes still work. `readFile` needs a tenant locator ending `?scope=user&scopeRef=user:<userId>`. A lifecycle handle must carry the user's scope and ref. Refusals throw `UserIdentityError`, also with `silent`.
+
+A blank, `null` or inexact numeric id is refused. With an explicit shared scope on an unpinned client, `userId` is only a label. `containerTag` is read as `scopeRef`, so use `sessionId` for a session label beside `userId`.
+
+This addresses memory; it authenticates nobody. Give a user's own process an API key limited to `user:<userId>`.
+
+**Upgrading:** rows written while `userId` was ignored are in the agent's shared memory or in `session:<id>`. A call with `userId`, and a pinned client, no longer see them, nor agent-scoped documents. Read them without `userId`, using the scope and ref they were written under.
+
 ## Memory intelligence methods
 
 - `client.traceChain()` -- reasoning chain traversal (`POST /v1/chain-trace`)
