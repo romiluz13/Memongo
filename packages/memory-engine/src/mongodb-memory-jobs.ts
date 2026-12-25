@@ -293,12 +293,10 @@ export async function claimMemoryJob(params: {
 			jobType: params.jobType,
 			$or: [
 				{ status: "pending", stagedAt: { $exists: false } },
-				// W05: a running row marked `tracking: true` is the audit row of a
-				// synchronous run (explicit consolidate), not queued work. The run
-				// renews its lease, so an expired one means its process died and
-				// the worker takes it over. A tracking row without a lease may be a
-				// live run of an older version and is never claimed. Legacy
-				// pre-lease rows (no tracking field) remain reclaimable.
+				// W05: a running row marked `tracking: true` is a LIVE synchronous
+				// run's audit row (explicit consolidate), not queued work — never
+				// claimable, even lease-less. Legacy pre-lease rows (no tracking
+				// field) remain reclaimable as abandoned.
 				// W18: reclaiming lease-expired (or lease-less) running work is
 				// bounded by the same attempt budget as failed retries, so a
 				// crash/lease-expiry loop cannot pay for work forever.
@@ -306,6 +304,7 @@ export async function claimMemoryJob(params: {
 					status: "running",
 					leaseExpiresAt: { $lte: now },
 					attempts: { $lt: MEMORY_JOB_MAX_ATTEMPTS },
+					tracking: { $ne: true },
 				},
 				{
 					status: "running",

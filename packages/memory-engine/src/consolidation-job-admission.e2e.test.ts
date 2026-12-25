@@ -86,7 +86,6 @@ function host(agentId: string) {
 		prefix,
 		agentId,
 		workspaceDir: "/owned/e39",
-		memoryJobWorkerId: "worker-e39",
 		isDuplicateKeyError: (error: unknown) =>
 			error instanceof Error && "code" in error && error.code === 11000,
 	} as unknown as MongoDBManagerHost
