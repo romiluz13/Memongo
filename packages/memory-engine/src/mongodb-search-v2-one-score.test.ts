@@ -47,6 +47,10 @@ vi.mock("./mongodb-search-lanes.js", async (original) => ({
 	searchConversationEvidenceEvents: vi.fn(async () => []),
 	searchRawWindowEvents: vi.fn(async () => []),
 }))
+vi.mock("./mongodb-session-turn-recall.js", async (original) => ({
+	...(await original<typeof import("./mongodb-session-turn-recall.js")>()),
+	recallSessionTurns: vi.fn(async () => []),
+}))
 
 import { searchEpisodes } from "./mongodb-episodes.js"
 import { searchEntitiesAutocomplete } from "./mongodb-graph.js"
@@ -58,8 +62,10 @@ import {
 	searchConversationEvidenceEvents,
 	searchRawWindowEvents,
 } from "./mongodb-search-lanes.js"
+import { executeMongoSearchPlan } from "./mongodb-search-executor.js"
 import { searchV2, type SearchV2Context } from "./mongodb-search-v2.js"
 import { mongoSearch } from "./mongodb-search.js"
+import { recallSessionTurns } from "./mongodb-session-turn-recall.js"
 import { searchStructuredMemory } from "./mongodb-structured-memory.js"
 import { HEALTHY_TEST_CAPABILITIES } from "./test-helpers/search-capabilities.js"
 import type { MemorySearchResult } from "./types.js"
@@ -415,5 +421,219 @@ describe("searchV2: every score on the similarity scale", () => {
 			["events/t1", 0.82],
 			["structured:fact:fresh", 0.59375],
 		])
+	})
+})
+
+describe("searchV2: what a request asks for appears", () => {
+	const strongTurns = Array.from({ length: 12 }, (_, i) =>
+		turn(`t${i}`, 0.9 - i * 0.01),
+	)
+	const first = (count: number) =>
+		strongTurns.slice(0, count).map((entry) => entry.path)
+	const episodes = (count: number) =>
+		Array.from({ length: count }, (_, i) => ({
+			episodeId: `e${i + 1}`,
+			title: "Billing week",
+			summary: "Billing was rebuilt",
+			timeRange: { start: new Date(), end: new Date() },
+			sourceEventCount: 4,
+			sourceEventIds: ["a"],
+		}))
+	const event = {
+		eventId: "fresh",
+		body: "deploy yesterday",
+		role: "user",
+		timestamp: new Date(),
+		scope: "agent",
+		scopeRef: "agent:agent-1",
+	}
+	const named = {
+		searchOptions: {
+			sourcePreference: ["conversation", "episodic"] as const,
+		},
+	}
+	const askEpisodes = (maxResults?: number) =>
+		search("summarize the billing work", {
+			...(maxResults ? { maxResults } : {}),
+			searchOptions: { sourcePreference: [...named.searchOptions.sourcePreference] },
+		})
+
+	beforeEach(() => {
+		store({ turns: strongTurns })
+		vi.mocked(searchEpisodes).mockResolvedValue([])
+		vi.mocked(searchRawWindowEvents).mockResolvedValue([])
+		vi.mocked(searchConversationEvidenceEvents).mockResolvedValue([])
+	})
+
+	it("keeps a place at the end for a named episode lane", async () => {
+		vi.mocked(searchEpisodes).mockResolvedValue(episodes(1) as never)
+
+		const result = await askEpisodes()
+
+		expect(paths(result)).toEqual([...first(9), "episode:e1"])
+	})
+
+	it("keeps a place for a recent-events hit of a time range", async () => {
+		vi.mocked(searchRawWindowEvents).mockResolvedValue([event] as never)
+
+		const result = await search("what did we deploy yesterday")
+
+		expect(paths(result)).toEqual([...first(9), "events/fresh"])
+	})
+
+	it("keeps a place for an exact-evidence hit", async () => {
+		vi.mocked(searchConversationEvidenceEvents).mockResolvedValue([
+			turn("evidence", 0.99),
+		])
+
+		const result = await search("how many trips did I take", {
+			searchOptions: {
+				conversationEvidenceMode: "parallel",
+				needExactEvidence: true,
+			},
+		})
+
+		expect(paths(result)).toEqual([...first(9), "events/evidence"])
+	})
+
+	it.each([
+		[10, 3],
+		[6, 2],
+		[5, 1],
+		[1, 1],
+	])("keeps of %i places at most %i for such hits", async (maxResults, places) => {
+		vi.mocked(searchEpisodes).mockResolvedValue(episodes(5) as never)
+
+		const result = await askEpisodes(maxResults)
+
+		expect(paths(result)).toEqual([
+			...first(maxResults - places),
+			...["episode:e1", "episode:e2", "episode:e3"].slice(0, places),
+		])
+	})
+
+	it("shares the places between the lanes that were asked for", async () => {
+		vi.mocked(searchEpisodes).mockResolvedValue(episodes(3) as never)
+		vi.mocked(searchRawWindowEvents).mockResolvedValue([event] as never)
+
+		const result = await search("what did we deploy yesterday", {
+			searchOptions: { sourcePreference: ["conversation", "episodic"] },
+		})
+
+		expect(result.results).toHaveLength(10)
+		expect(paths(result).slice(0, 7)).toEqual(first(7))
+		expect(paths(result).slice(7)).toContain("events/fresh")
+		expect(paths(result).slice(7)).toContain("episode:e1")
+	})
+
+	it("lets a requested hit that is not a turn take a fact's place under the cap", async () => {
+		store({
+			turns: strongTurns,
+			facts: [0.99, 0.98, 0.97].map((score) => fact(`f${score}`, score)),
+		})
+		vi.mocked(searchEpisodes).mockResolvedValue(episodes(1) as never)
+
+		const result = await askEpisodes()
+
+		expect(paths(result)).toEqual([
+			"structured:fact:f0.99",
+			"structured:fact:f0.98",
+			...first(7),
+			"episode:e1",
+		])
+	})
+
+	it("leaves a plain search unchanged when such a lane only happens to run", async () => {
+		vi.mocked(searchConversationEvidenceEvents).mockResolvedValue([
+			turn("evidence", 0.99),
+		])
+
+		const result = await search("how many trips did I take", {
+			searchOptions: { conversationEvidenceMode: "parallel" },
+		})
+
+		expect(paths(result)).toEqual(first(10))
+	})
+
+	it("holds the place through the executor's own cut", async () => {
+		vi.mocked(searchEpisodes).mockResolvedValue(episodes(1) as never)
+
+		const response = await executeMongoSearchPlan({
+			request: {
+				query: "summarize the billing work",
+				sourcePreference: ["conversation", "episodic"],
+				maxResults: 6,
+			},
+			availablePaths: new Set(EVERY_PATH),
+			// Wider than the request, as a second pass makes the pool.
+			executePass: async () => askEpisodes(20),
+		})
+
+		expect(response.results).toHaveLength(6)
+		expect(response.results.at(-1)?.path).toBe("episode:e1")
+	})
+})
+
+describe("searchV2: with session turn recall", () => {
+	const sessionTurn = (id: string, score: number) => ({
+		...turn(id, score),
+		sessionId: id,
+	})
+	const turns = Array.from({ length: 10 }, (_, i) =>
+		sessionTurn(`t${i}`, 0.7 - i * 0.01),
+	)
+	beforeEach(() => {
+		vi.mocked(searchEpisodes).mockResolvedValue([])
+		vi.mocked(recallSessionTurns).mockResolvedValue([
+			{
+				...sessionTurn("recalled", 0.02),
+				sessionId: "t0",
+				provenance: { seedRank: 1, inSessionRank: 1 },
+			},
+		])
+	})
+
+	it("holds the cap when the merge cuts the list to maxResults", async () => {
+		store({
+			turns,
+			facts: Array.from({ length: 9 }, (_, i) => fact(`f${i}`, 0.99 - i / 100)),
+		})
+
+		const result = await search("billing", {
+			searchOptions: { sessionTurnRecall: true },
+		})
+
+		expect(result.results).toHaveLength(10)
+		expect(
+			paths(result).filter((path) => path.startsWith("structured:")),
+		).toHaveLength(3)
+	})
+
+	it("keeps the requested place after the merge", async () => {
+		store({
+			turns: turns.map((entry, i) =>
+				i === 9 ? { ...entry, sessionId: "t0" } : entry,
+			),
+		})
+		vi.mocked(searchEpisodes).mockResolvedValue([
+			{
+				episodeId: "e1",
+				title: "Billing week",
+				summary: "Billing was rebuilt",
+				timeRange: { start: new Date(), end: new Date() },
+				sourceEventCount: 4,
+				sourceEventIds: ["a"],
+			},
+		] as never)
+
+		const result = await search("summarize the billing work", {
+			searchOptions: {
+				sessionTurnRecall: true,
+				sourcePreference: ["conversation", "episodic"],
+			},
+		})
+
+		expect(paths(result)).toContain("events/recalled")
+		expect(paths(result).at(-1)).toBe("episode:e1")
 	})
 })

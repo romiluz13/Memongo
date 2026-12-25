@@ -17,7 +17,10 @@ import { searchEntitiesAutocomplete, expandGraph } from "./mongodb-graph.js"
 import type { GraphExpansionResult } from "./mongodb-graph.js"
 import { derivationFromRole } from "./memory-derivation.js"
 import {
+	keepRequestedPlaces,
 	limitNonTurns,
+	REQUESTED_HIT,
+	type RankedHit,
 	textOnlyScore,
 	UNKNOWN_VECTOR_SCORE,
 } from "./mongodb-hybrid.js"
@@ -136,6 +139,7 @@ import {
 	normalizeProcedureState,
 	normalizeStructuredSalience,
 	normalizeStructuredState,
+	searchResultIdentityKey,
 	stripSessionSummaryTurnProvenance,
 } from "./mongodb-search-ranking.js"
 import {
@@ -2105,11 +2109,26 @@ async function searchV2WithBudget(
 				timeLane(path, () => executeRequiredPath(path)),
 			),
 		)
+		// Lanes without a similarity score that run because the request named
+		// them, gave a time range or needs exact evidence keep places in the cut.
+		const isRequestedPath = (path: RetrievalPath): boolean =>
+			evidenceRequired ||
+			(path === "raw-window"
+				? timeRange !== undefined
+				: (path === "graph" || path === "episodic") &&
+					(context.searchOptions?.sourcePreference?.includes(path) === true ||
+						(path === "episodic" && timeRange !== undefined)))
+		const requestedKeys = new Set<string>()
 		for (const [pathIndex, path] of pathsToExecute.entries()) {
 			const outcome = pathOutcomes[pathIndex] ?? []
 			const pathResults = NO_SIMILARITY_PATHS.has(path)
 				? withoutSimilarity(outcome)
 				: outcome
+			if (NO_SIMILARITY_PATHS.has(path) && isRequestedPath(path)) {
+				for (const result of pathResults) {
+					requestedKeys.add(searchResultIdentityKey(result))
+				}
+			}
 			// RET-13: pathsExecuted is ATTEMPTED semantics — a path that ran
 			// empty or failed still executed (outcome ledger records which).
 			// resultsByPath keeps contributed-only semantics.
@@ -2174,6 +2193,11 @@ async function searchV2WithBudget(
 			notApplicable("conversation-evidence", "plan", "capability-absent")
 		}
 		conversationEvidenceResults = withoutSimilarity(conversationEvidenceResults)
+		if (evidenceRequired) {
+			for (const result of conversationEvidenceResults) {
+				requestedKeys.add(searchResultIdentityKey(result))
+			}
+		}
 		const temporalCoverageResults = isTemporalCoverageMode()
 			? await timeLane("phase:temporal-coverage", () =>
 					runLane("temporal-coverage", (onTierOutcome) =>
@@ -2280,19 +2304,31 @@ async function searchV2WithBudget(
 					),
 				)
 			: []
+		// The cap applies before the recall merge cuts the list to maxResults.
+		const capped = limitNonTurns(precisionScored)
 		const recallMerge =
 			recalledTurns.length > 0
-				? insertRecalledTurns(precisionScored, recalledTurns, maxResults)
+				? insertRecalledTurns(capped, recalledTurns, maxResults)
 				: undefined
-		const finalResults = recallMerge?.results ?? precisionScored
+		const finalResults = recallMerge?.results ?? capped
+		const isRequested = (result: MemorySearchResult) =>
+			requestedKeys.has(searchResultIdentityKey(result))
 
 		// Ranking boosts run after lane normalization and can compound above 1.
 		// Preserve their ordering and relative score gaps while enforcing the
 		// public searchV2 score contract for every lane.
 		const finalNormalizeStartedAt = Date.now()
-		const normalized = limitNonTurns(
-			normalizeFinalSearchScores(finalResults),
-		).slice(0, maxResults)
+		const normalized = normalizeFinalSearchScores(
+			keepRequestedPlaces({
+				served: finalResults.slice(0, maxResults),
+				ranked: capped,
+				isRequested,
+				maxResults,
+			}),
+		).map(
+			(result): RankedHit =>
+				isRequested(result) ? { ...result, [REQUESTED_HIT]: true } : result,
+		)
 		latencyByPath["phase:final-normalize"] =
 			Date.now() - finalNormalizeStartedAt
 

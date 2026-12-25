@@ -11,6 +11,7 @@
  */
 
 import type { Document } from "mongodb"
+import { searchResultIdentityKey } from "./mongodb-search-ranking.js"
 import type { MemorySearchResult } from "./types.js"
 
 // ---------------------------------------------------------------------------
@@ -125,4 +126,43 @@ export function limitNonTurns(
 		}
 	}
 	return [...top, ...deferred]
+}
+
+const MAX_REQUESTED_PLACES = 3
+
+/**
+ * Marks a hit of a lane the request asked for. A symbol, so the mark follows
+ * the hit to the executor's cut and never reaches a response.
+ */
+export const REQUESTED_HIT = Symbol("requestedHit")
+
+export type RankedHit = MemorySearchResult & { [REQUESTED_HIT]?: true }
+
+/**
+ * The first `maxResults` of a ranked list, with up to 3 of those places (a
+ * third of a small list, at least one) held for the best hits of the lanes the
+ * request asked for. A hit the cut would lose is returned at the end.
+ */
+export function keepRequestedPlaces(params: {
+	served: MemorySearchResult[]
+	ranked: MemorySearchResult[]
+	isRequested: (result: MemorySearchResult) => boolean
+	maxResults: number
+}): MemorySearchResult[] {
+	const places = Math.min(
+		MAX_REQUESTED_PLACES,
+		Math.max(1, Math.floor(params.maxResults / 3)),
+	)
+	const servedKeys = new Set(params.served.map(searchResultIdentityKey))
+	const owed = params.ranked
+		.filter(params.isRequested)
+		.slice(0, places)
+		.filter((result) => !servedKeys.has(searchResultIdentityKey(result)))
+	if (owed.length === 0) return params.served
+	// The owed hits go through the cap first, so they count against it and the
+	// cut cannot drop them.
+	const chosen = limitNonTurns([...owed, ...params.served])
+		.slice(0, params.maxResults)
+		.filter((result) => !owed.includes(result))
+	return [...limitNonTurns(chosen), ...owed]
 }

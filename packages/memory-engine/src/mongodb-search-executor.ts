@@ -8,7 +8,12 @@ import { isExactCapableDerivation } from "./memory-derivation.js"
 import { resolveScopeRef } from "./mongodb-scope.js"
 import { SearchLaneError } from "./search-outcomes.js"
 import { sortObject } from "./search-utils.js"
-import { limitNonTurns } from "./mongodb-hybrid.js"
+import {
+	keepRequestedPlaces,
+	limitNonTurns,
+	REQUESTED_HIT,
+	type RankedHit,
+} from "./mongodb-hybrid.js"
 import {
 	annotateResultsWithTrust,
 	rerankResultsByTrust,
@@ -1750,10 +1755,13 @@ export async function executeMongoSearchPlan(params: {
 	// what the caller receives, so trustSummary and evidenceCoverage
 	// describe the served results, not the internal pool.
 	// The trust rerank reorders across kinds, so the cap is applied again.
-	const servedResults = limitNonTurns(trustRankedResults).slice(
-		0,
-		normalized.maxResults,
-	)
+	const ranked = limitNonTurns(trustRankedResults)
+	const servedResults = keepRequestedPlaces({
+		served: ranked.slice(0, normalized.maxResults),
+		ranked,
+		isRequested: (result: RankedHit) => result[REQUESTED_HIT] === true,
+		maxResults: normalized.maxResults,
+	})
 	trustSummary = summarizeTrust(servedResults)
 
 	return {
