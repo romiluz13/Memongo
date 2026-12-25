@@ -5,8 +5,13 @@ import type { Partition } from "./mongodb-memory-ids.js"
 import {
 	AUDIT_SIDES,
 	auditCiting,
+	auditHandle,
 	derivedKinds,
+	type ForgetEntry,
+	identified,
+	type Identified,
 	inPartition,
+	ownsAudit,
 	strings,
 } from "./mongodb-forget-plan.js"
 import {
@@ -23,71 +28,106 @@ export type Unverified = { collection: string; id?: string; reason: string }
 
 export type Forgotten = {
 	eventIds: string[]
-	/** Current and earlier values of the deleted facts. */
+	/** Every value the deleted facts ever held. */
 	values: Set<string>
-	facts: Array<{ type: string; key: string }>
+	facts: Identified[]
 }
 
-/** A fact or procedure by its identity, as its audit rows name it. */
-export type Identified = {
-	collectionName: "structured_mem" | "procedures"
-	key: string
-	identity: Document
-}
-
-export function identified(doc: Document): Identified {
-	const { scope, scopeRef, type, key, procedureId } = doc
-	return procedureId === undefined
-		? {
-				collectionName: "structured_mem",
-				key: String(key),
-				identity: { scope, scopeRef, type, key },
-			}
-		: {
-				collectionName: "procedures",
-				key: String(procedureId),
-				identity: { scope, scopeRef, procedureId },
-			}
+export function forgottenOf(entries: ForgetEntry[]): Forgotten {
+	return {
+		eventIds: entries.flatMap(({ target }) =>
+			target.kind === "message" ? [target.eventId] : [],
+		),
+		values: new Set(entries.flatMap((entry) => entry.values)),
+		facts: entries.flatMap(({ kind, doc }) =>
+			kind === "fact" ? [identified(doc)] : [],
+		),
+	}
 }
 
 /** Exact matches only: a value a forgotten fact held, or its type and key. */
-function quotedFields(
-	row: Document | null | undefined,
-	forgotten: Forgotten,
-): { set: Document; unset: string[] } {
-	const set: Document = {}
-	const unset: string[] = []
+function quotes(row: Document | null | undefined, forgotten: Forgotten) {
 	const by = row?.invalidatedBy
+	if (!by) return false
 	// A contradiction always names a fact of type "fact".
-	const type =
-		by?.byType ?? (by?.reason === "contradiction" ? "fact" : undefined)
-	if (
-		by &&
-		(forgotten.values.has(by.byValue) ||
-			forgotten.facts.some(
-				(fact) => fact.key === by.byKey && (!type || fact.type === type),
-			))
-	)
-		unset.push(
-			"invalidatedBy.byKey",
-			"invalidatedBy.byValue",
-			"invalidatedBy.rationale",
+	const type = by.byType ?? (by.reason === "contradiction" ? "fact" : undefined)
+	return (
+		forgotten.values.has(by.byValue) ||
+		forgotten.facts.some(
+			({ identity }) =>
+				identity.key === by.byKey && (!type || identity.type === type),
 		)
-	const derived = strings(row?.provenance?.derivedFrom)
-	const kept = derived.filter((value) => !forgotten.values.has(value))
-	if (kept.length < derived.length) {
-		set["provenance.derivedFrom"] = kept
-		unset.push("provenance.rationale")
-	}
-	return { set, unset }
+	)
 }
 
-function updateOf(set: Document, unset: string[]): Document | null {
-	const update: Document = {}
-	if (Object.keys(set).length > 0) update.$set = set
-	if (unset.length > 0)
-		update.$unset = Object.fromEntries(unset.map((field) => [field, ""]))
-	return Object.keys(update).length > 0 ? update : null
+const QUOTE_FIELDS = ["byKey", "byValue", "rationale"]
+
+/** The rows that stay but quote what goes, and the fields each of them loses. */
+export async function planQuotes(params: {
+	db: Db
+	prefix: string
+	partition: Partition
+	forgotten: Forgotten
+	session?: ClientSession
+}) {
+	const { db, prefix, partition, forgotten, session } = params
+	const { agentId } = partition
+	const { values, facts } = forgotten
+	const found: Array<{
+		collection: Collection
+		id: unknown
+		audit: boolean
+		unset: string[]
+	}> = []
+	if (values.size === 0 && facts.length === 0) return found
+	const quoting = (on: string): Document[] => [
+		{ [`${on}invalidatedBy.byValue`]: { $in: [...values] } },
+		{
+			[`${on}invalidatedBy.byKey`]: {
+				$in: facts.map((fact) => fact.identity.key),
+			},
+		},
+	]
+	const goes = (row: Document) =>
+		facts.some(({ identity }) =>
+			Object.entries(identity).every(([field, value]) => row[field] === value),
+		)
+	const [{ current, revisions }] = derivedKinds(db, prefix)
+	for (const collection of [current, revisions])
+		for (const row of await collection
+			.find({ ...partition, $or: quoting("") }, { session })
+			.toArray())
+			if (!goes(row) && quotes(row, forgotten))
+				found.push({
+					collection,
+					id: row._id,
+					audit: false,
+					unset: QUOTE_FIELDS.map((field) => `invalidatedBy.${field}`),
+				})
+	const audit = mutationsCollection(db, prefix)
+	for (const row of await audit
+		.find(
+			{
+				agentId,
+				collectionName: "structured_mem",
+				$or: AUDIT_SIDES.flatMap((side) => quoting(`${side}.`)),
+			},
+			{ session },
+		)
+		.toArray()) {
+		if (facts.some((fact) => ownsAudit(partition, fact, row))) continue
+		const unset = AUDIT_SIDES.filter(
+			(side) =>
+				row[side] &&
+				inPartition(partition, row[side]) &&
+				quotes(row[side], forgotten),
+		).flatMap((side) =>
+			QUOTE_FIELDS.map((field) => `${side}.invalidatedBy.${field}`),
+		)
+		if (unset.length > 0)
+			found.push({ collection: audit, id: row._id, audit: true, unset })
+	}
+	return found
 }
 
 const namesOtherScope = (partition: Partition, row: Document) =>
@@ -106,9 +146,8 @@ export async function scrubSurvivors(
 	quarantineIds: string[],
 ): Promise<Unverified[]> {
 	const { db, prefix, partition, session } = ctx
-	const { agentId, scope, scopeRef } = partition
-	const { eventIds, values } = forgotten
-	const [facts] = derivedKinds(db, prefix)
+	const { agentId } = partition
+	const { eventIds } = forgotten
 
 	const audit = mutationsCollection(db, prefix)
 	if (quarantineIds.length > 0)
@@ -121,18 +160,6 @@ export async function scrubSurvivors(
 			{ session },
 		)
 
-	// A write names its audit row by bare key, an invalidation by handle.
-	const handle = ({ collectionName, key, identity }: Identified) =>
-		[
-			collectionName === "procedures" ? "procedure" : "structured",
-			agentId,
-			scope,
-			scopeRef,
-			...(identity.type ? [identity.type] : []),
-			key,
-		]
-			.map((part) => encodeURIComponent(String(part)))
-			.join(":")
 	const unverified: Unverified[] = []
 	if (deleted.length > 0) {
 		const rows = await audit
@@ -140,23 +167,15 @@ export async function scrubSurvivors(
 				{
 					agentId,
 					collectionName: { $in: ["structured_mem", "procedures"] },
-					documentId: { $in: deleted.flatMap((i) => [i.key, handle(i)]) },
+					documentId: {
+						$in: deleted.flatMap((i) => [i.key, auditHandle(partition, i)]),
+					},
 				},
 				{ session },
 			)
 			.toArray()
 		for (const row of rows) {
-			const owned = deleted.some(
-				(item) =>
-					item.collectionName === row.collectionName &&
-					(row.documentId === handle(item) ||
-						AUDIT_SIDES.some((side) =>
-							Object.entries(item.identity).every(
-								([field, value]) => row[side]?.[field] === value,
-							),
-						)),
-			)
-			if (owned) {
+			if (deleted.some((item) => ownsAudit(partition, item, row))) {
 				await audit.deleteOne({ _id: row._id }, { session })
 				continue
 			}
@@ -183,51 +202,15 @@ export async function scrubSurvivors(
 			if (!namesOtherScope(partition, row))
 				await audit.deleteOne({ _id: row._id }, { session })
 
-	if (forgotten.facts.length === 0 && values.size === 0) return unverified
-	const quoting = (on: string): Document[] => [
-		{ [`${on}invalidatedBy.byValue`]: { $in: [...values] } },
-		{
-			[`${on}invalidatedBy.byKey`]: {
-				$in: forgotten.facts.map((fact) => fact.key),
-			},
-		},
-		{ [`${on}provenance.derivedFrom`]: { $in: [...values] } },
-	]
-	for (const collection of [facts.current, facts.revisions]) {
-		const rows = await collection
-			.find({ ...partition, $or: quoting("") }, { session })
-			.toArray()
-		for (const row of rows) {
-			const { set, unset } = quotedFields(row, forgotten)
-			const update = updateOf(set, unset)
-			if (update)
-				await collection.updateOne({ _id: row._id }, update, { session })
-		}
-	}
-	const audited = await audit
-		.find(
-			{
-				agentId,
-				collectionName: "structured_mem",
-				$or: AUDIT_SIDES.flatMap((side) => quoting(`${side}.`)),
-			},
+	for (const { collection, id, unset } of await planQuotes({
+		...ctx,
+		forgotten,
+	}))
+		await collection.updateOne(
+			{ _id: id as Document["_id"] },
+			{ $unset: Object.fromEntries(unset.map((field) => [field, ""])) },
 			{ session },
 		)
-		.toArray()
-	for (const row of audited) {
-		const set: Document = {}
-		const unset: string[] = []
-		for (const side of AUDIT_SIDES) {
-			if (row[side]?.scope !== scope || row[side]?.scopeRef !== scopeRef)
-				continue
-			const quoted = quotedFields(row[side], forgotten)
-			for (const [field, kept] of Object.entries(quoted.set))
-				set[`${side}.${field}`] = kept
-			unset.push(...quoted.unset.map((field) => `${side}.${field}`))
-		}
-		const update = updateOf(set, unset)
-		if (update) await audit.updateOne({ _id: row._id }, update, { session })
-	}
 	return unverified
 }
 

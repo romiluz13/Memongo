@@ -8,6 +8,7 @@ import {
 	type ForgetItem,
 	itemDigest,
 	planForget,
+	withInferred,
 } from "./mongodb-forget-plan.js"
 import { RELATED_LIMIT, reportForget } from "./mongodb-forget-report.js"
 import {
@@ -142,9 +143,11 @@ export async function forgetMemories(params: {
 						: [],
 				),
 			)
-			// The ids passed, and what goes with a passed message. All of it has
-			// to be what the preview showed; an item only listed does not count.
-			const deleting = entries.filter(
+			// The ids passed, what goes with a passed message, and what was
+			// inferred from those. All of it has to be what the preview showed; an
+			// item only listed does not count.
+			const deleting = withInferred(
+				entries,
 				(entry) =>
 					requested.has(entry.id) ||
 					(entry.copy && entry.cites.some((id) => messages.has(id))),

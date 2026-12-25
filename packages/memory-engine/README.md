@@ -190,13 +190,16 @@ The exported `projectChunksFromEvents` repair helper accepts an optional origina
 that preview. Without a scope, forget and retract resolve it and its ref as a
 write does. A fact or procedure that cites a forgotten message anywhere in its
 history is deleted whole, even when other messages also support it: the preview
-shows it, so it can be saved again. In the graph, a row with another source keeps
+shows it, so it can be saved again. A fact inferred from a deleted value goes the
+same way, and so on; a quote of one in a row that stays is removed. In the graph, a row with another source keeps
 only what identifies it; the preview counts those rows and the ones that are
 deleted. Text that only repeats is reported, never deleted, and only rows of the
 caller's scope and ref are read for it. Documents and memory files are not
 checked; remove the text at its source. Files on disk and rows without a scope
 are not checked either. A pending entry is named without its text, which only
 reviewers may read.
+
+An inference stored by an earlier version can carry a citation that matches no fact, and then stays: such rows are in `structured_mem` with `provenance.origin: "llm-inference"`, their citations in `provenance.derivedFrom`. A value that revision retention and the audit TTL have both removed can no longer be matched, so an inference from it stays. An entity keeps its last 200 source messages, so an alias given by an older one can stay. `relevance_runs`, `relevance_artifacts` and `relevance_regressions` carry no scope and can hold query text in raw mode: forget does not cover them.
 
 ## Writer inventory check (development)
 
