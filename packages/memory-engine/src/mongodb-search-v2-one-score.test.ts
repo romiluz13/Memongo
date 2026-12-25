@@ -691,3 +691,52 @@ describe("searchV2: temporal coverage hits on the shared scale", () => {
 		])
 	})
 })
+
+describe("executeMongoSearchPlan: follow-up passes", () => {
+	// A stale fact is what sends the executor to a follow-up pass.
+	const stale = {
+		...fact("old", 0.6),
+		state: "invalidated",
+		validTo: new Date(0),
+	} as StoredFact
+	const followUp = async (
+		sourcePreference?: Array<"conversation" | "structured" | "graph">,
+	) => {
+		const passed: RetrievalPath[][] = []
+		await executeMongoSearchPlan({
+			request: {
+				query: "who is the owner of the deploy for Alice",
+				searchMode: "agentic",
+				maxPasses: 2,
+				...(sourcePreference ? { sourcePreference } : {}),
+			},
+			availablePaths: new Set(EVERY_PATH),
+			executePass: async ({ availablePaths }) => {
+				passed.push([...availablePaths])
+				return {
+					results: [stale],
+					metadata: {
+						backend: "mongodb",
+						plan: { paths: ["structured"], confidence: "high", reasoning: "" },
+						pathsExecuted: ["structured"],
+						resultsByPath: {},
+					},
+				}
+			},
+		})
+		return passed
+	}
+
+	it("does not hand graph to a follow-up the caller did not ask it of", async () => {
+		const passed = await followUp()
+
+		expect(passed).toHaveLength(2)
+		expect(passed[1]).not.toContain("graph")
+	})
+
+	it("still lets a follow-up read a graph the caller named", async () => {
+		const passed = await followUp(["conversation", "structured", "graph"])
+
+		expect(passed[1]).toContain("graph")
+	})
+})

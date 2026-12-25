@@ -1357,6 +1357,14 @@ export async function executeMongoSearchPlan(params: {
 	const allRejected: RejectedResultSummary[] = []
 	const acceptedById = new Map<string, MemorySearchResult>()
 	const seenFollowUpKinds = new Set<string>()
+	// A follow-up narrows the paths; it must not turn on a lane nobody named.
+	const named: readonly string[] = namedSourcePreference(params.request) ?? []
+	const followUpPaths = new Set(
+		Array.from(params.availablePaths).filter(
+			(path) =>
+				(path !== "graph" && path !== "episodic") || named.includes(path),
+		),
+	)
 	let lanesIncomplete = false
 	const accept = (result: RankedHit) => {
 		const key = searchResultIdentity(result)
@@ -1461,7 +1469,7 @@ export async function executeMongoSearchPlan(params: {
 				? planFollowUpPass({
 						request: normalized,
 						classification,
-						availablePaths: params.availablePaths,
+						availablePaths: followUpPaths,
 						executedPaths: new Set(
 							passes.flatMap((pass) => pass.pathsExecuted as RetrievalPath[]),
 						),
