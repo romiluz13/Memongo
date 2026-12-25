@@ -947,7 +947,7 @@ Two new operations, in the bridge, over HTTP (`POST /v1/forget`, `POST /v1/retra
 - **A new extraction job is claimable as soon as it is committed.** New writes set no `stagedAt` on the job and no `extractionJobPendingAt` on the event. The repair pass still releases what an older version staged. Status reads the jobs, not that marker.
 - **Internal entry point.** `clearEventExtractionJobPendingBatch` is gone: writes no longer set the marker it cleared.
 - **`projection_runs`.** A write records an `ok` chunks run only. `failed` chunks runs come from the repair pass.
-- **Telemetry.** A write no longer adds a `projection-run` document to `memory_telemetry`: a retained time-series sink refuses writes inside a transaction. The `projection_runs` row holds the same figures.
+- **Telemetry.** Nothing written in a transaction adds telemetry any more, so writes and discovery projections add no `projection-run` document to `memory_telemetry`: a retained time-series sink refuses writes inside a transaction. The `projection_runs` row holds the same figures.
 - **A search barrier** can no longer report `projection-failed` for a new write, only for the replay of a message stored without its chunk.
 
 ## Extraction jobs run in groups

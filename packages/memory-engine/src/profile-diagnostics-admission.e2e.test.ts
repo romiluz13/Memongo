@@ -242,7 +242,10 @@ it.each(kinds)("fresh managed %s writes admitted diagnostics", async (kind) => {
 	await flush(agentId)
 	const actual = await rows(agentId),
 		gate = await readErasureGate({ db, prefix, agentId })
-	expect(actual.telemetry).toHaveLength(kind === "bundle" ? 4 : 1)
+	// A projection run is one row in projection_runs, with no telemetry beside it.
+	expect(actual.telemetry).toHaveLength(
+		{ bundle: 3, discovery: 0 }[kind as string] ?? 1,
+	)
 	expect(actual.projection).toHaveLength(
 		kind === "bundle" || kind === "discovery" ? 1 : 0,
 	)
@@ -315,7 +318,7 @@ it("profile source failure after erase keeps original error and emits no stale r
 	expect(await rows(agentId)).toEqual({ telemetry: [], projection: [] })
 	expect(await readErasureGate({ db, prefix, agentId })).toEqual(gate)
 })
-it("projection telemetry failure rolls back run and serial while preserving result", async () => {
+it("projection run failure rolls back run and serial while preserving result", async () => {
 	const { agentId } = await seed(),
 		admission = await captureAdmissionToken({ db, prefix, agentId }),
 		gate = await readErasureGate({ db, prefix, agentId }),
@@ -325,8 +328,8 @@ it("projection telemetry failure rolls back run and serial while preserving resu
 		doc,
 		...args
 	) {
-		if (this.collectionName === `${prefix}memory_telemetry`)
-			return Promise.reject(new Error("E123 telemetry failure"))
+		if (this.collectionName === `${prefix}projection_runs`)
+			return Promise.reject(new Error("E123 projection run failure"))
 		return original.call(this, doc, ...args)
 	})
 	expect(await invoke("discovery", agentId, admission)).toBeDefined()
@@ -372,7 +375,7 @@ it.each([
 		expect(gate?.epoch).toBe(admission.epoch + 1)
 	} else {
 		expect(actual.projection).toHaveLength(1)
-		expect(actual.telemetry).toHaveLength(1)
+		expect(actual.telemetry).toHaveLength(0)
 		expect(gate?.serial).toBe(1)
 		expect(attempts).toBe(2)
 	}
