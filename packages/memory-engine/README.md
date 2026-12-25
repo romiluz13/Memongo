@@ -174,6 +174,16 @@ Public event writes pass their original admission into coalesced legacy-cache cl
 
 The exported `projectChunksFromEvents` repair helper accepts an optional original admission. Without one it captures new intent at entry; both paths validate the owner and open epoch before reading events. Each event’s chunk and marker share a transaction under that token, and counts advance only after commit. A later event failure preserves earlier committed events and records their count in a separate fenced failure diagnostic before rethrowing; gate conflicts skip that diagnostic. Success diagnostics are best-effort, so their failure now leaves completed repair successful. Empty retries add no projection transaction or diagnostic. The manager’s batch repair retains its transactional batch semantics; its worker retry behavior is described below. Direct projection helpers remain separate contracts; per-event transaction cost, chosen-ID replacement within the same epoch, cross-process behavior and failover remain unmeasured.
 
+## Forget
+
+`manager.forget` first shows what would go, then deletes it with the token of
+that preview. A fact or procedure that a forgotten message touched loses its
+whole history. Text that only repeats is reported, never deleted, and only rows
+of the caller's scope and ref are read for it: files on disk and rows without a
+scope are not checked. A value saved with no source over a forgotten message's
+value is listed as an item, because the sources cannot tell a direct write from
+the message being read again.
+
 ## Writer inventory check (development)
 
 The mutation inventory and its reviewer evidence are maintained outside the release tree. They remain audit evidence, not a release or CI gate. This release does not establish complete writer coverage.

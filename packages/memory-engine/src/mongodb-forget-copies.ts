@@ -1,10 +1,12 @@
 import type { Collection, Document } from "mongodb"
 import type { ForgetContext } from "./mongodb-forget-delete.js"
 import {
-	citedEventIds,
+	AUDIT_SIDES,
+	auditCiting,
 	derivedKinds,
-	IDENTITY,
+	inPartition,
 	strings,
+	type Touched,
 } from "./mongodb-forget-plan.js"
 import {
 	entitiesCollection,
@@ -47,18 +49,6 @@ export function identified(doc: Document): Identified {
 			}
 }
 
-/** A snapshot whose own sources, new since the one before it, are all gone. */
-function cameFromForgotten(
-	before: Set<string>,
-	row: Document | null | undefined,
-	gone: Set<string>,
-): boolean {
-	const introduced = row
-		? citedEventIds(row).filter((id) => !before.has(id))
-		: []
-	return introduced.length > 0 && introduced.every((id) => gone.has(id))
-}
-
 /** Exact matches only: a value a forgotten fact held, or its type and key. */
 function quotedFields(
 	row: Document | null | undefined,
@@ -99,130 +89,76 @@ function updateOf(set: Document, unset: string[]): Document | null {
 	return Object.keys(update).length > 0 ? update : null
 }
 
-const SIDES = ["oldValue", "newValue"] as const
-
-/** What the scrubs below read; nothing else of a row is loaded. */
-const SCRUB_FIELDS = {
-	revision: 1,
-	sourceEventIds: 1,
-	"provenance.supportingEventIds": 1,
-	"provenance.derivedFrom": 1,
-	invalidatedBy: 1,
-}
-const AUDIT_FIELDS = {
-	mutationId: 1,
-	collectionName: 1,
-	documentId: 1,
-	...Object.fromEntries(
-		SIDES.flatMap((side) =>
-			[
-				"scope",
-				"scopeRef",
-				"type",
-				"key",
-				"procedureId",
-				...Object.keys(SCRUB_FIELDS),
-			].map((field) => [`${side}.${field}`, 1]),
-		),
-	),
-}
-const GRAPH_FIELDS = {
-	entityId: 1,
-	fromEntityId: 1,
-	toEntityId: 1,
-	type: 1,
-	sourceEventIds: 1,
-	"provenance.runId": 1,
-}
-const RELATION_AUDIT_FIELDS = {
-	documentId: 1,
-	...Object.fromEntries(
-		SIDES.flatMap((side) =>
-			["scope", "scopeRef", "type", "provenance.runId"].map((field) => [
-				`${side}.${field}`,
-				1,
+/** A row that stays, without what the forgotten messages put in it. */
+function withoutForgotten(
+	current: Document,
+	item: Touched,
+	forgotten: Forgotten,
+): Document | null {
+	const gone = new Set(forgotten.eventIds)
+	const { set, unset } = quotedFields(current, forgotten)
+	const writers = [...new Set(item.writers)].filter((id) => !gone.has(id))
+	set.sourceEventIds = writers
+	// Kept so that forgetting them later still finds their text here. They are
+	// not sources: they must not vouch for the value then.
+	const origins = [...item.context, ...item.rationale].filter(
+		(id) => !gone.has(id) && !writers.includes(id),
+	)
+	const supporting = strings(current.provenance?.supportingEventIds)
+	if (supporting.length > 0 || origins.length > 0)
+		set["provenance.supportingEventIds"] = [
+			...new Set([
+				...supporting.filter((id) => writers.includes(id)),
+				...origins,
 			]),
-		),
-	),
+		]
+	if (gone.has(String(current.sourceAgent?.runId)))
+		unset.push("sourceAgent.runId")
+	if (item.context.some((id) => gone.has(id))) unset.push("context")
+	if (item.rationale.some((id) => gone.has(id)))
+		unset.push("provenance.rationale")
+	return updateOf(set, unset)
 }
 
 /**
- * What stays in this partition and cites a forgotten message, or quotes a
- * forgotten fact exactly, stops doing both: history the message wrote goes,
- * with the source ids and the audit snapshots. The deleted items lose their
- * audit rows.
+ * A touched fact or procedure loses every revision and audit row, and a
+ * deleted one its audit rows. What quotes a forgotten fact exactly stops.
  */
 export async function scrubSurvivors(
 	ctx: ForgetContext,
 	forgotten: Forgotten,
 	deleted: Identified[],
+	touched: Touched[],
 	quarantineIds: string[],
 ): Promise<Unverified[]> {
 	const { db, prefix, partition, session } = ctx
 	const { agentId, scope, scopeRef } = partition
 	const { eventIds, values } = forgotten
 	const gone = new Set(eventIds)
-	const touched: Identified[] = []
+	const [facts, procedures] = derivedKinds(db, prefix)
+	const purged = touched.filter((item) => item.cites.some((id) => gone.has(id)))
 
-	const scrubRow = async (collection: Collection, row: Document) => {
-		const { set, unset } = quotedFields(row, forgotten)
-		if (strings(row.sourceEventIds).some((id) => gone.has(id)))
-			set.sourceEventIds = strings(row.sourceEventIds).filter(
-				(id) => !gone.has(id),
-			)
-		const supporting = strings(row.provenance?.supportingEventIds)
-		if (supporting.some((id) => gone.has(id)))
-			set["provenance.supportingEventIds"] = supporting.filter(
-				(id) => !gone.has(id),
-			)
-		const update = updateOf(set, unset)
-		if (update)
-			await collection.updateOne({ _id: row._id }, update, { session })
+	const staying: Array<{
+		item: Touched
+		collection: Collection
+		current: Document
+	}> = []
+	for (const item of purged) {
+		const kind = item.kind === "fact" ? facts : procedures
+		const current = await kind.current.findOne(item.identity, { session })
+		const history = await kind.revisions
+			.find(item.identity, { session })
+			.toArray()
+		for (const row of history)
+			if (typeof row.value === "string" && row.value !== current?.value)
+				values.add(row.value)
+		await kind.revisions.deleteMany(item.identity, { session })
+		if (current) staying.push({ item, collection: kind.current, current })
 	}
-
-	for (const kind of derivedKinds(db, prefix)) {
-		const clauses: Document[] = []
-		if (eventIds.length > 0)
-			clauses.push(
-				{ sourceEventIds: { $in: eventIds } },
-				{ "provenance.supportingEventIds": { $in: eventIds } },
-			)
-		if (kind.kind === "fact" && forgotten.facts.length > 0)
-			clauses.push(
-				{ "invalidatedBy.byValue": { $in: [...values] } },
-				{ "invalidatedBy.byKey": { $in: forgotten.facts.map((f) => f.key) } },
-				{ "provenance.derivedFrom": { $in: [...values] } },
-			)
-		if (clauses.length === 0) continue
-		const identities = new Map<string, Document>()
-		for (const collection of [kind.current, kind.revisions]) {
-			const rows = await collection
-				.find({ ...partition, $or: clauses }, { session, projection: IDENTITY })
-				.toArray()
-			for (const row of rows) {
-				const identity = kind.identity(row)
-				identities.set(JSON.stringify(identity), identity)
-			}
-		}
-		for (const identity of identities.values()) {
-			touched.push(identified(identity))
-			const revisions = await kind.revisions
-				.find(identity, { session, projection: SCRUB_FIELDS })
-				.sort({ revision: 1 })
-				.toArray()
-			const seen = new Set<string>()
-			for (const row of revisions) {
-				if (cameFromForgotten(seen, row, gone))
-					await kind.revisions.deleteOne({ _id: row._id }, { session })
-				else await scrubRow(kind.revisions, row)
-				for (const id of citedEventIds(row)) seen.add(id)
-			}
-			const current = await kind.current.findOne(identity, {
-				session,
-				projection: SCRUB_FIELDS,
-			})
-			if (current) await scrubRow(kind.current, current)
-		}
+	for (const { item, collection, current } of staying) {
+		const update = withoutForgotten(current, item, forgotten)
+		if (update)
+			await collection.updateOne({ _id: current._id }, update, { session })
 	}
 
 	const audit = mutationsCollection(db, prefix)
@@ -248,34 +184,36 @@ export async function scrubSurvivors(
 		]
 			.map((part) => encodeURIComponent(String(part)))
 			.join(":")
-	const named = [...deleted, ...touched]
-	if (named.length === 0) return []
-	const removed = new Set(deleted.map(handle))
+	const named = [...deleted, ...purged.map((item) => identified(item.identity))]
 	const unverified: Unverified[] = []
-	const rows = await audit
-		.find(
-			{
-				agentId,
-				collectionName: { $in: ["structured_mem", "procedures"] },
-				documentId: { $in: named.flatMap((i) => [i.key, handle(i)]) },
-			},
-			{ session, projection: AUDIT_FIELDS },
-		)
-		.toArray()
-	for (const row of rows) {
-		const owner = named.find(
-			(item) =>
-				item.collectionName === row.collectionName &&
-				(row.documentId === handle(item) ||
-					SIDES.some((side) =>
-						Object.entries(item.identity).every(
-							([field, value]) => row[side]?.[field] === value,
-						),
-					)),
-		)
-		if (!owner) {
+	if (named.length > 0) {
+		const rows = await audit
+			.find(
+				{
+					agentId,
+					collectionName: { $in: ["structured_mem", "procedures"] },
+					documentId: { $in: named.flatMap((i) => [i.key, handle(i)]) },
+				},
+				{ session },
+			)
+			.toArray()
+		for (const row of rows) {
+			const owned = named.some(
+				(item) =>
+					item.collectionName === row.collectionName &&
+					(row.documentId === handle(item) ||
+						AUDIT_SIDES.some((side) =>
+							Object.entries(item.identity).every(
+								([field, value]) => row[side]?.[field] === value,
+							),
+						)),
+			)
+			if (owned) {
+				await audit.deleteOne({ _id: row._id }, { session })
+				continue
+			}
 			// A row that names a scope, and a fact's type, is another item's.
-			const elsewhere = SIDES.some(
+			const elsewhere = AUDIT_SIDES.some(
 				(side) =>
 					row[side]?.scope &&
 					row[side]?.scopeRef &&
@@ -287,23 +225,57 @@ export async function scrubSurvivors(
 					id: String(row.mutationId),
 					reason: "an audit row with this key names no scope or type",
 				})
-			continue
 		}
-		const before = new Set(row.oldValue ? citedEventIds(row.oldValue) : [])
-		if (
-			removed.has(handle(owner)) ||
-			cameFromForgotten(new Set(), row.oldValue, gone) ||
-			cameFromForgotten(before, row.newValue, gone)
-		) {
-			await audit.deleteOne({ _id: row._id }, { session })
-			continue
+	}
+	// A row that cites a forgotten message goes, whatever it names.
+	if (eventIds.length > 0)
+		for (const row of await audit
+			.find(auditCiting(agentId, eventIds), { session })
+			.toArray()) {
+			const theirs = AUDIT_SIDES.some(
+				(side) => row[side]?.scope && !inPartition(partition, row[side]),
+			)
+			if (!theirs) await audit.deleteOne({ _id: row._id }, { session })
 		}
+
+	if (forgotten.facts.length === 0 && values.size === 0) return unverified
+	const quoting = (on: string): Document[] => [
+		{ [`${on}invalidatedBy.byValue`]: { $in: [...values] } },
+		{
+			[`${on}invalidatedBy.byKey`]: {
+				$in: forgotten.facts.map((fact) => fact.key),
+			},
+		},
+		{ [`${on}provenance.derivedFrom`]: { $in: [...values] } },
+	]
+	for (const collection of [facts.current, facts.revisions]) {
+		const rows = await collection
+			.find({ ...partition, $or: quoting("") }, { session })
+			.toArray()
+		for (const row of rows) {
+			const { set, unset } = quotedFields(row, forgotten)
+			const update = updateOf(set, unset)
+			if (update)
+				await collection.updateOne({ _id: row._id }, update, { session })
+		}
+	}
+	const audited = await audit
+		.find(
+			{
+				agentId,
+				collectionName: "structured_mem",
+				$or: AUDIT_SIDES.flatMap((side) => quoting(`${side}.`)),
+			},
+			{ session },
+		)
+		.toArray()
+	for (const row of audited) {
 		const set: Document = {}
 		const unset: string[] = []
-		for (const side of SIDES) {
-			const value = row[side]
-			if (value?.scope !== scope || value?.scopeRef !== scopeRef) continue
-			const quoted = quotedFields(value, forgotten)
+		for (const side of AUDIT_SIDES) {
+			if (row[side]?.scope !== scope || row[side]?.scopeRef !== scopeRef)
+				continue
+			const quoted = quotedFields(row[side], forgotten)
 			for (const [field, kept] of Object.entries(quoted.set))
 				set[`${side}.${field}`] = kept
 			unset.push(...quoted.unset.map((field) => `${side}.${field}`))
@@ -325,10 +297,7 @@ export async function scrubGraph(ctx: ForgetContext, eventIds: string[]) {
 		const removed: Document[] = []
 		const kept: Document[] = []
 		const rows = await collection
-			.find(
-				{ ...partition, sourceEventIds: { $in: eventIds } },
-				{ session, projection: GRAPH_FIELDS },
-			)
+			.find({ ...partition, sourceEventIds: { $in: eventIds } }, { session })
 			.toArray()
 		for (const row of rows) {
 			const sources = strings(row.sourceEventIds).filter((id) => !gone.has(id))
@@ -372,9 +341,7 @@ export async function scrubGraph(ctx: ForgetContext, eventIds: string[]) {
 			],
 		}
 		removedEdges.push(
-			...(await collection
-				.find(touching, { session, projection: GRAPH_FIELDS })
-				.toArray()),
+			...(await collection.find(touching, { session }).toArray()),
 		)
 		await collection.deleteMany(touching, { session })
 	}
@@ -393,11 +360,11 @@ export async function scrubGraph(ctx: ForgetContext, eventIds: string[]) {
 	const rows = await audit
 		.find(
 			{ agentId, collectionName: "relations", documentId: { $in: pairs } },
-			{ session, projection: RELATION_AUDIT_FIELDS },
+			{ session },
 		)
 		.toArray()
 	for (const row of rows) {
-		const holds = SIDES.some((side) => {
+		const holds = AUDIT_SIDES.some((side) => {
 			const value = row[side]
 			if (!value) return false
 			if (value.scope && (value.scope !== scope || value.scopeRef !== scopeRef))
