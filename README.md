@@ -58,7 +58,7 @@ const { rendered } = await memory.buildContextBundle({
 })
 ```
 
-`rendered` is text you put in the prompt. This is the real output, with the event ids shortened:
+`rendered` is text you put in the prompt. This is the real output a few seconds after saving, with the event ids shortened:
 
 ```text
 ## Conversation Evidence
