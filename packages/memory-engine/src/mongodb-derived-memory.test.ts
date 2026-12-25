@@ -200,7 +200,6 @@ describe("mongodb-derived-memory", () => {
 		["my flight is LY 315. Dana has cancer.", "my flight is LY 315."],
 		["Я живу в городе. Погода хорошая.", "Я живу в городе."],
 		["j'habite en ville. Demain il pleut.", "j'habite en ville."],
-		["I work at the dept. North wing.", "I work at the dept."],
 		["my boss is Dana. She is kind.", "my boss is Dana."],
 		["אני גר בחיפה. מה נשמע?", "אני גר בחיפה."],
 		["I moved to Oslo! the weather is nice.", "I moved to Oslo!"],
@@ -303,6 +302,16 @@ describe("mongodb-derived-memory", () => {
 	it("keeps a title that is also a sentence opener", () => {
 		expect(extract("user", "I love Dr. Who.")).toEqual([
 			expect.objectContaining({ type: "preference", value: "Dr. Who." }),
+		])
+	})
+
+	it.each([
+		"my address is 12 Main Street, apt. B, Boston.",
+		"I work at the dept. North wing.",
+		"my mgr. Dana is away until May.",
+	])("keeps a statement whole across a lowercase abbreviation: %s", (body) => {
+		expect(extract("user", `Remember that ${body}`)).toEqual([
+			expect.objectContaining({ type: "fact", value: body }),
 		])
 	})
 
