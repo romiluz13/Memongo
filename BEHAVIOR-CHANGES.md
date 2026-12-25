@@ -737,3 +737,19 @@ Fixes for the reviewer's blocking findings on #122. No index or collection is dr
 ### Lead follow-ups at merge
 
 - **Manager creation errors are scrubbed.** A driver or boot error raised while `getMemorySearchManager` creates a manager, and a failure while it closes one, is logged and returned with any URI, host or database removed, as configuration refusals already were.
+
+## The context bundle delivers the evidence search found
+
+A bundle with a query changes. A wake-up bundle is unchanged, at 250 tokens. A bundle without a query keeps the 450 default and its section rules.
+
+- **Budget.** The default for a query is 4,000 estimated tokens (was 450), so a caller that sets no budget now injects up to about nine times more text. The cap for any explicit budget is 16,000 (was 4,000).
+- **Evidence is admitted first.** The other sections together keep at most a quarter of the budget when evidence needs the room, and take whatever evidence leaves. Before, the Active Slate was admitted first and could use the whole budget.
+- **Question-and-answer pairs, in every scope.** A conversation hit comes with the reply that follows a user turn, or the user turn before an assistant turn. Before, only session scope added neighbors, one on each side.
+- **A new section title.** Conversation turns are in `Conversation Evidence` (kind `query-evidence`), in full and oldest first. `Direct Evidence` and `Derived Insights` hold the other evidence. Evidence text is no longer cut at 700 characters.
+- **No turn twice.** A turn shown as evidence is not repeated by another section, and a section left with nothing is omitted. `recent-events` can therefore be absent from `sectionsIncluded`.
+- **No heading without items.** A query bundle omits a section none of whose items fit.
+- **A single item larger than the budget is skipped**, not cut.
+- **More is searched than before.** A query bundle searches 20 candidates (was 4) and shows as many as the budget holds.
+- **`maxEvidenceItems`** caps the search hits shown, at most 50 (was 8); above 20 that many are searched. A hit's partner does not count against it.
+- **Trust summary and hit totals** count hits, not their partners.
+- **Middleware.** `withMemongo` and `createOpenAIMiddleware` accept `tokenBudget`.
