@@ -16,7 +16,12 @@ import {
 	validateMetadata,
 	validateWithSchema,
 } from "../lib/validation.js"
-import { type ApiScope, VALID_SCOPE_VALUES } from "../scope-identity.js"
+import { UserIdentityError } from "@memongo/lib"
+import {
+	type ApiScope,
+	bindEventUserId,
+	VALID_SCOPE_VALUES,
+} from "../scope-identity.js"
 
 import {
 	MAX_WRITE_EVENTS_BATCH,
@@ -291,6 +296,28 @@ export function registerWriteRoutes(v1: Hono<V1RouterEnv>): void {
 		type BatchReceipt =
 			| { ok: true; eventId: string; chunkCreated: boolean; replayed?: boolean }
 			| { ok: false; code: string; message: string }
+		// Every item's userId is settled before any item is written.
+		const events: unknown[] = []
+		for (const [index, raw] of rawEvents.entries()) {
+			try {
+				events.push(
+					bindEventUserId(raw, {
+						scope: authorizedScope,
+						scopeRef: authorizedScopeRef,
+					}),
+				)
+			} catch (error) {
+				if (!(error instanceof UserIdentityError)) {
+					throw error
+				}
+				return jsonError(
+					c,
+					400,
+					"VALIDATION_ERROR",
+					`events[${index}]: ${error.message}`,
+				)
+			}
+		}
 		const receipts: Array<BatchReceipt | undefined> = rawEvents.map(
 			() => undefined,
 		)
@@ -311,7 +338,7 @@ export function registerWriteRoutes(v1: Hono<V1RouterEnv>): void {
 			}
 		}
 		const validItems: ValidItem[] = []
-		for (const [index, raw] of rawEvents.entries()) {
+		for (const [index, raw] of events.entries()) {
 			const fail = (message: string) => {
 				receipts[index] = { ok: false, code: "VALIDATION_ERROR", message }
 			}

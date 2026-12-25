@@ -2,6 +2,10 @@ import {
 	isMemoryScopeValue,
 	MEMORY_SCOPE_VALUES,
 	type MemoryScopeValue,
+	normalizeUserId,
+	resolveUserIdentity,
+	routeAcceptsUserId,
+	UserIdentityError,
 } from "@memongo/lib"
 import type { Context } from "hono"
 
@@ -37,14 +41,8 @@ export function isJsonContentType(header: string | undefined): boolean {
 	return header?.split(";", 1)[0]?.trim().toLowerCase() === "application/json"
 }
 
-/**
- * The merged request scope input: query params overlaid by JSON body (body
- * wins). Mirrors what the auth layer inspects so downstream identity resolution
- * cannot diverge. Uses Hono's cached body so later handlers can read it.
- */
-export async function resolveScopeInput(
-	c: Context,
-): Promise<Record<string, unknown>> {
+/** Query params overlaid by the JSON body (body wins), as the caller sent it. */
+async function readRawInput(c: Context): Promise<Record<string, unknown>> {
 	const query = c.req.query() as Record<string, unknown>
 	if (c.req.method === "GET" || c.req.method === "HEAD") {
 		return query
@@ -64,6 +62,93 @@ export async function resolveScopeInput(
 }
 
 /**
+ * The request input with any `userId` turned into the scope and scopeRef it
+ * means. Authorization and routes both read this, so a key is checked against
+ * the address that will be used. A `userId` that cannot be honoured leaves the
+ * input as sent, and `userIdError` refuses the request.
+ */
+export async function resolveScopeInput(
+	c: Context,
+): Promise<Record<string, unknown>> {
+	return bindUserId(await readRawInput(c), c.req.path).input
+}
+
+export async function userIdError(c: Context): Promise<string | undefined> {
+	return bindUserId(await readRawInput(c), c.req.path).error
+}
+
+function bindUserId(
+	input: Record<string, unknown>,
+	path: string,
+): { input: Record<string, unknown>; error?: string } {
+	const named = scopeContainers(input)
+		.map((container) => container.userId)
+		.filter((value) => value !== undefined)
+	if (named.length === 0) {
+		return { input }
+	}
+	try {
+		if (new Set(named.map(normalizeUserId)).size > 1) {
+			throw new UserIdentityError("the request names more than one userId")
+		}
+		if (!routeAcceptsUserId(path)) {
+			throw new UserIdentityError(
+				`${path} has no scope, so it does not accept a userId`,
+			)
+		}
+		const owner = resolveUserIdentity({
+			userId: named[0],
+			scope: resolveScopeField(input, "scope"),
+			scopeRef:
+				resolveScopeField(input, "scopeRef") ??
+				resolveScopeField(input, "containerTag"),
+		})
+		return { input: { ...input, ...owner } }
+	} catch (error) {
+		if (!(error instanceof UserIdentityError)) {
+			throw error
+		}
+		return { input, error: error.message }
+	}
+}
+
+/**
+ * A batch item's own `userId`, read against the scope and scopeRef it would
+ * otherwise inherit from the request. Throws `UserIdentityError`.
+ */
+export function bindEventUserId(
+	event: unknown,
+	authorized: { scope?: string; scopeRef?: string },
+): unknown {
+	if (!event || typeof event !== "object" || Array.isArray(event)) {
+		return event
+	}
+	const { userId, ...item } = event as Record<string, unknown>
+	if (userId === undefined) {
+		return event
+	}
+	const own = (field: "scope" | "scopeRef") =>
+		resolveScopeField(item, field) ?? authorized[field]
+	return {
+		...item,
+		...resolveUserIdentity({
+			userId,
+			scope: own("scope"),
+			scopeRef: own("scopeRef"),
+		}),
+	}
+}
+
+function scopeContainers(
+	input: Record<string, unknown>,
+): Record<string, unknown>[] {
+	return [input, input.handle, input.entry, input.memory, input.params].filter(
+		(item): item is Record<string, unknown> =>
+			!!item && typeof item === "object" && !Array.isArray(item),
+	)
+}
+
+/**
  * Resolve a scope field from the merged input, searching the top-level object
  * and the common nested containers the API accepts. First non-empty string
  * wins, with top-level taking precedence over nested containers.
@@ -72,17 +157,7 @@ export function resolveScopeField(
 	input: Record<string, unknown>,
 	field: string,
 ): string | undefined {
-	const containers = [
-		input,
-		input.handle,
-		input.entry,
-		input.memory,
-		input.params,
-	].filter(
-		(item): item is Record<string, unknown> =>
-			!!item && typeof item === "object" && !Array.isArray(item),
-	)
-	for (const container of containers) {
+	for (const container of scopeContainers(input)) {
 		const value = container[field]
 		if (typeof value === "string" && value.trim()) {
 			return value.trim()

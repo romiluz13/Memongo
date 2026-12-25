@@ -58,7 +58,7 @@ describe("documented existing request seams", () => {
 		{ path: "/v1/admin/relevance/report", fields: ["windowMs"] },
 		{
 			path: "/v1/novelty-scan",
-			fields: ["agentId", "limit", "scope", "scopeRef"],
+			fields: ["agentId", "limit", "scope", "scopeRef", "userId"],
 		},
 	])("lists optional fields for $path", ({ path, fields }) => {
 		expect(
