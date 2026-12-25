@@ -216,7 +216,7 @@ Structured search with `currentOnly` now honors a non-empty requested state or s
 
 A deployment with neither Vector Search nor Atlas Search does not boot, so no chunk lane has a `$text` path and boot creates no ordinary text index. The opt-in session and evidence-mirror lanes report `not-applicable` when their mode is disabled or their capability is absent.
 
-Every search reads conversation turns, facts, procedures and documents in parallel and orders them by one score; the retrieval planner only adds other lanes. Turns and documents add a bounded text bonus to raw vector similarity, facts and procedures keep theirs, and at most 3 of the top 10 results are not turns. Graph and episodic lanes run only when `sourcePreference` names them. Procedures keep their exact-match backstop. This makes every kind reachable; it does not establish an accuracy improvement.
+Every search reads conversation turns, facts, procedures and documents in parallel and orders them by one score; the retrieval planner only adds other lanes. Turns and documents add a bounded text bonus to raw vector similarity, facts and procedures keep theirs, and at most 3 of the top 10 results are not turns. Graph and episodic lanes run only when `sourcePreference` names them, and a lane without a similarity score that the request asked for keeps up to 3 places. Procedures keep their exact-match backstop. This makes every kind reachable; it does not establish an accuracy improvement.
 
 KB search is one native fusion over `kb_chunks`: `$scoreFusion` over raw scores (vector similarity plus a bounded text bonus), or `$rankFusion`. A failure or a budget denial is a typed failure. No sibling branch stands in for it, and no weaker tier follows a zero-hit answer.
 
