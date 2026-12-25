@@ -646,10 +646,94 @@ function buildEvidenceSections(entries: EvidenceEntry[]) {
 	return sections
 }
 
+/** One addition to the evidence: turns, a long question perhaps still cut. */
+type PackingStep = {
+	turns: MemorySearchResult[]
+	cut?: MemorySearchResult
+	/** The line characters it adds at most. */
+	chars: number
+}
+
+const lineChars = (result: MemorySearchResult, cut = false) =>
+	toEvidenceEntry(result, cut).line.length
+
 /**
- * Hits are admitted in search order, an assistant turn only with the question it
- * answers. The replies to user hits come after all of them, in the room left.
- * A long question is cut before it is let hide a reply.
+ * One order for every budget, packed until the first step that does not fit,
+ * so a larger budget only adds. Two orders share it: search order, which keeps
+ * a long turn the search ranked high, and rank times length, which keeps many
+ * short ones. A step takes whichever place comes first, counted in characters,
+ * so it is shown when it would fit in half the room under either.
+ */
+function packingSteps(
+	results: MemorySearchResult[],
+	partners: ReadonlyMap<string, MemorySearchResult> | undefined,
+): PackingStep[] {
+	const step = (
+		turns: MemorySearchResult[],
+		cut?: MemorySearchResult,
+	): PackingStep => ({
+		turns,
+		cut,
+		chars: turns.reduce((n, turn) => n + lineChars(turn, turn === cut), 0),
+	})
+	const isLong = (result: MemorySearchResult) =>
+		(result.text ?? result.snippet).length > CUT_QUESTION_CHARS
+	const hits: PackingStep[] = []
+	const replies: PackingStep[] = []
+	const fullQuestions: PackingStep[] = []
+	const exchange = (
+		question: MemorySearchResult,
+		reply: MemorySearchResult,
+		into: PackingStep[],
+	) => {
+		if (!isLong(question)) {
+			into.push(step([question, reply]))
+			return
+		}
+		into.push(step([question, reply], question))
+		fullQuestions.push({
+			turns: [question],
+			chars: lineChars(question) - lineChars(question, true),
+		})
+	}
+	for (const result of results) {
+		const partner = partners?.get(result.path)
+		if (partner?.role === "user") {
+			exchange(partner, result, hits)
+		} else if (
+			partner?.role === "assistant" &&
+			isLong(result) &&
+			lineChars(partner) <= lineChars(result) - lineChars(result, true)
+		) {
+			// Cut, the question and its reply take no more than the question did.
+			exchange(result, partner, hits)
+		} else {
+			hits.push(step([result]))
+			if (partner?.role === "assistant") exchange(result, partner, replies)
+		}
+	}
+
+	const inSearchOrder = [...hits, ...replies, ...fullQuestions]
+	const place = new Map<PackingStep, number>()
+	const rank = new Map(inSearchOrder.map((each, index) => [each, index + 1]))
+	const byRankAndLength = [...inSearchOrder].sort(
+		(a, b) => (rank.get(a) ?? 0) * a.chars - (rank.get(b) ?? 0) * b.chars,
+	)
+	for (const order of [byRankAndLength, inSearchOrder]) {
+		let chars = 0
+		for (const each of order) {
+			chars += each.chars
+			place.set(each, Math.min(chars, place.get(each) ?? chars))
+		}
+	}
+	return byRankAndLength.sort(
+		(a, b) => (place.get(a) ?? 0) - (place.get(b) ?? 0),
+	)
+}
+
+/**
+ * An assistant turn comes only with the question it answers. A question over
+ * CUT_QUESTION_CHARS is cut while the room does not hold it in full.
  */
 function admitEvidence(params: {
 	results: MemorySearchResult[]
@@ -670,55 +754,40 @@ function admitEvidence(params: {
 		tokenBudget
 
 	const shownTurns = new Set<string>()
-	const isShown = (result: MemorySearchResult) =>
-		shownTurns.has(turnPath(result) ?? "")
-	const admit = (
-		unit: MemorySearchResult[],
-		cut?: MemorySearchResult,
-	): boolean => {
-		const next = [
-			...admitted,
-			...unit
-				.filter((result) => !isShown(result))
-				.map((result) => toEvidenceEntry(result, result === cut)),
-		]
+	for (const { turns, cut } of packingSteps(
+		params.results.slice(0, params.maxHits),
+		params.partners,
+	)) {
+		const next = [...admitted]
+		for (const result of turns) {
+			const turn = turnPath(result)
+			if (!turn || !shownTurns.has(turn)) {
+				next.push(toEvidenceEntry(result, result === cut))
+			} else if (result !== cut) {
+				const at = next.findIndex(
+					(entry) =>
+						turnPath(entry.result) === turn &&
+						"cut" in (entry.item.metadata ?? {}),
+				)
+				if (at >= 0) next[at] = toEvidenceEntry(result)
+			}
+		}
 		if (!fits(next)) {
 			truncated = true
-			return false
+			break
 		}
 		admitted = next
-		for (const result of unit) {
+		for (const result of turns) {
 			const turn = turnPath(result)
 			if (turn) shownTurns.add(turn)
 		}
-		return true
 	}
-	const admitAnswer = (
-		question: MemorySearchResult,
-		reply: MemorySearchResult,
-	): boolean =>
-		admit([question, reply]) ||
-		((question.text ?? question.snippet).length > CUT_QUESTION_CHARS &&
-			admit([question, reply], question))
 
-	let hits = 0
-	const replies: Array<[MemorySearchResult, MemorySearchResult]> = []
-	for (const result of params.results) {
-		if (hits >= params.maxHits) break
-		const partner = params.partners?.get(result.path)
-		if (partner?.role === "assistant") replies.push([result, partner])
-		if (
-			partner?.role === "user" ? admitAnswer(partner, result) : admit([result])
-		) {
-			hits++
-		}
-	}
-	for (const [question, reply] of replies) {
-		// A user hit too long to show in full comes in cut, with its reply.
-		const isNewHit = !isShown(question)
-		if (isNewHit && hits >= params.maxHits) continue
-		if (admitAnswer(question, reply) && isNewHit) hits++
-	}
+	// Facts and references are listed in search order, not in packing order.
+	const searched = new Map(params.results.map((result, i) => [result, i]))
+	admitted.sort(
+		(a, b) => (searched.get(a.result) ?? 0) - (searched.get(b.result) ?? 0),
+	)
 
 	const sections: AdmittedSections["sections"] = new Map()
 	const parts: string[] = []

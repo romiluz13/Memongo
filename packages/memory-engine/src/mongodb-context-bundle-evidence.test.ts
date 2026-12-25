@@ -618,6 +618,133 @@ describe("a question too long to show with its reply", () => {
 	})
 })
 
+/** mulberry32: a failing case is the same on every run. */
+function random(seed: number) {
+	let state = seed
+	return (below: number) => {
+		state = (state + 0x6d2b79f5) | 0
+		let t = Math.imul(state ^ (state >>> 15), 1 | state)
+		t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+		return (((t ^ (t >>> 14)) >>> 0) / 4294967296) * below
+	}
+}
+
+/** Sessions of exchanges of very different lengths, and hits on any of them. */
+async function randomSearch(seed: number) {
+	const next = random(seed)
+	const pick = (below: number) => Math.floor(next(below))
+	const length = () =>
+		[20 + pick(200), 200 + pick(600), 800 + pick(3000), 4000 + pick(16_000)][
+			pick(4)
+		]
+	model = createSearchModelDb()
+	events = []
+	for (let s = 0; s < 1 + pick(4); s++) {
+		await session(
+			`s${s}`,
+			Array.from({ length: 2 + pick(8) }, (_, n) => ({
+				id: `s${s}-t${n}`,
+				role: next(1) < 0.5 ? ("user" as const) : ("assistant" as const),
+				body: words(`s${s}t${n}`, length()),
+			})),
+			{ minute: s * 100 },
+		)
+	}
+	const ids = events
+		.map((event) => [next(1), event.eventId as string] as const)
+		.sort(([a], [b]) => a - b)
+		.map(([, id]) => id)
+	hits(...ids.slice(0, 1 + pick(ids.length)))
+	return { maxEvidenceItems: 1 + pick(30) }
+}
+
+const shownInFull = (result: MemoryContextBundle) =>
+	result.sections
+		.filter((section) => section.kind === "query-evidence")
+		.flatMap((section) => section.items)
+		.filter((item) => !item.metadata?.cut)
+		.map((item) => item.path as string)
+
+describe("a larger budget", () => {
+	const budgets = [
+		128, 200, 300, 450, 700, 1000, 1500, 2000, 2500, 3000, 4000, 5500, 8000,
+		12_000, 16_000,
+	]
+
+	// The other sections take up to a quarter of the budget, in whole items, so
+	// with them the room for evidence is sure to grow only from 4/3 the budget.
+	it.each([
+		["shows in full every turn a smaller one showed", false, 1],
+		["does so from four thirds up beside the other sections", true, 4 / 3],
+	])("%s", async (_name, withSlate, step) => {
+		let compared = 0
+		for (let seed = 1; seed <= 60; seed++) {
+			const request = await randomSearch(seed)
+			if (withSlate) await fullSlate()
+			const shownAt: Array<[number, string[]]> = []
+			for (const tokenBudget of budgets) {
+				const result = await bundle({ ...request, tokenBudget })
+				expect(tokensOf(result.rendered)).toBeLessThanOrEqual(tokenBudget)
+				shownAt.push([tokenBudget, shownInFull(result)])
+			}
+			for (const [small, before] of shownAt) {
+				for (const [large, after] of shownAt) {
+					if (large <= small || large < small * step) continue
+					compared += before.length
+					const lost = before.filter((path) => !after.includes(path))
+					expect({ seed, small, large, lost }).toEqual({
+						seed,
+						small,
+						large,
+						lost: [],
+					})
+				}
+			}
+		}
+		expect(compared).toBeGreaterThan(1000)
+	})
+
+	it("is not filled by one long turn ahead of the short ones after it", async () => {
+		await session("s1", [
+			{ id: "u1", role: "user", body: words("paste", 7000) },
+			...Array.from({ length: 8 }, (_, n) => ({
+				id: `u${n + 2}`,
+				role: "user" as const,
+				body: `short note ${n}`,
+			})),
+		])
+		hits("u1", "u2", "u3", "u4", "u5", "u6", "u7", "u8", "u9")
+
+		const small = shownInFull(await bundle({ tokenBudget: 2000 }))
+		const large = shownInFull(await bundle({ tokenBudget: 3000 }))
+
+		expect(small).toEqual(
+			paths("u1", "u2", "u3", "u4", "u5", "u6", "u7", "u8", "u9"),
+		)
+		expect(large).toEqual(small)
+	})
+
+	it("keeps a long turn ranked first, however many short ones follow", async () => {
+		await session(
+			"s1",
+			[
+				{ id: "a1", role: "assistant", body: words("answer", 4000) },
+				...Array.from({ length: 40 }, (_, n) => ({
+					id: `u${n}`,
+					role: "user" as const,
+					body: words(`note${n}`, 300),
+				})),
+			],
+			{ minute: 0 },
+		)
+		hits("a1", ...Array.from({ length: 19 }, (_, n) => `u${n + 1}`))
+
+		expect(shownInFull(await bundle({ tokenBudget: 3000 }))).toContain(
+			"events/a1",
+		)
+	})
+})
+
 describe("bundles without a query", () => {
 	it("takes no author for a fact from its provenance", async () => {
 		await model.seed("structured_mem", [
@@ -655,6 +782,27 @@ describe("bundles without a query", () => {
 		expect(
 			result.rendered.split("\n").filter((line) => line.startsWith("- ")),
 		).toEqual([...turns, ...turns])
+	})
+
+	it("renders without a query byte for byte as before", async () => {
+		await session("s1", [
+			{ id: "u1", role: "user", body: words("paste", 900) },
+			{ id: "a1", role: "assistant", body: "the answer" },
+		])
+
+		const result = await ops().buildContextBundle({})
+
+		expect(result.rendered).toMatchInlineSnapshot(`
+			"## Active Slate
+			"Highest-salience durable state assembled from structured memory, procedures, and recent anchors."
+			- [agent] [2026-01-01 00:01] "the answer" ("events/a1")
+			- [user] [2026-01-01 00:00] "paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste past" ("events/u1")
+
+			## Recent Events
+			"Most recent conversation anchors in the requested scope."
+			- [agent] [2026-01-01 00:01] "the answer" ("events/a1")
+			- [user] [2026-01-01 00:00] "paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste paste past" ("events/u1")"
+		`)
 	})
 
 	it("renders the wake-up context byte for byte as before", async () => {
