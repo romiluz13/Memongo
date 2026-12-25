@@ -1,7 +1,7 @@
 // What a preview reports beyond what it would delete. It reads text, so it runs
 // outside the delete's transaction and nothing here is ever deleted.
 import type { Collection, Db, Document } from "mongodb"
-import type { Unverified } from "./mongodb-forget-copies.js"
+import { planGraph, type Unverified } from "./mongodb-forget-copies.js"
 import {
 	derivedKinds,
 	elsewhereRows,
@@ -128,6 +128,18 @@ export async function reportForget(params: {
 				.filter(Boolean),
 		),
 	]
+
+	for (const { name, removed, kept } of await planGraph({
+		db,
+		prefix,
+		partition,
+		eventIds,
+	}))
+		if (removed.length + kept.length > 0)
+			relate(
+				{ id: name, kind: "derived", text: "" },
+				`${removed.length} row(s) deleted, edges from other messages included; ${kept.length} row(s) lose their extra fields`,
+			)
 
 	// Other scopes keep their graph and evidence rows too; only count them.
 	if (eventIds.length > 0) {

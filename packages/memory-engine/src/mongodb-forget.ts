@@ -61,8 +61,12 @@ const shown = ({ id, kind, text, reason }: ForgetItem): ForgetItem => ({
 
 const byId = (a: ForgetItem, b: ForgetItem) => a.id.localeCompare(b.id)
 
+// The graph's lines of counts come first, so the cap cannot drop them.
+const graphFirst = (a: ForgetItem, b: ForgetItem) =>
+	Number(b.kind === "derived") - Number(a.kind === "derived") || byId(a, b)
+
 const capped = (rows: ForgetItem[], more = false) => ({
-	related: rows.sort(byId).slice(0, RELATED_LIMIT),
+	related: rows.sort(graphFirst).slice(0, RELATED_LIMIT),
 	moreRelated: more || rows.length > RELATED_LIMIT,
 })
 
@@ -134,21 +138,21 @@ export async function forgetMemories(params: {
 						: [],
 				),
 			)
-			// What this confirm would delete or edit, copies included, has to be
-			// what the preview showed.
-			const touched = (entry: ForgetEntry) =>
-				requested.has(entry.id) || entry.cites.some((id) => messages.has(id))
-			const unseen = entries.filter(
-				(entry) => touched(entry) && !seen.has(itemDigest(partition, entry)),
+			// The ids passed, and what goes with a passed message. All of it has
+			// to be what the preview showed; an item only listed does not count.
+			const deleting = entries.filter(
+				(entry) =>
+					requested.has(entry.id) ||
+					(entry.copy && entry.cites.some((id) => messages.has(id))),
+			)
+			const unseen = deleting.filter(
+				(entry) => !seen.has(itemDigest(partition, entry)),
 			)
 			if (unseen.length > 0)
 				throw new ForgetStaleError(unseen.map((entry) => entry.id))
 			const { forgotten, unverified } = await deleteForgotten(
 				{ db, prefix, partition, session },
-				entries.filter(
-					(entry) => requested.has(entry.id) || (entry.copy && touched(entry)),
-				),
-				current.touched,
+				deleting,
 				accessSink?.type !== "timeseries",
 			)
 			const deleted = new Set(forgotten)

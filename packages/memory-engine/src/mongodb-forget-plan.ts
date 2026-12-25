@@ -43,26 +43,12 @@ export type ForgetEntry = ForgetItem & {
 	cites: string[]
 }
 
-/** A fact or procedure that cites a forgotten message: it loses its history. */
-export type Touched = {
-	kind: "fact" | "procedure"
-	identity: Document
-	/** Every message a version or audit row of it cites. */
-	cites: string[]
-	/** The messages that wrote or repeated its current value. */
-	writers: string[]
-	/** The messages of the version that first wrote its context, and rationale. */
-	context: string[]
-	rationale: string[]
-}
-
 /** Rows of other scopes, by collection: counted, never named. */
 export type Elsewhere = Map<string, Set<string>>
 
 export type ForgetPlan = {
 	items: Map<string, ForgetEntry>
 	related: Map<string, ForgetItem>
-	touched: Touched[]
 	elsewhere: Elsewhere
 	missing: string[]
 }
@@ -112,9 +98,7 @@ const FIELDS: Record<MemoryId["kind"], Document> = {
 		"value",
 		"revision",
 		"updatedAt",
-		"context",
 		"provenance.derivedFrom",
-		"provenance.rationale",
 		"sourceAgent.runId",
 	),
 	procedure: project(
@@ -126,7 +110,6 @@ const FIELDS: Record<MemoryId["kind"], Document> = {
 		"searchText",
 		"revision",
 		"updatedAt",
-		"provenance.rationale",
 		"sourceAgent.runId",
 	),
 	quarantine: project(
@@ -218,43 +201,6 @@ export const auditCiting = (agentId: string, eventIds: string[]): Document => ({
 	),
 })
 
-/** Run before anything is deleted: what each version of an item added. */
-function attribute(
-	versions: Document[],
-	current: Document | null,
-	citedBy: (row: Document) => string[],
-) {
-	const value = (row: Document) => row.value ?? row.searchText
-	const seen = new Set<string>()
-	const vouched = new Set<string>()
-	const writers: string[] = []
-	let context: string[] | undefined
-	let rationale: string[] | undefined
-	for (const row of versions) {
-		const cites = citedBy(row)
-		// Supporting ids cite, but do not vouch for having written the value.
-		const sources = cites.filter(
-			(id) =>
-				strings(row.sourceEventIds).includes(id) ||
-				row.sourceAgent?.runId === id,
-		)
-		if (current && value(row) === value(current))
-			writers.push(...sources.filter((id) => !vouched.has(id)))
-		// The first version holding a text wrote it; one that added no message
-		// speaks for all it cites.
-		const added = cites.filter((id) => !seen.has(id))
-		const origin = added.length > 0 ? added : cites
-		if (current?.context !== undefined && row.context === current.context)
-			context ??= origin
-		const why = current?.provenance?.rationale
-		if (why !== undefined && row.provenance?.rationale === why)
-			rationale ??= origin
-		for (const id of cites) seen.add(id)
-		for (const id of sources) vouched.add(id)
-	}
-	return { writers, context: context ?? [], rationale: rationale ?? [] }
-}
-
 export type Kind = {
 	kind: "fact" | "procedure"
 	name: "structured_mem" | "procedures"
@@ -306,9 +252,8 @@ export function derivedKinds(db: Db, prefix: string): [Kind, Kind] {
 }
 
 /**
- * Everything `ids` would take with it in this partition (`items`), what stays
- * but is affected (`related`), and what loses its history (`touched`). Runs
- * inside the delete's transaction.
+ * Everything `ids` would take with it in this partition (`items`) and what else
+ * is affected (`related`). Runs inside the delete's transaction.
  */
 export async function planForget(params: {
 	db: Db
@@ -327,7 +272,6 @@ export async function planForget(params: {
 	const [facts, procedures] = derivedKinds(db, prefix)
 	const items = new Map<string, ForgetEntry>()
 	const related = new Map<string, ForgetItem>()
-	const touched: Touched[] = []
 	const elsewhere: Elsewhere = new Map()
 
 	const add = (
@@ -400,22 +344,28 @@ export async function planForget(params: {
 	}
 	const versionsOf = (kind: Kind, identity: Document) =>
 		kind.revisions
-			.find(
-				identity,
-				read(
-					project(
-						...SOURCES,
-						"revision",
-						"value",
-						"searchText",
-						"context",
-						"provenance.rationale",
-						"sourceAgent.runId",
-					),
-				),
-			)
+			.find(identity, read(FIELDS[kind.kind]))
 			.sort({ revision: 1 })
 			.toArray()
+
+	// An update's audit snapshot has no revision number, so the newest audit
+	// row is what says which value an ended item held last.
+	const lastValue = async (kind: Kind, identity: Document) => {
+		const match = Object.fromEntries(
+			Object.entries(identity)
+				.filter(([field]) => field !== "agentId")
+				.map(([field, value]) => [`newValue.${field}`, value]),
+		)
+		const [row] = await mutationsCollection(db, prefix)
+			.find(
+				{ agentId, collectionName: kind.name, ...match },
+				read(project("newValue", "timestamp")),
+			)
+			.sort({ timestamp: -1 })
+			.limit(1)
+			.toArray()
+		return row?.newValue as Document | undefined
+	}
 
 	const { parsed, foreign } = parseMemoryIds(params.ids, partition)
 	const missing = [...foreign]
@@ -511,26 +461,22 @@ export async function planForget(params: {
 		const audited = await mutationsCollection(db, prefix)
 			.find(
 				auditCiting(agentId, eventIds),
-				read(
-					project(
-						"collectionName",
-						...AUDIT_SIDES.flatMap((side) =>
-							[...OWNER, ...CITING, "type", "key", "procedureId"].map(
-								(field) => `${side}.${field}`,
-							),
-						),
-					),
-				),
+				read(project("collectionName", ...AUDIT_SIDES)),
 			)
 			.toArray()
 
+		// A fact or procedure that cites a forgotten message anywhere goes whole:
+		// the stored ids cannot say which message wrote which of its values.
 		for (const kind of [facts, procedures]) {
-			const found = new Map<string, { identity: Document; cites: string[] }>()
-			const note = (row: Document, cites: string[] = []) => {
+			const found = new Map<
+				string,
+				{ identity: Document; snapshots: Document[] }
+			>()
+			const note = (row: Document, snapshots: Document[] = []) => {
 				const identity = kind.identity(row)
 				const key = JSON.stringify(identity)
-				const entry = found.get(key) ?? { identity, cites: [] }
-				entry.cites.push(...cites)
+				const entry = found.get(key) ?? { identity, snapshots: [] }
+				entry.snapshots.push(...snapshots)
 				found.set(key, entry)
 			}
 			const clauses = {
@@ -555,13 +501,13 @@ export async function planForget(params: {
 					side.scopeRef &&
 					(kind.kind === "fact" ? side.type && side.key : side.procedureId)
 				)
-					note({ ...side, agentId }, [
-						...citedBy(row.oldValue ?? {}),
-						...citedBy(row.newValue ?? {}),
-					])
+					note(
+						{ ...side, agentId },
+						[row.oldValue, row.newValue].filter(Boolean),
+					)
 			}
 
-			for (const [key, { identity, cites }] of found) {
+			for (const [key, { identity, snapshots }] of found) {
 				if (!inPartition(partition, identity)) {
 					noteElsewhere(elsewhere, kind.name, key)
 					continue
@@ -570,29 +516,36 @@ export async function planForget(params: {
 					identity,
 					read(FIELDS[kind.kind]),
 				)
-				const versions = await versionsOf(kind, identity)
-				if (current) versions.push(current)
-				const item: Touched = {
-					kind: kind.kind,
-					identity,
-					cites: [...new Set([...cites, ...versions.flatMap(citedBy)])],
-					...attribute(versions, current, citedBy),
-				}
-				touched.push(item)
-				if (!current) continue
-				if (item.writers.some((eventId) => !cited.has(eventId)))
-					relate(
-						kind.target(current),
-						current,
-						"its history is deleted with the message",
-					)
-				else
-					add(
-						kind.target(current),
-						current,
-						"no remaining message wrote its current value; earlier values go too",
-						item.cites,
-					)
+				const history = await versionsOf(kind, identity)
+				const versions = [
+					...snapshots,
+					...history,
+					...(current ? [current] : []),
+				]
+				// One that expired or was removed is shown by its last value.
+				const last =
+					current ??
+					(await lastValue(kind, identity)) ??
+					history.at(-1) ??
+					snapshots[0]
+				if (!last) continue
+				const doc = { ...last, ...identity }
+				const cites = [...new Set(versions.flatMap(citedBy))]
+				const others = cites.filter((eventId) => !cited.has(eventId)).length
+				const ended = current
+					? ""
+					: "; it had already ended, and its history goes too"
+				const supported =
+					others > 0
+						? `; ${others} other message(s) also support it and stay`
+						: ""
+				add(
+					kind.target(doc),
+					doc,
+					`built from a forgotten message and deleted with it${ended}${supported}`,
+					cites,
+					true,
+				)
 			}
 		}
 	}
@@ -649,5 +602,10 @@ export async function planForget(params: {
 			relate(facts.target(doc), doc, "promoted from a forgotten pending entry")
 	}
 
-	return { items, related, touched, elsewhere, missing }
+	return {
+		items,
+		related,
+		elsewhere,
+		missing: missing.filter((id) => !items.has(id)),
+	}
 }

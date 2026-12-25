@@ -237,24 +237,17 @@ describe("forget removes copies", () => {
 		expect(receipt.unverified).toEqual([])
 	})
 
-	it("keeps what only shared a source message", async () => {
+	it("takes facts that cite a passed message, and keeps what never did", async () => {
 		const fake = forgetFake()
 		await seed(fake)
 
 		await forget(fake, ["structured:fact:label"])
 
-		expect(fake.findDoc("structured_mem", { key: "pet" })?.value).toBe(
-			"The user has a cat",
-		)
+		expect(fake.findDoc("structured_mem", { key: "pet" })).toBeNull()
+		expect(fake.findDoc("structured_mem_revisions", { key: "pet" })).toBeNull()
 		expect(
 			fake.findDoc("structured_mem", { key: "older" })?.invalidatedBy,
 		).toEqual({ reason: "contradiction" })
-		expect(
-			fake.findDoc("structured_mem", { key: "inferred" })?.provenance,
-		).toEqual({
-			origin: "llm-inference",
-			derivedFrom: ["The user has a cat"],
-		})
 		expect(
 			fake.all("entities").map((row) => [row.entityId, row.sourceEventIds]),
 		).toEqual([
@@ -265,7 +258,6 @@ describe("forget removes copies", () => {
 			expect.objectContaining({
 				fromEntityId: "en2",
 				sourceEventIds: ["m3"],
-				provenance: { runId: "m1" },
 			}),
 		])
 		expect(fake.all("entity_links")).toEqual([])
