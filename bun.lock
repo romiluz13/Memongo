@@ -13,7 +13,7 @@
     },
     "apps/api": {
       "name": "@memongo/api",
-      "version": "3.0.2",
+      "version": "4.0.0",
       "dependencies": {
         "@hono/node-server": "^1.19.20",
         "@memongo/lib": "workspace:*",
@@ -36,7 +36,7 @@
     },
     "apps/mcp": {
       "name": "@memongo/mcp",
-      "version": "3.0.2",
+      "version": "4.0.0",
       "bin": {
         "memongo-mcp": "./dist/server.js",
       },
@@ -70,7 +70,7 @@
     },
     "packages/client": {
       "name": "@memongo/client",
-      "version": "3.0.2",
+      "version": "4.0.0",
       "dependencies": {
         "@memongo/lib": "^3.0.1",
       },
@@ -80,7 +80,7 @@
     },
     "packages/lib": {
       "name": "@memongo/lib",
-      "version": "3.0.2",
+      "version": "4.0.0",
       "devDependencies": {
         "typescript": "^5.8.0",
         "vitest": "^4.1.12",
@@ -88,7 +88,7 @@
     },
     "packages/memongo-memory": {
       "name": "@memongo/memory",
-      "version": "3.0.2",
+      "version": "4.0.0",
       "dependencies": {
         "@memongo/memory-bridge": "^3.0.1",
         "@memongo/memory-engine": "^3.0.1",
@@ -99,7 +99,7 @@
     },
     "packages/memory-bridge": {
       "name": "@memongo/memory-bridge",
-      "version": "3.0.2",
+      "version": "4.0.0",
       "dependencies": {
         "@memongo/lib": "^3.0.1",
         "@memongo/memory-engine": "^3.0.1",
@@ -112,7 +112,7 @@
     },
     "packages/memory-engine": {
       "name": "@memongo/memory-engine",
-      "version": "3.0.2",
+      "version": "4.0.0",
       "dependencies": {
         "@memongo/lib": "^3.0.1",
         "chokidar": "^4.0.3",
@@ -126,7 +126,7 @@
     },
     "packages/pi-extension": {
       "name": "@memongo/pi-extension",
-      "version": "3.0.2",
+      "version": "4.0.0",
       "dependencies": {
         "@memongo/client": "^3.0.1",
         "@memongo/tools": "^3.0.1",
@@ -145,7 +145,7 @@
     },
     "packages/tools": {
       "name": "@memongo/tools",
-      "version": "3.0.2",
+      "version": "4.0.0",
       "dependencies": {
         "@memongo/client": "^3.0.1",
         "@memongo/lib": "^3.0.1",

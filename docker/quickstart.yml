@@ -25,7 +25,7 @@ services:
       start_period: 30s
 
   api:
-    image: ${MEMONGO_IMAGE:-ghcr.io/romiluz13/memongo:3}
+    image: ${MEMONGO_IMAGE:-ghcr.io/romiluz13/memongo:4}
     depends_on:
       mongodb:
         condition: service_healthy
