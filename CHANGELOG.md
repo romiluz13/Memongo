@@ -2,6 +2,15 @@
 
 All notable changes to Memongo will be documented in this file.
 
+## Unreleased
+
+- Fix knowledge-base search returning nothing when one chunk matched, and
+  dropping the lowest match otherwise. `$scoreFusion` KB scores are now the raw
+  vector score plus a bounded text bonus instead of a `minMaxScaler` blend, so
+  they sit higher (about 0.5 to 0.85 with `voyage-4-large`, previously relative
+  to the other hits). Retune any KB `minScore` you set; the default 0.1 no
+  longer filters out irrelevant chunks.
+
 ## 2.3.0 — 2026-10-22
 
 - Add `POST /v1/events/get`, which returns one conversation event by id only
