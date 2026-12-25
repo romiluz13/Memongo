@@ -87,9 +87,9 @@ it("commits 20 waiting jobs of one agent as one group", async () => {
 		.collection(`${PREFIX}memory_jobs`)
 		.find({ agentId, jobType: "extraction" })
 		.toArray()
-	expect(
-		jobs.map((job) => [job.status, job.effectFenceSerial]),
-	).toEqual(Array.from({ length: 20 }, () => ["completed", 1]))
+	expect(jobs.map((job) => [job.status, job.effectFenceSerial])).toEqual(
+		Array.from({ length: 20 }, () => ["completed", 1]),
+	)
 	for (const collection of ["entities", "relations", "structured_mem"]) {
 		expect(
 			await db.collection(PREFIX + collection).countDocuments({ agentId }),
