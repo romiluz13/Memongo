@@ -62,7 +62,6 @@ function run(db: Db, paths: RetrievalPath[]) {
 		hasGraphData: true,
 		hasEpisodes: true,
 		searchOptions: {
-			allowHybridBackstop: false,
 			scope: "agent",
 			scopeRef: "agent:agent-1",
 			capabilities: {

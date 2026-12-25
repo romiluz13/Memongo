@@ -744,7 +744,6 @@ export async function memongoBridgeSearchDetailed(params: {
 		numCandidates?: number
 		fusionMethod?: "scoreFusion" | "rankFusion"
 		hybridMode?: "hybrid" | "vector-only"
-		allowHybridBackstop?: boolean
 	}
 	kbRestricted?: boolean
 	kbAgentRefAllowed?: boolean
@@ -826,7 +825,6 @@ export async function memongoBridgeSearchDetailed(params: {
 					numCandidates?: number
 					fusionMethod?: "scoreFusion" | "rankFusion"
 					hybridMode?: "hybrid" | "vector-only"
-					allowHybridBackstop?: boolean
 			  }
 			| undefined,
 	})

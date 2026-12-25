@@ -73,7 +73,6 @@ describe("search recipes", () => {
 				maxPasses: 1,
 				numCandidates: 20,
 				hybridMode: "vector-only",
-				allowHybridBackstop: false,
 			}),
 		)
 	})

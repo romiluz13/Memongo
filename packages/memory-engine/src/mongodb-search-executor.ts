@@ -90,7 +90,6 @@ function recipeDefaults(recipe: SearchRecipe): SearchConfig {
 				numCandidates: 20,
 				fusionMethod: "scoreFusion",
 				hybridMode: "vector-only",
-				allowHybridBackstop: false,
 			}
 		case "hybrid":
 			return {
@@ -100,7 +99,6 @@ function recipeDefaults(recipe: SearchRecipe): SearchConfig {
 				numCandidates: 100,
 				fusionMethod: "scoreFusion",
 				hybridMode: "hybrid",
-				allowHybridBackstop: true,
 			}
 		case "deep":
 			return {
@@ -110,7 +108,6 @@ function recipeDefaults(recipe: SearchRecipe): SearchConfig {
 				numCandidates: 200,
 				fusionMethod: "scoreFusion",
 				hybridMode: "hybrid",
-				allowHybridBackstop: true,
 			}
 		case "temporal":
 			return {
@@ -129,7 +126,6 @@ function recipeDefaults(recipe: SearchRecipe): SearchConfig {
 				numCandidates: 100,
 				fusionMethod: "scoreFusion",
 				hybridMode: "hybrid",
-				allowHybridBackstop: true,
 			}
 		case "chain-of-thought":
 			return {
@@ -139,7 +135,6 @@ function recipeDefaults(recipe: SearchRecipe): SearchConfig {
 				numCandidates: 200,
 				fusionMethod: "scoreFusion",
 				hybridMode: "hybrid",
-				allowHybridBackstop: true,
 			}
 	}
 }
@@ -237,10 +232,6 @@ export function resolveSearchConfig(request: MemorySearchRequest): Omit<
 		fusionMethod: request.searchConfig?.fusionMethod ?? configured.fusionMethod,
 		hybridMode:
 			request.searchConfig?.hybridMode ?? configured.hybridMode ?? "hybrid",
-		allowHybridBackstop:
-			request.searchConfig?.allowHybridBackstop ??
-			configured.allowHybridBackstop ??
-			true,
 	}
 }
 
@@ -265,7 +256,6 @@ export function applySearchConfig(
 			: {}),
 		...(resolved.fusionMethod ? { fusionMethod: resolved.fusionMethod } : {}),
 		hybridMode: resolved.hybridMode,
-		allowHybridBackstop: resolved.allowHybridBackstop,
 	}
 	return {
 		...request,

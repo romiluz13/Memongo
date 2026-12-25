@@ -78,7 +78,6 @@ function run(searchOptions: Record<string, unknown> = {}) {
 	return searchV2(db, "test_", "what did we decide", "agent-1", {
 		availablePaths: new Set(["hybrid"]),
 		searchOptions: {
-			allowHybridBackstop: false,
 			capabilities: HEALTHY_TEST_CAPABILITIES,
 			scope: "agent",
 			scopeRef: "agent:wren",

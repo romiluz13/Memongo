@@ -314,7 +314,6 @@ function plannerRun(
 		availablePaths: new Set(["hybrid"] as const),
 		...extra,
 		searchOptions: {
-			allowHybridBackstop: false,
 			capabilities: {
 				vectorSearch: true,
 				textSearch: true,

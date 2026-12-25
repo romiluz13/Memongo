@@ -126,7 +126,6 @@ export const coreTools: readonly McpToolDefinition[] = [
 							type: "string",
 							enum: ["hybrid", "vector-only"],
 						},
-						allowHybridBackstop: { type: "boolean" },
 					},
 				},
 			},

@@ -600,7 +600,6 @@ export type MemongoSearchDetailedMetadata = {
 		numCandidates: number
 		fusionMethod: "scoreFusion" | "rankFusion"
 		hybridMode: "hybrid" | "vector-only"
-		allowHybridBackstop: boolean
 	}
 	passes: MemongoSearchPass[]
 	queriesTried: string[]

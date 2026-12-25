@@ -411,7 +411,11 @@ export const searchPaths = {
 											type: "string",
 											enum: ["hybrid", "vector-only"],
 										},
-										allowHybridBackstop: { type: "boolean" },
+										allowHybridBackstop: {
+											type: "boolean",
+											deprecated: true,
+											description: "Accepted and ignored.",
+										},
 									},
 								},
 								maxResults: {
@@ -543,7 +547,6 @@ export const searchPaths = {
 													numCandidates: { type: "number" },
 													fusionMethod: { type: "string" },
 													hybridMode: { type: "string" },
-													allowHybridBackstop: { type: "boolean" },
 												},
 											},
 											passes: {

@@ -119,7 +119,6 @@ function run(
 		availablePaths: new Set(paths),
 		...extra,
 		searchOptions: {
-			allowHybridBackstop: false,
 			capabilities: HEALTHY_TEST_CAPABILITIES,
 			...searchOptions,
 		},
@@ -154,9 +153,7 @@ describe("searchV2 outcome rows (#101 section 1b)", () => {
 	it("V1: a coverage read failure is a planner row, partial, and the turns are still read", async () => {
 		plan(["structured"])
 		vi.mocked(getLaneCoverage).mockRejectedValue(new Error("coverage down"))
-		const result = await run("what did we decide", ["structured", "hybrid"], {
-			allowHybridBackstop: true,
-		})
+		const result = await run("what did we decide", ["structured", "hybrid"], {})
 		expect(result.metadata.laneOutcomes).toContainEqual({
 			lane: "planner",
 			stage: "plan",
@@ -433,7 +430,7 @@ describe("searchV2 outcome rows (#101 section 1b)", () => {
 		const result = await run(
 			"deploy runbook",
 			["structured", "procedural", "hybrid"],
-			{ allowHybridBackstop: true },
+			{},
 		)
 		expect(findExactProcedureMatches).not.toHaveBeenCalled()
 		expect(searchProcedures).toHaveBeenCalledOnce()

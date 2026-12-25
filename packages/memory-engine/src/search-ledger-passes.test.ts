@@ -231,7 +231,6 @@ it("1204 E: three passes on one ledger run every required lane and repeat no ret
 							embeddingMode: "automated",
 							conversationEvidenceMode: "parallel",
 							needExactEvidence: true,
-							allowHybridBackstop: true,
 						},
 					}),
 			}),

@@ -207,7 +207,6 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 					fusionMethod: "rankFusion",
 					embeddingMode: "automated",
 					queryEmbeddingModel: "voyage-4-large",
-					allowHybridBackstop: false,
 				},
 			},
 		)
@@ -293,7 +292,6 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 					queryEmbeddingModel: "voyage-4-lite",
 					conversationEvidenceMode: "parallel",
 					questionDate,
-					allowHybridBackstop: false,
 				},
 			},
 		)
@@ -350,7 +348,6 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 				scope: "agent",
 				scopeRef: "agent:agent-1",
 				fusionMethod: "rankFusion",
-				allowHybridBackstop: false,
 			},
 		})
 
@@ -388,7 +385,6 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 					scope: "agent",
 					scopeRef: "agent:agent-1",
 					conversationEvidenceMode: "parallel",
-					allowHybridBackstop: false,
 				},
 			},
 		)
@@ -428,7 +424,6 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 					// be merged into one filter that would widen or narrow either read;
 					// it keeps its own filter inside the same aggregate.
 					bridgeFilter: { agentId: "agent-1", source: { $in: ["files"] } },
-					allowHybridBackstop: false,
 				},
 			},
 		)
@@ -565,7 +560,7 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 			"agent-1",
 			{
 				availablePaths: new Set(["raw-window"]),
-				searchOptions: { allowHybridBackstop: false },
+				searchOptions: {},
 			},
 		)
 
@@ -626,7 +621,6 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 				{
 					availablePaths: new Set(["raw-window"]),
 					searchOptions: {
-						allowHybridBackstop: false,
 						capabilities: {
 							vectorSearch: true,
 							textSearch: true,
@@ -1110,7 +1104,6 @@ describe("scope-safe cache writes", () => {
 						},
 						fusionMethod: "rankFusion",
 						embeddingMode: "automated",
-						allowHybridBackstop: false,
 					},
 				},
 			)
@@ -1161,7 +1154,6 @@ describe("scope-safe cache writes", () => {
 					},
 					fusionMethod: "rankFusion",
 					embeddingMode: "automated",
-					allowHybridBackstop: false,
 				},
 			})
 
@@ -1211,7 +1203,7 @@ describe("searchV2 lane latency instrumentation", () => {
 			"agent-1",
 			{
 				availablePaths: new Set(["episodic", "raw-window"]),
-				searchOptions: { allowHybridBackstop: false },
+				searchOptions: {},
 			},
 		)
 
@@ -1263,7 +1255,6 @@ describe("searchV2 lane latency instrumentation", () => {
 					},
 					fusionMethod: "rankFusion",
 					embeddingMode: "automated",
-					allowHybridBackstop: false,
 				},
 			})
 
@@ -1795,7 +1786,6 @@ describe("searchV2 resolved time range and chunk identity guards (RET-02/RET-06)
 			searchOptions: {
 				embeddingMode: "automated",
 				queryEmbeddingModel: "voyage-4-large",
-				allowHybridBackstop: false,
 				...searchOptions,
 			} as never,
 		})
@@ -2172,7 +2162,6 @@ describe("searchV2 resolved time range and chunk identity guards (RET-02/RET-06)
 				availablePaths: new Set(["graph"]),
 				knownEntityNames: ["Alice"],
 				searchOptions: {
-					allowHybridBackstop: false,
 					timeRange: { start: RANGE_START, end: RANGE_END },
 				},
 			},
@@ -2237,7 +2226,6 @@ describe("searchV2 resolved time range and chunk identity guards (RET-02/RET-06)
 					// AFTER the range end — the range bounds the window.
 					questionDate: new Date("2026-08-15T00:00:00.000Z"),
 					timeRange: { start: RANGE_START, end: RANGE_END },
-					allowHybridBackstop: false,
 				},
 			},
 		)
@@ -2304,7 +2292,6 @@ describe("searchV2 resolved time range and chunk identity guards (RET-02/RET-06)
 					// user had seen when asking.
 					questionDate,
 					timeRange: { start: RANGE_START, end: RANGE_END },
-					allowHybridBackstop: false,
 				},
 			},
 		)

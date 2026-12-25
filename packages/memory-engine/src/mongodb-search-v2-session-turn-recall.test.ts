@@ -110,7 +110,6 @@ function run(
 		availablePaths: new Set(paths),
 		...extra,
 		searchOptions: {
-			allowHybridBackstop: false,
 			capabilities: HEALTHY_TEST_CAPABILITIES,
 			...searchOptions,
 		},

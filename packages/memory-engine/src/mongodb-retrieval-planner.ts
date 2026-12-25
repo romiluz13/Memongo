@@ -43,17 +43,6 @@ export type RetrievalConstraints = {
 		hard: boolean
 		reason: string
 	}
-	structured?: {
-		type?: string
-		hard: boolean
-		reason: string
-	}
-	kb?: {
-		source?: "api" | "manual" | "file" | "url"
-		category?: string
-		hard: boolean
-		reason: string
-	}
 	entities?: {
 		names: string[]
 		hard: boolean
@@ -122,6 +111,21 @@ const STRUCTURED_KEYWORDS = [
 	"todo",
 	"task",
 	"remind me",
+	"choose",
+	"chose",
+	"follow up",
+	"who is",
+	"person",
+	"contact",
+	"project plan",
+	"project status",
+	"project decision",
+	"roadmap",
+	"architecture",
+	"design",
+	"system design",
+	"fact",
+	"note that",
 ]
 const STRUCTURED_REGEXES = buildKeywordRegexes(STRUCTURED_KEYWORDS)
 
@@ -156,6 +160,14 @@ const KB_KEYWORDS = [
 	"instructions",
 	"spec",
 	"specification",
+	"api",
+	"endpoint",
+	"rest api",
+	"file",
+	"files",
+	"url",
+	"link",
+	"website",
 ]
 const KB_REGEXES = buildKeywordRegexes(KB_KEYWORDS)
 
@@ -236,61 +248,6 @@ const PATH_PRIORITY: Record<RetrievalPath, number> = {
 	kb: 6,
 	hybrid: 7,
 }
-
-const STRUCTURED_TYPE_MATCHERS: Array<{ type: string; regexes: RegExp[] }> = [
-	{
-		type: "decision",
-		regexes: buildKeywordRegexes(["decision", "decided", "choose", "chose"]),
-	},
-	{
-		type: "preference",
-		regexes: buildKeywordRegexes([
-			"prefer",
-			"preference",
-			"i like",
-			"i don't like",
-		]),
-	},
-	{
-		type: "todo",
-		regexes: buildKeywordRegexes(["todo", "task", "remind me", "follow up"]),
-	},
-	{
-		type: "person",
-		regexes: buildKeywordRegexes(["who is", "person", "contact"]),
-	},
-	{
-		type: "project",
-		regexes: buildKeywordRegexes([
-			"project plan",
-			"project status",
-			"project decision",
-			"roadmap",
-		]),
-	},
-	{
-		type: "architecture",
-		regexes: buildKeywordRegexes(["architecture", "design", "system design"]),
-	},
-	{
-		type: "fact",
-		regexes: buildKeywordRegexes(["fact", "remember that", "note that"]),
-	},
-]
-
-const KB_SOURCE_MATCHERS: Array<{
-	source?: "api" | "manual" | "file" | "url"
-	category?: string
-	regexes: RegExp[]
-}> = [
-	{
-		category: "api",
-		regexes: buildKeywordRegexes(["api", "endpoint", "rest api"]),
-	},
-	{ source: "manual", regexes: buildKeywordRegexes(["manual"]) },
-	{ source: "file", regexes: buildKeywordRegexes(["file", "files"]) },
-	{ source: "url", regexes: buildKeywordRegexes(["url", "link", "website"]) },
-]
 
 function startOfUtcDay(input: Date): Date {
 	return new Date(
@@ -695,51 +652,6 @@ function extractTimeConstraint(
 	return undefined
 }
 
-function extractStructuredConstraint(
-	query: string,
-): RetrievalConstraints["structured"] | undefined {
-	for (const matcher of STRUCTURED_TYPE_MATCHERS) {
-		if (matcher.regexes.some((re) => re.test(query))) {
-			return {
-				type: matcher.type,
-				hard: true,
-				reason: `structured ${matcher.type} constraint detected`,
-			}
-		}
-	}
-	if (STRUCTURED_REGEXES.some((re) => re.test(query))) {
-		return {
-			hard: false,
-			reason: "generic structured-memory signal detected",
-		}
-	}
-	return undefined
-}
-
-function extractKBConstraint(
-	query: string,
-): RetrievalConstraints["kb"] | undefined {
-	for (const matcher of KB_SOURCE_MATCHERS) {
-		if (matcher.regexes.some((re) => re.test(query))) {
-			return {
-				...(matcher.source ? { source: matcher.source } : {}),
-				...(matcher.category ? { category: matcher.category } : {}),
-				hard: true,
-				reason: matcher.category
-					? `KB category constraint detected (${matcher.category})`
-					: `KB source constraint detected (${matcher.source})`,
-			}
-		}
-	}
-	if (KB_REGEXES.some((re) => re.test(query))) {
-		return {
-			hard: false,
-			reason: "generic KB/documentation signal detected",
-		}
-	}
-	return undefined
-}
-
 function extractActiveCriticalConstraint(
 	query: string,
 ): RetrievalConstraints["activeCritical"] | undefined {
@@ -859,11 +771,9 @@ export function planRetrieval(
 		}
 
 		// Check structured signals (word-boundary regex)
-		const structuredConstraint = extractStructuredConstraint(query)
-		if (structuredConstraint) {
+		if (STRUCTURED_REGEXES.some((re) => re.test(query))) {
 			scores.structured += 3
-			constraints.structured = structuredConstraint
-			reasons.push(structuredConstraint.reason)
+			reasons.push("structured-memory keywords detected")
 		}
 
 		// Check time signals (word-boundary regex)
@@ -899,11 +809,9 @@ export function planRetrieval(
 		}
 
 		// Check KB signals (word-boundary regex)
-		const kbConstraint = extractKBConstraint(query)
-		if (kbConstraint) {
+		if (KB_REGEXES.some((re) => re.test(query))) {
 			scores.kb += 3
-			constraints.kb = kbConstraint
-			reasons.push(kbConstraint.reason)
+			reasons.push("documentation keywords detected")
 		}
 
 		// Check episodic signals (word-boundary regex)

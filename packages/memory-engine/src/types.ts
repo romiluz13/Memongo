@@ -437,7 +437,6 @@ export type SearchConfig = {
 	numCandidates?: number
 	fusionMethod?: SearchFusionMethod
 	hybridMode?: SearchHybridMode
-	allowHybridBackstop?: boolean
 }
 
 export type ResolvedSearchConfig = {
@@ -453,7 +452,6 @@ export type ResolvedSearchConfig = {
 	numCandidates: number
 	fusionMethod: SearchFusionMethod
 	hybridMode: SearchHybridMode
-	allowHybridBackstop: boolean
 }
 
 export type MemoryConversationScope = {

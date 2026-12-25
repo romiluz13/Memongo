@@ -208,7 +208,6 @@ export interface MongoDBManagerHost {
 			 */
 			onOutcomes?: (outcomes: SearchOutcomeSummary) => void
 		},
-		operationRunContext?: OperationRunContext,
 	): Promise<MemorySearchResult[]>
 	executeSearchUncoalesced(params: {
 		cleaned: string
@@ -220,13 +219,9 @@ export interface MongoDBManagerHost {
 		availablePaths: Set<RetrievalPath>
 		searchScope: MemoryScope
 		searchScopeRef: string
-		operationRunContext?: OperationRunContext
 		readAdmission?: AdmissionToken
 	}): Promise<MemorySearchResult[]>
-	searchDetailed(
-		request: MemorySearchRequest,
-		operationRunContext?: OperationRunContext,
-	): Promise<MemorySearchResponse>
+	searchDetailed(request: MemorySearchRequest): Promise<MemorySearchResponse>
 	searchKB(
 		query: string,
 		opts?: {

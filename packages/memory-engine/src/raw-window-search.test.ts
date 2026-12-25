@@ -125,7 +125,6 @@ function search(
 			scope: "agent",
 			scopeRef: "agent:agent-1",
 			questionDate,
-			allowHybridBackstop: false,
 			...(options.timeRange ? { timeRange: options.timeRange } : {}),
 		},
 	})
@@ -309,7 +308,6 @@ describe("raw-window selects through $search", () => {
 				scope: "agent",
 				scopeRef: "agent:agent-1",
 				questionDate,
-				allowHybridBackstop: false,
 			},
 		})
 		expect(find).not.toHaveBeenCalled()

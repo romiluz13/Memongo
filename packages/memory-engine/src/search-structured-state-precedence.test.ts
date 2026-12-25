@@ -143,7 +143,6 @@ it.each([
 		searchOptions: {
 			capabilities: HEALTHY_TEST_CAPABILITIES,
 			structuredScope: { state },
-			allowHybridBackstop: false,
 			timeRange: { start: "2026-04-10T00:00:00Z", end: asOf.toISOString() },
 		},
 	})

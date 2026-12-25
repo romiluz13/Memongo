@@ -13,7 +13,6 @@ import {
 import { accessTargetFromSearchResult } from "./mongodb-access-tracker.js"
 import { resolveDefaultScope } from "./backend-config.js"
 import type { ResolvedMongoDBConfig } from "./backend-config.js"
-import type { OperationRunContext } from "./mongodb-operation-accounting.js"
 import { assertLaneIndexesHealthy } from "./mongodb-index-health.js"
 import { searchKB } from "./mongodb-kb-search.js"
 import {
@@ -450,7 +449,6 @@ export class MongoDBManagerSearchOps {
 			 */
 			onOutcomes?: (outcomes: SearchOutcomeSummary) => void
 		},
-		operationRunContext?: OperationRunContext,
 	): Promise<MemorySearchResult[]> {
 		const trimmed = query.trim()
 		// WS-16 (C-030): clamp before the hot path consumes the query —
@@ -514,7 +512,6 @@ export class MongoDBManagerSearchOps {
 			availablePaths,
 			searchScope,
 			searchScopeRef,
-			operationRunContext,
 			readAdmission,
 		})
 	}
@@ -529,7 +526,6 @@ export class MongoDBManagerSearchOps {
 		availablePaths: Set<RetrievalPath>
 		searchScope: MemoryScope
 		searchScopeRef: string
-		operationRunContext?: OperationRunContext
 		readAdmission?: AdmissionToken
 	}): Promise<MemorySearchResult[]> {
 		const {
@@ -542,7 +538,6 @@ export class MongoDBManagerSearchOps {
 			availablePaths,
 			searchScope,
 			searchScopeRef,
-			operationRunContext,
 			readAdmission: priorAdmission,
 		} = params
 
@@ -618,7 +613,6 @@ export class MongoDBManagerSearchOps {
 							? { sessionTurnRecall: opts.sessionTurnRecall }
 							: {}),
 						budget: mongoCfg.searchBudget,
-						...(operationRunContext ? { operationRunContext } : {}),
 					},
 				}),
 			)
@@ -835,7 +829,6 @@ export class MongoDBManagerSearchOps {
 
 	async searchDetailed(
 		request: MemorySearchRequest,
-		operationRunContext?: OperationRunContext,
 	): Promise<MemorySearchResponse> {
 		if (request.searchConfig?.rerank === true) {
 			throw new SearchLaneError({
@@ -989,7 +982,6 @@ export class MongoDBManagerSearchOps {
 								scope: searchScope,
 								scopeRef: searchScopeRef,
 								kbAgentRefAllowed: normalized.kbAgentRefAllowed,
-								allowHybridBackstop: resolvedSearchConfig.allowHybridBackstop,
 								sourcePreference: namedSourcePreference(request),
 								needExactEvidence: normalized.needExactEvidence,
 								timeRange: normalized.timeRange,
@@ -1009,11 +1001,6 @@ export class MongoDBManagerSearchOps {
 								queryRewriteConfig: mongoCfg.queryRewriting,
 								searchConfig: resolvedSearchConfig,
 								budget: mongoCfg.searchBudget,
-								// RET-16: one run context threads through EVERY pass so
-								// provider operations (rerank, enrichment) account
-								// against one request ledger when a diagnostic caller
-								// supplied one.
-								...(operationRunContext ? { operationRunContext } : {}),
 							},
 						},
 					),

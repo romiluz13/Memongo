@@ -106,7 +106,6 @@ describe("rows stored by the critical-word rule", () => {
 					agentScopeRef: tenant.scopeRef,
 					searchOptions: {
 						conversationEvidenceMode: "disabled",
-						allowHybridBackstop: false,
 						capabilities,
 					},
 				},

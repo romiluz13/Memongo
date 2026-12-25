@@ -179,7 +179,6 @@ function request(
 		searchV2({} as Db, PREFIX, "what did we decide", "agent-1", {
 			availablePaths: new Set(paths),
 			searchOptions: {
-				allowHybridBackstop: false,
 				// Graph and episodes are read only for a caller that asks for them.
 				sourcePreference: ["graph", "episodic"],
 			},
@@ -433,7 +432,6 @@ describe("searchV2 lane gate on the request's index snapshot (M2 decision 8)", (
 			{
 				availablePaths: new Set<RetrievalPath>(["structured"]),
 				searchOptions: {
-					allowHybridBackstop: false,
 					capabilities: HEALTHY_TEST_CAPABILITIES,
 				},
 			},
@@ -449,7 +447,7 @@ describe("searchV2 lane gate on the request's index snapshot (M2 decision 8)", (
 		await expect(
 			searchV2({} as Db, PREFIX, "what did we decide", "agent-1", {
 				availablePaths: new Set<RetrievalPath>(["structured"]),
-				searchOptions: { allowHybridBackstop: false },
+				searchOptions: {},
 			}),
 		).rejects.toMatchObject({
 			name: "SearchLaneError",
@@ -474,7 +472,6 @@ describe("index metadata checks in the request ledger (M2 decision 8)", () => {
 			searchV2({} as Db, PREFIX, "what did we decide", "agent-1", {
 				availablePaths: new Set<RetrievalPath>(["structured"]),
 				searchOptions: {
-					allowHybridBackstop: false,
 					budget: { maxAggregations: 8, maxEmbeds: 4 },
 				},
 			}),

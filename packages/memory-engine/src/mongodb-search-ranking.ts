@@ -423,7 +423,6 @@ export function resolveRuntimeSearchConfig(
 			}) ?? recommendedNumCandidates,
 		fusionMethod: resolved.fusionMethod ?? mongoCfg.fusionMethod,
 		hybridMode: resolved.hybridMode,
-		allowHybridBackstop: resolved.allowHybridBackstop,
 	}
 }
 

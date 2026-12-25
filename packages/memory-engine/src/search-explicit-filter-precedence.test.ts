@@ -82,7 +82,6 @@ it.each([
 		availablePaths: new Set(["kb"]),
 		searchOptions: {
 			referenceScope: scope as MemoryReferenceScope,
-			allowHybridBackstop: false,
 			capabilities: HEALTHY_TEST_CAPABILITIES,
 		},
 	})
@@ -103,7 +102,6 @@ it.each([
 		availablePaths: new Set(["structured"]),
 		searchOptions: {
 			structuredScope: scope as MemoryStructuredScope,
-			allowHybridBackstop: false,
 			capabilities: HEALTHY_TEST_CAPABILITIES,
 		},
 	})

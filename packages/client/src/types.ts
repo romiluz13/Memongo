@@ -101,7 +101,6 @@ export type SearchConfig = {
 	numCandidates?: number
 	fusionMethod?: "scoreFusion" | "rankFusion"
 	hybridMode?: "hybrid" | "vector-only"
-	allowHybridBackstop?: boolean
 }
 
 export type MemongoConversationRecallInput = {

@@ -794,10 +794,9 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 			 */
 			onOutcomes?: (outcomes: SearchOutcomeSummary) => void
 		},
-		operationRunContext?: OperationRunContext,
 	): Promise<MemorySearchResult[]> {
 		return this.runIndexHealthRequest(() =>
-			searchOpsOf(this).search(query, opts, operationRunContext),
+			searchOpsOf(this).search(query, opts),
 		)
 	}
 
@@ -811,7 +810,6 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 		availablePaths: Set<RetrievalPath>
 		searchScope: MemoryScope
 		searchScopeRef: string
-		operationRunContext?: OperationRunContext
 		readAdmission?: AdmissionToken
 	}): Promise<MemorySearchResult[]> {
 		return searchOpsOf(this).executeSearchUncoalesced(params)
@@ -819,10 +817,9 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 
 	async searchDetailed(
 		request: MemorySearchRequest,
-		operationRunContext?: OperationRunContext,
 	): Promise<MemorySearchResponse> {
 		return this.runIndexHealthRequest(() =>
-			searchOpsOf(this).searchDetailed(request, operationRunContext),
+			searchOpsOf(this).searchDetailed(request),
 		)
 	}
 

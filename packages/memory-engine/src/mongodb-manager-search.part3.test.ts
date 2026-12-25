@@ -125,7 +125,7 @@ describe("searchV2 non-lane phase latency instrumentation", () => {
 
 		const result = await searchV2(fakeDb, fakePrefix, "espresso", "agent-1", {
 			availablePaths: new Set(["episodic"]),
-			searchOptions: { allowHybridBackstop: false },
+			searchOptions: {},
 		})
 
 		const phases = result.metadata.latencyByPath ?? {}
@@ -144,7 +144,7 @@ describe("searchV2 non-lane phase latency instrumentation", () => {
 
 		const result = await searchV2(fakeDb, fakePrefix, "espresso", "agent-1", {
 			availablePaths: new Set(["episodic"]),
-			searchOptions: { allowHybridBackstop: false },
+			searchOptions: {},
 		})
 
 		expect(Object.keys(result.metadata.latencyByPath ?? {})).toEqual(
@@ -176,7 +176,7 @@ describe("searchV2 non-lane phase latency instrumentation", () => {
 
 			const result = await searchV2(fakeDb, fakePrefix, "espresso", "agent-1", {
 				availablePaths: new Set(["episodic"]),
-				searchOptions: { allowHybridBackstop: false },
+				searchOptions: {},
 			})
 
 			expect(result.metadata.latencyByPath).toEqual(
@@ -216,7 +216,7 @@ describe("searchV2 non-lane phase latency instrumentation", () => {
 			"agent-1",
 			{
 				availablePaths: new Set(["episodic"]),
-				searchOptions: { allowHybridBackstop: false },
+				searchOptions: {},
 			},
 		)
 		const withRewrite = await searchV2(
@@ -227,7 +227,6 @@ describe("searchV2 non-lane phase latency instrumentation", () => {
 			{
 				availablePaths: new Set(["episodic"]),
 				searchOptions: {
-					allowHybridBackstop: false,
 					queryRewriteConfig: {
 						enabled: true,
 						method: "synonym-expansion",
@@ -259,7 +258,6 @@ describe("searchV2 non-lane phase latency instrumentation", () => {
 			const result = await searchV2(fakeDb, fakePrefix, "espresso", "agent-1", {
 				availablePaths: new Set(["episodic"]),
 				searchOptions: {
-					allowHybridBackstop: false,
 					// A pre-M2 caller's enabled config is ignored here: enabling
 					// rerank fails at boot and per request, never inside searchV2.
 					rerankConfig: { enabled: true, voyageApiKey: "" } as never,
@@ -417,7 +415,7 @@ describe("raw-window temporal proximity scoring (P4.4.4)", () => {
 			"agent-1",
 			{
 				availablePaths: new Set(["raw-window"]),
-				searchOptions: { allowHybridBackstop: false, ...searchOptions },
+				searchOptions: { ...searchOptions },
 			},
 		)
 		const near = result.results.find((r) => r.path === "events/evt-near-origin")

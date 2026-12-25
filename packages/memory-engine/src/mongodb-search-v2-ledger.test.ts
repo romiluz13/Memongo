@@ -127,7 +127,6 @@ function run(
 	return searchV2(db, "test_", query, "agent-1", {
 		availablePaths: new Set(paths),
 		searchOptions: {
-			allowHybridBackstop: false,
 			capabilities,
 			fusionMethod: "scoreFusion",
 			embeddingMode: "automated",
@@ -328,7 +327,6 @@ describe("searchV2 request ledger (#101 decision 18)", () => {
 					availablePaths: new Set(["structured"]),
 					maxResults: 20,
 					searchOptions: {
-						allowHybridBackstop: false,
 						capabilities,
 						fusionMethod: "scoreFusion",
 						embeddingMode: "automated",

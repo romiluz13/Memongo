@@ -159,21 +159,23 @@ describe("mongodb-retrieval-planner", () => {
 		expect(plan.constraints?.timeRange?.hard).toBe(true)
 	})
 
-	it("extracts a structured type constraint for decision queries", () => {
+	it("scores structured first for decision queries without a constraint", () => {
 		const plan = planRetrieval(
 			"what was the decision about auth rollout",
 			makeContext(),
 		)
-		expect(plan.constraints?.structured?.type).toBe("decision")
+		expect(plan.constraints).toBeUndefined()
+		expect(plan.reasoning).toContain("structured-memory keywords")
 		expect(plan.paths[0]).toBe("structured")
 	})
 
-	it("extracts a KB category constraint for API docs queries", () => {
+	it("scores kb first for API docs queries without a constraint", () => {
 		const plan = planRetrieval(
 			"what does the API docs say about auth",
 			makeContext(),
 		)
-		expect(plan.constraints?.kb?.category).toBe("api")
+		expect(plan.constraints).toBeUndefined()
+		expect(plan.reasoning).toContain("documentation keywords")
 		expect(plan.paths[0]).toBe("kb")
 	})
 

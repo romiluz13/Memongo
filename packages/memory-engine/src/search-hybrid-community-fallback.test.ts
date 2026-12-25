@@ -81,7 +81,6 @@ function search(hybridMode: "hybrid" | "vector-only" = "hybrid") {
 		searchOptions: {
 			capabilities,
 			conversationEvidenceMode: "disabled",
-			allowHybridBackstop: false,
 			searchConfig: {
 				...resolveSearchConfig({ query: "graphite choice" }),
 				numCandidates: 500,

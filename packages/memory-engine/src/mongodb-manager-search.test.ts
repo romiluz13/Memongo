@@ -428,7 +428,6 @@ describe("searchV2", () => {
 				]),
 				searchOptions: {
 					sourcePreference: ["episodic"],
-					allowHybridBackstop: false,
 				},
 			},
 		)
@@ -468,7 +467,7 @@ describe("searchV2", () => {
 			"agent-1",
 			{
 				availablePaths: new Set(["episodic"]),
-				searchOptions: { allowHybridBackstop: false },
+				searchOptions: {},
 			},
 		)
 
@@ -508,7 +507,7 @@ describe("searchV2", () => {
 
 		await searchV2(fakeDb, fakePrefix, "what happened today", "agent-1", {
 			availablePaths: new Set(["episodic", "raw-window"]),
-			searchOptions: { allowHybridBackstop: false },
+			searchOptions: {},
 		})
 
 		expect(rawWindowStartedBeforeEpisodicResolved).toBe(true)
@@ -553,7 +552,6 @@ describe("searchV2", () => {
 				]),
 				searchOptions: {
 					sourcePreference: ["episodic"],
-					allowHybridBackstop: false,
 				},
 			},
 		)
@@ -598,7 +596,7 @@ describe("searchV2", () => {
 			"agent-1",
 			{
 				availablePaths: new Set(["episodic"]),
-				searchOptions: { allowHybridBackstop: false },
+				searchOptions: {},
 			},
 		)
 
@@ -639,7 +637,7 @@ describe("searchV2", () => {
 				"agent-1",
 				{
 					availablePaths: new Set(["episodic"]),
-					searchOptions: { allowHybridBackstop: false },
+					searchOptions: {},
 				},
 			).catch((err: unknown) => err)
 			expect(failure).toBeInstanceOf(SearchLaneError)
@@ -694,7 +692,6 @@ describe("searchV2", () => {
 				availablePaths: new Set(["kb", "episodic"]),
 				searchOptions: {
 					sourcePreference: ["episodic"],
-					allowHybridBackstop: false,
 				},
 			},
 		)
@@ -745,7 +742,7 @@ describe("searchV2", () => {
 				"agent-1",
 				{
 					availablePaths: new Set(["kb", "episodic"]),
-					searchOptions: { allowHybridBackstop: false },
+					searchOptions: {},
 				},
 			).catch((err: unknown) => err)
 			expect(failure).toBeInstanceOf(SearchLaneError)
@@ -772,7 +769,6 @@ describe("searchV2", () => {
 			await searchV2(fakeDb, fakePrefix, "summarize today", "agent-1", {
 				availablePaths: new Set(["episodic"]),
 				searchOptions: {
-					allowHybridBackstop: false,
 					capabilities: {
 						vectorSearch: false,
 						textSearch,
@@ -805,7 +801,6 @@ describe("searchV2", () => {
 				availablePaths: new Set(["graph"]),
 				knownEntityNames: ["Alice"],
 				searchOptions: {
-					allowHybridBackstop: false,
 					capabilities: {
 						vectorSearch: false,
 						textSearch,
@@ -843,7 +838,6 @@ describe("searchV2", () => {
 			{
 				availablePaths: new Set(["hybrid"]),
 				searchOptions: {
-					allowHybridBackstop: false,
 					capabilities: {
 						vectorSearch: true,
 						textSearch: true,
@@ -982,7 +976,6 @@ describe("searchV2", () => {
 				knownEntityNames: ["Alice"],
 				searchOptions: {
 					sourcePreference: ["graph"],
-					allowHybridBackstop: false,
 				},
 			},
 		)
@@ -1025,7 +1018,6 @@ describe("searchV2", () => {
 			availablePaths: new Set(["graph"]),
 			knownEntityNames: ["Alice"],
 			searchOptions: {
-				allowHybridBackstop: false,
 				graphMaxDepth: 4,
 			},
 		})
@@ -1142,7 +1134,6 @@ describe("searchV2", () => {
 			{
 				availablePaths: new Set(["raw-window"]),
 				searchOptions: {
-					allowHybridBackstop: false,
 					questionDate,
 				},
 			},
@@ -1243,7 +1234,6 @@ describe("searchV2", () => {
 					availablePaths: new Set(["raw-window"]),
 					maxResults: 10,
 					searchOptions: {
-						allowHybridBackstop: false,
 						questionDate,
 					},
 				},

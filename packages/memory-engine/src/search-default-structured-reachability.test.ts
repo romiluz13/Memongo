@@ -82,7 +82,6 @@ function context(overrides: Partial<SearchV2Context> = {}): SearchV2Context {
 		maxResults: 10,
 		searchOptions: {
 			conversationEvidenceMode: "disabled",
-			allowHybridBackstop: false,
 			capabilities: {
 				vectorSearch: false,
 				textSearch: false,

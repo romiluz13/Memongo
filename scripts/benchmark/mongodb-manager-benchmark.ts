@@ -1846,15 +1846,11 @@ export class MongoDBManagerBenchmarkOps {
 										const subResults = await runForegroundRead(
 											`decomposed search for ${evaluation.caseId}`,
 											() =>
-												scenarioManager.search(
-													subQuery,
-													{
-														maxResults: params.maxResults,
-														minScore: params.minScore,
-														questionDate: searchableQuestionDate,
-													},
-													params.runContext,
-												),
+												scenarioManager.search(subQuery, {
+													maxResults: params.maxResults,
+													minScore: params.minScore,
+													questionDate: searchableQuestionDate,
+												}),
 										)
 										resultSets.push(subResults)
 									}
@@ -1862,15 +1858,11 @@ export class MongoDBManagerBenchmarkOps {
 									const originalResults = await runForegroundRead(
 										`original decomposed search for ${evaluation.caseId}`,
 										() =>
-											scenarioManager.search(
-												evaluation.query,
-												{
-													maxResults: params.maxResults,
-													minScore: params.minScore,
-													questionDate: searchableQuestionDate,
-												},
-												params.runContext,
-											),
+											scenarioManager.search(evaluation.query, {
+												maxResults: params.maxResults,
+												minScore: params.minScore,
+												questionDate: searchableQuestionDate,
+											}),
 									)
 									resultSets.push(originalResults)
 									latencyByLane = {
@@ -1909,27 +1901,23 @@ export class MongoDBManagerBenchmarkOps {
 										: await runForegroundRead(
 												`search for ${evaluation.caseId}`,
 												() =>
-													scenarioManager.search(
-														evaluation.query,
-														{
-															maxResults: params.maxResults,
-															minScore: params.minScore,
-															questionDate: searchableQuestionDate,
-															onLaneLatency: (lanes) => {
-																latencyByLane = lanes
-															},
-															...(roundPartnerRequested
-																? { includeRoundPartner: true }
-																: {}),
-															...(armRun
-																? {
-																		sessionTurnRecall:
-																			armRun.arm.sessionTurnRecall,
-																	}
-																: {}),
+													scenarioManager.search(evaluation.query, {
+														maxResults: params.maxResults,
+														minScore: params.minScore,
+														questionDate: searchableQuestionDate,
+														onLaneLatency: (lanes) => {
+															latencyByLane = lanes
 														},
-														params.runContext,
-													),
+														...(roundPartnerRequested
+															? { includeRoundPartner: true }
+															: {}),
+														...(armRun
+															? {
+																	sessionTurnRecall:
+																		armRun.arm.sessionTurnRecall,
+																}
+															: {}),
+													}),
 											)
 								}
 								passExecutions.push(

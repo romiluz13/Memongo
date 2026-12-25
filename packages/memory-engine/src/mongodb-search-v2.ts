@@ -12,7 +12,6 @@ import type { ResolvedMongoDBConfig } from "./backend-config.js"
 import { resolveDefaultScope } from "./backend-config.js"
 import { resolveConversationEvidenceMode } from "./mongodb-conversation-evidence-mode.js"
 import { searchEpisodes } from "./mongodb-episodes.js"
-import type { OperationRunContext } from "./mongodb-operation-accounting.js"
 import { searchEntitiesAutocomplete, expandGraph } from "./mongodb-graph.js"
 import type { GraphExpansionResult } from "./mongodb-graph.js"
 import { derivationFromRole } from "./memory-derivation.js"
@@ -495,7 +494,6 @@ export type SearchV2Context = {
 		bridgeMaxResults?: number
 		scope?: MemoryScope
 		scopeRef?: string
-		allowHybridBackstop?: boolean
 		/** The `reranking` config; only the raw-window lane's boost is left. */
 		rerankConfig?: { temporalProximityBoost?: number }
 		queryRewriteConfig?: QueryRewriteConfig
@@ -530,7 +528,6 @@ export type SearchV2Context = {
 		sessionTurnRecall?: boolean
 		/** Trusted boundary decision: this request may read the agent's documents. */
 		kbAgentRefAllowed?: boolean
-		operationRunContext?: OperationRunContext
 		/** P3.2: per-request cost budget overrides (resolved over defaults). */
 		budget?: Partial<SearchBudgetLimits>
 	}
