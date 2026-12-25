@@ -731,9 +731,7 @@ describe.skipIf(!hasAtlasModelKey(process.env.VOYAGE_API_KEY))(
 				// token, then confirms without passing the neighbor facts.
 				const extra = first.related
 					.filter(
-						(row) =>
-							row.kind !== "derived" &&
-							row.text.includes(secret.token),
+						(row) => row.kind !== "derived" && row.text.includes(secret.token),
 					)
 					.map((row) => row.id)
 				const preview = (await manager.forget({

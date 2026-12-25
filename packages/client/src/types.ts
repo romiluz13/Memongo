@@ -1175,13 +1175,7 @@ export type MemongoMemoryIdsInput = {
 
 export type MemongoForgetItem = {
 	id: string
-	kind:
-		| "message"
-		| "fact"
-		| "procedure"
-		| "quarantine"
-		| "episode"
-		| "derived"
+	kind: "message" | "fact" | "procedure" | "quarantine" | "episode" | "derived"
 	text: string
 	reason: string
 }
