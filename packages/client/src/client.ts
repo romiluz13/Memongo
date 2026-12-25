@@ -61,7 +61,10 @@ import type {
 	MemongoSelfEditResponse,
 	MemongoLifecycleMutationResult,
 	MemongoWriteEventsResponse,
+	MemongoUserId,
 } from "./types.js"
+import { normalizeUserId, UserIdentityError } from "@memongo/lib/user-identity"
+import { bindUser } from "./identity.js"
 import { MEMONGO_CLIENT_VERSION } from "./version.js"
 
 export type MemongoClientOptions = {
@@ -80,6 +83,13 @@ export type MemongoClientOptions = {
 	 * Strictly opt-in: the default (throwing `MemongoClientError`) is unchanged.
 	 */
 	silent?: boolean
+	/**
+	 * Pins this client to one user's memory. Every call is addressed to
+	 * `user:<userId>`, and a call naming another user, agent, scope or ref, or
+	 * one that no scope can limit, is refused before it is sent. It does not
+	 * authenticate anyone: the server still checks the API key.
+	 */
+	userId?: MemongoUserId
 }
 
 /**
@@ -451,7 +461,9 @@ async function apiPost<T>(
 		path,
 		{
 			method: "POST",
-			body: JSON.stringify(body),
+			body: JSON.stringify(
+				bindUser(opts.userId as string | undefined, path, body),
+			),
 			...(headers ? { headers } : {}),
 		},
 		retrySafeOverride,
@@ -492,27 +504,29 @@ function resolveIdempotencyKey(customId?: string, header = false): string {
 	})
 }
 
-async function apiGet<T>(opts: MemongoClientOptions, path: string): Promise<T> {
-	return apiFetch<T>(opts, path, { method: "GET" })
+async function apiGet<T>(
+	opts: MemongoClientOptions,
+	path: string,
+	query: Record<string, unknown> = {},
+): Promise<T> {
+	const bound = bindUser(opts.userId as string | undefined, path, query)
+	return apiFetch<T>(opts, `${path}${q(bound)}`, { method: "GET" })
 }
 
-function q(
-	agentId?: string,
-	extra?: Record<string, string | number | undefined>,
-): string {
+function q(params: Record<string, unknown>): string {
 	const p = new URLSearchParams()
-	if (agentId) {
-		p.set("agentId", agentId)
-	}
-	if (extra) {
-		for (const [k, v] of Object.entries(extra)) {
-			if (v !== undefined && v !== "") {
-				p.set(k, String(v))
-			}
+	for (const [k, v] of Object.entries(params)) {
+		if (v !== undefined && v !== "") {
+			p.set(k, String(v))
 		}
 	}
 	const s = p.toString()
 	return s ? `?${s}` : ""
+}
+
+/** For calls whose types take no userId: an untyped one is refused, not lost. */
+function passedUserId(input: object | undefined): unknown {
+	return (input as { userId?: unknown } | undefined)?.userId
 }
 
 /** A single result from `searchDetailed`. */
@@ -904,7 +918,25 @@ function classifySilentFailure(err: unknown): MemongoDegradation {
 
 /** HTTP client for the supported Memongo API surface. */
 export class MemongoClient {
-	constructor(private readonly _opts: MemongoClientOptions = {}) {}
+	/** The pinned user, when this client has one. */
+	readonly userId: string | undefined
+	private readonly _opts: MemongoClientOptions
+
+	constructor(opts: MemongoClientOptions = {}) {
+		this.userId =
+			opts.userId === undefined ? undefined : normalizeUserId(opts.userId)
+		this._opts =
+			this.userId === undefined ? opts : { ...opts, userId: this.userId }
+	}
+
+	/** This client pinned to one user; it cannot be re-pinned to another. */
+	withUser(userId: MemongoUserId): MemongoClient {
+		const id = normalizeUserId(userId)
+		if (this.userId !== undefined && this.userId !== id) {
+			throw new UserIdentityError("this client is pinned to another user")
+		}
+		return new MemongoClient({ ...this._opts, userId: id })
+	}
 
 	/**
 	 * silent-mode wrapper: search/read calls degrade to `empty` on any failure
@@ -925,6 +957,10 @@ export class MemongoClient {
 		try {
 			return await call()
 		} catch (err) {
+			// A refused owner is the caller's mistake, not a degraded answer.
+			if (err instanceof UserIdentityError) {
+				throw err
+			}
 			return { ...empty, degradation: classifySilentFailure(err) }
 		}
 	}
@@ -943,6 +979,7 @@ export class MemongoClient {
 			{
 				content: input.content,
 				agentId: input.agentId,
+				userId: input.userId,
 				containerTag: input.containerTag,
 				sessionId: input.sessionId ?? input.containerTag,
 				metadata: normalizeMetadata(input.metadata),
@@ -968,6 +1005,7 @@ export class MemongoClient {
 			apiPost(this._opts, "/v1/search", {
 				query: input.query,
 				agentId: input.agentId,
+				userId: input.userId,
 				limit: input.limit,
 				minScore: input.minScore,
 				containerTag: input.containerTag,
@@ -981,6 +1019,7 @@ export class MemongoClient {
 	async searchDetailed(input: {
 		query: string
 		agentId?: string
+		userId?: MemongoUserId
 		scope?: MemongoScope
 		scopeRef?: string
 		limit?: number
@@ -1014,6 +1053,7 @@ export class MemongoClient {
 				apiPost(this._opts, "/v1/search-detailed", {
 					query: input.query,
 					agentId: input.agentId,
+					userId: input.userId,
 					scope: input.scope,
 					scopeRef: input.scopeRef,
 					limit: input.limit,
@@ -1037,6 +1077,7 @@ export class MemongoClient {
 	async searchKB(input: {
 		query: string
 		agentId?: string
+		userId?: MemongoUserId
 		scope?: MemongoScope
 		scopeRef?: string
 		limit?: number
@@ -1049,6 +1090,7 @@ export class MemongoClient {
 			apiPost(this._opts, "/v1/search-kb", {
 				query: input.query,
 				agentId: input.agentId,
+				userId: input.userId,
 				scope: input.scope,
 				scopeRef: input.scopeRef,
 				limit: input.limit,
@@ -1087,6 +1129,7 @@ export class MemongoClient {
 						includeToolMessages: input.includeToolMessages,
 						limit: input.limit,
 						agentId: input.agentId,
+						userId: input.userId,
 						scope: input.scope,
 						scopeRef: input.scopeRef,
 					},
@@ -1102,7 +1145,7 @@ export class MemongoClient {
 		return apiPost(
 			this._opts,
 			"/v1/lifecycle/get",
-			{ handle: input.handle },
+			{ handle: input.handle, userId: input.userId },
 			undefined,
 			true,
 		)
@@ -1113,6 +1156,7 @@ export class MemongoClient {
 	): Promise<MemongoLifecycleMutationResult> {
 		return apiPost(this._opts, "/v1/lifecycle/update", {
 			handle: input.handle,
+			userId: input.userId,
 			patch: input.patch,
 		})
 	}
@@ -1122,6 +1166,7 @@ export class MemongoClient {
 	): Promise<MemongoLifecycleItem> {
 		return apiPost(this._opts, "/v1/lifecycle/delete", {
 			handle: input.handle,
+			userId: input.userId,
 			invalidatedBy: input.invalidatedBy,
 		})
 	}
@@ -1132,7 +1177,7 @@ export class MemongoClient {
 		return apiPost(
 			this._opts,
 			"/v1/lifecycle/history",
-			{ handle: input.handle, limit: input.limit },
+			{ handle: input.handle, userId: input.userId, limit: input.limit },
 			undefined,
 			true,
 		)
@@ -1143,6 +1188,7 @@ export class MemongoClient {
 	): Promise<MemongoLifecycleItem> {
 		return apiPost(this._opts, "/v1/procedures/outcome", {
 			handle: input.handle,
+			userId: input.userId,
 			success: input.success,
 			note: input.note,
 			actorRole: input.actorRole,
@@ -1154,6 +1200,7 @@ export class MemongoClient {
 	): Promise<MemongoLifecycleMutationResult> {
 		return apiPost(this._opts, "/v1/memory/feedback", {
 			handle: input.handle,
+			userId: input.userId,
 			signal: input.signal,
 			...(input.signal === "correct" ? { patch: input.patch } : {}),
 			...(input.signal === "irrelevant" && input.invalidatedBy
@@ -1178,6 +1225,7 @@ export class MemongoClient {
 					from: input.from,
 					lines: input.lines,
 					agentId: input.agentId,
+					userId: passedUserId(input),
 				}),
 		)
 	}
@@ -1186,6 +1234,7 @@ export class MemongoClient {
 		role: "user" | "assistant" | "system" | "tool"
 		body: string
 		agentId?: string
+		userId?: MemongoUserId
 		sessionId?: string
 		timestamp?: string
 		validAt?: string
@@ -1213,6 +1262,7 @@ export class MemongoClient {
 				role: input.role,
 				body: input.body,
 				agentId: input.agentId,
+				userId: input.userId,
 				sessionId: input.sessionId,
 				timestamp: input.timestamp,
 				validAt: input.validAt,
@@ -1246,12 +1296,14 @@ export class MemongoClient {
 			metadata?: Record<string, unknown>
 			scope?: MemongoScope
 			scopeRef?: string
+			userId?: MemongoUserId
 			/** Per-item idempotency key; a UUIDv4 is generated when omitted. */
 			customId?: string
 			/** Absolute expiry instant (ISO 8601, must be future); P4.4.1 TTL. */
 			expiresAt?: string
 		}>
 		agentId?: string
+		userId?: MemongoUserId
 	}): Promise<MemongoWriteEventsResponse> {
 		return apiPost(
 			this._opts,
@@ -1267,10 +1319,12 @@ export class MemongoClient {
 					metadata: event.metadata,
 					scope: event.scope,
 					scopeRef: event.scopeRef,
+					userId: event.userId,
 					customId: resolveIdempotencyKey(event.customId),
 					expiresAt: event.expiresAt,
 				})),
 				agentId: input.agentId,
+				userId: input.userId,
 			},
 			undefined,
 			// WS-08 / C-011: the batch carries no Idempotency-Key header, but
@@ -1284,6 +1338,7 @@ export class MemongoClient {
 	async writeStructured(input: {
 		entry: Record<string, unknown>
 		agentId?: string
+		userId?: MemongoUserId
 		searchBarrier?: MemongoSearchBarrierRequest
 	}): Promise<{
 		upserted: boolean
@@ -1302,6 +1357,7 @@ export class MemongoClient {
 		return apiPost(this._opts, "/v1/write-structured", {
 			entry: input.entry,
 			agentId: input.agentId,
+			userId: input.userId,
 			searchBarrier: input.searchBarrier,
 		})
 	}
@@ -1309,6 +1365,7 @@ export class MemongoClient {
 	async writeProcedure(input: {
 		entry: Record<string, unknown>
 		agentId?: string
+		userId?: MemongoUserId
 		searchBarrier?: MemongoSearchBarrierRequest
 	}): Promise<{
 		upserted: boolean
@@ -1318,6 +1375,7 @@ export class MemongoClient {
 		return apiPost(this._opts, "/v1/write-procedure", {
 			entry: input.entry,
 			agentId: input.agentId,
+			userId: input.userId,
 			searchBarrier: input.searchBarrier,
 		})
 	}
@@ -1326,6 +1384,7 @@ export class MemongoClient {
 		return apiPost(this._opts, "/v1/extract", {
 			eventId: input.eventId,
 			agentId: input.agentId,
+			userId: input.userId,
 			scope: input.scope,
 			scopeRef: input.scopeRef,
 		})
@@ -1346,6 +1405,7 @@ export class MemongoClient {
 			"/v1/profile",
 			{
 				agentId: input.agentId,
+				userId: input.userId,
 				containerTag: input.containerTag,
 				scope: input.scope,
 				scopeRef: input.scopeRef ?? input.containerTag,
@@ -1367,6 +1427,7 @@ export class MemongoClient {
 			"/v1/hydrate-active-slate",
 			{
 				agentId: input.agentId,
+				userId: input.userId,
 				scope: input.scope,
 				scopeRef: input.scopeRef,
 				maxItems: input.maxItems,
@@ -1379,13 +1440,12 @@ export class MemongoClient {
 	async state(
 		input: MemongoActiveSlateInput = {},
 	): Promise<MemongoStateResponse> {
-		return apiGet(
-			this._opts,
-			`/v1/state${q(input.agentId, {
-				scope: input.scope,
-				scopeRef: input.scopeRef,
-			})}`,
-		)
+		return apiGet(this._opts, "/v1/state", {
+			agentId: input.agentId,
+			userId: input.userId,
+			scope: input.scope,
+			scopeRef: input.scopeRef,
+		})
 	}
 
 	async buildDiscoveryProjection(
@@ -1393,6 +1453,7 @@ export class MemongoClient {
 	): Promise<MemongoDiscoveryProjectionResponse> {
 		return apiPost(this._opts, "/v1/discovery-projection", {
 			agentId: input.agentId,
+			userId: input.userId,
 			kind: input.kind,
 			query: input.query,
 			scope: input.scope,
@@ -1410,6 +1471,7 @@ export class MemongoClient {
 			() =>
 				apiPost(this._opts, "/v1/context-bundle", {
 					agentId: input.agentId,
+					userId: input.userId,
 					query: input.query,
 					scope: input.scope,
 					scopeRef: input.scopeRef,
@@ -1428,17 +1490,17 @@ export class MemongoClient {
 	}
 
 	async status(agentId?: string): Promise<MemongoStatusResponse> {
-		return apiGet(this._opts, `/v1/status${q(agentId)}`)
+		return apiGet(this._opts, "/v1/status", { agentId })
 	}
 
 	async getDetailedStatus(
 		agentId?: string,
 	): Promise<MemongoDetailedStatusResponse> {
-		return apiGet(this._opts, `/v1/status/detailed${q(agentId)}`)
+		return apiGet(this._opts, "/v1/status/detailed", { agentId })
 	}
 
 	async stats(agentId?: string): Promise<MemongoStatsResponse> {
-		return apiGet(this._opts, `/v1/stats${q(agentId)}`)
+		return apiGet(this._opts, "/v1/stats", { agentId })
 	}
 
 	async sync(input?: {
@@ -1448,6 +1510,7 @@ export class MemongoClient {
 	}): Promise<{ ok: true }> {
 		return apiPost(this._opts, "/v1/sync", {
 			agentId: input?.agentId,
+			userId: passedUserId(input),
 			reason: input?.reason,
 			force: input?.force,
 		})
@@ -1470,6 +1533,7 @@ export class MemongoClient {
 		return apiPost(this._opts, "/v1/admin/erase", {
 			confirm: input.confirm,
 			agentId: input.agentId,
+			userId: passedUserId(input),
 			...(input.recovery !== undefined ? { recovery: input.recovery } : {}),
 		})
 	}
@@ -1480,21 +1544,21 @@ export class MemongoClient {
 	 * pending queue.
 	 */
 	async listQuarantined(input: {
-		scope: MemongoScope
-		scopeRef: string
+		scope?: MemongoScope
+		scopeRef?: string
 		agentId?: string
+		userId?: MemongoUserId
 		status?: MemongoQuarantineStatus
 		limit?: number
 	}): Promise<MemongoQuarantinedMemory[]> {
-		return apiGet(
-			this._opts,
-			`/v1/admin/quarantine${q(input.agentId, {
-				scope: input.scope,
-				scopeRef: input.scopeRef,
-				status: input.status,
-				limit: input.limit,
-			})}`,
-		)
+		return apiGet(this._opts, "/v1/admin/quarantine", {
+			agentId: input.agentId,
+			userId: input.userId,
+			scope: input.scope,
+			scopeRef: input.scopeRef,
+			status: input.status,
+			limit: input.limit,
+		})
 	}
 
 	/**
@@ -1511,6 +1575,7 @@ export class MemongoClient {
 		return apiPost(this._opts, "/v1/admin/quarantine/promote", {
 			quarantineId: input.quarantineId,
 			agentId: input.agentId,
+			userId: passedUserId(input),
 			reviewerId: input.reviewerId,
 			reviewNotes: input.reviewNotes,
 		})
@@ -1529,6 +1594,7 @@ export class MemongoClient {
 		return apiPost(this._opts, "/v1/admin/quarantine/reject", {
 			quarantineId: input.quarantineId,
 			agentId: input.agentId,
+			userId: passedUserId(input),
 			reviewerId: input.reviewerId,
 			reviewNotes: input.reviewNotes,
 		})
@@ -1537,11 +1603,11 @@ export class MemongoClient {
 	async probeEmbedding(
 		agentId?: string,
 	): Promise<MemongoProbeEmbeddingResponse> {
-		return apiGet(this._opts, `/v1/probes/embedding${q(agentId)}`)
+		return apiGet(this._opts, "/v1/probes/embedding", { agentId })
 	}
 
 	async probeVector(agentId?: string): Promise<{ ok: boolean }> {
-		return apiGet(this._opts, `/v1/probes/vector${q(agentId)}`)
+		return apiGet(this._opts, "/v1/probes/vector", { agentId })
 	}
 
 	async relevanceExplain(input: {
@@ -1556,6 +1622,7 @@ export class MemongoClient {
 		return apiPost(this._opts, "/v1/admin/relevance/explain", {
 			query: input.query,
 			agentId: input.agentId,
+			userId: passedUserId(input),
 			sourceScope: input.sourceScope,
 			sessionKey: input.sessionKey,
 			maxResults: input.maxResults,
@@ -1570,6 +1637,7 @@ export class MemongoClient {
 		return apiPost(this._opts, "/v1/import/conversations", {
 			datasetPath: input.datasetPath,
 			agentId: input.agentId,
+			userId: input.userId,
 			scope: input.scope,
 			scopeRef: input.scopeRef,
 			limitConversations: input.limitConversations,
@@ -1581,16 +1649,16 @@ export class MemongoClient {
 		agentId?: string,
 		windowMs?: number,
 	): Promise<MemongoRelevanceReportResponse> {
-		return apiGet(
-			this._opts,
-			`/v1/admin/relevance/report${q(agentId, { windowMs })}`,
-		)
+		return apiGet(this._opts, "/v1/admin/relevance/report", {
+			agentId,
+			windowMs,
+		})
 	}
 
 	async relevanceSampleRate(
 		agentId?: string,
 	): Promise<MemongoRelevanceSampleRateResponse> {
-		return apiGet(this._opts, `/v1/admin/relevance/sample-rate${q(agentId)}`)
+		return apiGet(this._opts, "/v1/admin/relevance/sample-rate", { agentId })
 	}
 
 	async accessTrends(input?: {
@@ -1606,15 +1674,14 @@ export class MemongoClient {
 		windowDays?: number
 		limit?: number
 	}): Promise<MemongoAccessTrendResponse> {
-		return apiGet(
-			this._opts,
-			`/v1/admin/access-trends${q(input?.agentId, {
-				collection: input?.collection,
-				memoryIds: input?.memoryIds?.join(","),
-				windowDays: input?.windowDays,
-				limit: input?.limit,
-			})}`,
-		)
+		return apiGet(this._opts, "/v1/admin/access-trends", {
+			agentId: input?.agentId,
+			userId: passedUserId(input),
+			collection: input?.collection,
+			memoryIds: input?.memoryIds?.join(","),
+			windowDays: input?.windowDays,
+			limit: input?.limit,
+		})
 	}
 
 	async accessSummaries(input: {
@@ -1629,24 +1696,24 @@ export class MemongoClient {
 		memoryIds: string[]
 		windowDays?: number
 	}): Promise<MemongoAccessSummaryResponse> {
-		return apiGet(
-			this._opts,
-			`/v1/admin/access-summaries${q(input.agentId, {
-				collection: input.collection,
-				memoryIds: input.memoryIds.join(","),
-				windowDays: input.windowDays,
-			})}`,
-		)
+		return apiGet(this._opts, "/v1/admin/access-summaries", {
+			agentId: input.agentId,
+			userId: passedUserId(input),
+			collection: input.collection,
+			memoryIds: input.memoryIds.join(","),
+			windowDays: input.windowDays,
+		})
 	}
 
 	async listRecallTraces(input?: {
 		agentId?: string
 		limit?: number
 	}): Promise<MemongoRecallTrace[]> {
-		return apiGet(
-			this._opts,
-			`/v1/admin/traces${q(input?.agentId, { limit: input?.limit })}`,
-		)
+		return apiGet(this._opts, "/v1/admin/traces", {
+			agentId: input?.agentId,
+			userId: passedUserId(input),
+			limit: input?.limit,
+		})
 	}
 
 	async getRecallTrace(input: {
@@ -1656,7 +1723,8 @@ export class MemongoClient {
 		try {
 			return await apiGet(
 				this._opts,
-				`/v1/admin/traces/${encodeURIComponent(input.traceId)}${q(input.agentId)}`,
+				`/v1/admin/traces/${encodeURIComponent(input.traceId)}`,
+				{ agentId: input.agentId, userId: passedUserId(input) },
 			)
 		} catch (err) {
 			// Type says `| null` — honor it: 404 is "absent", not an exception.
@@ -1673,14 +1741,13 @@ export class MemongoClient {
 		limit?: number
 		jobType?: MemongoMemoryJobType
 	}): Promise<MemongoMemoryJob[]> {
-		return apiGet(
-			this._opts,
-			`/v1/jobs${q(input?.agentId, {
-				status: input?.status,
-				limit: input?.limit,
-				jobType: input?.jobType,
-			})}`,
-		)
+		return apiGet(this._opts, "/v1/jobs", {
+			agentId: input?.agentId,
+			userId: passedUserId(input),
+			status: input?.status,
+			limit: input?.limit,
+			jobType: input?.jobType,
+		})
 	}
 
 	async getJob(input: {
@@ -1690,7 +1757,8 @@ export class MemongoClient {
 		try {
 			return await apiGet(
 				this._opts,
-				`/v1/jobs/${encodeURIComponent(input.jobId)}${q(input.agentId)}`,
+				`/v1/jobs/${encodeURIComponent(input.jobId)}`,
+				{ agentId: input.agentId, userId: passedUserId(input) },
 			)
 		} catch (err) {
 			// Type says `| null` — honor it: 404 is "absent", not an exception.
@@ -1710,6 +1778,7 @@ export class MemongoClient {
 			scope: input.scope,
 			scopeRef: input.scopeRef,
 			agentId: input.agentId,
+			userId: input.userId,
 			maxDepth: input.maxDepth,
 		})
 	}
@@ -1719,6 +1788,7 @@ export class MemongoClient {
 	): Promise<MemongoNoveltyResponse> {
 		return apiPost(this._opts, "/v1/novelty-scan", {
 			agentId: input?.agentId,
+			userId: input?.userId,
 			limit: input?.limit,
 			scope: input?.scope,
 			scopeRef: input?.scopeRef,
@@ -1730,6 +1800,7 @@ export class MemongoClient {
 	): Promise<MemongoConsolidateResponse> {
 		return apiPost(this._opts, "/v1/consolidate", {
 			agentId: input?.agentId,
+			userId: input?.userId,
 			maxEvents: input?.maxEvents,
 			minCombinedScore: input?.minCombinedScore,
 			resolveContradictions: input?.resolveContradictions,
@@ -1747,6 +1818,7 @@ export class MemongoClient {
 			action: input.action,
 			content: input.content,
 			agentId: input.agentId,
+			userId: passedUserId(input),
 		})
 	}
 }

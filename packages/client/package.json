@@ -40,8 +40,10 @@
 		"test": "vitest run",
 		"prepublishOnly": "bun run build"
 	},
+	"dependencies": {
+		"@memongo/lib": "^3.0.2"
+	},
 	"devDependencies": {
-		"@memongo/lib": "^3.0.2",
 		"typescript": "^5.8.0"
 	},
 	"homepage": "https://github.com/romiluz13/memongo#readme",

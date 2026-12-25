@@ -1,3 +1,4 @@
+export { UserIdentityError } from "@memongo/lib/user-identity"
 export { MemongoClient, MemongoClientError } from "./client.js"
 export type {
 	MemongoActiveSlateItem,
@@ -94,6 +95,7 @@ export type {
 	MemongoStableHandle,
 	MemongoTraceChainInput,
 	MemongoTraceChainResponse,
+	MemongoUserId,
 	MemongoSelfEditInput,
 	MemongoSelfEditResponse,
 	MemongoWriteEventReceipt,

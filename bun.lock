@@ -71,8 +71,10 @@
     "packages/client": {
       "name": "@memongo/client",
       "version": "3.0.2",
-      "devDependencies": {
+      "dependencies": {
         "@memongo/lib": "^3.0.1",
+      },
+      "devDependencies": {
         "typescript": "^5.8.0",
       },
     },

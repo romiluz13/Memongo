@@ -655,6 +655,8 @@ export const MEMONGO_API_ROUTES: readonly ApiRouteContract[] = [
 			"resolveContradictions",
 			"llmDedup",
 			"scope",
+			"scopeRef",
+			"userId",
 		],
 		errorStatuses: [400, 500],
 		tools: ["memongo_consolidate"],
