@@ -34,6 +34,7 @@ import {
 	buildTemporalCoverageTimelineResult,
 	extractTemporalCoverageAnchorTerms,
 	extractTemporalCoverageTerms,
+	isConversationEvidenceQuery,
 	isTemporalCoverageQuery,
 	orderTemporalCoverageBySession,
 	orderTemporalCoverageByTimeBucket,
@@ -394,6 +395,14 @@ export async function searchConversationEvidenceEvents(params: {
 	/** RET-02: explicit caller-resolved occurrence-time bounds. */
 	timeRange?: MemorySearchExecutorTimeRange
 }): Promise<MemorySearchResult[]> {
+	if (!isConversationEvidenceQuery(params.query, params.questionDate)) {
+		params.onTierOutcome?.({
+			stage: "plan",
+			outcome: "not-applicable",
+			reason: "query-shape",
+		})
+		return []
+	}
 	const queryTime =
 		params.questionDate && !Number.isNaN(params.questionDate.getTime())
 			? params.questionDate
