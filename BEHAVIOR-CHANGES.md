@@ -779,3 +779,19 @@ A bundle with a query changes. A wake-up bundle is unchanged, at 250 tokens. A b
 - **`maxEvidenceItems`** caps the search hits shown, at most 50 (was 8); above 20 that many are searched. A hit's partner does not count against it.
 - **Trust summary and hit totals** count hits, not their partners.
 - **Middleware.** `withMemongo` and `createOpenAIMiddleware` accept `tokenBudget`.
+
+## Without an LLM, only "remember" instructions are stored
+
+- Automatic extraction without an LLM stores one thing: the statement of a "remember", "note" or "keep in mind" instruction in a user message, as a fact. This replaces what "Fewer facts are stored from conversations" says about patterns and procedures.
+- "I prefer tea", "We decided to use Bun" and "Project: Memongo" no longer store anything. The preference, project and decision patterns are removed.
+- Assistant lists no longer become procedures. Write procedures with `writeProcedure`, `/v1/write-procedure` or `memongo_write_procedure`.
+- Unchanged: facts and procedures written through the API or the tools, the optional LLM fact extraction, and rows already stored.
+- Consolidation (`POST /v1/consolidate`, and by default every 6 hours) still applies its own patterns to user messages, preferences and decisions included.
+- Extraction job metadata no longer carries `proceduresCreated`, and the `procedures` projection in status records no new runs.
+- **Limit.** Only the removed extraction marked an agent as having procedures. For a new agent, the follow-up procedure search after a sparse result no longer runs. The exact name or trigger match still does.
+
+## Facts and procedures show when they became true
+
+- The date shown for a fact or procedure is `validFrom` when it has one, else the write date as before: `timestamp` in search results, and the dates in the context bundle, the Active Slate and discovery projections.
+- Profile items also return `validFrom`. Their `updatedAt` is unchanged.
+- Ordering, ranking, trust and time-range filtering still use the write date. A time-range search can therefore return a fact whose shown date is outside the range.
