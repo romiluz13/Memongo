@@ -59,6 +59,7 @@ import type {
 	StructuredMemoryLifecyclePatch,
 } from "./mongodb-structured-memory.js"
 import { annotateResultsWithTrust, summarizeTrust } from "./mongodb-trust.js"
+import { dateByValidFrom } from "./mongodb-temporal.js"
 import type {
 	ConversationRecallRequest,
 	ConversationRecallResponse,
@@ -658,7 +659,9 @@ export class MongoDBManagerLifecycleOps {
 							params.scope === "session" ? params.sessionId : undefined,
 					},
 				)
-				const trustedResults = annotated.slice(0, result.results.length)
+				const trustedResults = annotated
+					.slice(0, result.results.length)
+					.map(dateByValidFrom)
 				const partners = new Map(
 					[...pairs.partners.keys()].map((path, index) => [
 						path,

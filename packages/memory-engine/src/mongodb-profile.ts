@@ -63,6 +63,7 @@ export type ProfileMemoryItem = {
 	value: string
 	salience: string
 	updatedAt: Date
+	validFrom?: Date
 }
 
 export type ProfileEntity = {
@@ -168,7 +169,13 @@ export async function synthesizeProfile(params: {
 									{ $sort: { updatedAt: -1 } },
 									{ $limit: maxPerType },
 									{
-										$project: { key: 1, value: 1, salience: 1, updatedAt: 1 },
+										$project: {
+											key: 1,
+											value: 1,
+											salience: 1,
+											updatedAt: 1,
+											validFrom: 1,
+										},
 									},
 								],
 								decisions: [
@@ -176,7 +183,13 @@ export async function synthesizeProfile(params: {
 									{ $sort: { updatedAt: -1 } },
 									{ $limit: maxPerType },
 									{
-										$project: { key: 1, value: 1, salience: 1, updatedAt: 1 },
+										$project: {
+											key: 1,
+											value: 1,
+											salience: 1,
+											updatedAt: 1,
+											validFrom: 1,
+										},
 									},
 								],
 								facts: [
@@ -184,7 +197,13 @@ export async function synthesizeProfile(params: {
 									{ $sort: { updatedAt: -1 } },
 									{ $limit: maxPerType },
 									{
-										$project: { key: 1, value: 1, salience: 1, updatedAt: 1 },
+										$project: {
+											key: 1,
+											value: 1,
+											salience: 1,
+											updatedAt: 1,
+											validFrom: 1,
+										},
 									},
 								],
 								todos: [
@@ -192,7 +211,13 @@ export async function synthesizeProfile(params: {
 									{ $sort: { updatedAt: -1 } },
 									{ $limit: maxPerType },
 									{
-										$project: { key: 1, value: 1, salience: 1, updatedAt: 1 },
+										$project: {
+											key: 1,
+											value: 1,
+											salience: 1,
+											updatedAt: 1,
+											validFrom: 1,
+										},
 									},
 								],
 							},
@@ -379,5 +404,6 @@ function mapMemoryItems(items: Document[]): ProfileMemoryItem[] {
 		value: i.value as string,
 		salience: (i.salience as string) ?? "normal",
 		updatedAt: i.updatedAt as Date,
+		...(i.validFrom instanceof Date ? { validFrom: i.validFrom } : {}),
 	}))
 }

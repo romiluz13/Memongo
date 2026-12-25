@@ -1,5 +1,6 @@
 import type { Document } from "mongodb"
 import { buildBitemporalFilter } from "./mongodb-bitemporal.js"
+import type { MemorySearchResult } from "./types.js"
 
 type TemporalWindowOptions = {
 	asOf?: Date
@@ -18,6 +19,22 @@ export function resolveTemporalAsOf(asOf?: Date): Date {
 		return asOf
 	}
 	return new Date()
+}
+
+export function factDate(doc: Document): Date | undefined {
+	if (doc.validFrom instanceof Date) return doc.validFrom
+	return doc.updatedAt instanceof Date ? doc.updatedAt : undefined
+}
+
+// Facts and procedures are shown dated by when they became true. Applied only
+// where results leave the engine: filtering, trust and ranking read the write
+// date that `timestamp` holds until then.
+export function dateByValidFrom(
+	result: MemorySearchResult,
+): MemorySearchResult {
+	return result.source === "structured" && result.validFrom instanceof Date
+		? { ...result, timestamp: result.validFrom }
+		: result
 }
 
 export function buildCurrentValidityClause(
