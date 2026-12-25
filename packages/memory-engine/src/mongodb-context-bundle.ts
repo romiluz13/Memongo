@@ -62,10 +62,9 @@ const DEFAULT_TOKEN_BUDGET = 450
 const DEFAULT_QUERY_TOKEN_BUDGET = 4000
 const MIN_TOKEN_BUDGET = 128
 const MAX_TOKEN_BUDGET = 16_000
-// Measured: asking searchV2 for 50 reorders its top and drops evidence that 20
-// keeps within the same budget, so more are searched only when more may show.
-const DEFAULT_EVIDENCE_CANDIDATES = 20
-const MAX_EVIDENCE_ITEMS = 50
+// Search hits offered to the token budget. Short turns leave room for far more
+// than 20, and facts from several conversations often rank below that.
+const EVIDENCE_CANDIDATES = 50
 const SUPPORT_BUDGET_SHARE = 0.25
 const DEFAULT_MAX_PROJECTION_ITEMS = 4
 const MAX_PROJECTION_ITEMS = 8
@@ -1042,8 +1041,8 @@ export async function buildContextBundle(params: {
 		: clampCount(request.maxActiveItems, DEFAULT_MAX_ACTIVE_ITEMS, 6)
 	const maxEvidenceItems = clampCount(
 		request.maxEvidenceItems,
-		DEFAULT_EVIDENCE_CANDIDATES,
-		MAX_EVIDENCE_ITEMS,
+		EVIDENCE_CANDIDATES,
+		EVIDENCE_CANDIDATES,
 	)
 	const maxRecentEvents = isWakeUp
 		? 1
@@ -1088,10 +1087,7 @@ export async function buildContextBundle(params: {
 								query,
 								scope,
 								scopeRef,
-								maxResults: Math.max(
-									DEFAULT_EVIDENCE_CANDIDATES,
-									maxEvidenceItems,
-								),
+								maxResults: EVIDENCE_CANDIDATES,
 								sessionId,
 							}) ?? Promise.resolve({ results: [], pathsExecuted: [] }),
 					)
