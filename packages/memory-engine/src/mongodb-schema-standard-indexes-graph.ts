@@ -16,6 +16,7 @@ import {
 // ---------------------------------------------------------------------------
 
 import {
+	dropIndexesIfPresent,
 	ensureTtlIndex,
 	handleUniqueIndexCreationError,
 } from "./mongodb-schema-index-utils.js"
@@ -215,11 +216,7 @@ export async function ensureGraphStandardIndexes(
 	// P3.8: idx_relations_agent_scope_scoperef retired — a strict prefix of the
 	// unique uq_relations_identity index (and of the _from_type compound), so
 	// it was pure write amplification.
-	try {
-		await relations.dropIndex("idx_relations_agent_scope_scoperef")
-	} catch {
-		// Index may not exist — safe to ignore
-	}
+	await dropIndexesIfPresent(relations, ["idx_relations_agent_scope_scoperef"])
 	// P3.8 + C-025: relation locator index. readFile("relation:from-to-type")
 	// used to fetch up to 50 relations and JS-match the pair; the denormalized
 	// relationId field (typed locator since C-025) makes it a single findOne.
@@ -338,11 +335,7 @@ export async function ensureGraphStandardIndexes(
 			)
 		}
 	} else {
-		try {
-			await episodes.dropIndex("idx_episodes_ttl_updated")
-		} catch {
-			// Index may not exist — safe to ignore
-		}
+		await dropIndexesIfPresent(episodes, ["idx_episodes_ttl_updated"])
 	}
 	// Ingest runs indexes
 	return applied

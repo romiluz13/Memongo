@@ -1,4 +1,5 @@
 // Standard (non-search) indexes, valid on every MongoDB edition (P4.3 split from mongodb-schema.ts).
+import { isDeepStrictEqual } from "node:util"
 import type { Db } from "mongodb"
 import { createSubsystemLogger } from "@memongo/lib"
 
@@ -32,7 +33,12 @@ import {
 // Standard indexes (work on all MongoDB editions)
 // ---------------------------------------------------------------------------
 
-import { handleUniqueIndexCreationError } from "./mongodb-schema-index-utils.js"
+import {
+	dropIndexesIfPresent,
+	ensureTtlIndex,
+	handleUniqueIndexCreationError,
+	listIndexesOrNone,
+} from "./mongodb-schema-index-utils.js"
 import type { StandardIndexOptions } from "./mongodb-schema-standard-index-types.js"
 
 export async function ensureOperationalStandardIndexes(
@@ -373,11 +379,7 @@ export async function ensureOperationalStandardIndexes(
 		{ name: "idx_memory_jobs_claim_v2" },
 	)
 	applied++
-	try {
-		await memoryJobs.dropIndex("idx_memory_jobs_claim")
-	} catch {
-		// The v1 index may not exist on fresh installations.
-	}
+	await dropIndexesIfPresent(memoryJobs, ["idx_memory_jobs_claim"])
 	// TTL on completedAt: only terminal jobs (completed/failed/cancelled) carry
 	// the field, so pending/running jobs never expire. 30 days keeps failed
 	// jobs inspectable as a dead-letter record before pruning — without this,
@@ -428,23 +430,31 @@ export async function ensureOperationalStandardIndexes(
 		// claim and the finalize) must stay inside the TTL backstop — without
 		// them in the partial filter an abandoned claim would persist forever.
 		// partialFilterExpression accepts $in (MongoDB manual, partial
-		// indexes). Same index name with different options is an
-		// IndexOptionsConflict, so drop the old filter's index first.
-		try {
-			await memoryQuarantine.dropIndex("idx_memory_quarantine_ttl_pending")
-		} catch {
-			// Index may not exist yet — safe to ignore.
+		// indexes).
+		const name = "idx_memory_quarantine_ttl_pending"
+		const successor = `${name}_v2`
+		const partialFilterExpression = {
+			status: { $in: ["pending-review", "promoting"] },
 		}
-		await memoryQuarantine.createIndex(
-			{ createdAt: 1 },
-			{
-				name: "idx_memory_quarantine_ttl_pending",
-				expireAfterSeconds: quarantineRetentionDays * 24 * 60 * 60,
-				partialFilterExpression: {
-					status: { $in: ["pending-review", "promoting"] },
-				},
-			},
-		)
+		// collMod cannot change a partial filter, and rebuilding under the same
+		// name lets one starting process drop another's build, so an outdated
+		// filter is replaced by building the successor before dropping it.
+		const listed = await listIndexesOrNone(memoryQuarantine)
+		const current = listed.find((index) => index.name === name)
+		const replace =
+			listed.some((index) => index.name === successor) ||
+			(current !== undefined &&
+				!isDeepStrictEqual(
+					current.partialFilterExpression,
+					partialFilterExpression,
+				))
+		await ensureTtlIndex(db, memoryQuarantine, {
+			name: replace ? successor : name,
+			key: { createdAt: 1 },
+			expireAfterSeconds: quarantineRetentionDays * 24 * 60 * 60,
+			partialFilterExpression,
+		})
+		if (replace) await dropIndexesIfPresent(memoryQuarantine, [name])
 		applied++
 	}
 
