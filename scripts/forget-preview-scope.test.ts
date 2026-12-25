@@ -148,36 +148,33 @@ describe("a preview for a key that may not search documents", () => {
 	it.each([
 		["agent", "agent:a2"],
 		["tenant", "tenant:acme"],
-	] as const)(
-		"holds no document or file text of %s scope",
-		async (scope, scopeRef) => {
-			const owner = { scope, scopeRef }
-			await seedMessages(fake, message("g1", GUESS, owner))
-			const passage = `${GUESS}: acquire Initech`
-			await fake.collection("kb_chunks").insertOne({
-				...owner,
-				agentId: "a2",
-				path: "a2-plan.pdf",
-				text: passage,
-			})
-			await fake.collection("chunks").insertOne({
-				...owner,
-				agentId: AGENT,
-				path: "memory/notes.md",
-				source: "memory",
-				text: passage,
-			})
+	] as const)("holds no document or file text of %s scope", async (scope, scopeRef) => {
+		const owner = { scope, scopeRef }
+		await seedMessages(fake, message("g1", GUESS, owner))
+		const passage = `${GUESS}: acquire Initech`
+		await fake.collection("kb_chunks").insertOne({
+			...owner,
+			agentId: "a2",
+			path: "a2-plan.pdf",
+			text: passage,
+		})
+		await fake.collection("chunks").insertOne({
+			...owner,
+			agentId: AGENT,
+			path: "memory/notes.md",
+			source: "memory",
+			text: passage,
+		})
 
-			const body = await forget("agent-key", {
-				ids: ["events/g1"],
-				agentId: AGENT,
-				...owner,
-			})
+		const body = await forget("agent-key", {
+			ids: ["events/g1"],
+			agentId: AGENT,
+			...owner,
+		})
 
-			expect(body.items.map((row) => row.id)).toEqual(["events/g1"])
-			expect(JSON.stringify(body)).not.toMatch(/initech|a2-plan|notes\.md/i)
-		},
-	)
+		expect(body.items.map((row) => row.id)).toEqual(["events/g1"])
+		expect(JSON.stringify(body)).not.toMatch(/initech|a2-plan|notes\.md/i)
+	})
 })
 
 describe("a pending entry in a preview", () => {
