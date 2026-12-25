@@ -87,6 +87,10 @@ the call before any request is sent; one invalid batch ID rejects the whole
 batch. Omitted or null IDs still receive generated UUIDs. Untyped callers
 that supplied numeric IDs must now supply strings.
 
+A write that fails with `commitState: "unknown"` may or may not be stored.
+Retry it with an idempotency key: pass `customId` and send the same one again,
+so the message is stored once.
+
 Eligible requests are retried up to `maxRetries` (default 2) on `429` and `503`,
 honoring the server's `Retry-After` header when present. Retrying is only
 safe for requests that are idempotent by construction, so the client only

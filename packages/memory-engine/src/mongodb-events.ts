@@ -1331,8 +1331,7 @@ export async function projectChunksFromEvents(params: {
  * retryTransientMongoWrite wrapper: the outer transaction owns retry) and any
  * failure rethrows RAW (the sessionless partial and W08 degrades must not
  * mask an abort inside the caller's fence). recordRun must be false and no
- * projection run is recorded — the caller owns diagnostics in separate
- * fenced writes.
+ * projection run is recorded.
  */
 export async function projectEventChunksBatch(params: {
 	db: Db
@@ -1420,8 +1419,7 @@ export async function projectEventChunksBatch(params: {
 		// retryTransientMongoWrite wrapper, and any failure rethrows RAW —
 		// the sessionless partial and W08 degrades would mask an abort
 		// inside the caller's fence. recordRun is pinned false by the guard
-		// above; no projection run is recorded — the caller owns diagnostics
-		// in separate fenced writes.
+		// above; no projection run is recorded.
 		const result = await chunks.bulkWrite(ops, {
 			ordered: false,
 			session: params.session,
