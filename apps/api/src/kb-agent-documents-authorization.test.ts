@@ -77,7 +77,9 @@ async function decision(
 	return mock.mock.calls.at(-1)?.[0].kbAgentRefAllowed
 }
 
-describe.each(ROUTES)("who may read the agent's documents on %s", (...route) => {
+describe.each(
+	ROUTES,
+)("who may read the agent's documents on %s", (...route) => {
 	it("lets the admin key", async () => {
 		expect(await decision(route, DANA, "fixture-admin")).toBe(true)
 	})

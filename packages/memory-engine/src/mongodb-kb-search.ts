@@ -3,6 +3,7 @@ import type {
 	MemoryMongoDBEmbeddingMode,
 	MemoryMongoDBFusionMethod,
 	MemoryMongoDBQueryEmbeddingModel,
+	MemoryScope,
 } from "@memongo/lib"
 import { similarityWithTextBonusExpression } from "./mongodb-hybrid.js"
 import { summarizeExplain } from "./mongodb-relevance.js"
@@ -24,7 +25,7 @@ import {
 	type SearchTierOutcomeSink,
 	toTypedSearchError,
 } from "./search-outcomes.js"
-import type { MemorySearchResult, MemoryScope } from "./types.js"
+import type { MemorySearchResult } from "./types.js"
 
 // $rankFusion weights — the same 0.7/0.3 split the general search path uses,
 // kept as named constants so the score normalization and the pipeline can
