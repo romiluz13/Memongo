@@ -49,13 +49,14 @@ Local runs and CI use `mongodb/mongodb-atlas-local:9.0.9@sha256:db2837cf73c51510
 
 ### Rolling back to the prior binary
 
-Rollback is a binary swap. Stop the M2 binary and start the prior one against the same database:
+Rollback is a binary swap, with at most one index to drop first. Stop the M2 binary and start the prior one against the same database:
 
 1. Stop the M2 API and its workers. M2 holds no state outside MongoDB.
-2. Start the prior binary with its own configuration. Remove nothing from MongoDB first.
-3. Expect the prior binary to behave as it did before M2, including its weaker retrieval paths when an index is missing.
+2. If the `memory_quarantine` collection has the index `idx_memory_quarantine_ttl_pending_v2`, drop that index. The prior binary creates the same index under its old name and fails to boot while `_v2` exists.
+3. Start the prior binary with its own configuration. Remove nothing else from MongoDB first.
+4. Expect the prior binary to behave as it did before M2, including its weaker retrieval paths when an index is missing.
 
-M2 boot creates Search indexes and updates their definitions. It drops no Search index and no collection, so there is no data step to reverse. Search indexes M2 created stay in place. An index whose definition M2 updated keeps the M2 definition until the prior binary's own boot rewrites it. No rolling upgrade is claimed: do not run M2 and the prior binary against one database at the same time.
+M2 boot creates Search indexes and updates their definitions. It drops no Search index and no collection, so no data has to be restored. Search indexes M2 created stay in place. An index whose definition M2 updated keeps the M2 definition until the prior binary's own boot rewrites it. No rolling upgrade is claimed: do not run M2 and the prior binary against one database at the same time.
 
 ## Configuration
 
