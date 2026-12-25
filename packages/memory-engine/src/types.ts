@@ -1807,7 +1807,6 @@ export type BenchmarkOperationName =
 	| "embedding"
 	| "rerank"
 	| "enrichment"
-	| "query-decomposition"
 	| "answer-generation"
 	| "answer-judge"
 	| "decoy-judge"

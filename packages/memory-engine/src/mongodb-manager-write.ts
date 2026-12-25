@@ -854,7 +854,6 @@ export class MongoDBManagerWriteOps {
 			db,
 			prefix,
 			session,
-			telemetry: false,
 			run: {
 				agentId,
 				projectionType: "chunks",

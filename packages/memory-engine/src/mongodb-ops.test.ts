@@ -421,19 +421,13 @@ describe("mongodb-ops", () => {
 			expect(emitTelemetry).not.toHaveBeenCalled()
 		})
 
-		it("keeps the projection run and nested telemetry in one session", async () => {
+		it("writes only the projection run inside a caller's session", async () => {
 			vi.clearAllMocks()
 			const session = {} as ClientSession
 			const projCol = createMockCollection()
 			const db = createMockDb({ [`${PREFIX}projection_runs`]: projCol })
-			let resolveTelemetry: (() => void) | undefined
-			const telemetryPending = new Promise<void>((resolve) => {
-				resolveTelemetry = resolve
-			})
-			vi.mocked(emitTelemetry).mockReturnValueOnce(telemetryPending as never)
 
-			let settled = false
-			const recording = recordProjectionRun({
+			await recordProjectionRun({
 				db,
 				prefix: PREFIX,
 				run: {
@@ -444,29 +438,12 @@ describe("mongodb-ops", () => {
 					durationMs: 15,
 				},
 				session,
-			}).then(() => {
-				settled = true
 			})
 
-			await vi.waitFor(() => {
-				expect(emitTelemetry).toHaveBeenCalled()
-			})
 			expect(projCol.insertOne).toHaveBeenCalledWith(expect.any(Object), {
 				session,
 			})
-			expect(emitTelemetry).toHaveBeenCalledWith(
-				db,
-				PREFIX,
-				expect.objectContaining({
-					meta: { agentId: "agent-1", operation: "projection-run" },
-				}),
-				{ session },
-			)
-			expect(settled).toBe(false)
-
-			resolveTelemetry?.()
-			await recording
-			expect(settled).toBe(true)
+			expect(emitTelemetry).not.toHaveBeenCalled()
 		})
 	})
 })

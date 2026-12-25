@@ -118,7 +118,6 @@ const VECTOR_QUERY_ACCOUNTING: BenchmarkOperationAccounting = {
 const OBSERVED_PROVIDER_OPERATIONS = [
 	"rerank",
 	"enrichment",
-	"query-decomposition",
 	"answer-generation",
 	"answer-judge",
 	"decoy-judge",

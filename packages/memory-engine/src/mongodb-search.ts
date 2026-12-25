@@ -1092,15 +1092,6 @@ export function hybridSearchScoreFusion(
 	return chunkFusionSearch("scoreFusion", collection, query, queryVector, opts)
 }
 
-export function hybridSearchRankFusion(
-	collection: Collection,
-	query: string,
-	queryVector: number[] | null,
-	opts: FusionSearchOpts,
-): Promise<MemorySearchResult[]> {
-	return chunkFusionSearch("rankFusion", collection, query, queryVector, opts)
-}
-
 // ---------------------------------------------------------------------------
 // Main search entry: the configured fusion method is the one operation.
 // ---------------------------------------------------------------------------

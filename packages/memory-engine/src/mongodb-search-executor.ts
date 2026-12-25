@@ -59,7 +59,6 @@ export type MemorySearchExecutorPlanPass = {
 		| "original"
 		| "rewrite"
 		| "family-expansion"
-		| "decomposition"
 		| "breadth"
 		| "recovery"
 		| "constraint-retry"

@@ -94,11 +94,6 @@ export async function recordProjectionRun(params: {
 	prefix: string
 	run: Omit<ProjectionRun, "runId" | "ts">
 	session?: ClientSession
-	/**
-	 * false inside a memory write's transaction: a retained time-series
-	 * telemetry sink refuses transaction writes and would fail the write.
-	 */
-	telemetry?: false
 }): Promise<string> {
 	const { db, prefix, run } = params
 	const runId = randomUUID()
@@ -106,22 +101,18 @@ export async function recordProjectionRun(params: {
 	try {
 		const collection = projectionRunsCollection(db, prefix)
 		if (params.session) {
+			// No telemetry in a transaction: a retained time-series sink refuses
+			// it and would abort the work. The row above holds the same figures.
 			await collection.insertOne(doc, { session: params.session })
-		} else {
-			await collection.insertOne(doc)
+			return runId
 		}
-		if (params.telemetry === false) return runId
-		const telemetry = {
+		await collection.insertOne(doc)
+		emitTelemetry(db, prefix, {
 			meta: { agentId: run.agentId, operation: "projection-run" },
 			durationMs: run.durationMs,
 			ok: run.status === "ok",
 			itemCount: run.itemsProjected,
-		} as const
-		if (params.session) {
-			await emitTelemetry(db, prefix, telemetry, { session: params.session })
-		} else {
-			emitTelemetry(db, prefix, telemetry)
-		}
+		})
 		return runId
 	} catch (err) {
 		if (!params.session) {

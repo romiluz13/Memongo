@@ -9,7 +9,6 @@ import {
 import {
 	isSearchIndexWarmupError,
 	vectorSearch,
-	hybridSearchRankFusion,
 	hybridSearchScoreFusion,
 	mongoSearch,
 	splitAtlasSearchFilter,
@@ -695,11 +694,12 @@ describe("mongoSearch dispatcher", () => {
 		const col = mockCollectionWithResults(rrfDocs)
 
 		// 0.004918 is 30% of the 1/61 ceiling, so it survives a 0.1 threshold.
-		const results = await hybridSearchRankFusion(
+		const results = await mongoSearch(
 			col,
 			"test query",
 			[0.1, 0.2],
 			{
+				fusionMethod: "rankFusion",
 				maxResults: 10,
 				minScore: 0.1,
 				vectorIndexName: "chunks_vector",
@@ -714,11 +714,12 @@ describe("mongoSearch dispatcher", () => {
 		expect(results[0]?.score).toBeCloseTo(0.3, 3)
 
 		// ...and a threshold above it still filters, so minScore is not inert.
-		const results2 = await hybridSearchRankFusion(
+		const results2 = await mongoSearch(
 			col,
 			"test query",
 			[0.1, 0.2],
 			{
+				fusionMethod: "rankFusion",
 				maxResults: 10,
 				minScore: 0.5,
 				vectorIndexName: "chunks_vector",
@@ -751,11 +752,12 @@ describe("mongoSearch dispatcher", () => {
 			},
 		])
 
-		const results = await hybridSearchRankFusion(
+		const results = await mongoSearch(
 			col,
 			"test query",
 			[0.1, 0.2],
 			{
+				fusionMethod: "rankFusion",
 				maxResults: 10,
 				minScore: 0,
 				vectorIndexName: "chunks_vector",

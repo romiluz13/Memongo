@@ -755,22 +755,19 @@ async function finishClaimedMemoryJob(
 		log.error(
 			`memory job dead-lettered after ${params.attempts ?? 1} attempts: jobId=${params.jobId} jobType=${params.jobType ?? "unknown"} error=${params.error ?? ""}`,
 		)
-		const telemetry = {
-			meta: {
-				agentId: params.agentId,
-				operation: "memory-job-dead-letter",
-			},
-			durationMs: params.durationMs ?? 0,
-			ok: false,
-			itemCount: params.attempts ?? 1,
-			eventType: params.jobType ?? "unknown",
-		} as const
-		if (params.session) {
-			await emitTelemetry(params.db, params.prefix, telemetry, {
-				session: params.session,
+		// No telemetry in a transaction: a retained time-series sink refuses it,
+		// which left the job running. The job row holds the same figures.
+		if (!params.session) {
+			emitTelemetry(params.db, params.prefix, {
+				meta: {
+					agentId: params.agentId,
+					operation: "memory-job-dead-letter",
+				},
+				durationMs: params.durationMs ?? 0,
+				ok: false,
+				itemCount: params.attempts ?? 1,
+				eventType: params.jobType ?? "unknown",
 			})
-		} else {
-			emitTelemetry(params.db, params.prefix, telemetry)
 		}
 	}
 	return result.matchedCount === 1

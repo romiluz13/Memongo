@@ -8,7 +8,7 @@
  * `Σweights / 61` — with the 0.7/0.3 weights the engine uses, 1/61 ≈ 0.0164.
  *
  * The shipped default minScore is 0.1. Comparing that against a raw RRF score
- * meant hybridSearchRankFusion returned [] for every query on every corpus,
+ * meant the rank-fusion search returned [] for every query on every corpus,
  * and every hybrid search silently fell through to the JS-merge path.
  *
  * This test pins the server-side half of that fact: the ceiling really is

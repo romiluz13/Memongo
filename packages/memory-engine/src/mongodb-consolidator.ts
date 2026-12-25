@@ -935,9 +935,18 @@ async function runConsolidation(
 					}
 					await withConsolidationWrite(async (session) => {
 						if (!(await sourceIsLive(candidate.eventId, session))) return
-						await memoryQuarantineCollection(db, prefix).insertOne(quarantine, {
-							session,
-						})
+						const rows = memoryQuarantineCollection(db, prefix)
+						// A run that failed reads the message again: keep its row.
+						const held = await rows.findOne(
+							{
+								agentId,
+								status: "pending-review",
+								content: candidate.body,
+								sourceEventIds: candidate.eventId,
+							},
+							{ session, projection: { _id: 1 } },
+						)
+						if (!held) await rows.insertOne(quarantine, { session })
 					})
 					log.warn(
 						`quarantined candidate event=${candidate.eventId}: injection patterns=${injectionVerdict.matchedPatterns.join(",")}`,
