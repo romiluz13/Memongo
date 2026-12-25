@@ -826,5 +826,6 @@ export type V1RouterEnv = {
 	Variables: {
 		jsonBody: Record<string, unknown>
 		kbRestricted?: boolean
+		kbAgentRefAllowed?: boolean
 	}
 }

@@ -5,7 +5,7 @@ import {
 	resolveTimeRangePreset,
 } from "./mongodb-retrieval-planner.js"
 import { isExactCapableDerivation } from "./memory-derivation.js"
-import { resolveScopeRef } from "./mongodb-scope.js"
+import { sharedDocumentOrigin, resolveScopeRef } from "./mongodb-scope.js"
 import { SearchLaneError } from "./search-outcomes.js"
 import { sortObject } from "./search-utils.js"
 import {
@@ -373,6 +373,7 @@ export function buildMemorySearchRequestSignature(
 			// Authorization changes lane eligibility, so any future request
 			// coalescing keyed by this signature must keep it distinct.
 			kbRestricted: request.kbRestricted,
+			kbAgentRefAllowed: request.kbAgentRefAllowed,
 			maxResults: request.maxResults,
 			minScore: request.minScore,
 			searchMode: request.searchMode,
@@ -654,7 +655,8 @@ export function resultHasExactEvidence(result: MemorySearchResult): boolean {
 
 function searchResultIdentity(result: MemorySearchResult): string {
 	return (
-		result.canonicalId ?? `${result.path}:${result.startLine}:${result.endLine}`
+		result.canonicalId ??
+		`${result.path}:${result.startLine}:${result.endLine}:${sharedDocumentOrigin(result)?.scopeRef ?? ""}`
 	)
 }
 

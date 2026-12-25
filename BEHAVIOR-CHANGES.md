@@ -842,5 +842,16 @@ A `userId` without an explicit scope or ref now means scope `user`, ref `user:<u
 
 - **A caller that sent `userId` over HTTP** had it ignored: the rows are in the agent's shared memory, or in `session:<id>`. Reads that keep sending `userId` no longer see them. Read them with the scope and ref they were written under and no `userId`. They were shared by every user, so decide yourself which belong to whom.
 - **A structured or procedure entry with `userId` and no scope** was stored in agent scope. Writing the same key again creates a row in the user's scope and leaves the old one.
-- **A userId request does not see agent-scoped documents** or other shared rows.
+- **Shared rows other than documents.** A `userId` request does not see them. The agent's documents it can read when its key allows it (next section).
 - **A pinned client, tool set or MCP server** cannot read or change anything outside `user:<userId>`, including what the same application wrote before it pinned.
+
+
+## User and session searches find the agent's documents
+
+- A search, detailed search, context bundle with a query, and document search (`/v1/search-kb`) in `user` or `session` scope read documents of the caller's ref and of the same agent's `agent:<agentId>` ref. Store a handbook once for the agent, not once per user.
+- Over HTTP, the admin key and the explicitly unauthenticated server get this. A scoped key gets it only if its policy would let it ask for `agent:<agentId>` itself: the ref is in `scopeRefs`, `agent` is in `scopes` when the policy lists scopes, and the request names `agentId`. A key limited to `user:dana` does not.
+- A direct engine or bridge caller passes `kbAgentRefAllowed: true`. Without it, only the caller's ref is read.
+- A result from the agent's documents has `provenance.scope` and `provenance.scopeRef`; its context bundle item has `scope` and `scopeRef`. The agent's documents compete with the caller's own for the same `maxResults`.
+- A text stored under both refs appears once, as the caller's own. Different texts at one path both appear.
+- A detailed search with `conversationScope` returns no documents, in any scope.
+- Turns, facts, procedures, episodes and graph are unchanged, as are the other scopes, a document search that names no `scope`, relevance explain, and writing, listing, updating and deleting documents.

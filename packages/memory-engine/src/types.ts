@@ -483,6 +483,8 @@ export type MemorySearchRequest = {
 	scopeRef?: string
 	/** Trusted boundary decision: exclude shared-KB retrieval for this request. */
 	kbRestricted?: boolean
+	/** Trusted boundary decision: this request may read the agent's documents. */
+	kbAgentRefAllowed?: boolean
 	maxResults?: number
 	minScore?: number
 	searchMode?: MemorySearchMode
@@ -822,6 +824,8 @@ export type MemoryContextBundleRequest = {
 	scopeRef?: string
 	/** Trusted boundary decision: exclude shared-KB retrieval for this request. */
 	kbRestricted?: boolean
+	/** Trusted boundary decision: this request may read the agent's documents. */
+	kbAgentRefAllowed?: boolean
 	sessionId?: string
 	tokenBudget?: number
 	maxActiveItems?: number
@@ -851,6 +855,7 @@ export interface MemorySearchManager {
 			scope?: MemoryScope
 			scopeRef?: string
 			kbRestricted?: boolean
+			kbAgentRefAllowed?: boolean
 		},
 	): Promise<MemorySearchResult[]>
 	searchDetailed(request: MemorySearchRequest): Promise<MemorySearchResponse>

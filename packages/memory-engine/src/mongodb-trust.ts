@@ -1,4 +1,5 @@
 import type { MemoryScope } from "@memongo/lib"
+import { sharedDocumentOrigin } from "./mongodb-scope.js"
 import type {
 	MemoryResultTrust,
 	MemorySearchClassification,
@@ -113,11 +114,17 @@ function resolveProvenance(result: MemorySearchResult): {
 	if (sourceEventIds.length === 1) {
 		return { label: "partial", score: 0.85 }
 	}
-	// `validTimeSource` dates the value; it is not evidence of where it came from.
+	// `validTimeSource` dates the value, and a shared document's scope and ref
+	// say where it is stored; neither is evidence of where it came from.
+	const shared = sharedDocumentOrigin(result)
 	if (
 		result.provenance &&
 		typeof result.provenance === "object" &&
-		Object.keys(result.provenance).some((key) => key !== "validTimeSource")
+		Object.keys(result.provenance).some(
+			(key) =>
+				key !== "validTimeSource" &&
+				!(shared && (key === "scope" || key === "scopeRef")),
+		)
 	) {
 		return { label: "sparse", score: 0.65 }
 	}

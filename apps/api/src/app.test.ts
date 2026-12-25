@@ -632,6 +632,7 @@ describe("createApp", () => {
 				sessionKey: undefined,
 				scope: "workspace",
 				scopeRef: "/workspace/memongo",
+				kbAgentRefAllowed: true,
 			},
 		)
 	})

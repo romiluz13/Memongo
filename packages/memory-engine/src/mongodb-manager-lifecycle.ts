@@ -632,6 +632,7 @@ export class MongoDBManagerLifecycleOps {
 							),
 							scope: params.scope,
 							scopeRef: params.scopeRef,
+							kbAgentRefAllowed: request.kbAgentRefAllowed,
 							conversationScope:
 								params.scope === "session" && params.sessionId
 									? { sessionKey: params.sessionId }

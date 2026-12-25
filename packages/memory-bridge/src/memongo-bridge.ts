@@ -211,6 +211,8 @@ export async function memongoBridgeSearchWithDegradation(params: {
 	scope?: MemoryScope
 	scopeRef?: string
 	kbRestricted?: boolean
+	/** Trusted boundary decision: this request may read the agent's documents. */
+	kbAgentRefAllowed?: boolean
 }): Promise<MemongoBridgeSearchEnvelope> {
 	const m = await memongoBridgeGetManager(params.agentId)
 	let degradation: MemorySearchDegradation | undefined
@@ -222,6 +224,7 @@ export async function memongoBridgeSearchWithDegradation(params: {
 		scope: params.scope,
 		scopeRef: params.scopeRef,
 		kbRestricted: params.kbRestricted,
+		kbAgentRefAllowed: params.kbAgentRefAllowed,
 		onDegradation: (d) => {
 			degradation = d
 		},
@@ -256,6 +259,7 @@ export async function memongoBridgeSearchKBWithDegradation(params: {
 	minScore?: number
 	filter?: { tags?: string[]; category?: string; source?: string }
 	fusionMethod?: MemoryMongoDBFusionMethod
+	kbAgentRefAllowed?: boolean
 }): Promise<MemongoBridgeSearchEnvelope> {
 	const m = await memongoBridgeGetManager(params.agentId)
 	let outcomes: SearchOutcomeSummary | undefined
@@ -267,6 +271,7 @@ export async function memongoBridgeSearchKBWithDegradation(params: {
 		scope: params.scope,
 		sessionKey: params.sessionKey,
 		scopeRef: params.scopeRef,
+		kbAgentRefAllowed: params.kbAgentRefAllowed,
 		filter: params.filter,
 		fusionMethod: params.fusionMethod,
 		onOutcomes: (o) => {
@@ -581,6 +586,7 @@ export async function memongoBridgeBuildContextBundle(params: {
 	}
 	mode?: "full" | "wake-up"
 	kbRestricted?: boolean
+	kbAgentRefAllowed?: boolean
 }): Promise<MemoryContextBundle> {
 	const m = await memongoBridgeGetManager(params.agentId)
 	return m.buildContextBundle({
@@ -600,6 +606,7 @@ export async function memongoBridgeBuildContextBundle(params: {
 		timeRange: params.timeRange as MemorySearchTimeRange | undefined,
 		mode: params.mode,
 		kbRestricted: params.kbRestricted,
+		kbAgentRefAllowed: params.kbAgentRefAllowed,
 	})
 }
 
@@ -740,6 +747,7 @@ export async function memongoBridgeSearchDetailed(params: {
 		allowHybridBackstop?: boolean
 	}
 	kbRestricted?: boolean
+	kbAgentRefAllowed?: boolean
 }) {
 	const m = await memongoBridgeGetManager(params.agentId)
 	if (!m.searchDetailed) {
@@ -784,6 +792,7 @@ export async function memongoBridgeSearchDetailed(params: {
 		referenceScope: params.referenceScope,
 		proceduralScope: params.proceduralScope,
 		kbRestricted: params.kbRestricted,
+		kbAgentRefAllowed: params.kbAgentRefAllowed,
 		searchConfig: params.searchConfig as
 			| {
 					recipe?: "fast" | "hybrid" | "deep" | "temporal" | "chain-of-thought"
