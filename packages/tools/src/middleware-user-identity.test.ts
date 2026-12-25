@@ -1,3 +1,4 @@
+import { generateText } from "ai"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createMemongoMiddlewareCore } from "./middleware-core.js"
 import { withMemongo } from "./vercel/index.js"
@@ -136,6 +137,74 @@ describe("a null userId", () => {
 		}).captureTurn({}, turn)
 		expect(sent).toEqual([])
 		expect(onError).toHaveBeenCalledTimes(1)
+	})
+})
+
+describe("a userId key with no value", () => {
+	const bot = { ...options, agentId: "bot" }
+	const visitor = undefined as string | undefined
+
+	it.each([
+		["the constructor", { userId: visitor }, {}],
+		["a request", {}, { userId: visitor }],
+		[
+			"a request over a constructor user",
+			{ userId: "dana" },
+			{ userId: visitor },
+		],
+	])("is a lost id in %s", async (_name, constructed, requested) => {
+		const onError = vi.fn()
+		const core = createMemongoMiddlewareCore({
+			...bot,
+			...constructed,
+			onError,
+		})
+		expect(await core.getContextBundle(requested, "question")).toBe("")
+		await core.captureTurn(requested, turn)
+		expect(sent).toEqual([])
+		expect(onError.mock.calls.map((call) => call[1])).toEqual([
+			"inject",
+			"capture",
+		])
+		expect(String(onError.mock.calls[0]?.[0])).toContain("undefined")
+	})
+
+	it("is refused from providerOptions", async () => {
+		const onError = vi.fn()
+		await generateText({
+			model: withMemongo(model, { ...bot, userId: "dana", onError }),
+			prompt: "salary",
+			providerOptions: { memongo: { userId: visitor as unknown as string } },
+		})
+		expect(sent).toEqual([])
+		expect(onError).toHaveBeenCalled()
+	})
+
+	it.each([
+		{},
+		{ memongo: {} },
+		{ memongo: { sessionId: "s" } },
+	])("is not added by the adapter for %j", async (providerOptions) => {
+		await generateText({
+			model: withMemongo(model, { ...bot, userId: "dana" }),
+			prompt: "salary",
+			providerOptions,
+		})
+		expect(sent.map((body) => body.scopeRef)).toContain("user:dana")
+	})
+
+	it("is not the same as no key, which means no user", async () => {
+		await createMemongoMiddlewareCore(bot).captureTurn({}, turn)
+		expect(sent).toHaveLength(1)
+	})
+
+	it("warns once without onError", async () => {
+		const core = createMemongoMiddlewareCore({ ...bot, userId: visitor })
+		await core.captureTurn({}, turn)
+		await core.captureTurn({}, turn)
+		expect(console.warn).toHaveBeenCalledExactlyOnceWith(
+			expect.stringContaining("undefined"),
+		)
 	})
 })
 

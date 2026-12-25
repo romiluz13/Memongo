@@ -349,6 +349,22 @@ function ownerless(object: ObjectSchema): z.ZodTypeAny {
 		.strict()
 }
 
+const USER_ID_REFUSED =
+	"userId is not a tool argument; pin the tools with createMemongoTools(client, { userId })"
+
+/**
+ * Refuses a `userId` before the schema would strip it. A preprocess step leaves
+ * the JSON schema sent to the model exactly as the declared one.
+ */
+function refusingUserId(declared: z.ZodTypeAny): z.ZodTypeAny {
+	return z.preprocess((input, ctx) => {
+		if ((input as { userId?: unknown } | undefined)?.userId !== undefined) {
+			ctx.addIssue({ code: "custom", message: USER_ID_REFUSED })
+		}
+		return input
+	}, declared)
+}
+
 /**
  * A `userId` argument is refused, never dropped: dropping it would reach shared
  * memory. A pinned model is also offered no owner to choose, and an argument it
@@ -365,18 +381,13 @@ function guardOwner(tools: MemongoToolSet, pinned: boolean): MemongoToolSet {
 				name,
 				{
 					...definition,
-					// Unpinned, the schema must let userId through to be refused.
-					inputSchema: pinned
-						? accepted
-						: eachObject(declared, (object) => object.passthrough()),
+					inputSchema: pinned ? accepted : refusingUserId(declared),
 					execute: async (
 						input: Record<string, unknown>,
 						options: Parameters<typeof execute>[1],
 					) => {
 						if (input.userId !== undefined) {
-							throw new UserIdentityError(
-								"userId is not a tool argument; pin the tools with createMemongoTools(client, { userId })",
-							)
+							throw new UserIdentityError(USER_ID_REFUSED)
 						}
 						// Unpinned, an input the schema rejects is passed on as before.
 						const parsed = accepted.safeParse(input)

@@ -306,7 +306,7 @@ describe("middleware owner-coordinate serialization", () => {
 		const core = createMemongoMiddlewareCore({
 			...options,
 			scope: "user",
-			userId,
+			...(userId === undefined ? {} : { userId }),
 			onError: errors,
 		})
 		globalThis.fetch = vi.fn(async (input, init) => {

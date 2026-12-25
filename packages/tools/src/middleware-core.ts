@@ -34,6 +34,7 @@ export interface MemongoCoreOptions {
 	/**
 	 * Trusted-host memory coordinates; these do not authenticate end users.
 	 * Vercel requests can override them via `providerOptions.memongo`.
+	 * Leave `userId` out for no user: the key set to `undefined` is refused.
 	 */
 	userId?: string
 	agentId?: string
@@ -165,8 +166,15 @@ export function createMemongoMiddlewareCore(
 
 	function resolveOwner(identity: MemongoRequestIdentity) {
 		const agentId = [identity.agentId, options.agentId].find((id) => id?.trim())
-		const userId =
-			identity.userId === undefined ? options.userId : identity.userId
+		// A key with no value is a lost id (`session.user?.id` for a visitor),
+		// so it never falls back to another user or to the agent's memory.
+		const named = "userId" in identity ? identity : options
+		if ("userId" in named && named.userId === undefined) {
+			throw new UserIdentityError(
+				"userId is undefined: leave the key out for no user, or pass the visitor an id",
+			)
+		}
+		const userId = named.userId
 		const sessionId = identity.sessionId ?? options.sessionId
 		const user = usableUserId(userId)
 		if (user !== undefined && agentId === undefined) {

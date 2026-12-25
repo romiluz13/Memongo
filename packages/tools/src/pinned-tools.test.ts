@@ -1,4 +1,5 @@
 import { MemongoClient, UserIdentityError } from "@memongo/client"
+import { asSchema } from "ai"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createMemongoTools } from "./index.js"
 
@@ -17,7 +18,7 @@ const options = { toolCallId: "call1", messages: [] }
 const event = { role: "user" as const, body: "my salary" }
 type Schema = {
 	shape?: Record<string, unknown>
-	safeParse: (input: unknown) => { success: boolean }
+	safeParse: (input: unknown) => { success: boolean; error?: unknown }
 }
 
 describe("createMemongoTools pinned to a user", () => {
@@ -120,11 +121,11 @@ describe("createMemongoTools pinned to a user", () => {
 		["memongo_memory_feedback", { handle, signal: "confirm", userId: "dana" }],
 	])("refuses a userId on unpinned %s", async (name, input) => {
 		const tool = createMemongoTools(new MemongoClient())[name]
-		const parsed = (
-			tool?.inputSchema as unknown as { parse: (v: unknown) => unknown }
-		).parse(input)
+		const checked = (tool?.inputSchema as Schema).safeParse(input)
+		expect(checked.success).toBe(false)
+		expect(String(checked.error)).toContain("userId is not a tool argument")
 		await expect(
-			(async () => tool?.execute?.(parsed, options))(),
+			(async () => tool?.execute?.(input, options))(),
 		).rejects.toThrow("userId is not a tool argument")
 		expect(sent).toEqual([])
 	})
@@ -138,8 +139,26 @@ describe("createMemongoTools pinned to a user", () => {
 
 	it("keeps every field when nothing is pinned", () => {
 		const open = createMemongoTools(new MemongoClient())
-		expect((open.memongo_search?.inputSchema as Schema).shape).toHaveProperty(
-			"agentId",
-		)
+		const json = asSchema(open.memongo_search?.inputSchema).jsonSchema
+		expect(json.properties).toHaveProperty("agentId")
+	})
+
+	// A provider with strict tool schemas rejects anything but false.
+	it.each([
+		["pinned", { userId: "dana" }],
+		["unpinned", undefined],
+	])("sends no %s schema that admits unknown keys", (_name, pin) => {
+		const open = createMemongoTools(new MemongoClient(), pin)
+		for (const [name, tool] of Object.entries(open)) {
+			const json = asSchema(tool.inputSchema).jsonSchema as {
+				additionalProperties?: unknown
+				anyOf?: Array<{ additionalProperties?: unknown }>
+			}
+			const objects = json.anyOf ?? [json]
+			expect(
+				objects.map((object) => object.additionalProperties),
+				name,
+			).toEqual(objects.map(() => false))
+		}
 	})
 })
