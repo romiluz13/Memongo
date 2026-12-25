@@ -101,8 +101,8 @@ describe("middleware owner-coordinate serialization", () => {
 		}
 		expect(requests[1]?.body.customId).not.toBe(requests[2]?.body.customId)
 	})
-	it("leaves the scope to the API when a session is given", async () => {
-		const core = createMemongoMiddlewareCore({ ...options, userId: "user-a" })
+	it("leaves the scope to the API when no user is named", async () => {
+		const core = createMemongoMiddlewareCore(options)
 		await core.getContextBundle({ sessionId: "session1" }, "question")
 		await core.captureTurn({ sessionId: "session1" }, { user: "question" })
 		for (const request of requests) {
@@ -115,20 +115,108 @@ describe("middleware owner-coordinate serialization", () => {
 			"session1",
 		])
 	})
-	it("keeps the users of one agent apart when only agentId and userId are given", async () => {
+	it.each([
+		undefined,
+		"main",
+	])("gives each named user their own scope, session %s", async (sessionId) => {
 		const core = createMemongoMiddlewareCore(options)
-		for (const userId of ["dana", "bob"]) {
-			await core.captureTurn({ userId }, { user: "my salary is 100" })
-			await core.getContextBundle({ userId }, "what is my salary?")
+		for (const userId of ["dana", " bob "]) {
+			await core.captureTurn({ userId, sessionId }, { user: "my salary" })
+			await core.getContextBundle({ userId, sessionId }, "my salary?")
 		}
 		expect(requests.map((request) => owner(request.body))).toEqual(
 			["user:dana", "user:dana", "user:bob", "user:bob"].map((scopeRef) => ({
 				agentId: "shared-agent",
 				scope: "user",
 				scopeRef,
-				sessionId: undefined,
+				sessionId,
 			})),
 		)
+	})
+	it.each([
+		"",
+		" ",
+		"x\ud800",
+	])("never sends an unusable user id %j to shared memory", async (userId) => {
+		for (const agentId of ["shared-agent", undefined]) {
+			const core = createMemongoMiddlewareCore({ ...options, agentId })
+			await core.getContextBundle({ userId, sessionId: "main" }, "question")
+			await core.captureTurn({ userId }, { user: "question" })
+		}
+		expect(requests).toHaveLength(4)
+		for (const request of requests) {
+			expect(request.body.scope).toBe("user")
+			expect(request.body).not.toHaveProperty("scopeRef")
+		}
+	})
+	it.each([
+		"",
+		" ",
+	])("treats a blank agent id %j as missing", async (agentId) => {
+		const core = createMemongoMiddlewareCore({ ...options, agentId })
+		await core.getContextBundle({ userId: "dana" }, "question")
+		await core.captureTurn({ userId: "dana" }, { user: "question" })
+		expect(requests.map((request) => request.body.agentId)).toEqual([
+			"dana",
+			"dana",
+		])
+	})
+	it("keeps numeric Vercel ids apart and refuses other types", async () => {
+		const model = withMemongo(
+			{
+				specificationVersion: "v2",
+				provider: "fixture",
+				modelId: "fixture",
+				supportedUrls: {},
+				doGenerate: async () => ({
+					content: [{ type: "text", text: "answer" }],
+					finishReason: "stop",
+					usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+					warnings: [],
+				}),
+				doStream: async () => {
+					throw new Error("unused")
+				},
+			} satisfies LanguageModelV2,
+			options,
+		) as LanguageModelV2
+		for (const memongo of [
+			{ userId: 1 },
+			{ userId: 2 },
+			{ userId: { id: 3 } },
+			{ userId: Number.NaN },
+			{ userId: 2 ** 53 },
+		])
+			await model.doGenerate({
+				prompt: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+				providerOptions: { memongo },
+			})
+		expect(
+			requests
+				.filter((request) => request.path.includes("context-bundle"))
+				.map((request) => [request.body.scope, request.body.scopeRef]),
+		).toEqual([
+			["user", "user:1"],
+			["user", "user:2"],
+			["user", undefined],
+			["user", undefined],
+			["user", undefined],
+		])
+	})
+	it("does not pass one user's constructor ref to another user", async () => {
+		const core = createMemongoMiddlewareCore({
+			...options,
+			scopeRef: "user:dana",
+		})
+		await core.getContextBundle({ userId: "bob" }, "question")
+		await core.captureTurn({ userId: "bob" }, { user: "question" })
+		for (const request of requests)
+			expect(owner(request.body)).toEqual({
+				agentId: "shared-agent",
+				scope: "user",
+				scopeRef: "user:bob",
+				sessionId: undefined,
+			})
 	})
 	it("shares one memory between the users of an agent on request", async () => {
 		const core = createMemongoMiddlewareCore({ ...options, scope: "agent" })

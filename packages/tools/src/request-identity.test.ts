@@ -159,7 +159,7 @@ describe("caller stable logical request identity", () => {
 		expect(userKeys()[3]).toBe(userKeys()[0])
 		expect(new Set(userKeys()).size).toBe(2)
 	})
-	it("preserves exact legacy no-ID hash and blank fallback", async () => {
+	it("keys a turn without a request id by its owner and blank fallback", async () => {
 		const core = createMemongoMiddlewareCore(options)
 		await core.captureTurn({}, parts)
 		await core.captureTurn({ requestId: "\t " }, parts)
@@ -170,8 +170,9 @@ describe("caller stable logical request identity", () => {
 					"agent",
 					"user",
 					"session",
-					"",
+					"user",
 					"repeat",
+					"user:user",
 				]),
 			)
 			.digest("hex")
