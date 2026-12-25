@@ -80,6 +80,20 @@ describe("computeResultTrust", () => {
 		expect(trust.score).toBeGreaterThan(0.75)
 	})
 
+	it("does not count a valid-time stamp alone as provenance", () => {
+		const trust = (provenance?: Record<string, unknown>) =>
+			computeResultTrust(
+				makeResult({
+					path: "structured:fact:city",
+					source: "structured",
+					...(provenance ? { provenance } : {}),
+				}),
+				{ now: new Date("2026-04-05T12:00:00.000Z") },
+			)
+
+		expect(trust({ validTimeSource: "stated" })).toEqual(trust())
+	})
+
 	it("penalizes invalidated results even when raw retrieval score is strong", () => {
 		const now = new Date("2026-04-05T12:00:00.000Z")
 		const trust = computeResultTrust(

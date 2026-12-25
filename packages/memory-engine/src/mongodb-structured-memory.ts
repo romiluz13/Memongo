@@ -410,6 +410,29 @@ function mergeSourceEventIds(
 		: merged
 }
 
+/**
+ * `provenance.validTimeSource` says where the stored `validFrom` came from.
+ * Without it nobody stated the start: it is only the write clock.
+ */
+function withValidTimeSource(
+	provenance: Record<string, unknown> | undefined,
+	source: unknown,
+): Record<string, unknown> | undefined {
+	const { validTimeSource: _, ...rest } = provenance ?? {}
+	if (typeof source === "string") {
+		return { ...rest, validTimeSource: source }
+	}
+	return provenance === undefined ? undefined : rest
+}
+
+function comparableProvenance(provenance: unknown): string {
+	const rest = withValidTimeSource(
+		provenance as Record<string, unknown> | undefined,
+		undefined,
+	)
+	return JSON.stringify(rest && Object.keys(rest).length > 0 ? rest : null)
+}
+
 function hasStructuredValueChanged(
 	existing: Document,
 	entry: StructuredMemoryEntry,
@@ -436,8 +459,8 @@ function hasStructuredValueChanged(
 		(typeof existing.sourceReliability === "number"
 			? existing.sourceReliability
 			: undefined) !== entry.sourceReliability ||
-		JSON.stringify(existing.provenance ?? null) !==
-			JSON.stringify(entry.provenance ?? null) ||
+		comparableProvenance(existing.provenance) !==
+			comparableProvenance(entry.provenance) ||
 		!arraysEqual(
 			Array.isArray(existing.sourceEventIds)
 				? existing.sourceEventIds.map((value) => String(value))
@@ -700,7 +723,10 @@ async function insertRevisionSnapshot(
 	}
 }
 
-/** A value asserted from `from` ends every recorded window running past it. */
+/**
+ * Ends every matched window that runs past `from` there, or empties it when it
+ * starts later.
+ */
 async function closeRevisionWindowsAt(
 	revisions: Collection,
 	identity: Document,
@@ -708,8 +734,8 @@ async function closeRevisionWindowsAt(
 	session?: ClientSession,
 ): Promise<void> {
 	await revisions.updateMany(
-		{ ...identity, validFrom: { $lte: from }, validTo: { $gt: from } },
-		{ $set: { validTo: from } },
+		{ ...identity, validTo: { $gt: from } },
+		[{ $set: { validTo: { $max: ["$validFrom", from] } } }],
 		session ? { session } : {},
 	)
 }
@@ -1002,6 +1028,8 @@ export async function writeStructuredMemory(params: {
 	 * the write triggered a server-side re-embed of the value field.
 	 */
 	changed?: boolean
+	/** True when the value went to history and the current value stayed. */
+	historyOnly?: boolean
 }> {
 	const { db, prefix, entry } = params
 	const { admission, ...rest } = params
@@ -1211,8 +1239,15 @@ export async function writeStructuredMemory(params: {
 	if (entry.tags !== undefined) {
 		setDoc.tags = entry.tags
 	}
-	if (entry.provenance !== undefined) {
-		setDoc.provenance = entry.provenance
+	const incomingTimeSource =
+		entry.validFrom === undefined
+			? undefined
+			: typeof entry.provenance?.validTimeSource === "string"
+				? entry.provenance.validTimeSource
+				: "stated"
+	const provenance = withValidTimeSource(entry.provenance, incomingTimeSource)
+	if (provenance !== undefined) {
+		setDoc.provenance = provenance
 	}
 	if (entry.sourceEventIds !== undefined) {
 		setDoc.sourceEventIds = entry.sourceEventIds
@@ -1424,6 +1459,13 @@ export async function writeStructuredMemory(params: {
 		) {
 			const reinforcementSetDoc = { ...persistedSetDoc }
 			delete reinforcementSetDoc.reinforcementCount
+			const keptProvenance = withValidTimeSource(
+				reinforcementSetDoc.provenance ?? existing.provenance,
+				existing.provenance?.validTimeSource,
+			)
+			if (keptProvenance !== undefined) {
+				reinforcementSetDoc.provenance = keptProvenance
+			}
 			// (P2.5 a) compare-and-swap: the update applies only if the document is
 			// still at the revision we read. A concurrent writer between our
 			// findOne and this update makes the filter match nothing.
@@ -1483,11 +1525,15 @@ export async function writeStructuredMemory(params: {
 		}
 
 		// A value that began before the current one is history, however late it
-		// arrives. An undated write is a statement about now and never takes this.
+		// arrives. When nobody stated the current start, only an event's date can
+		// show a value is older: a direct statement is the newest word and wins.
 		if (
 			valueChanged &&
 			entry.validFrom !== undefined &&
-			entry.validFrom < currentValidFrom
+			entry.validFrom < currentValidFrom &&
+			(incomingTimeSource === "event" ||
+				incomingTimeSource === "extracted" ||
+				typeof existing.provenance?.validTimeSource === "string")
 		) {
 			const from = entry.validFrom
 			const recorded = await revisions.findOne(
@@ -1506,6 +1552,7 @@ export async function writeStructuredMemory(params: {
 					id: entry.key,
 					revision: currentRevision,
 					changed: false,
+					historyOnly: true,
 				}
 			}
 			// The current value stays. Bumping its revision reserves `rN` for the
@@ -1535,10 +1582,19 @@ export async function writeStructuredMemory(params: {
 				)
 			}
 			const next = await revisions.findOne(
-				{ ...historyIdentity, validFrom: { $gt: from } },
+				{
+					...historyIdentity,
+					validFrom: { $gt: from },
+					$expr: { $gt: ["$validTo", "$validFrom"] },
+				},
 				{ sort: { validFrom: 1 }, ...(session ? { session } : {}) },
 			)
-			await closeRevisionWindowsAt(revisions, historyIdentity, from, session)
+			await closeRevisionWindowsAt(
+				revisions,
+				{ ...historyIdentity, validFrom: { $lte: from } },
+				from,
+				session,
+			)
 			const lateRevision = buildRevisionDoc({
 				existing: {
 					...setDoc,
@@ -1591,8 +1647,15 @@ export async function writeStructuredMemory(params: {
 				: existingValidFrom.getTime() <= incomingValidFrom.getTime()
 					? existingValidFrom
 					: incomingValidFrom
+		const nextProvenance = withValidTimeSource(
+			persistedSetDoc.provenance ?? existing.provenance,
+			nextValidFrom === existingValidFrom
+				? existing.provenance?.validTimeSource
+				: incomingTimeSource,
+		)
 		const nextSetDoc: Document = {
 			...persistedSetDoc,
+			...(nextProvenance !== undefined ? { provenance: nextProvenance } : {}),
 			revision: currentRevision + 1,
 			validFrom: nextValidFrom,
 			supersedes: {
@@ -1730,8 +1793,14 @@ export async function writeStructuredMemory(params: {
 					}
 				})()
 			: await persistWithDuplicateKeyRetry()
+	const historyOnly = outcome.historyOnly ? { historyOnly: true } : {}
 	if (!outcome.changed) {
-		return { upserted: false, id: outcome.id, changed: false }
+		return {
+			upserted: false,
+			id: outcome.id,
+			changed: false,
+			...historyOnly,
+		}
 	}
 
 	log.info(
@@ -1808,6 +1877,7 @@ export async function writeStructuredMemory(params: {
 				upserted: outcome.upserted,
 				id: outcome.id,
 				changed: outcome.changed,
+				...historyOnly,
 			}
 		}
 		// Caller's transaction is still open — defer side effects.
@@ -1815,6 +1885,7 @@ export async function writeStructuredMemory(params: {
 			upserted: outcome.upserted,
 			id: outcome.id,
 			changed: outcome.changed,
+			...historyOnly,
 			pendingSideEffects: runSideEffects,
 		}
 	}
@@ -1824,6 +1895,7 @@ export async function writeStructuredMemory(params: {
 		upserted: outcome.upserted,
 		id: outcome.id,
 		changed: outcome.changed,
+		...historyOnly,
 	}
 }
 

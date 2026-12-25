@@ -77,7 +77,7 @@ describe("structured fact valid time", () => {
 
 	it("files a late older value without replacing the current one", async () => {
 		const { current, revisions } = await write(
-			{ validFrom: JUN },
+			{ validFrom: JUN, provenance: { validTimeSource: "stated" } },
 			{ validFrom: JAN },
 		)
 
@@ -107,12 +107,33 @@ describe("structured fact valid time", () => {
 		})
 	})
 
-	it("orders a current value without validFrom by its creation time", async () => {
-		const { revisions } = await write({}, { validFrom: JAN })
+	it("files an older event value behind a current value without validFrom", async () => {
+		const { revisions } = await write(
+			{},
+			{ validFrom: JAN, provenance: { validTimeSource: "event" } },
+		)
 
 		expect(revisions.insertOne).not.toHaveBeenCalled()
 		expect(revisions.replaceOne.mock.calls[0][1]).toMatchObject({
 			validFrom: JAN,
+			validTo: JUN,
+		})
+	})
+
+	it("lets a direct dated write replace a value nobody dated", async () => {
+		const { current, revisions } = await write(
+			{ validFrom: JUN },
+			{ validFrom: JAN },
+		)
+
+		expect(current.updateOne.mock.calls[0][1]).toMatchObject({
+			$set: {
+				value: "Paris",
+				provenance: { validTimeSource: "stated" },
+			},
+		})
+		expect(revisions.insertOne.mock.calls[0][0]).toMatchObject({
+			validFrom: JUN,
 			validTo: JUN,
 		})
 	})
