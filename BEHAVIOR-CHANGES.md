@@ -786,9 +786,18 @@ A bundle with a query changes. A wake-up bundle is unchanged, at 250 tokens. A b
 - "I prefer tea", "We decided to use Bun" and "Project: Memongo" no longer store anything. The preference, project and decision patterns are removed.
 - Assistant lists no longer become procedures. Write procedures with `writeProcedure`, `/v1/write-procedure` or `memongo_write_procedure`.
 - Unchanged: facts and procedures written through the API or the tools, the optional LLM fact extraction, and rows already stored.
-- Consolidation (`POST /v1/consolidate`, and by default every 6 hours) still applies its own patterns to user messages, preferences and decisions included.
+- Consolidation follows the same rule: see the next section.
 - Extraction job metadata no longer carries `proceduresCreated`, and the `procedures` projection in status records no new runs.
 - **Limit.** Only the removed extraction marked an agent as having procedures. For a new agent, the follow-up procedure search after a sparse result no longer runs. The exact name or trigger match still does.
+
+## Consolidation stores no fact from a sentence pattern
+
+- Without a language model, consolidation (`POST /v1/consolidate`, and by default every 6 hours) stores no new fact. The eight patterns that turned "I like ...", "should ..." or "we decided ..." into facts are removed. Events are still processed and acknowledged, and entities, links, pruning and expiry work as before.
+- With a model, the model reads each user message of the run, not only the ones a pattern matched, and its answers are stored as facts of type `fact`. Consolidation no longer creates `preference`, `decision`, `todo`, `milestone`, `contact`, `problem` or `emotional` entries.
+- **Cost.** One extraction call for each user message in the batch (`maxEvents`, 100 by default). At most 5 facts from one message are kept, and each takes one similarity probe. The run's search ledger is now `maxEvents` × 5 + 200.
+- A single answer of the model is enough here. The write path still asks for a repeated statement before it stores a model fact.
+- Promoting a quarantined text that has no stored entry writes the text verbatim as a `fact`. Before, it needed a pattern match and failed without one.
+- **Existing installations.** Facts already stored stay, including those the patterns created. Remove the ones you do not want with the usual delete or invalidate calls.
 
 ## Facts and procedures show when they became true
 

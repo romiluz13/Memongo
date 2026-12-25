@@ -646,7 +646,7 @@ export const MEMONGO_API_ROUTES: readonly ApiRouteContract[] = [
 		path: "/v1/consolidate",
 		method: "post",
 		operationId: "consolidateMemory",
-		summary: "Run Dreamer consolidation — extract facts from events",
+		summary: "Run Dreamer consolidation over new events",
 		requiredFields: [],
 		optionalFields: [
 			"agentId",

@@ -27,7 +27,7 @@ Six advanced memory intelligence capabilities ship natively on MongoDB:
 - **Access tracking** -- `AccessTracker` with batched writes for memory access frequency (engine-internal)
 - **Importance decay** -- `computeImportanceDecay()` in `mongodb-trust.ts`; permanent/ongoing memories never decay (engine-internal)
 - **Wiki source categorization** -- `wikiSource`, `vault`, `section` fields on KB collections (schema-level)
-- **Consolidation agent (Dreamer)** -- offline pipeline with rule-based pattern matching (`POST /v1/consolidate`)
+- **Consolidation agent (Dreamer)** -- offline pipeline over new events (`POST /v1/consolidate`); it stores new facts only when a language model is configured
 
 ## Install and run
 

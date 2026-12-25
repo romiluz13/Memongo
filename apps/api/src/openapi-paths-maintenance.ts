@@ -98,7 +98,7 @@ export const maintenancePaths = {
 	},
 	"/v1/consolidate": {
 		post: {
-			summary: "Run Dreamer consolidation — extract facts from events",
+			summary: "Run Dreamer consolidation over new events",
 			requestBody: {
 				content: {
 					"application/json": {

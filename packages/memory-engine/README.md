@@ -68,7 +68,7 @@ For finite lease durations of at least 3000ms, a heartbeat renews the lease duri
 - `mongodb-novelty.ts` -- surprisal novelty detection using Atlas Vector Search centroid distance
 - `mongodb-access-tracker.ts` -- `AccessTracker` with batched writes for memory access frequency
 - `mongodb-trust.ts` -- `computeImportanceDecay()` with `temporalScope`-aware decay (permanent/ongoing memories never decay)
-- `mongodb-consolidator.ts` -- offline consolidation agent (Dreamer) with rule-based pattern matching
+- `mongodb-consolidator.ts` -- offline consolidation agent (Dreamer); new facts come only from a configured language model
 - KB schema fields: `wikiSource`, `vault`, `section` for wiki source categorization
 
 Most apps should use [`@memongo/memory-bridge`](../memory-bridge/README.md) or [`@memongo/client`](../client/README.md) instead of calling the engine directly.
