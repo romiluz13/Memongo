@@ -40,6 +40,9 @@ const JUN = new Date("2026-06-01T00:00:00.000Z")
 const AUG = new Date("2026-08-01T00:00:00.000Z")
 const SEP = new Date("2026-09-01T00:00:00.000Z")
 const BEFORE_ALL = new Date("2025-06-01T00:00:00.000Z")
+const SINCE_2024 = new Date("2024-01-01T00:00:00.000Z")
+const NEXT_YEAR = new Date("2027-01-01T00:00:00.000Z")
+const FROM_EVENT = { provenance: { validTimeSource: "event" } }
 
 let client: MongoClient
 let db: Db
@@ -237,10 +240,11 @@ describe("structured fact valid time (live MongoDB)", () => {
 		expect((await windows(agentId))[0]).toEqual(["Paris", JAN, row?.validFrom])
 	})
 
-	it("orders a current record without validFrom by its creation time", async () => {
+	it("orders an event against an unmarked record by its creation time", async () => {
 		const older = `agent-${randomUUID()}`
+		const direct = `agent-${randomUUID()}`
 		const newer = `agent-${randomUUID()}`
-		for (const agentId of [older, newer]) {
+		for (const agentId of [older, direct, newer]) {
 			await structuredMemCollection(db, PREFIX).insertOne({
 				agentId,
 				scope: "agent",
@@ -254,11 +258,17 @@ describe("structured fact valid time (live MongoDB)", () => {
 				updatedAt: JUN,
 			})
 		}
-		await write(city(older, "Paris", { validFrom: JAN }))
-		await write(city(newer, "Oslo", { validFrom: SEP }))
+		await write(city(older, "Paris", { validFrom: JAN, ...FROM_EVENT }))
+		await write(city(direct, "Paris", { validFrom: JAN }))
+		await write(city(newer, "Oslo", { validFrom: SEP, ...FROM_EVENT }))
 
 		expect((await current(older))?.value).toBe("Rome")
 		expect((await windows(older))[0]).toEqual(["Paris", JAN, JUN])
+		expect((await current(direct))?.value).toBe("Paris")
+		expect(await windows(direct)).toEqual([
+			["Paris", JAN, undefined],
+			["Rome", JUN, JUN],
+		])
 		expect((await current(newer))?.value).toBe("Oslo")
 		expect((await windows(newer))[0]).toEqual(["Rome", JUN, SEP])
 	})
@@ -380,6 +390,88 @@ describe("structured fact valid time (live MongoDB)", () => {
 				["Oslo", SEP, undefined],
 			])
 		}
+	})
+
+	it("lets a direct dated statement replace an undated value", async () => {
+		const agentId = `agent-${randomUUID()}`
+		await write(city(agentId, "Paris"))
+		const paris = await current(agentId)
+		const result = await write(city(agentId, "Rome", { validFrom: SINCE_2024 }))
+
+		expect(result).not.toHaveProperty("historyOnly")
+		expect(await current(agentId)).toMatchObject({
+			value: "Rome",
+			validFrom: SINCE_2024,
+		})
+		expect(await windows(agentId)).toEqual([
+			["Rome", SINCE_2024, undefined],
+			["Paris", paris?.validFrom, paris?.validFrom],
+		])
+	})
+
+	it.each([
+		"event",
+		"extracted",
+	])("files an older %s value behind an undated one and says so", async (validTimeSource) => {
+		const agentId = `agent-${randomUUID()}`
+		await write(city(agentId, "Paris"))
+		const paris = await current(agentId)
+		const old = city(agentId, "Rome", {
+			validFrom: SINCE_2024,
+			provenance: { validTimeSource },
+		})
+
+		expect(await write(old)).toMatchObject({ historyOnly: true })
+		expect(await write(old)).toMatchObject({ historyOnly: true })
+		expect((await current(agentId))?.value).toBe("Paris")
+		expect((await windows(agentId))[0]).toEqual([
+			"Rome",
+			SINCE_2024,
+			paris?.validFrom,
+		])
+	})
+
+	it("leaves no older window running past a replacing statement", async () => {
+		const agentId = `agent-${randomUUID()}`
+		await write(city(agentId, "Lyon", { validFrom: BEFORE_ALL }))
+		await write(city(agentId, "Paris"))
+		const paris = await current(agentId)
+		await write(city(agentId, "Rome", { validFrom: SINCE_2024 }))
+
+		expect(await windows(agentId)).toEqual([
+			["Rome", SINCE_2024, undefined],
+			["Lyon", BEFORE_ALL, BEFORE_ALL],
+			["Paris", paris?.validFrom, paris?.validFrom],
+		])
+	})
+
+	it("remembers that a start was stated until an undated value replaces it", async () => {
+		const agentId = `agent-${randomUUID()}`
+		await write(city(agentId, "Paris", { validFrom: JAN }))
+		await write(city(agentId, "Paris"))
+		await write(city(agentId, "Paris", { sourceEventIds: ["e1"] }))
+
+		expect(
+			await write(city(agentId, "Rome", { validFrom: SINCE_2024 })),
+		).toMatchObject({ historyOnly: true })
+
+		await write(city(agentId, "Oslo"))
+		await write(city(agentId, "Lyon", { validFrom: MAR }))
+		expect((await current(agentId))?.value).toBe("Lyon")
+	})
+
+	it("does not let an emptied window cut a late value short", async () => {
+		const agentId = `agent-${randomUUID()}`
+		await write(city(agentId, "Paris"))
+		await write(city(agentId, "Rome", { validFrom: SINCE_2024 }))
+		await write(city(agentId, "Oslo", { validFrom: NEXT_YEAR }))
+		await write(city(agentId, "Lyon", { validFrom: MAR, ...FROM_EVENT }))
+
+		expect(await valuesAt(agentId, BEFORE_ALL)).toEqual(["Rome"])
+		expect(await valuesAt(agentId, AUG)).toEqual(["Lyon"])
+		expect(
+			await valuesAt(agentId, new Date("2026-12-31T00:00:00.000Z")),
+		).toEqual(["Lyon"])
 	})
 
 	it("answers as-of search from the current record only", async () => {
