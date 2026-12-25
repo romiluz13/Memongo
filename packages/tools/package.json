@@ -60,7 +60,7 @@
 	"devDependencies": {
 		"ai": "^5.0.237",
 		"typescript": "^5.8.0",
-		"vitest": "^4.1.10"
+		"vitest": "^4.1.12"
 	},
 	"peerDependencies": {
 		"ai": ">=5.0.0"

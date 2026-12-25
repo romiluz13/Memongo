@@ -49,7 +49,7 @@
 	},
 	"devDependencies": {
 		"typescript": "^5.8.0",
-		"vitest": "^4.1.10"
+		"vitest": "^4.1.12"
 	},
 	"homepage": "https://github.com/romiluz13/memongo#readme",
 	"bugs": {
