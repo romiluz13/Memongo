@@ -847,8 +847,8 @@ No product path wrote the documents these modes read, or switched them on, unles
   ```
 
 - **`query_cache`.** Boot no longer creates the collection or its TTL index. Writes still delete rows an older release left, and an existing TTL index still expires them.
-- **Migrating to a shared prefix.** The script still moves `session_chunks`, `memory_evidence` and `query_cache` rows, but boot creates no index for them on the target, so copied rows do not expire by TTL there.
-- **Benchmark.** One path: ordinary ingest, then the product's search or bundle. The `diagnostic` execution profile, the `raw-session` retrieval lane, fast ingest (`MEMONGO_BENCHMARK_FAST_INGEST`, `MEMONGO_BENCHMARK_FAST_INGEST_BATCH_SIZE`, `MEMONGO_BENCHMARK_RETRIEVAL_LANE`), the `+recall` arm modifier and the scoped `relevanceExplain` search of a case with `sourceScope` are gone. Manifests are now coverage `b02-keyed-v11`, so earlier runs do not resume.
+- **Migrating to a shared prefix.** The script refuses a collection with a TTL index, on the source or the target, and exits nonzero. 3.0.2 puts one on `events`, `chunks`, `structured_mem`, `session_chunks`, `query_cache`, `memory_mutations`, `memory_jobs` and `memory_cost_ledger`, so those stay under the per-agent prefix. `memory_evidence` has none and moves.
+- **Benchmark.** One path: ordinary ingest, then the product's search or bundle. The `diagnostic` execution profile, the `raw-session` retrieval lane, fast ingest (`MEMONGO_BENCHMARK_FAST_INGEST`, `MEMONGO_BENCHMARK_FAST_INGEST_BATCH_SIZE`, `MEMONGO_BENCHMARK_RETRIEVAL_LANE`), the `+recall` arm modifier and the scoped `relevanceExplain` search of a case with `sourceScope` are gone. Manifests are now coverage `b02-keyed-v11`, so earlier runs do not resume. `MEMONGO_BENCHMARK_SEARCH_INDEX_PROFILE=raw-session` (or `raw_session`, `session`) is now ignored, so boot on such a database creates the full set of Search indexes.
 
 ## A `userId` means that user's memory
 
