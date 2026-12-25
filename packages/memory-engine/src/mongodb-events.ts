@@ -1001,32 +1001,6 @@ export async function clearEventExtractionJobPending(params: {
 	return result.matchedCount === 1
 }
 
-/**
- * P3.9: batch variant of clearEventExtractionJobPending — one updateMany for
- * every event whose extraction job became claimable in a batch write.
- * Returns the number of events whose marker was cleared.
- */
-export async function clearEventExtractionJobPendingBatch(params: {
-	db: Db
-	prefix: string
-	eventIds: string[]
-	agentId: string
-}): Promise<number> {
-	if (params.eventIds.length === 0) {
-		return 0
-	}
-	const result = await eventsCollection(params.db, params.prefix).updateMany(
-		{
-			eventId: { $in: params.eventIds },
-			agentId: params.agentId,
-			extractionJobPendingAt: { $exists: true },
-		},
-		{ $unset: { extractionJobPendingAt: "" } },
-		{ writeConcern: DURABLE_EVENT_WRITE_CONCERN },
-	)
-	return result.matchedCount
-}
-
 // ---------------------------------------------------------------------------
 // Read
 // ---------------------------------------------------------------------------

@@ -899,6 +899,7 @@ Two new operations, in the bridge, over HTTP (`POST /v1/forget`, `POST /v1/retra
 - **A failed run row or lane count fails the write too.** Before, the message stayed and the row was lost.
 - **A batch with a failing chunk, job or run row** reports every event of that attempt as `WRITE_ERROR` and stores none of them. The ingest run is still recorded after the commit, and its failure does not fail the batch.
 - **A new extraction job is claimable as soon as it is committed.** New writes set no `stagedAt` on the job and no `extractionJobPendingAt` on the event. The repair pass still releases what an older version staged.
+- **Internal entry point.** `clearEventExtractionJobPendingBatch` is gone: writes no longer set the marker it cleared.
 - **`projection_runs`.** A write records an `ok` chunks run only. `failed` chunks runs come from the repair pass.
 - **Telemetry.** A write no longer adds a `projection-run` document to `memory_telemetry`: a retained time-series sink refuses writes inside a transaction. The `projection_runs` row holds the same figures.
 - **A search barrier** can no longer report `projection-failed` for a new write, only for the replay of a message stored without its chunk.

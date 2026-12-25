@@ -66,7 +66,6 @@ export {
 	writeEvent,
 	writeEventsBatch,
 	projectEventChunksBatch,
-	clearEventExtractionJobPendingBatch,
 	getEventsByTimeRange,
 	getEventsBySession,
 	getUnprojectedEvents,

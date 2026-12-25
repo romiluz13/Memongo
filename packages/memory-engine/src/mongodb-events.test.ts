@@ -32,7 +32,6 @@ import {
 	writeEventsBatch,
 	projectEventChunksBatch,
 	projectEventChunk,
-	clearEventExtractionJobPendingBatch,
 	getPendingExtractionEvents,
 	clearEventExtractionJobPending,
 	getEventsByTimeRange,
@@ -1502,57 +1501,6 @@ describe("projectEventChunk bitemporal carry (C-026)", () => {
 		const [, update] = updateOne.mock.calls[0]
 		expect(update.$setOnInsert.role).toBe("assistant")
 		expect(update.$set.role).toBeUndefined()
-	})
-})
-
-// ---------------------------------------------------------------------------
-// Tests: clearEventExtractionJobPendingBatch (P3.9)
-// ---------------------------------------------------------------------------
-
-describe("clearEventExtractionJobPendingBatch", () => {
-	beforeEach(() => {
-		vi.clearAllMocks()
-	})
-
-	it("clears the outbox marker for many events in one updateMany", async () => {
-		const col = {
-			updateMany: vi.fn(async () => ({ matchedCount: 2, modifiedCount: 2 })),
-		} as unknown as Collection
-		vi.mocked(eventsCollection).mockReturnValue(col)
-
-		const cleared = await clearEventExtractionJobPendingBatch({
-			db: mockDb(),
-			prefix: "test_",
-			eventIds: ["evt-1", "evt-2"],
-			agentId: "agent-1",
-		})
-
-		expect(cleared).toBe(2)
-		expect(col.updateMany).toHaveBeenCalledWith(
-			{
-				eventId: { $in: ["evt-1", "evt-2"] },
-				agentId: "agent-1",
-				extractionJobPendingAt: { $exists: true },
-			},
-			{ $unset: { extractionJobPendingAt: "" } },
-			{ writeConcern: { w: "majority", wtimeoutMS: 5_000 } },
-		)
-	})
-
-	it("no-ops on an empty id list", async () => {
-		const col = {
-			updateMany: vi.fn(async () => ({ matchedCount: 0, modifiedCount: 0 })),
-		} as unknown as Collection
-		vi.mocked(eventsCollection).mockReturnValue(col)
-		await expect(
-			clearEventExtractionJobPendingBatch({
-				db: mockDb(),
-				prefix: "test_",
-				eventIds: [],
-				agentId: "agent-1",
-			}),
-		).resolves.toBe(0)
-		expect(col.updateMany).not.toHaveBeenCalled()
 	})
 })
 

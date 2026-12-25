@@ -140,7 +140,6 @@ export async function eventsModuleMock() {
 		writeEvent: vi.fn(),
 		writeEventsBatch: vi.fn(),
 		projectEventChunksBatch: vi.fn(),
-		clearEventExtractionJobPendingBatch: vi.fn().mockResolvedValue(0),
 		clearEventExtractionJobPending: vi.fn().mockResolvedValue(true),
 		getPendingExtractionEvents: vi.fn().mockResolvedValue([]),
 		getUnprojectedEvents: vi.fn().mockResolvedValue([]),
