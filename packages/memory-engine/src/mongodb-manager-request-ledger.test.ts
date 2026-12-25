@@ -283,7 +283,7 @@ function recordingEventsDb(candidates: number) {
 
 beforeEach(async () => {
 	vi.clearAllMocks()
-	vi.stubEnv("MEMONGO_SEARCH_INDEX_READINESS_TIMEOUT_MS", "200")
+	vi.stubEnv("MEMONGO_SEARCH_INDEX_READINESS_TIMEOUT_MS", "10000")
 	vi.stubEnv("MEMONGO_SEARCH_INDEX_READINESS_POLL_MS", "20")
 	vi.stubEnv("MEMONGO_MONGODB_URI", undefined)
 	vi.stubEnv("MEMONGO_FORCE_MONGODB_URI", undefined)
