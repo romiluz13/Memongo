@@ -1,11 +1,22 @@
 import { createHash, randomUUID } from "node:crypto"
 import type { ClientSession, Db, Document } from "mongodb"
 import {
+	deleteDerivedText,
+	type Forgotten,
+	scrubAudit,
+	scrubGraph,
+	scrubHistory,
+	scrubReferences,
+	type Unverified,
+} from "./mongodb-forget-copies.js"
+import {
 	citedEventIds,
 	derivedKinds,
 	type ForgetEntry,
 	strings,
 } from "./mongodb-forget-plan.js"
+import { hashIdempotencyKey } from "./mongodb-forgotten-keys.js"
+import { invalidateQueryCache } from "./mongodb-query-cache-invalidation.js"
 import { recordMutation } from "./mongodb-mutations.js"
 import {
 	episodeEntryId,
@@ -13,6 +24,7 @@ import {
 	quarantineEntryId,
 } from "./mongodb-memory-ids.js"
 import {
+	accessEventsCollection,
 	chunksCollection,
 	episodesCollection,
 	eventsCollection,
@@ -39,7 +51,13 @@ async function deleteMessages(ctx: ForgetContext, eventIds: string[]) {
 		{ session },
 	)
 	await chunksCollection(db, prefix).deleteMany(
-		{ agentId, path: { $in: eventIds.map((id) => `events/${id}`) } },
+		{
+			agentId,
+			$or: [
+				{ path: { $in: eventIds.map((id) => `events/${id}`) } },
+				{ "metadata.sourceEventIds": { $in: eventIds } },
+			],
+		},
 		{ session },
 	)
 	await memoryJobsCollection(db, prefix).deleteMany(
@@ -153,23 +171,140 @@ async function dropSourceIds(ctx: ForgetContext, eventIds: string[]) {
 	}
 }
 
+/** What the deleted rows said, read before they go. */
+async function forgottenText(
+	ctx: ForgetContext,
+	selected: ForgetEntry[],
+): Promise<Forgotten> {
+	const { db, prefix, session } = ctx
+	const [facts] = derivedKinds(db, prefix)
+	const messages = selected.filter((entry) => entry.kind === "message")
+	const values = new Set<string>()
+	const factKeys = new Set<string>()
+	for (const entry of selected.filter((row) => row.kind === "fact")) {
+		const revisions = await facts.revisions
+			.find(facts.identity(entry.doc), { session })
+			.toArray()
+		for (const row of [entry.doc, ...revisions])
+			if (typeof row.value === "string") values.add(row.value)
+		factKeys.add(String(entry.doc.key))
+	}
+	return {
+		eventIds: messages.map((entry) => String(entry.doc.eventId)),
+		bodies: messages.map((entry) => entry.text),
+		values,
+		factKeys,
+	}
+}
+
+const ACCESS_COLLECTIONS = {
+	message: "events",
+	fact: "structured_mem",
+	procedure: "procedures",
+	episode: "episodes",
+} as const
+
+/** Access history names a fact by its key, which can be its text. */
+async function deleteAccessHistory(
+	ctx: ForgetContext,
+	selected: ForgetEntry[],
+) {
+	const { db, prefix, partition, session } = ctx
+	for (const { target, kind } of selected) {
+		if (kind === "quarantine") continue
+		const memoryId =
+			target.kind === "message"
+				? target.eventId
+				: target.kind === "fact"
+					? target.key
+					: target.kind === "procedure"
+						? target.procedureId
+						: target.kind === "episode"
+							? target.episodeId
+							: undefined
+		await accessEventsCollection(db, prefix).deleteMany(
+			{
+				"meta.agentId": partition.agentId,
+				"meta.collection": ACCESS_COLLECTIONS[kind],
+				memoryId,
+				scope: { $in: [partition.scope, null] },
+				scopeRef: { $in: [partition.scopeRef, null] },
+				...(target.kind === "fact"
+					? { type: { $in: [target.type, null] } }
+					: {}),
+			},
+			{ session },
+		)
+	}
+}
+
 export async function deleteForgotten(
 	ctx: ForgetContext,
 	selected: ForgetEntry[],
-): Promise<string[]> {
+	accessHistoryDeletable: boolean,
+): Promise<{ forgotten: string[]; unverified: Unverified[] }> {
 	const { db, prefix, partition, session } = ctx
-	const eventIds = selected.flatMap((entry) =>
-		entry.kind === "message" ? [String(entry.doc.eventId)] : [],
+	const { agentId } = partition
+	const text = await forgottenText(ctx, selected)
+	const keyHashes = selected.flatMap((entry) =>
+		typeof entry.doc.idempotencyKey === "string"
+			? [hashIdempotencyKey(agentId, entry.doc.idempotencyKey)]
+			: [],
 	)
-	await deleteMessages(ctx, eventIds)
-	const copies = await deleteCopiesOf(ctx, eventIds, selected)
-	await deleteDerived(ctx, selected)
-	await dropSourceIds(ctx, eventIds)
 
+	await deleteMessages(ctx, text.eventIds)
+	const copies = await deleteCopiesOf(ctx, text.eventIds, selected)
+	await deleteDerived(ctx, selected)
+	await scrubHistory(ctx, text)
+	await scrubReferences(ctx, text)
 	const forgotten = [
 		...new Set([...selected.map((entry) => entry.id), ...copies]),
 	]
-	if (forgotten.length === 0) return forgotten
+	const unverified = await scrubAudit(
+		ctx,
+		text,
+		selected.flatMap(({ target }) => {
+			const shared = { scope: partition.scope, scopeRef: partition.scopeRef }
+			if (target.kind === "fact")
+				return [
+					{
+						collectionName: "structured_mem",
+						key: target.key,
+						identity: { ...shared, type: target.type, key: target.key },
+					},
+				]
+			if (target.kind === "procedure")
+				return [
+					{
+						collectionName: "procedures",
+						key: target.procedureId,
+						identity: { ...shared, procedureId: target.procedureId },
+					},
+				]
+			return []
+		}),
+		copies.flatMap((id) =>
+			id.startsWith("quarantine:") ? [id.slice("quarantine:".length)] : [],
+		),
+	)
+	await scrubGraph(ctx, text)
+	await deleteDerivedText(ctx, text, forgotten)
+	if (accessHistoryDeletable) await deleteAccessHistory(ctx, selected)
+	else if (selected.length > 0)
+		unverified.push({
+			collection: "access_events",
+			reason: "a time-series sink cannot be deleted from inside a transaction",
+		})
+	await dropSourceIds(ctx, text.eventIds)
+	await invalidateQueryCache({
+		db,
+		prefix,
+		...partition,
+		session,
+		throwOnError: true,
+	})
+
+	if (forgotten.length === 0) return { forgotten, unverified }
 	const counts: Record<string, number> = {}
 	for (const id of forgotten) {
 		const kind = id.split(/[/:]/, 1)[0]
@@ -183,17 +318,18 @@ export async function deleteForgotten(
 			collectionName: "forget",
 			documentId: `forget:${randomUUID()}`,
 			operation: "delete",
-			agentId: partition.agentId,
+			agentId,
 			oldValue: null,
 			newValue: {
 				scope: partition.scope,
 				scopeRef: partition.scopeRef,
 				counts,
 				ids: forgotten.map(sha256),
+				idempotencyKeyHashes: keyHashes,
 			},
 			actorRole: "user",
 			severity: "warning",
 		},
 	})
-	return forgotten
+	return { forgotten, unverified }
 }

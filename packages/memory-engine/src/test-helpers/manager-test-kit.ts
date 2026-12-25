@@ -418,6 +418,11 @@ export function schemaModuleMock() {
 	}) as typeof mockedEventsCollection.mockReturnValue
 	return {
 		eventsCollection: mockedEventsCollection,
+		// No forget receipts: a keyed write finds nothing forgotten.
+		mutationsCollection: vi.fn(() => ({
+			find: vi.fn(() => ({ toArray: vi.fn(async () => []) })),
+			insertOne: vi.fn(async () => ({ acknowledged: true })),
+		})),
 		entitiesCollection: vi.fn(),
 		relationsCollection: vi.fn(),
 		episodesCollection: vi.fn(),

@@ -1,5 +1,6 @@
 import type { MemoryScope } from "@memongo/lib"
 import type { Db } from "mongodb"
+import type { Unverified } from "./mongodb-forget-copies.js"
 import { deleteForgotten } from "./mongodb-forget-delete.js"
 import {
 	type ForgetEntry,
@@ -31,6 +32,8 @@ export type ForgetReceipt = {
 	missing: string[]
 	/** What still mentions the forgotten text, or was shown and not passed. */
 	related: ForgetItem[]
+	/** Rows that could not be settled safely, left in place. */
+	unverified: Unverified[]
 }
 
 export class ForgetStaleError extends Error {
@@ -93,6 +96,10 @@ export async function forgetMemories(params: {
 	const seen = new Set(token.split("."))
 	const { parsed } = parseMemoryIds(params.ids, partition)
 	const requested = new Set(parsed.map((target) => target.id))
+	// Read outside the transaction: listCollections cannot run inside one.
+	const [accessSink] = await db
+		.listCollections({ name: `${prefix}access_events` }, { nameOnly: false })
+		.toArray()
 	return withFencedWrite({
 		db,
 		prefix,
@@ -111,9 +118,10 @@ export async function forgetMemories(params: {
 			)
 			if (unseen.length > 0)
 				throw new ForgetStaleError(unseen.map((entry) => entry.id))
-			const forgotten = await deleteForgotten(
+			const { forgotten, unverified } = await deleteForgotten(
 				{ db, prefix, partition, session },
 				entries.filter((entry) => requested.has(entry.id)),
+				accessSink?.type !== "timeseries",
 			)
 			const deleted = new Set(forgotten)
 			return {
@@ -123,6 +131,7 @@ export async function forgetMemories(params: {
 				related: [...entries.map(shown), ...current.related.values()]
 					.filter((row) => !deleted.has(row.id))
 					.sort(byId),
+				unverified,
 			}
 		},
 	})

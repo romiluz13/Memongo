@@ -1370,6 +1370,7 @@ export function createStatefulMongoFake(params?: {
 	const db = {
 		collection: (name: string) => obtain(name),
 		client: { startSession: () => fenceSession },
+		listCollections: () => ({ toArray: async () => [] }),
 	} as unknown as Db
 
 	return {

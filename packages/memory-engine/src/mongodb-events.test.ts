@@ -98,6 +98,13 @@ function mockDb(): Db {
 // Tests: writeEventsBatch (P3.9)
 // ---------------------------------------------------------------------------
 
+/** Every asked-for source message still exists, unchanged. */
+function findSources() {
+	return vi.fn((filter: { eventId: { $in: string[] } }) => ({
+		toArray: async () => filter.eventId.$in.map((eventId) => ({ eventId })),
+	}))
+}
+
 describe("writeEventsBatch", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
@@ -1032,6 +1039,7 @@ describe("projection marker degradation (W08)", () => {
 			errorLabels: ["TransientTransactionError"],
 		})
 		const eventsCol = {
+			find: findSources(),
 			updateMany: vi
 				.fn()
 				.mockRejectedValueOnce(markerFailure)
@@ -1222,7 +1230,10 @@ describe("projectEventChunksBatch session path", () => {
 		const chunksCol = { bulkWrite } as unknown as Collection
 		vi.mocked(chunksCollection).mockReturnValue(chunksCol)
 		const updateMany = vi.fn(async () => ({ modifiedCount: 1 }))
-		const eventsCol = { updateMany } as unknown as Collection
+		const eventsCol = {
+			updateMany,
+			find: findSources(),
+		} as unknown as Collection
 		vi.mocked(eventsCollection).mockReturnValue(eventsCol)
 
 		const failure = await projectEventChunksBatch({
@@ -1254,7 +1265,10 @@ describe("projectEventChunksBatch session path", () => {
 		const chunksCol = { bulkWrite } as unknown as Collection
 		vi.mocked(chunksCollection).mockReturnValue(chunksCol)
 		const updateMany = vi.fn(async () => ({ modifiedCount: 2 }))
-		const eventsCol = { updateMany } as unknown as Collection
+		const eventsCol = {
+			updateMany,
+			find: findSources(),
+		} as unknown as Collection
 		vi.mocked(eventsCollection).mockReturnValue(eventsCol)
 
 		const results = await projectEventChunksBatch({
@@ -1292,7 +1306,10 @@ describe("projectEventChunksBatch session path", () => {
 		const chunksCol = { bulkWrite } as unknown as Collection
 		vi.mocked(chunksCollection).mockReturnValue(chunksCol)
 		const updateMany = vi.fn(async () => ({ modifiedCount: 1 }))
-		const eventsCol = { updateMany } as unknown as Collection
+		const eventsCol = {
+			updateMany,
+			find: findSources(),
+		} as unknown as Collection
 		vi.mocked(eventsCollection).mockReturnValue(eventsCol)
 
 		const failure = await projectEventChunksBatch({
@@ -1336,7 +1353,10 @@ describe("projectEventChunksBatch session path", () => {
 			.fn()
 			.mockRejectedValueOnce(markerFailure)
 			.mockResolvedValueOnce({ modifiedCount: 2 })
-		const eventsCol = { updateMany } as unknown as Collection
+		const eventsCol = {
+			updateMany,
+			find: findSources(),
+		} as unknown as Collection
 		vi.mocked(eventsCollection).mockReturnValue(eventsCol)
 
 		const failure = await projectEventChunksBatch({
@@ -1372,7 +1392,10 @@ describe("projectEventChunksBatch session path", () => {
 		const chunksCol = { bulkWrite } as unknown as Collection
 		vi.mocked(chunksCollection).mockReturnValue(chunksCol)
 		const updateMany = vi.fn(async () => ({ modifiedCount: 1 }))
-		const eventsCol = { updateMany } as unknown as Collection
+		const eventsCol = {
+			updateMany,
+			find: findSources(),
+		} as unknown as Collection
 		vi.mocked(eventsCollection).mockReturnValue(eventsCol)
 		const runsInsert = vi.fn(async () => ({ acknowledged: true }))
 		vi.mocked(projectionRunsCollection).mockReturnValue({
@@ -2653,7 +2676,7 @@ describe("getEventsByTimeRange", () => {
 		const toArrayFn = vi.fn(async () => mockEvents)
 		const limitFn = vi.fn(() => ({ toArray: toArrayFn }))
 		const sortFn = vi.fn(() => ({ limit: limitFn }))
-		const findFn = vi.fn(() => ({ sort: sortFn }))
+		const findFn = vi.fn(() => ({ sort: sortFn, toArray: toArrayFn }))
 
 		const col = Object.assign(createMockEventsCol(), { find: findFn })
 		vi.mocked(eventsCollection).mockReturnValue(col)
@@ -2694,7 +2717,7 @@ describe("getEventsByTimeRange", () => {
 		const toArrayFn = vi.fn(async () => [])
 		const limitFn = vi.fn(() => ({ toArray: toArrayFn }))
 		const sortFn = vi.fn(() => ({ limit: limitFn }))
-		const findFn = vi.fn(() => ({ sort: sortFn }))
+		const findFn = vi.fn(() => ({ sort: sortFn, toArray: toArrayFn }))
 
 		const col = Object.assign(createMockEventsCol(), { find: findFn })
 		vi.mocked(eventsCollection).mockReturnValue(col)
@@ -2751,7 +2774,7 @@ describe("getEventsBySession", () => {
 		const toArrayFn = vi.fn(async () => mockEvents)
 		const limitFn = vi.fn(() => ({ toArray: toArrayFn }))
 		const sortFn = vi.fn(() => ({ limit: limitFn }))
-		const findFn = vi.fn(() => ({ sort: sortFn }))
+		const findFn = vi.fn(() => ({ sort: sortFn, toArray: toArrayFn }))
 
 		const col = Object.assign(createMockEventsCol(), { find: findFn })
 		vi.mocked(eventsCollection).mockReturnValue(col)
@@ -2807,7 +2830,7 @@ describe("getUnprojectedEvents", () => {
 		const toArrayFn = vi.fn(async () => mockEvents)
 		const limitFn = vi.fn(() => ({ toArray: toArrayFn }))
 		const sortFn = vi.fn(() => ({ limit: limitFn }))
-		const findFn = vi.fn(() => ({ sort: sortFn }))
+		const findFn = vi.fn(() => ({ sort: sortFn, toArray: toArrayFn }))
 
 		const col = Object.assign(createMockEventsCol(), { find: findFn })
 		vi.mocked(eventsCollection).mockReturnValue(col)
@@ -2933,7 +2956,7 @@ describe("projectChunksFromEvents", () => {
 		const toArrayFn = vi.fn(async () => mockEvents)
 		const limitFn = vi.fn(() => ({ toArray: toArrayFn }))
 		const sortFn = vi.fn(() => ({ limit: limitFn }))
-		const findFn = vi.fn(() => ({ sort: sortFn }))
+		const findFn = vi.fn(() => ({ sort: sortFn, toArray: toArrayFn }))
 
 		const eventCol = {
 			find: findFn,
@@ -2986,7 +3009,7 @@ describe("projectChunksFromEvents", () => {
 		const toArrayFn = vi.fn(async () => [])
 		const limitFn = vi.fn(() => ({ toArray: toArrayFn }))
 		const sortFn = vi.fn(() => ({ limit: limitFn }))
-		const findFn = vi.fn(() => ({ sort: sortFn }))
+		const findFn = vi.fn(() => ({ sort: sortFn, toArray: toArrayFn }))
 
 		const eventCol = {
 			find: findFn,
@@ -3028,7 +3051,7 @@ describe("projectChunksFromEvents", () => {
 		const toArrayFn = vi.fn(async () => mockEvents)
 		const limitFn = vi.fn(() => ({ toArray: toArrayFn }))
 		const sortFn = vi.fn(() => ({ limit: limitFn }))
-		const findFn = vi.fn(() => ({ sort: sortFn }))
+		const findFn = vi.fn(() => ({ sort: sortFn, toArray: toArrayFn }))
 
 		const eventCol = {
 			find: findFn,
@@ -3090,7 +3113,7 @@ describe("projectChunksFromEvents", () => {
 		const toArrayFn = vi.fn(async () => mockEvents)
 		const limitFn = vi.fn(() => ({ toArray: toArrayFn }))
 		const sortFn = vi.fn(() => ({ limit: limitFn }))
-		const findFn = vi.fn(() => ({ sort: sortFn }))
+		const findFn = vi.fn(() => ({ sort: sortFn, toArray: toArrayFn }))
 
 		const eventCol = {
 			find: findFn,
