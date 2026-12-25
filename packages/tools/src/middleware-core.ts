@@ -133,10 +133,13 @@ export function createMemongoMiddlewareCore(
 	}
 
 	function resolveOwner(identity: MemongoRequestIdentity) {
-		const agentId = identity.agentId ?? options.agentId
+		const agentId = [identity.agentId, options.agentId].find((id) => id?.trim())
 		const userId = identity.userId ?? options.userId
-		const requestedSessionId = identity.sessionId ?? options.sessionId
-		const user = userId?.trim()
+		const sessionId = identity.sessionId ?? options.sessionId
+		// Lone surrogates all become the same character once stored.
+		const user = /\p{Surrogate}/u.test(userId ?? "")
+			? undefined
+			: userId?.trim() || undefined
 		const optionsRef = options.scopeRef?.trim()
 		// A constructor ref that names one user must not serve another.
 		const defaultRef =
@@ -145,23 +148,17 @@ export function createMemongoMiddlewareCore(
 			optionsRef !== `user:${user}`
 				? undefined
 				: optionsRef
-		const requestedScope = identity.scope ?? options.scope
-		// agentId wins as the partition key, so without an explicit owner every
-		// user of the agent would share its memory, and users with the same
-		// session name would share that session.
-		const usersShareAgent =
-			agentId?.trim() &&
-			user &&
-			requestedScope === undefined &&
+		// A request that names a user gets that user's memory unless the app
+		// names another owner. Without a usable id no ref is sent, and the API
+		// refuses the request instead of falling back to the agent's memory.
+		// A user without an agent is already their own partition.
+		const namesUser =
+			userId !== undefined &&
+			!(user && agentId === undefined) &&
 			!identity.scopeRef?.trim() &&
 			!defaultRef
-		const hasSession = Boolean(requestedSessionId?.trim())
 		const scope =
-			usersShareAgent && !hasSession ? ("user" as const) : requestedScope
-		const sessionId =
-			usersShareAgent && hasSession
-				? `user:${encodeURIComponent(user)}:${requestedSessionId?.trim()}`
-				: requestedSessionId
+			identity.scope ?? options.scope ?? (namesUser ? "user" : undefined)
 		// A request scope must not reuse a ref belonging to the default scope.
 		const inheritRef =
 			identity.scope === undefined &&
@@ -170,7 +167,7 @@ export function createMemongoMiddlewareCore(
 			identity.scopeRef?.trim() ||
 			(inheritRef ? defaultRef : undefined) ||
 			(scope === "user" && user ? `user:${user}` : undefined)
-		return { agentId, userId, scope, scopeRef, sessionId }
+		return { agentId: agentId ?? user, userId, scope, scopeRef, sessionId }
 	}
 
 	async function getContextBundle(
@@ -187,7 +184,7 @@ export function createMemongoMiddlewareCore(
 		let rendered: string
 		try {
 			const bundle = await client.buildContextBundle({
-				agentId: agentId ?? userId,
+				agentId,
 				mode,
 				query: mode === "full" && userQuery ? userQuery : undefined,
 				scope,
@@ -259,7 +256,7 @@ export function createMemongoMiddlewareCore(
 				await client.writeEvent({
 					role: write.role,
 					body: write.body,
-					agentId: agentId ?? userId,
+					agentId,
 					sessionId,
 					scope,
 					scopeRef,

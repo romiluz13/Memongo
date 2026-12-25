@@ -29,6 +29,14 @@ export { _clearCache }
 
 const VALID_SCOPES: ReadonlySet<string> = new Set(MEMORY_SCOPE_VALUES)
 
+/** Apps often use numeric ids. Any other type becomes a blank, unusable id. */
+function idFromOption(value: unknown): string | undefined {
+	if (value === undefined || value === null) return undefined
+	return typeof value === "string" || typeof value === "number"
+		? String(value)
+		: ""
+}
+
 function identityFromParams(
 	params: LanguageModelV2CallOptions,
 ): MemongoRequestIdentity {
@@ -37,10 +45,10 @@ function identityFromParams(
 		return {}
 	}
 	const identity: MemongoRequestIdentity = {}
-	if (typeof raw.agentId === "string") identity.agentId = raw.agentId
-	if (typeof raw.userId === "string") identity.userId = raw.userId
-	if (typeof raw.scopeRef === "string") identity.scopeRef = raw.scopeRef
-	if (typeof raw.sessionId === "string") identity.sessionId = raw.sessionId
+	identity.agentId = idFromOption(raw.agentId)
+	identity.userId = idFromOption(raw.userId)
+	identity.scopeRef = idFromOption(raw.scopeRef)
+	identity.sessionId = idFromOption(raw.sessionId)
 	if (typeof raw.requestId === "string") identity.requestId = raw.requestId
 	if (typeof raw.scope === "string" && VALID_SCOPES.has(raw.scope)) {
 		identity.scope = raw.scope as MemongoScope

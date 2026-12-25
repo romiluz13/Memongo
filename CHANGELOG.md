@@ -4,18 +4,21 @@ All notable changes to Memongo will be documented in this file.
 
 ## 3.0.2 — 2026-12-25
 
-- **Security:** in the AI SDK and OpenAI middleware, two users of one `agentId`
-  with the same `sessionId` (for example `main`) shared that session, so one
-  user's turns could be injected into the other's prompt. With `agentId`,
-  `userId` and `sessionId`, and no `scope` or `scopeRef`, the session is now sent
-  as `user:<id>:<sessionId>`. Sessions with unique names were not affected. A
-  conversation that is open during the upgrade starts a new session in Memongo;
-  its earlier turns stay stored under the old name.
+- **Security:** in the AI SDK and OpenAI middleware, one user's text could still
+  reach another user's prompt when a request had an `agentId`, a `userId` and a
+  `sessionId`: sessions with equal names were shared, and the context also read
+  the memory of the agent. A request that names a user, and no `scope` or
+  `scopeRef`, now always uses the user's own scope; the session is a label.
+- **Security:** in `providerOptions.memongo`, a numeric `userId` was ignored, so
+  those users shared the agent's memory. Numbers are now used as ids.
+- **Security:** a blank `agentId` no longer puts all users in one memory; it
+  counts as missing. A blank or unusable `userId` gets no memory, and the error
+  goes to `onError`.
 - **Security:** a constructor `scopeRef` of `user:<id>` is no longer used for a
   request that names another `userId`.
-- Known since 3.0.1: with `agentId` and `userId` and no session, documents stored
-  in the agent scope are not part of the user's context. Read them with
-  `scope: "agent"`.
+- **After the upgrade**, turns of such requests stored under a session or the
+  agent stay there and are not part of the user's context. The same holds for
+  documents stored in the agent scope. Read them with an explicit `scope`.
 
 ## 3.0.1 — 2026-12-25
 
@@ -23,9 +26,10 @@ All notable changes to Memongo will be documented in this file.
   `userId`, and no `scope`, `scopeRef` or `sessionId`, stored and read every
   user's turns in the memory of the agent, so one user's text could be injected
   into another user's prompt. That combination now uses the user's own scope.
-  Turns stored that way before stay in the agent scope and are not injected any
-  more. Set `scope: "agent"` to share one memory on purpose. Earlier releases
-  are affected too; there, pass `scope: "user"`.
+  Turns stored that way before stay in the agent scope; requests with a
+  `sessionId` still read them until 3.0.2. Set `scope: "agent"` to share one
+  memory on purpose. Earlier releases are affected too; there, pass
+  `scope: "user"`.
 - Publish the API container for arm64 as well as amd64, so
   `docker/quickstart.yml` runs on Apple Silicon.
 - Fix the API address in the `@memongo/mcp` README.
