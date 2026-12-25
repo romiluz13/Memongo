@@ -178,7 +178,12 @@ it.each(
 			return cursor
 		})
 	}
-	const prepared = await prepareDerivedMemoryPromotion({ db, prefix, event })
+	const prepared = await prepareDerivedMemoryPromotion({
+		db,
+		prefix,
+		event,
+		prefetchedLlmFacts: [event.body],
+	})
 	expect(changed).toBe(kind.endsWith("during preparation"))
 	const rejectedInitially =
 		["invalidated", "future valid", "expired"].includes(kind) ||

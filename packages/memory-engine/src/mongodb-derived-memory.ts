@@ -274,50 +274,32 @@ export function extractStructuredCandidatesFromEvent(
 	if (event.role !== "user") {
 		return []
 	}
-	const sentences = splitStatements(event.body)
-	if (sentences.length === 0) {
+	const remembered = rememberedStatement(event.body)
+	if (!remembered || !saysSomething(remembered)) {
 		return []
 	}
-	const captureSentence = (matcher: RegExp): string | undefined => {
-		for (const sentence of sentences) {
-			const captured = matcher.exec(sentence)?.[1]
-			if (captured && saysSomething(captured)) return clipStatement(captured)
-		}
-		return undefined
-	}
-
-	const candidates = new Map<string, DerivedStructuredCandidate>()
-	const addCandidate = (entry: DerivedStructuredCandidate) => {
-		candidates.set(`${entry.type}:${entry.key}`, entry)
-	}
-	const base = {
-		agentId: event.agentId,
-		scope: event.scope,
-		scopeRef: event.scopeRef,
-		workspaceDir: event.workspaceDir,
-		sessionId: event.sessionId,
-		sourceEventIds: [event.eventId],
-		// Valid-time baseline (#32): the assertion is valid as of the event, not
-		// the write clock. LLM refinement may later upgrade this to an extracted
-		// date; until then validTimeSource is "event".
-		validFrom: event.timestamp,
-		provenance: {
-			...buildStructuredProvenance(event),
-			validTimeSource: "event",
-		},
-		confidence: 0.7, // agent_extracted
-		sourceAgent: {
-			id: event.agentId,
-			name: "extractor" as const,
-			runId: event.eventId,
-		},
-	} satisfies Partial<StructuredMemoryEntry>
-
-	const remembered = rememberedStatement(event.body)
-	if (remembered && saysSomething(remembered)) {
-		const value = clipStatement(remembered)
-		addCandidate({
-			...base,
+	const value = clipStatement(remembered)
+	return [
+		{
+			agentId: event.agentId,
+			scope: event.scope,
+			scopeRef: event.scopeRef,
+			workspaceDir: event.workspaceDir,
+			sessionId: event.sessionId,
+			sourceEventIds: [event.eventId],
+			// Valid-time baseline (#32): the assertion is valid as of the event,
+			// not the write clock. LLM refinement may later upgrade this to an
+			// extracted date; until then validTimeSource is "event".
+			validFrom: event.timestamp,
+			provenance: {
+				...buildStructuredProvenance(event),
+				validTimeSource: "event",
+			},
+			sourceAgent: {
+				id: event.agentId,
+				name: "extractor" as const,
+				runId: event.eventId,
+			},
 			type: "fact",
 			key: `fact-${shortHash(value.toLowerCase())}`,
 			value,
@@ -328,65 +310,8 @@ export function extractStructuredCandidatesFromEvent(
 			tags: pickTopTerms(value, 4),
 			promotionPolicy: "immediate",
 			promotionReason: "explicit-remember-instruction",
-		})
-	}
-
-	const preference = captureSentence(
-		/\b(?:i|we)\s+(?:prefer|prefers|like|likes|love|loves|dislike|dislikes|hate|hates)\s+(.+)$/i,
-	)
-	if (preference) {
-		addCandidate({
-			...base,
-			type: "preference",
-			key: `preference-${shortHash(preference.toLowerCase())}`,
-			value: preference,
-			context:
-				"Promoted from an explicit preference statement in a canonical event.",
-			confidence: 0.9,
-			source: "user",
-			tags: ["preference", ...pickTopTerms(preference, 3)],
-			promotionPolicy: "requires-reinforcement",
-			promotionReason: "implicit-preference-statement",
-		})
-	}
-
-	const project = captureSentence(
-		/\b(?:(?:i am|i'm|we are|we're) building\b|project (?:is|called)\b|repo is at\b|project\s*:)[:\s-]*(.+)$/i,
-	)
-	if (project) {
-		addCandidate({
-			...base,
-			type: "project",
-			key: `project-${shortHash(project.toLowerCase())}`,
-			value: project,
-			context: "Promoted from a project-identifying canonical event.",
-			confidence: 0.88,
-			source: "user",
-			tags: ["project", ...pickTopTerms(project, 3)],
-			promotionPolicy: "requires-reinforcement",
-			promotionReason: "implicit-project-statement",
-		})
-	}
-
-	const decision = captureSentence(
-		/\b(?:we decided\b|decisions?(?: so far)?\s*:)[:,\s-]*(.+)$/i,
-	)
-	if (decision) {
-		addCandidate({
-			...base,
-			type: "decision",
-			key: `decision-${shortHash(decision.toLowerCase())}`,
-			value: decision,
-			context: "Promoted from a decision-oriented canonical event.",
-			confidence: 0.86,
-			source: "session",
-			tags: ["decision", ...pickTopTerms(decision, 3)],
-			promotionPolicy: "requires-reinforcement",
-			promotionReason: "decision-statement",
-		})
-	}
-
-	return [...candidates.values()]
+		},
+	]
 }
 
 function escapeRegex(input: string): string {

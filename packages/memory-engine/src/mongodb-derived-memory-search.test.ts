@@ -91,9 +91,10 @@ async function claimSupport(
 	}
 }
 
-const PREFERENCE = "I prefer concise answers with direct tradeoffs."
+const VALUE = "concise answers with direct tradeoffs."
+const PREFERENCE = `I prefer ${VALUE}`
 
-// A regex-extracted preference: the value lane (`text` plus the literal verifier).
+// A fact that is not a full claim: the value lane (`text` plus the literal verifier).
 async function valueSupport(entries: SearchStageFakeEntry[]) {
 	const fake = stage([
 		{ indexed: stored({ eventId: "evt-current", body: PREFERENCE }) },
@@ -103,6 +104,7 @@ async function valueSupport(entries: SearchStageFakeEntry[]) {
 		db: fake.db,
 		prefix: PREFIX,
 		event: currentEvent(PREFERENCE),
+		prefetchedLlmFacts: [VALUE],
 	})
 	return {
 		fake,
@@ -441,6 +443,7 @@ describe("supporting events never skip Search", () => {
 			db: fake.db,
 			prefix: PREFIX,
 			event: currentEvent(PREFERENCE),
+			prefetchedLlmFacts: [VALUE],
 		}).catch((err: unknown) => err)
 		expect(failure).toBeInstanceOf(SearchLaneError)
 		expect(failure).toMatchObject({ stage: "atlas-search" })
@@ -484,6 +487,7 @@ describe("supporting events check the job's index-health snapshot (#122 R2)", ()
 				db: fake.db,
 				prefix: PREFIX,
 				event: currentEvent(PREFERENCE),
+				prefetchedLlmFacts: [VALUE],
 			}),
 		).catch((err: unknown) => err)
 
@@ -504,6 +508,7 @@ describe("supporting events check the job's index-health snapshot (#122 R2)", ()
 				db: fake.db,
 				prefix: PREFIX,
 				event: currentEvent(PREFERENCE),
+				prefetchedLlmFacts: [VALUE],
 			}),
 		)
 
