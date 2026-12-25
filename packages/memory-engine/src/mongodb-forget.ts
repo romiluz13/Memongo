@@ -8,6 +8,7 @@ import {
 	type ForgetItem,
 	itemDigest,
 	planForget,
+	withInferred,
 } from "./mongodb-forget-plan.js"
 import { RELATED_LIMIT, reportForget } from "./mongodb-forget-report.js"
 import {
@@ -52,17 +53,25 @@ export class ForgetStaleError extends Error {
 	}
 }
 
-const shown = ({ id, kind, text, reason }: ForgetItem): ForgetItem => ({
-	id,
-	kind,
-	text,
-	reason,
-})
+// Listing pending entries is for admins only, so a preview does not quote them.
+const shown = ({ id, kind, text, reason }: ForgetItem): ForgetItem =>
+	kind === "quarantine"
+		? {
+				id,
+				kind,
+				text: "",
+				reason: "a pending entry is concerned; reviewers can read it",
+			}
+		: { id, kind, text, reason }
 
 const byId = (a: ForgetItem, b: ForgetItem) => a.id.localeCompare(b.id)
 
+// The graph's lines of counts come first, so the cap cannot drop them.
+const graphFirst = (a: ForgetItem, b: ForgetItem) =>
+	Number(b.kind === "derived") - Number(a.kind === "derived") || byId(a, b)
+
 const capped = (rows: ForgetItem[], more = false) => ({
-	related: rows.sort(byId).slice(0, RELATED_LIMIT),
+	related: rows.sort(graphFirst).slice(0, RELATED_LIMIT),
 	moreRelated: more || rows.length > RELATED_LIMIT,
 })
 
@@ -101,7 +110,7 @@ export async function forgetMemories(params: {
 		return {
 			kind: "preview",
 			items: [...plan.items.values()].map(shown).sort(byId),
-			...capped(report.related, report.moreRelated),
+			...capped(report.related.map(shown), report.moreRelated),
 			unverified: report.unverified,
 			missing: plan.missing,
 			token: previewToken(partition, plan.items.values()),
@@ -134,21 +143,23 @@ export async function forgetMemories(params: {
 						: [],
 				),
 			)
-			// What this confirm would delete or edit, copies included, has to be
-			// what the preview showed.
-			const touched = (entry: ForgetEntry) =>
-				requested.has(entry.id) || entry.cites.some((id) => messages.has(id))
-			const unseen = entries.filter(
-				(entry) => touched(entry) && !seen.has(itemDigest(partition, entry)),
+			// The ids passed, what goes with a passed message, and what was
+			// inferred from those. All of it has to be what the preview showed; an
+			// item only listed does not count.
+			const deleting = withInferred(
+				entries,
+				(entry) =>
+					requested.has(entry.id) ||
+					(entry.copy && entry.cites.some((id) => messages.has(id))),
+			)
+			const unseen = deleting.filter(
+				(entry) => !seen.has(itemDigest(partition, entry)),
 			)
 			if (unseen.length > 0)
 				throw new ForgetStaleError(unseen.map((entry) => entry.id))
 			const { forgotten, unverified } = await deleteForgotten(
 				{ db, prefix, partition, session },
-				entries.filter(
-					(entry) => requested.has(entry.id) || (entry.copy && touched(entry)),
-				),
-				current.touched,
+				deleting,
 				accessSink?.type !== "timeseries",
 			)
 			const deleted = new Set(forgotten)
@@ -157,9 +168,9 @@ export async function forgetMemories(params: {
 				forgotten,
 				missing: current.missing,
 				...capped(
-					[...entries.map(shown), ...current.related.values()].filter(
-						(row) => !deleted.has(row.id),
-					),
+					[...entries, ...current.related.values()]
+						.map(shown)
+						.filter((row) => !deleted.has(row.id)),
 				),
 				unverified: [...unverified, ...elsewhereRows(current.elsewhere)],
 			}

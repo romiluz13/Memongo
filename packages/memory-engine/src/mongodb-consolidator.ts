@@ -1851,14 +1851,27 @@ async function runConsolidation(
 								revision: doc.revision,
 								state: "active",
 							}))
+							const entry = structuredEntryFromDoc(keptDoc, {
+								value: verdict.mergedValue,
+								sourceEventIds: foldSourceEventIds(
+									keptDoc.sourceEventIds,
+									mergedAwayDoc.sourceEventIds,
+								),
+							})
+							// The merged text rests on what either was inferred from.
+							const basis: unknown[] = [keptDoc, mergedAwayDoc].flatMap(
+								(doc) => doc.provenance?.derivedFrom ?? [],
+							)
 							const merged = {
-								...structuredEntryFromDoc(keptDoc, {
-									value: verdict.mergedValue,
-									sourceEventIds: foldSourceEventIds(
-										keptDoc.sourceEventIds,
-										mergedAwayDoc.sourceEventIds,
-									),
-								}),
+								...entry,
+								...(basis.length > 0
+									? {
+											provenance: {
+												...entry.provenance,
+												derivedFrom: [...new Set(basis)],
+											},
+										}
+									: {}),
 								state: "active" as const,
 							}
 							// A merge is housekeeping and both facts are still stored, so

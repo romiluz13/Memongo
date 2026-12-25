@@ -1489,7 +1489,7 @@ export async function deleteEntityConservative(params: {
 // Regex patterns now live in RegexEntityExtractor (mongodb-entity-extractor.ts)
 const defaultExtractor = new RegexEntityExtractor()
 
-function makeEntityId(
+export function makeEntityId(
 	name: string,
 	type: string,
 	agentId: string,

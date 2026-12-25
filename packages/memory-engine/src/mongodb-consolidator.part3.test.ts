@@ -1024,6 +1024,44 @@ describe("P4.4.3 LLM-adjudicated dedup", () => {
 		expect(adjudicateFactMergeMock).toHaveBeenCalledTimes(expectedCalls)
 	})
 
+	it("MERGE of two inferences keeps what both were inferred from", async () => {
+		const { consolidateMemory } = await import("./mongodb-consolidator.js")
+		const { db, keptFact, dupFact } = makeDedupSetup({ dupScore: 0.88 })
+		const inferred = (derivedFrom: string[]) => ({
+			provenance: { origin: "llm-inference", derivedFrom },
+		})
+		Object.assign(keptFact, inferred(["Has a Berlin address", "Speaks German"]))
+		Object.assign(dupFact, inferred(["Speaks German", "Pays German tax"]))
+		resolveEnrichmentProviderMock.mockReturnValueOnce(stubProvider)
+		adjudicateFactMergeMock.mockResolvedValueOnce({
+			verdict: "MERGE",
+			mergedValue: "The user lives in Berlin, Germany",
+		})
+
+		await consolidateMemory({
+			db,
+			prefix: "test_",
+			agentId: "agent-1",
+			options: { minCombinedScore: 0, llmDedup: true },
+		})
+
+		const { writeStructuredMemory } = await import(
+			"./mongodb-structured-memory.js"
+		)
+		expect(
+			vi.mocked(writeStructuredMemory).mock.lastCall?.[0].entry,
+		).toMatchObject({
+			provenance: {
+				origin: "llm-inference",
+				derivedFrom: [
+					"Has a Berlin address",
+					"Speaks German",
+					"Pays German tax",
+				],
+			},
+		})
+	})
+
 	it("MERGE verdict writes union text and folds sourceEventIds (cap respected); loser invalidated", async () => {
 		const { consolidateMemory } = await import("./mongodb-consolidator.js")
 		const keptIds = Array.from({ length: 150 }, (_, i) => `k${i + 1}`)

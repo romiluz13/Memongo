@@ -284,7 +284,7 @@ export const writePaths = {
 	"/v1/forget": {
 		post: {
 			summary:
-				"Delete memories by id. Without a token nothing is deleted and the answer is a preview; the same ids with the preview's token delete them. A fact can come back while its message stays; backups and files on disk are not touched",
+				"Delete memories by id. Without a token nothing is deleted and the answer is a preview; the same ids with the preview's token delete them. A fact can come back while its message stays; documents and memory files are not checked (remove the text at its source); backups and files on disk are not touched",
 			requestBody: {
 				required: true,
 				content: {

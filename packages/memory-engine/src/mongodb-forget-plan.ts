@@ -23,7 +23,7 @@ import {
 } from "./mongodb-schema.js"
 
 /** The last two are only ever related: no id of theirs can be passed. */
-export type ForgetKind = MemoryId["kind"] | "document" | "derived"
+export type ForgetKind = MemoryId["kind"] | "derived"
 
 export type ForgetItem = {
 	id: string
@@ -41,19 +41,10 @@ export type ForgetEntry = ForgetItem & {
 	copy: boolean
 	/** Every message it cites, in its history too. */
 	cites: string[]
-}
-
-/** A fact or procedure that cites a forgotten message: it loses its history. */
-export type Touched = {
-	kind: "fact" | "procedure"
-	identity: Document
-	/** Every message a version or audit row of it cites. */
-	cites: string[]
-	/** The messages that wrote or repeated its current value. */
-	writers: string[]
-	/** The messages of the version that first wrote its context, and rationale. */
-	context: string[]
-	rationale: string[]
+	/** Every value a fact ever held, as written and trimmed. */
+	values: string[]
+	/** Every value it was ever inferred from. */
+	basis: string[]
 }
 
 /** Rows of other scopes, by collection: counted, never named. */
@@ -62,7 +53,6 @@ export type Elsewhere = Map<string, Set<string>>
 export type ForgetPlan = {
 	items: Map<string, ForgetEntry>
 	related: Map<string, ForgetItem>
-	touched: Touched[]
 	elsewhere: Elsewhere
 	missing: string[]
 }
@@ -112,9 +102,7 @@ const FIELDS: Record<MemoryId["kind"], Document> = {
 		"value",
 		"revision",
 		"updatedAt",
-		"context",
 		"provenance.derivedFrom",
-		"provenance.rationale",
 		"sourceAgent.runId",
 	),
 	procedure: project(
@@ -126,7 +114,6 @@ const FIELDS: Record<MemoryId["kind"], Document> = {
 		"searchText",
 		"revision",
 		"updatedAt",
-		"provenance.rationale",
 		"sourceAgent.runId",
 	),
 	quarantine: project(
@@ -218,41 +205,77 @@ export const auditCiting = (agentId: string, eventIds: string[]): Document => ({
 	),
 })
 
-/** Run before anything is deleted: what each version of an item added. */
-function attribute(
-	versions: Document[],
-	current: Document | null,
-	citedBy: (row: Document) => string[],
-) {
-	const value = (row: Document) => row.value ?? row.searchText
-	const seen = new Set<string>()
-	const vouched = new Set<string>()
-	const writers: string[] = []
-	let context: string[] | undefined
-	let rationale: string[] | undefined
-	for (const row of versions) {
-		const cites = citedBy(row)
-		// Supporting ids cite, but do not vouch for having written the value.
-		const sources = cites.filter(
-			(id) =>
-				strings(row.sourceEventIds).includes(id) ||
-				row.sourceAgent?.runId === id,
-		)
-		if (current && value(row) === value(current))
-			writers.push(...sources.filter((id) => !vouched.has(id)))
-		// The first version holding a text wrote it; one that added no message
-		// speaks for all it cites.
-		const added = cites.filter((id) => !seen.has(id))
-		const origin = added.length > 0 ? added : cites
-		if (current?.context !== undefined && row.context === current.context)
-			context ??= origin
-		const why = current?.provenance?.rationale
-		if (why !== undefined && row.provenance?.rationale === why)
-			rationale ??= origin
-		for (const id of cites) seen.add(id)
-		for (const id of sources) vouched.add(id)
+/** A fact or procedure by its identity, as its audit rows name it. */
+export type Identified = {
+	collectionName: "structured_mem" | "procedures"
+	key: string
+	identity: Document
+}
+
+export function identified(doc: Document): Identified {
+	const { scope, scopeRef, type, key, procedureId } = doc
+	return procedureId === undefined
+		? {
+				collectionName: "structured_mem",
+				key: String(key),
+				identity: { scope, scopeRef, type, key },
+			}
+		: {
+				collectionName: "procedures",
+				key: String(procedureId),
+				identity: { scope, scopeRef, procedureId },
+			}
+}
+
+/** A write names its audit row by bare key, an invalidation by handle. */
+export const auditHandle = (
+	partition: Partition,
+	{ collectionName, key, identity }: Identified,
+) =>
+	[
+		collectionName === "procedures" ? "procedure" : "structured",
+		partition.agentId,
+		partition.scope,
+		partition.scopeRef,
+		...(identity.type ? [identity.type] : []),
+		key,
+	]
+		.map((part) => encodeURIComponent(String(part)))
+		.join(":")
+
+export const ownsAudit = (
+	partition: Partition,
+	item: Identified,
+	row: Document,
+) =>
+	item.collectionName === row.collectionName &&
+	(row.documentId === auditHandle(partition, item) ||
+		AUDIT_SIDES.some((side) =>
+			Object.entries(item.identity).every(
+				([field, value]) => row[side]?.[field] === value,
+			),
+		))
+
+export const sidesOf = (row: Document): Document[] =>
+	AUDIT_SIDES.flatMap((side) => (row[side] ? [row[side]] : []))
+
+/** The entries that go: `chosen`, and whatever was inferred from what they held. */
+export function withInferred(
+	entries: ForgetEntry[],
+	chosen: (entry: ForgetEntry) => boolean,
+): ForgetEntry[] {
+	const going = new Set(entries.filter(chosen))
+	const values = new Set([...going].flatMap((entry) => entry.values))
+	for (let grew = true; grew; ) {
+		grew = false
+		for (const entry of entries)
+			if (!going.has(entry) && entry.basis.some((v) => values.has(v))) {
+				going.add(entry)
+				for (const value of entry.values) values.add(value)
+				grew = true
+			}
 	}
-	return { writers, context: context ?? [], rationale: rationale ?? [] }
+	return entries.filter((entry) => going.has(entry))
 }
 
 export type Kind = {
@@ -306,9 +329,8 @@ export function derivedKinds(db: Db, prefix: string): [Kind, Kind] {
 }
 
 /**
- * Everything `ids` would take with it in this partition (`items`), what stays
- * but is affected (`related`), and what loses its history (`touched`). Runs
- * inside the delete's transaction.
+ * Everything `ids` would take with it in this partition (`items`) and what else
+ * is affected (`related`). Runs inside the delete's transaction.
  */
 export async function planForget(params: {
 	db: Db
@@ -327,7 +349,6 @@ export async function planForget(params: {
 	const [facts, procedures] = derivedKinds(db, prefix)
 	const items = new Map<string, ForgetEntry>()
 	const related = new Map<string, ForgetItem>()
-	const touched: Touched[] = []
 	const elsewhere: Elsewhere = new Map()
 
 	const add = (
@@ -349,6 +370,8 @@ export async function planForget(params: {
 			revision: revisionOf(target.kind, doc),
 			copy,
 			cites,
+			values: [],
+			basis: [],
 		})
 	}
 	const relate = (target: MemoryId, doc: Document, reason: string) => {
@@ -400,22 +423,114 @@ export async function planForget(params: {
 	}
 	const versionsOf = (kind: Kind, identity: Document) =>
 		kind.revisions
-			.find(
-				identity,
-				read(
-					project(
-						...SOURCES,
-						"revision",
-						"value",
-						"searchText",
-						"context",
-						"provenance.rationale",
-						"sourceAgent.runId",
-					),
-				),
-			)
+			.find(identity, read(FIELDS[kind.kind]))
 			.sort({ revision: 1 })
 			.toArray()
+
+	const auditOf = async (item: Identified) => {
+		const rows = await mutationsCollection(db, prefix)
+			.find(
+				{
+					agentId,
+					collectionName: item.collectionName,
+					documentId: { $in: [item.key, auditHandle(partition, item)] },
+				},
+				read(
+					project("collectionName", "documentId", "timestamp", ...AUDIT_SIDES),
+				),
+			)
+			.sort({ timestamp: 1 })
+			.toArray()
+		return rows.filter((row) => ownsAudit(partition, item, row))
+	}
+	const citedBy = (row: Document, cited: Set<string>) => {
+		const runId = String(row.sourceAgent?.runId ?? "")
+		return [...citedEventIds(row), ...(cited.has(runId) ? [runId] : [])]
+	}
+
+	/** Adds each item that `filter` or an `audited` row names, with its history. */
+	const addWhole = async (
+		kind: Kind,
+		filter: Document,
+		audited: Document[],
+		why: string,
+		copy: boolean,
+	) => {
+		const cited = new Set(
+			[...items.values()].flatMap(({ target }) =>
+				target.kind === "message" ? [target.eventId] : [],
+			),
+		)
+		const found = new Map<
+			string,
+			{ identity: Document; snapshots: Document[] }
+		>()
+		const note = (row: Document, snapshots: Document[] = []) => {
+			const identity = kind.identity(row)
+			const key = JSON.stringify(identity)
+			const entry = found.get(key) ?? { identity, snapshots: [] }
+			entry.snapshots.push(...snapshots)
+			found.set(key, entry)
+		}
+		for (const collection of [kind.current, kind.revisions])
+			for (const row of await collection.find(filter, read(IDENTITY)).toArray())
+				note(row)
+		for (const row of audited) {
+			if (row.collectionName !== kind.name) continue
+			const side = row.newValue ?? row.oldValue
+			// A snapshot without its identity names no item; the row still goes.
+			if (
+				side?.scope &&
+				side.scopeRef &&
+				(kind.kind === "fact" ? side.type && side.key : side.procedureId)
+			)
+				note({ ...side, agentId }, sidesOf(row))
+		}
+
+		for (const [key, { identity, snapshots }] of found) {
+			if (!inPartition(partition, identity)) {
+				noteElsewhere(elsewhere, kind.name, key)
+				continue
+			}
+			if (items.has(kind.target(identity).id)) continue
+			const current = await kind.current.findOne(
+				identity,
+				read(FIELDS[kind.kind]),
+			)
+			const history = await versionsOf(kind, identity)
+			const audit = await auditOf(identified(identity))
+			// One that expired or was removed has no row. Its last value is still
+			// matched for repeats; an update's snapshot has no revision number, so
+			// the audit says which value that is.
+			const last =
+				current ??
+				audit.findLast((row) => row.newValue)?.newValue ??
+				history.at(-1) ??
+				snapshots[0]
+			if (!last) continue
+			const doc = { ...last, ...identity }
+			const versions = [
+				...snapshots,
+				...history,
+				...audit.flatMap(sidesOf),
+				...(current ? [current] : []),
+			]
+			const cites = [...new Set(versions.flatMap((row) => citedBy(row, cited)))]
+			const others = cites.filter((eventId) => !cited.has(eventId)).length
+			const ended = current
+				? ""
+				: "; it had already ended, and its history goes too"
+			const supported =
+				copy && others > 0
+					? `; ${others} other message(s) also support it and stay`
+					: ""
+			const { id } = kind.target(doc)
+			add(kind.target(doc), doc, `${why}${ended}${supported}`, cites, copy)
+			// This scope's key can read an ended item nowhere else, so not here.
+			const added = items.get(id)
+			if (added && !current) added.text = ""
+		}
+	}
 
 	const { parsed, foreign } = parseMemoryIds(params.ids, partition)
 	const missing = [...foreign]
@@ -464,11 +579,6 @@ export async function planForget(params: {
 		.map((entry) => String(entry.doc.eventId))
 	const cited = new Set(eventIds)
 
-	const citedBy = (row: Document) => {
-		const runId = String(row.sourceAgent?.runId ?? "")
-		return [...citedEventIds(row), ...(cited.has(runId) ? [runId] : [])]
-	}
-
 	if (eventIds.length > 0) {
 		const citing = { agentId, sourceEventIds: { $in: eventIds } }
 		const copy = (
@@ -511,108 +621,91 @@ export async function planForget(params: {
 		const audited = await mutationsCollection(db, prefix)
 			.find(
 				auditCiting(agentId, eventIds),
-				read(
-					project(
-						"collectionName",
-						...AUDIT_SIDES.flatMap((side) =>
-							[...OWNER, ...CITING, "type", "key", "procedureId"].map(
-								(field) => `${side}.${field}`,
-							),
-						),
-					),
-				),
+				read(project("collectionName", ...AUDIT_SIDES)),
 			)
 			.toArray()
 
-		for (const kind of [facts, procedures]) {
-			const found = new Map<string, { identity: Document; cites: string[] }>()
-			const note = (row: Document, cites: string[] = []) => {
-				const identity = kind.identity(row)
-				const key = JSON.stringify(identity)
-				const entry = found.get(key) ?? { identity, cites: [] }
-				entry.cites.push(...cites)
-				found.set(key, entry)
-			}
-			const clauses = {
-				agentId,
-				$or: [
-					{ sourceEventIds: { $in: eventIds } },
-					{ "provenance.supportingEventIds": { $in: eventIds } },
-					{ "sourceAgent.runId": { $in: eventIds } },
-				],
-			}
-			for (const collection of [kind.current, kind.revisions])
-				for (const row of await collection
-					.find(clauses, read(IDENTITY))
-					.toArray())
-					note(row)
-			for (const row of audited) {
-				if (row.collectionName !== kind.name) continue
-				const side = row.newValue ?? row.oldValue
-				// A snapshot without its identity names no item; the row still goes.
-				if (
-					side?.scope &&
-					side.scopeRef &&
-					(kind.kind === "fact" ? side.type && side.key : side.procedureId)
-				)
-					note({ ...side, agentId }, [
-						...citedBy(row.oldValue ?? {}),
-						...citedBy(row.newValue ?? {}),
-					])
-			}
+		// A fact or procedure that cites a forgotten message anywhere goes whole:
+		// the stored ids cannot say which message wrote which of its values.
+		for (const kind of [facts, procedures])
+			await addWhole(
+				kind,
+				{
+					agentId,
+					$or: [
+						{ sourceEventIds: { $in: eventIds } },
+						{ "provenance.supportingEventIds": { $in: eventIds } },
+						{ "sourceAgent.runId": { $in: eventIds } },
+					],
+				},
+				audited,
+				"built from a forgotten message and deleted with it",
+				true,
+			)
+	}
 
-			for (const [key, { identity, cites }] of found) {
-				if (!inPartition(partition, identity)) {
-					noteElsewhere(elsewhere, kind.name, key)
-					continue
-				}
-				const current = await kind.current.findOne(
-					identity,
-					read(FIELDS[kind.kind]),
-				)
-				const versions = await versionsOf(kind, identity)
-				if (current) versions.push(current)
-				const item: Touched = {
-					kind: kind.kind,
-					identity,
-					cites: [...new Set([...cites, ...versions.flatMap(citedBy)])],
-					...attribute(versions, current, citedBy),
-				}
-				touched.push(item)
-				if (!current) continue
-				if (item.writers.some((eventId) => !cited.has(eventId)))
-					relate(
-						kind.target(current),
-						current,
-						"its history is deleted with the message",
-					)
-				else
-					add(
-						kind.target(current),
-						current,
-						"no remaining message wrote its current value; earlier values go too",
-						item.cites,
-					)
-			}
+	// An inference quotes what it was made from, so it goes with any of it, and
+	// so does what was inferred from that.
+	const scanned = new Set<string>()
+	for (;;) {
+		const fresh = [...items.values()].filter(
+			(entry) => entry.kind === "fact" && !scanned.has(entry.id),
+		)
+		if (fresh.length === 0) break
+		const found = new Set<string>()
+		for (const entry of fresh) {
+			scanned.add(entry.id)
+			const versions = [
+				entry.doc,
+				...(await versionsOf(facts, facts.identity(entry.doc))),
+				...(await auditOf(identified(entry.doc))).flatMap(sidesOf),
+			]
+			entry.values = [
+				...new Set(
+					versions.flatMap(({ value }) =>
+						typeof value === "string" && value.trim()
+							? [value, value.trim()]
+							: [],
+					),
+				),
+			]
+			entry.basis = [
+				...new Set(
+					versions.flatMap((row) => strings(row.provenance?.derivedFrom)),
+				),
+			]
+			for (const value of entry.values) found.add(value)
 		}
+		if (found.size === 0) continue
+		const inferred = { "provenance.derivedFrom": { $in: [...found] } }
+		await addWhole(
+			facts,
+			{ ...partition, ...inferred },
+			await mutationsCollection(db, prefix)
+				.find(
+					{
+						agentId,
+						collectionName: "structured_mem",
+						// A match by text stays in the caller's scope, or a count
+						// would say what another scope holds.
+						$or: AUDIT_SIDES.map((side) => ({
+							[`${side}.scope`]: partition.scope,
+							[`${side}.scopeRef`]: partition.scopeRef,
+							[`${side}.provenance.derivedFrom`]: { $in: [...found] },
+						})),
+					},
+					read(project("collectionName", ...AUDIT_SIDES)),
+				)
+				.toArray(),
+			"inferred from a forgotten fact and deleted with it",
+			false,
+		)
 	}
 
 	const chosenFacts = [...items.values()].flatMap((entry) =>
-		entry.target.kind === "fact" ? [{ ...entry.target, text: entry.text }] : [],
+		entry.target.kind === "fact" ? [entry.target] : [],
 	)
 	if (chosenFacts.length > 0) {
-		const values = new Set(chosenFacts.map((fact) => fact.text))
-		const inferred = await facts.current
-			.find(
-				{ ...partition, "provenance.derivedFrom": { $in: [...values] } },
-				read(FIELDS.fact),
-			)
-			.toArray()
-		for (const doc of inferred) {
-			if (strings(doc.provenance?.derivedFrom).every((v) => values.has(v)))
-				add(facts.target(doc), doc, "inferred only from forgotten facts")
-			else relate(facts.target(doc), doc, "also inferred from other facts")
-		}
 		const pending = await quarantine
 			.find(
 				{
@@ -649,5 +742,10 @@ export async function planForget(params: {
 			relate(facts.target(doc), doc, "promoted from a forgotten pending entry")
 	}
 
-	return { items, related, touched, elsewhere, missing }
+	return {
+		items,
+		related,
+		elsewhere,
+		missing: missing.filter((id) => !items.has(id)),
+	}
 }

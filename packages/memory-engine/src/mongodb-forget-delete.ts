@@ -2,8 +2,7 @@ import { randomUUID } from "node:crypto"
 import type { ClientSession, Db } from "mongodb"
 import {
 	deleteDerivedText,
-	type Forgotten,
-	identified,
+	forgottenOf,
 	scrubGraph,
 	scrubSurvivors,
 	type Unverified,
@@ -11,7 +10,7 @@ import {
 import {
 	derivedKinds,
 	type ForgetEntry,
-	type Touched,
+	identified,
 } from "./mongodb-forget-plan.js"
 import { hashIdempotencyKey } from "./mongodb-forgotten-keys.js"
 import { invalidateQueryCache } from "./mongodb-query-cache-invalidation.js"
@@ -102,33 +101,6 @@ async function deleteDerived(ctx: ForgetContext, selected: ForgetEntry[]) {
 	}
 }
 
-/** What the deleted rows said, read before they go. */
-async function forgottenText(
-	ctx: ForgetContext,
-	selected: ForgetEntry[],
-): Promise<Forgotten> {
-	const { db, prefix, session } = ctx
-	const [kind] = derivedKinds(db, prefix)
-	const values = new Set<string>()
-	const facts: Forgotten["facts"] = []
-	for (const { target, doc } of selected) {
-		if (target.kind !== "fact") continue
-		const revisions = await kind.revisions
-			.find(kind.identity(doc), { session })
-			.toArray()
-		for (const row of [doc, ...revisions])
-			if (typeof row.value === "string") values.add(row.value)
-		facts.push({ type: target.type, key: target.key })
-	}
-	return {
-		eventIds: selected.flatMap(({ target }) =>
-			target.kind === "message" ? [target.eventId] : [],
-		),
-		values,
-		facts,
-	}
-}
-
 const ACCESS_COLLECTIONS = {
 	message: "events",
 	fact: "structured_mem",
@@ -173,12 +145,11 @@ async function deleteAccessHistory(
 export async function deleteForgotten(
 	ctx: ForgetContext,
 	selected: ForgetEntry[],
-	touched: Touched[],
 	accessHistoryDeletable: boolean,
 ): Promise<{ forgotten: string[]; unverified: Unverified[] }> {
 	const { db, prefix, partition, session } = ctx
 	const { agentId } = partition
-	const text = await forgottenText(ctx, selected)
+	const text = forgottenOf(selected)
 	const keyHashes = selected.flatMap((entry) =>
 		typeof entry.doc.idempotencyKey === "string"
 			? [hashIdempotencyKey(agentId, entry.doc.idempotencyKey)]
@@ -195,7 +166,6 @@ export async function deleteForgotten(
 		selected.flatMap(({ kind, doc }) =>
 			kind === "fact" || kind === "procedure" ? [identified(doc)] : [],
 		),
-		touched,
 		quarantineIds,
 	)
 	await scrubGraph(ctx, text.eventIds)

@@ -62,7 +62,7 @@ with `400`. Omit `status` to list all stages; an empty `?status=` is invalid.
 
 `memongo_retract` is a core tool: it marks memories as no longer true and keeps their history.
 
-`memongo_forget` deletes memories for good. It is offered only with `MEMONGO_MCP_ALLOW_FORGET=1` and carries `destructiveHint`. The first call returns a preview, the second sends its token. One agent can make both calls, so the preview protects nobody from the agent: set the switch only where an agent may delete. Over HTTP, anyone with a server token gets the tools the switch turned on. A write returns the bare event id: put `events/` in front of it. Documents, `conversation:` locators, graph ids and memory files are refused. A fact can come back while its message stays. Backups and files on disk are not touched.
+`memongo_forget` deletes memories for good. It is offered only with `MEMONGO_MCP_ALLOW_FORGET=1` and carries `destructiveHint`. The first call returns a preview, the second sends its token. One agent can make both calls, so the preview protects nobody from the agent: set the switch only where an agent may delete. Over HTTP, anyone with a server token gets the tools the switch turned on. A write returns the bare event id: put `events/` in front of it. Documents, `conversation:` locators, graph ids and memory files are refused. A fact can come back while its message stays. Documents and memory files are not checked; remove the text at its source. Backups and files on disk are not touched.
 
 ## One user per server
 

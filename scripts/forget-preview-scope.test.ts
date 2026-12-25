@@ -50,6 +50,7 @@ beforeEach(async () => {
 	vi.stubEnv(
 		"MEMONGO_API_SCOPED_KEYS",
 		JSON.stringify([
+			{ token: "agent-key", agentIds: [AGENT] },
 			{
 				token: "dana-key",
 				agentIds: [AGENT],
@@ -123,5 +124,101 @@ describe("a preview over HTTP, asked with another user's words", () => {
 
 		expect(theirs.related).toEqual(nobodys.related)
 		expect(theirs.unverified).toEqual(nobodys.unverified)
+	})
+})
+
+async function forget(key: string, body: Record<string, unknown>) {
+	const response = await createV1Router().request("/forget", {
+		method: "POST",
+		headers: {
+			"Content-Type": "application/json",
+			Authorization: `Bearer ${key}`,
+		},
+		body: JSON.stringify(body),
+	})
+	expect(response.status).toBe(200)
+	return (await response.json()) as {
+		items: Array<{ id: string; kind: string; text: string; reason: string }>
+		related: Array<{ id: string; kind: string; text: string; reason: string }>
+		token?: string
+	}
+}
+
+describe("a preview for a key that may not search documents", () => {
+	it.each([
+		["agent", "agent:a2"],
+		["tenant", "tenant:acme"],
+	] as const)("holds no document or file text of %s scope", async (scope, scopeRef) => {
+		const owner = { scope, scopeRef }
+		await seedMessages(fake, message("g1", GUESS, owner))
+		const passage = `${GUESS}: acquire Initech`
+		await fake.collection("kb_chunks").insertOne({
+			...owner,
+			agentId: "a2",
+			path: "a2-plan.pdf",
+			text: passage,
+		})
+		await fake.collection("chunks").insertOne({
+			...owner,
+			agentId: AGENT,
+			path: "memory/notes.md",
+			source: "memory",
+			text: passage,
+		})
+
+		const body = await forget("agent-key", {
+			ids: ["events/g1"],
+			agentId: AGENT,
+			...owner,
+		})
+
+		expect(body.items.map((row) => row.id)).toEqual(["events/g1"])
+		expect(JSON.stringify(body)).not.toMatch(/initech|a2-plan|notes\.md/i)
+	})
+})
+
+describe("a pending entry in a preview", () => {
+	const PENDING = {
+		kind: "quarantine",
+		text: "",
+		reason: "a pending entry is concerned; reviewers can read it",
+	}
+
+	beforeEach(async () => {
+		for (const [quarantineId, sourceEventIds] of [
+			["held", ["d1"]],
+			["repeats", []],
+		] as const)
+			await fake.collection("memory_quarantine").insertOne({
+				quarantineId,
+				agentId: AGENT,
+				...DANA,
+				content: `${GUESS}, says the pending note`,
+				status: "pending-review",
+				sourceEventIds: [...sourceEventIds],
+			})
+	})
+
+	it("is named without its text, before and after the delete", async () => {
+		const call = { ids: ["events/d1"], ...DANA }
+
+		const shown = await forget("dana-key", call)
+		const receipt = await forget("dana-key", { ...call, token: shown.token })
+
+		expect(shown.items).toContainEqual({ id: "quarantine:held", ...PENDING })
+		expect(shown.related).toContainEqual({
+			id: "quarantine:repeats",
+			...PENDING,
+		})
+		expect(JSON.stringify([shown, receipt])).not.toContain("pending note")
+	})
+
+	it("is named without its text when its own id is passed", async () => {
+		const body = await forget("dana-key", {
+			ids: ["quarantine:repeats"],
+			...DANA,
+		})
+
+		expect(body.items).toEqual([{ id: "quarantine:repeats", ...PENDING }])
 	})
 })

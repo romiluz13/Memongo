@@ -104,3 +104,44 @@ describe("an option createMemongoTools does not know", () => {
 		).toThrow()
 	})
 })
+
+describe("options createMemongoTools cannot read in full", () => {
+	it.each([
+		["null", null],
+		["false", false],
+		["an empty string", ""],
+		["an array", []],
+		[
+			"an inherited key",
+			Object.assign(Object.create({ userid: "dana" }), { allowForget: true }),
+		],
+		[
+			"a class instance",
+			new (class {
+				allowForget = true
+			})(),
+		],
+		["a symbol key", { allowForget: true, [Symbol("userId")]: "dana" }],
+		[
+			"a hidden key",
+			Object.defineProperty({ allowForget: true }, "userid", {
+				value: "dana",
+			}),
+		],
+	])("are refused: %s", (_name, options) => {
+		expect(() =>
+			createMemongoTools(new MemongoClient(), options as never),
+		).toThrow("createMemongoTools")
+	})
+
+	it("are accepted as a plain object with no prototype, or left out", () => {
+		const bare = Object.assign(Object.create(null), { allowForget: true })
+
+		expect(
+			createMemongoTools(new MemongoClient(), bare).memongo_forget,
+		).toBeDefined()
+		expect(
+			createMemongoTools(new MemongoClient(), undefined).memongo_forget,
+		).toBeUndefined()
+	})
+})

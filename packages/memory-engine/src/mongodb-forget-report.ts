@@ -1,13 +1,19 @@
 // What a preview reports beyond what it would delete. It reads text, so it runs
 // outside the delete's transaction and nothing here is ever deleted.
 import type { Collection, Db, Document } from "mongodb"
-import type { Unverified } from "./mongodb-forget-copies.js"
+import {
+	forgottenOf,
+	planGraph,
+	planQuotes,
+	type Unverified,
+} from "./mongodb-forget-copies.js"
 import {
 	derivedKinds,
 	elsewhereRows,
 	type ForgetItem,
 	type ForgetPlan,
 	inPartition,
+	type Kind,
 	noteElsewhere,
 	textOf,
 } from "./mongodb-forget-plan.js"
@@ -19,11 +25,9 @@ import {
 	quarantineEntryId,
 } from "./mongodb-memory-ids.js"
 import {
-	chunksCollection,
 	entitiesCollection,
 	entityLinksCollection,
 	eventsCollection,
-	kbChunksCollection,
 	memoryEvidenceCollection,
 	memoryQuarantineCollection,
 	mutationsCollection,
@@ -60,8 +64,9 @@ function repeats(field: string, original: string): Document {
 }
 
 /**
- * Text is matched in the caller's scope and ref only: files on disk, and rows
- * that carry no scope (relevance runs among them), are not checked.
+ * Text is matched in the caller's scope and ref only. Documents and memory
+ * files are not read: a key may be barred from them. Files on disk, and rows
+ * that carry no scope (relevance runs among them), are not checked either.
  */
 export async function reportForget(params: {
 	db: Db
@@ -124,10 +129,36 @@ export async function reportForget(params: {
 		...new Set(
 			entries
 				.filter((entry) => entry.kind === "message" || entry.kind === "fact")
-				.map((entry) => entry.text)
+				.map((entry) => textOf(entry.kind, entry.doc))
 				.filter(Boolean),
 		),
 	]
+
+	for (const { name, removed, kept } of await planGraph({
+		db,
+		prefix,
+		partition,
+		eventIds,
+	}))
+		if (removed.length + kept.length > 0)
+			relate(
+				{ id: name, kind: "derived", text: "" },
+				`${removed.length} row(s) deleted, edges from other messages included; ${kept.length} row(s) lose their extra fields`,
+			)
+
+	const quoting = await planQuotes({
+		db,
+		prefix,
+		partition,
+		forgotten: forgottenOf(entries),
+	})
+	if (quoting.length > 0) {
+		const audited = quoting.filter((row) => row.audit).length
+		relate(
+			{ id: "quotes", kind: "derived", text: "" },
+			`${quoting.length - audited} fact row(s) and ${audited} audit row(s) that stay lose a quote of what is forgotten`,
+		)
+	}
 
 	// Other scopes keep their graph and evidence rows too; only count them.
 	if (eventIds.length > 0) {
@@ -188,6 +219,13 @@ export async function reportForget(params: {
 			)
 
 		const [facts, procedures] = derivedKinds(db, prefix)
+		// Only a row that still stands has a history this scope's key can read.
+		const textIfStanding = async (kind: Kind, doc: Document) =>
+			(await kind.current.findOne(kind.identity(doc), {
+				projection: { _id: 1 },
+			}))
+				? textOf(kind.kind, doc)
+				: ""
 		for (const [collection, why] of [
 			[facts.current, reason],
 			[facts.revisions, "an earlier value repeats a forgotten text"],
@@ -197,7 +235,7 @@ export async function reportForget(params: {
 					{
 						id: factId(String(doc.type), String(doc.key)),
 						kind: "fact",
-						text: textOf("fact", doc),
+						text: await textIfStanding(facts, doc),
 					},
 					why,
 				)
@@ -207,7 +245,7 @@ export async function reportForget(params: {
 					{
 						id: procedureId(String(doc.procedureId)),
 						kind: "procedure",
-						text: textOf("procedure", doc),
+						text: await textIfStanding(procedures, doc),
 					},
 					reason,
 				)
@@ -225,34 +263,6 @@ export async function reportForget(params: {
 				},
 				"a pending entry that repeats a forgotten text",
 			)
-
-		// Memory files and knowledge documents are restored by their source, so
-		// the source is what has to change. Message chunks go with their event.
-		for (const [name, collection, filter] of [
-			[
-				"chunks",
-				chunksCollection(db, prefix),
-				{
-					...partition,
-					$or: [{ path: { $lt: "events/" } }, { path: { $gte: "events0" } }],
-				},
-			],
-			[
-				"kb_chunks",
-				kbChunksCollection(db, prefix),
-				// A shared scope holds other agents' documents too.
-				{ scope, scopeRef },
-			],
-		] as const)
-			for (const doc of await scan(collection, filter, ["text"]))
-				relate(
-					{
-						id: `${name}:${String(doc.path ?? doc._id)}`,
-						kind: "document",
-						text: String(doc.text),
-					},
-					"a file or document that repeats a forgotten text",
-				)
 
 		const hits = [...chosen]
 		const uncounted = [
