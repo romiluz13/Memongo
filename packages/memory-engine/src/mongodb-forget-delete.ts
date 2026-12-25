@@ -40,8 +40,9 @@ async function deleteMessages(ctx: ForgetContext, eventIds: string[]) {
 		{ ...partition, eventId: { $in: eventIds } },
 		{ session },
 	)
-	// Only benchmark ingest writes chunks that name their sources in metadata,
-	// with no path or one under `session_chunks/`. Each branch uses the path index.
+	// Chunks that name their sources in metadata, with no path or one under
+	// `session_chunks/`, exist only in data of 3.0.2 and older. Each branch uses
+	// the path index.
 	const sourced = { agentId, "metadata.sourceEventIds": { $in: eventIds } }
 	await chunksCollection(db, prefix).deleteMany(
 		{

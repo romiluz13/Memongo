@@ -72,15 +72,12 @@ async function expandTemporalCoverageSessionEvents(params: {
 		},
 		sessionIds: params.sessionIds,
 		perSession: params.maxPerSession,
-		policy: {
-			kind: "temporal-terms",
-			terms: params.terms,
-			questionDate: params.questionDate,
-			candidateLimit: params.maxEvents * 4,
-		},
+		terms: params.terms,
+		questionDate: params.questionDate,
+		candidateLimit: params.maxEvents * 4,
 		onTierOutcome: params.onTierOutcome,
 	})
-	const selected = picked.map(({ result }) => ({
+	const selected = picked.map((result) => ({
 		...result,
 		provenance: {
 			...(result.provenance ?? {}),

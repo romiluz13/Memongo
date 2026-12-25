@@ -1,35 +1,17 @@
 /**
- * The session-scoped turn selector: given a namespace and a list of sessions,
- * it returns a bounded, deterministic pick of turns from inside those
- * sessions, in session-list order. Two callers share it:
- *
- * - the temporal-coverage lane ("temporal-terms"): one `$search` over the
- *   sessions' user turns, terms as an optional `should`, each session's
- *   earliest turn (its opener) always kept;
- * - session turn recall ("fused"): one count of the sessions' turns in
- *   reach, then one native `$rankFusion` aggregate whose `$vectorSearch` and
- *   `$search` inputs are both filtered to the sessions and sized to that
- *   count, so each session's top turns come from all of its own turns.
+ * The turn selector of the temporal-coverage lane: one `$search` over the
+ * user turns of the given sessions, terms as an optional `should`, returning a
+ * bounded, deterministic pick per session in session-list order, each
+ * session's earliest turn (its opener) always kept.
  *
  * The namespace (agentId, scope, scopeRef) is mandatory on every query sent,
- * in the Search filter and in the post-stage revalidation. Neither policy
- * substitutes for the other: a missing capability is reported, not replaced.
+ * in the Search filter and in the post-stage revalidation.
  */
 
 import type { Db, Document } from "mongodb"
 import type { MemoryScope } from "@memongo/lib"
-import type { ResolvedMongoDBConfig } from "./backend-config.js"
-import {
-	EVENT_RESULT_PROJECTION,
-	runEventRankFusion,
-} from "./mongodb-event-rank-fusion.js"
-import type { DetectedCapabilities } from "./mongodb-schema.js"
+import { EVENT_RESULT_PROJECTION } from "./mongodb-event-rank-fusion.js"
 import { eventsCollection } from "./mongodb-schema.js"
-import {
-	resolveUserSearchMaxTimeMs,
-	searchWorkDenialReason,
-	tryConsumeSearchWork,
-} from "./mongodb-search-budget.js"
 import {
 	buildSearchFilterEquals,
 	mapEventSearchDocToResult,
@@ -37,7 +19,6 @@ import {
 import { scoreTemporalCoverageSessionEvent } from "./mongodb-search-temporal.js"
 import {
 	freshnessRevalidationStages,
-	MONGODB_MAX_NUM_CANDIDATES,
 	runSearchAggregateWithRetry,
 } from "./mongodb-search.js"
 import { buildEventLifecycleClause } from "./mongodb-temporal.js"
@@ -53,58 +34,6 @@ export type SessionNamespace = {
 	scope: MemoryScope
 	scopeRef: string
 }
-
-export type SessionScopedPolicy =
-	| {
-			kind: "temporal-terms"
-			terms: string[]
-			/** The question clock: turns after it are out of reach. */
-			questionDate: Date
-			/** Lower bound of the Search candidate limit. */
-			candidateLimit: number
-	  }
-	| {
-			kind: "fused"
-			query: string
-			/** The question clock, when the search has one. */
-			asOf: Date | undefined
-			capabilities: DetectedCapabilities
-			embeddingMode: ResolvedMongoDBConfig["embeddingMode"]
-			queryEmbeddingModel: ResolvedMongoDBConfig["queryEmbeddingModel"]
-	  }
-
-export type SessionScopedTurn = {
-	result: MemorySearchResult
-	sessionId: string
-	/** 1-based position of the turn in its session's pick. */
-	inSessionRank: number
-}
-
-export async function selectSessionScopedTurns(params: {
-	db: Db
-	prefix: string
-	namespace: SessionNamespace
-	sessionIds: string[]
-	perSession: number
-	policy: SessionScopedPolicy
-	onTierOutcome?: SearchTierOutcomeSink
-}): Promise<SessionScopedTurn[]> {
-	const sessionIds = [...new Set(params.sessionIds)].filter(Boolean)
-	if (sessionIds.length === 0) {
-		params.onTierOutcome?.({
-			stage: "plan",
-			outcome: "not-applicable",
-			reason: "no-candidates",
-		})
-		return []
-	}
-	const scoped = { ...params, sessionIds }
-	return params.policy.kind === "temporal-terms"
-		? selectByTemporalTerms(scoped, params.policy)
-		: selectByFusedRank(scoped, params.policy)
-}
-
-type ScopedParams = Parameters<typeof selectSessionScopedTurns>[0]
 
 /**
  * The Search `compound.filter` clauses and the matching post-stage filter
@@ -142,22 +71,21 @@ export function sessionScopedEventFilters(params: {
 	return { searchFilters, canonicalFilter }
 }
 
-function groupBySession<T>(
+function groupBySession(
 	sessionIds: string[],
-	items: T[],
-	sessionIdOf: (item: T) => unknown,
-): Map<string, T[]> {
-	const bySession = new Map<string, T[]>()
-	for (const item of items) {
-		const sessionId = sessionIdOf(item)
+	docs: Document[],
+): Map<string, Document[]> {
+	const bySession = new Map<string, Document[]>()
+	for (const doc of docs) {
+		const sessionId: unknown = doc.sessionId
 		if (typeof sessionId !== "string" || !sessionIds.includes(sessionId)) {
 			continue
 		}
 		const bucket = bySession.get(sessionId)
 		if (bucket) {
-			bucket.push(item)
+			bucket.push(doc)
 		} else {
-			bySession.set(sessionId, [item])
+			bySession.set(sessionId, [doc])
 		}
 	}
 	return bySession
@@ -167,12 +95,29 @@ function timeOf(value: unknown): number {
 	return value instanceof Date ? value.getTime() : 0
 }
 
-async function selectByTemporalTerms(
-	params: ScopedParams,
-	policy: Extract<SessionScopedPolicy, { kind: "temporal-terms" }>,
-): Promise<SessionScopedTurn[]> {
-	const { sessionIds } = params
-	const { questionDate } = policy
+export async function selectSessionScopedTurns(params: {
+	db: Db
+	prefix: string
+	namespace: SessionNamespace
+	sessionIds: string[]
+	perSession: number
+	terms: string[]
+	/** The question clock: turns after it are out of reach. */
+	questionDate: Date
+	/** Lower bound of the Search candidate limit. */
+	candidateLimit: number
+	onTierOutcome?: SearchTierOutcomeSink
+}): Promise<MemorySearchResult[]> {
+	const sessionIds = [...new Set(params.sessionIds)].filter(Boolean)
+	if (sessionIds.length === 0) {
+		params.onTierOutcome?.({
+			stage: "plan",
+			outcome: "not-applicable",
+			reason: "no-candidates",
+		})
+		return []
+	}
+	const { questionDate } = params
 	// M2 (G1-28): the hit sessions' user turns are selected through $search
 	// with the session ids in compound.filter. The lane's terms are an
 	// optional `should`, so a session opener without a term match stays a
@@ -191,13 +136,13 @@ async function selectByTemporalTerms(
 				index: `${params.prefix}events_text`,
 				compound: {
 					filter: searchFilters,
-					should: [{ text: { query: policy.terms, path: "body" } }],
+					should: [{ text: { query: params.terms, path: "body" } }],
 				},
 			},
 		},
 		...freshnessRevalidationStages(canonicalFilter),
 		{ $match: buildEventLifecycleClause({ asOf: questionDate }) },
-		{ $limit: Math.max(policy.candidateLimit, sessionIds.length * 6) },
+		{ $limit: Math.max(params.candidateLimit, sessionIds.length * 6) },
 		{ $project: EVENT_RESULT_PROJECTION },
 	]
 	let searched: Document[]
@@ -224,16 +169,16 @@ async function selectByTemporalTerms(
 			? byTime
 			: String(left.eventId).localeCompare(String(right.eventId))
 	})
-	const bySession = groupBySession(sessionIds, docs, (doc) => doc.sessionId)
+	const bySession = groupBySession(sessionIds, docs)
 	const score = (doc: Document) =>
 		scoreTemporalCoverageSessionEvent(
 			typeof doc.body === "string" ? doc.body : "",
-			policy.terms,
+			params.terms,
 			doc.timestamp instanceof Date ? doc.timestamp : undefined,
 			questionDate,
 		)
 
-	const selected: SessionScopedTurn[] = []
+	const selected: MemorySearchResult[] = []
 	for (const sessionId of sessionIds) {
 		const sessionDocs = bySession.get(sessionId) ?? []
 		if (sessionDocs.length === 0) continue
@@ -251,102 +196,13 @@ async function selectByTemporalTerms(
 			picked.set(entry.doc, entry.score)
 			if (picked.size >= params.perSession) break
 		}
-		let inSessionRank = 0
 		for (const [doc, docScore] of picked) {
 			const result = mapEventSearchDocToResult(
 				{ ...doc, score: docScore },
 				"turn-text",
 			)
-			if (!result) continue
-			inSessionRank += 1
-			selected.push({ result, sessionId, inSessionRank })
+			if (result) selected.push(result)
 		}
-	}
-	return selected
-}
-
-async function selectByFusedRank(
-	params: ScopedParams,
-	policy: Extract<SessionScopedPolicy, { kind: "fused" }>,
-): Promise<SessionScopedTurn[]> {
-	const { sessionIds } = params
-	const { capabilities } = policy
-	// One aggregate, one outcome (M2 decision 5): a missing input is named
-	// and the selector runs nothing; neither input runs alone.
-	const absent =
-		!capabilities.vectorSearch || policy.embeddingMode !== "automated"
-			? "turn-vector"
-			: !capabilities.textSearch
-				? "turn-text"
-				: !capabilities.rankFusion
-					? "rank-fusion"
-					: null
-	if (absent) {
-		params.onTierOutcome?.({
-			stage: absent,
-			outcome: "not-applicable",
-			reason: "capability-absent",
-		})
-		return []
-	}
-	const { searchFilters, canonicalFilter } = sessionScopedEventFilters({
-		namespace: params.namespace,
-		sessionIds,
-		asOf: policy.asOf,
-	})
-	const lifecycleMatch = buildEventLifecycleClause({ asOf: policy.asOf })
-	// Each input returns every turn in reach, so a session's top turns never
-	// depend on how its turns rank against the other sessions' turns.
-	let turnsInReach: number
-	try {
-		turnsInReach = await eventsCollection(
-			params.db,
-			params.prefix,
-		).countDocuments(
-			{ $and: [canonicalFilter, lifecycleMatch] },
-			{ maxTimeMS: resolveUserSearchMaxTimeMs() },
-		)
-	} catch (err) {
-		throw toTypedSearchError(err, "plan")
-	}
-	if (turnsInReach === 0 || turnsInReach > MONGODB_MAX_NUM_CANDIDATES) {
-		params.onTierOutcome?.({
-			stage: "plan",
-			outcome: "not-applicable",
-			reason: turnsInReach === 0 ? "no-candidates" : "query-shape",
-		})
-		return []
-	}
-	// ENN over the prefiltered turns: the $vectorSearch docs recommend exact
-	// search below 10000 documents, and an ANN queue could still miss a turn.
-	const fused = await runEventRankFusion({
-		db: params.db,
-		prefix: params.prefix,
-		query: policy.query,
-		maxResults: turnsInReach,
-		numCandidates: "exact",
-		capabilities,
-		embeddingMode: policy.embeddingMode,
-		queryEmbeddingModel: policy.queryEmbeddingModel,
-		canonicalFilter,
-		textFilters: searchFilters,
-		lifecycleMatch,
-		consumeWork: tryConsumeSearchWork,
-		denialReason: searchWorkDenialReason,
-		onTierOutcome: params.onTierOutcome,
-	})
-	const bySession = groupBySession(sessionIds, fused, (r) => r.sessionId)
-	const selected: SessionScopedTurn[] = []
-	for (const sessionId of sessionIds) {
-		const ranked = (bySession.get(sessionId) ?? []).toSorted(
-			(left, right) =>
-				right.score - left.score ||
-				timeOf(left.timestamp) - timeOf(right.timestamp) ||
-				String(left.canonicalId).localeCompare(String(right.canonicalId)),
-		)
-		ranked.slice(0, params.perSession).forEach((result, index) => {
-			selected.push({ result, sessionId, inSessionRank: index + 1 })
-		})
 	}
 	return selected
 }

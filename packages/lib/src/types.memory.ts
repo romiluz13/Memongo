@@ -105,13 +105,6 @@ export type MemoryMongoDBConfig = {
 	 *     (`idx_chunks_ttl_expires_at`) deletes them and chunk read
 	 *     surfaces exclude them once expired. Re-projection re-asserts the
 	 *     expiry, so chunks written by older code without one are healed.
-	 *   - conversation windows (`windows/{sessionId}/{index}`) embed their
-	 *     source events' text, so a window expires with its LATEST-expiring
-	 *     event (a window containing any never-expiring event is
-	 *     permanent); expired events are excluded from window text entirely.
-	 *   - session-evidence documents (benchmark ingestion lanes A and B)
-	 *     inherit the latest source-event expiry the same way, with a
-	 *     matching TTL index on `session_chunks`.
 	 *   - all chunk read surfaces (conversation search, bridge search, and
 	 *     direct chunk/event reads) compose the same unexpired guard, so an
 	 *     expired copy stops surfacing immediately instead of waiting for
