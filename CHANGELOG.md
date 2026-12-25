@@ -15,7 +15,7 @@ process before the first forget.
   as facts. Consolidation stores none from messages.
 - **Breaking:** search reads turns, facts, procedures and documents every time and
   orders them on one score. Retune a `minScore` you set.
-- **Breaking:** `queryRewriting` fails startup by name. Retrieval modes, options
+- **Breaking:** `queryRewriting.enabled: true` fails startup by name. Retrieval modes, options
   and indexes that only the benchmark used are gone.
 - Add `POST /v1/forget`: a preview, then permanent deletion of a message and what
   was built from it.
