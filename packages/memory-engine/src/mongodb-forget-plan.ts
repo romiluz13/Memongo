@@ -203,10 +203,17 @@ export async function planForget(params: {
 			copy,
 		})
 	}
+	// An id in another partition carries it, so it cannot be read as our own.
 	const relate = (target: MemoryId, doc: Document, reason: string) => {
-		if (items.has(target.id) || related.has(target.id)) return
-		related.set(target.id, {
-			id: target.id,
+		const id = inPartition(partition, doc)
+			? target.id
+			: `${target.id}?${new URLSearchParams({
+					scope: String(doc.scope ?? "agent"),
+					scopeRef: String(doc.scopeRef ?? `agent:${agentId}`),
+				})}`
+		if (items.has(id) || related.has(id)) return
+		related.set(id, {
+			id,
 			kind: target.kind,
 			text: textOf(target.kind, doc),
 			reason,
@@ -453,6 +460,8 @@ export async function planForget(params: {
 			relate(messageTarget(doc), doc, "repeats a forgotten text")
 		for (const doc of await repeatedIn(facts.current, "value"))
 			relate(facts.target(doc), doc, "repeats a forgotten text")
+		for (const doc of await repeatedIn(procedures.current, "searchText"))
+			relate(procedures.target(doc), doc, "repeats a forgotten text")
 	}
 
 	return { items, related, missing }

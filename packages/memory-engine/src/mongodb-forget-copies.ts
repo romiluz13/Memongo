@@ -211,12 +211,16 @@ export async function scrubAudit(
 		)
 	}
 
+	// A citation proves a copy in any scope; matching text only in this one.
 	const snapshots: Filter<Document>[] = SIDES.flatMap((side) => [
 		...(gone.size > 0
 			? [{ [`${side}.sourceEventIds`]: { $in: forgotten.eventIds } }]
 			: []),
-		...patterns.map((p) => ({ [`${side}.value`]: p })),
-		...patterns.map((p) => ({ [`${side}.searchText`]: p })),
+		...patterns.flatMap((p) =>
+			["value", "searchText"].map((field) =>
+				onSide(side, { scope, scopeRef, [field]: p }),
+			),
+		),
 	])
 	if (snapshots.length > 0) {
 		const rows = await audit
@@ -432,7 +436,12 @@ export async function deleteDerivedText(
 	const texts = [...forgotten.bodies, ...forgotten.values].filter(Boolean)
 	if (texts.length > 0)
 		await recallTracesCollection(db, prefix).deleteMany(
-			{ agentId, $or: texts.map((text) => ({ query: textPattern(text) })) },
+			{
+				agentId,
+				scope: { $in: [partition.scope, null] },
+				scopeRef: { $in: [partition.scopeRef, null] },
+				$or: texts.map((text) => ({ query: textPattern(text) })),
+			},
 			{ session },
 		)
 }

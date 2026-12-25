@@ -323,3 +323,65 @@ describe("forget removes copies", () => {
 		])
 	})
 })
+
+describe("forget stays inside its scope", () => {
+	const theirs = { agentId: AGENT, scope: "user" as const, scopeRef: "user:b" }
+
+	it("keeps another scope's rows that happen to repeat the text", async () => {
+		const fake = forgetFake()
+		await seedMessages(fake, message("m1", BODY))
+		await add(fake, "memory_mutations", {
+			mutationId: "theirs",
+			collectionName: "structured_mem",
+			documentId: "label",
+			agentId: AGENT,
+			oldValue: null,
+			newValue: { ...theirs, type: "fact", key: "label", value: BODY },
+		})
+		await add(fake, "structured_mem_revisions", {
+			...fact("label", BODY),
+			...theirs,
+		})
+		await add(fake, "recall_traces", { ...theirs, traceId: "t2", query: BODY })
+
+		await forget(fake, ["events/m1"])
+
+		expect(
+			fake.findDoc("memory_mutations", { mutationId: "theirs" }),
+		).toBeTruthy()
+		expect(fake.all("structured_mem_revisions")).toHaveLength(1)
+		expect(fake.all("recall_traces")).toHaveLength(1)
+	})
+
+	it("names the scope of a fact elsewhere built from the message", async () => {
+		const fake = forgetFake()
+		await seedMessages(fake, message("m1", BODY))
+		await add(fake, "structured_mem", {
+			...fact("label", "Elsewhere", ["m1"]),
+			...theirs,
+		})
+
+		const receipt = await forget(fake, ["events/m1"])
+
+		expect(receipt.related.map((row) => row.id)).toEqual([
+			"structured:fact:label?scope=user&scopeRef=user%3Ab",
+		])
+		expect(fake.all("structured_mem")).toHaveLength(1)
+	})
+
+	it("relates a procedure that repeats the text", async () => {
+		const fake = forgetFake()
+		await seedMessages(fake, message("m1", BODY))
+		await add(fake, "procedures", {
+			...OWN,
+			procedureId: "collect",
+			name: "Collect a parcel",
+			steps: ["say the label"],
+			searchText: `Collect a parcel. ${BODY}`,
+		})
+
+		const receipt = await forget(fake, ["events/m1"])
+
+		expect(receipt.related.map((row) => row.id)).toEqual(["procedure:collect"])
+	})
+})
