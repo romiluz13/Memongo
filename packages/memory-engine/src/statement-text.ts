@@ -18,12 +18,27 @@ export function saysSomething(value: string): boolean {
 	return words.length > 1 || (words.length === 1 && !EMPTY_VALUE.test(words[0]))
 }
 
-// A cut fact is worse than a long one, so a period ends a sentence only before a
-// capital or a letter without case, and not after an abbreviation, an initial or
-// a list number. A line that ends in a colon goes on. The lookbehind is bounded to
-// stay linear over long blank runs.
-const SENTENCE_BREAK =
-	/(?<=[!?])\s+|(?<=\.)(?<!(?<![\p{L}\p{N}'’])(?:\p{L}|[Mm]rs?|[Mm]s|[Dd]r|[Pp]rof|[Ss]t|[Mm]t|[Jj]r|[Ss]r|[Nn]o|[Ii]nc|[Ll]td|[Cc]o|[Cc]orp|[Vv]s|[Ee]tc|[Aa]pprox)\.)(?<!(?:^|\n)[ \t]*\d{1,3}\.)\s+(?=["'“‘([]{0,3}[\p{Lu}\p{Lo}])|(?<!:[ \t\r\n]{0,8})\n+/u
+// Words a new sentence commonly opens with. "Will" and "May" are left out because
+// they are also names that follow a title.
+const OPENERS =
+	"A|An|The|This|That|These|Those|Some|All|Each|Every|Another|I|It|Its|We|You|He|She|They|My|Our|Your|His|Her|Their|There|Here|And|But|Or|So|Also|Then|Now|If|When|While|Because|Since|After|Before|However|Although|Anyway|Actually|Please|Thanks|Thank|Otherwise|Finally|For|In|On|At|With|From|What|How|Why|Where|Who|Which|Can|Could|Would|Should|Do|Does|Did|Is|Are|Am|Was|Were|Have|Has|Help|Give|Tell|Show|Find|Write|Make|Book|Suggest|Recommend|Let|Remind"
+
+// A cut fact is worse than a long one, so where a mark may belong to a word
+// (an abbreviation nobody listed, "Yahoo!") the text stays whole.
+const SENTENCE_BREAK = new RegExp(
+	[
+		String.raw`(?<=\?)\s+`,
+		String.raw`(?<=!)(?!\s+["'“‘([]{0,3}\p{Lu})\s+`,
+		// A period or "!" before an opener, unless it closes an initial or a list number.
+		String.raw`(?<=[.!])(?<!(?<![\p{L}\p{N}'’])\p{L}\.)(?<!(?:^|\n)[ \t]*\d{1,3}\.)(?=\s+["'“‘([]{0,3}(?:${OPENERS})(?![\p{L}\p{N}]))\s+`,
+		// Scripts without case have no openers to look for.
+		String.raw`(?<=\p{Lo}\.)\s+(?=\p{Lo})`,
+		// A line that ends in a colon goes on. The lookbehind is bounded to stay
+		// linear over long blank runs.
+		String.raw`(?<!:[ \t\r\n]{0,8})\n+`,
+	].join("|"),
+	"u",
+)
 
 // Judged at the first sentence mark: text left unsplit may carry a later question.
 export function opensWithQuestion(text: string): boolean {

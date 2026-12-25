@@ -747,10 +747,13 @@ Fixes for the reviewer's blocking findings on #122. No index or collection is dr
 
 ## Fewer facts are stored from conversations
 
-- Only messages from the user are promoted, one statement per message, at most 700 characters.
-- "Remember", "note" or "keep in mind" must open the message. "Remember to buy milk", "Remember when we met?" and "Do you remember my name?" store nothing.
-- The words "critical", "always" or "never" alone no longer make a message a critical fact.
-- Statements stored by an earlier version stay stored. The old critical-word rows no longer appear in the Active Slate.
+- The built-in patterns, which need no LLM, take facts, preferences, project notes and decisions only from the user's messages. Procedures still come from assistant messages. With an LLM configured, its fact extractor still reads messages of every role.
+- A statement stored by the patterns is at most 700 characters. One message can give one statement of each kind, such as a fact and a preference.
+- A "remember", "note" or "keep in mind" instruction must open the message, optionally after "please". "Note" and "keep in mind" also need "that", "this" or a colon.
+- "Remember to buy milk", "Remember when we met?" and "Do you remember my name?" store nothing.
+- A statement ends at a line break (unless the line ends in a colon), at "?", or at "." or "!" before a common sentence opener such as "The" or "I". "!" also ends it before a lowercase word. When in doubt the text is kept, so a stored statement can run past one sentence.
+- Words such as "war", "crisis", "emergency", "evacuation", "attack", "shelter", "danger", "outage", "incident" or "blocker" no longer store a message as a critical fact.
+- Statements stored by an earlier version stay stored. The old critical-word rows no longer appear in the Active Slate or the active-critical search lane; other searches can still return them.
 
 ## Startup and indexes
 
