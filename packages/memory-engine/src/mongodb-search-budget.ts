@@ -485,19 +485,6 @@ export function refundSearchAggregations(count: number): void {
 	}
 }
 
-/**
- * #101: why the active budget refused a consume — the wall-clock deadline
- * when it has passed, otherwise the exhausted resource.
- */
-export function searchBudgetDenialReason(
-	kind: "aggregations" | "embeds",
-): SearchBudgetReason {
-	if (isPastDeadline(budgetStorage.getStore())) {
-		return "budget-deadline"
-	}
-	return kind === "aggregations" ? "budget-aggregations" : "budget-embeds"
-}
-
 /** #101: consume one aggregation or throw a typed denial (never an empty result). */
 export function consumeSearchAggregationOrThrow(stage: SearchStage): void {
 	consumeSearchWorkOrThrow(stage, { aggregations: 1, embeds: 0 })
