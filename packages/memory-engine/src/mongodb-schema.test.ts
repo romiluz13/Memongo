@@ -42,6 +42,16 @@ function mockCollection(name: string): Collection {
 	} as unknown as Collection
 }
 
+function listsIndexes(
+	db: Db,
+	collectionName: string,
+	...names: string[]
+): void {
+	vi.mocked(db.collection(collectionName).listIndexes).mockImplementation(
+		() => ({ toArray: async () => names.map((name) => ({ name })) }) as never,
+	)
+}
+
 function mockDb(
 	existingCollections: string[] = [],
 	versionArray: unknown = [8, 3, 0, 0],
@@ -508,6 +518,7 @@ describe("ensureCollections", () => {
 describe("ensureStandardIndexes", () => {
 	it("creates all standard indexes on chunks, KB, and structured_mem", async () => {
 		const db = mockDb()
+		listsIndexes(db, "test_memory_jobs", "idx_memory_jobs_claim")
 		const count = await ensureStandardIndexes(db, "test_")
 
 		const chunks = db.collection("test_chunks") as unknown as {
@@ -925,13 +936,38 @@ describe("ensureStandardIndexes", () => {
 				partialFilterExpression: {
 					status: { $in: ["pending-review", "promoting"] },
 				},
+				collation: { locale: "simple" },
 			},
 		)
-		// The same-named index with the old single-status filter is dropped
-		// first (same name + different options = IndexOptionsConflict).
-		expect(quarantine.dropIndex).toHaveBeenCalledWith(
-			"idx_memory_quarantine_ttl_pending",
+	})
+
+	it("replaces a quarantine TTL index with an outdated filter under a new name", async () => {
+		const db = mockDb()
+		const quarantine = db.collection("test_memory_quarantine")
+		vi.mocked(quarantine.listIndexes).mockImplementation(
+			() =>
+				({
+					toArray: async () => [
+						{
+							name: "idx_memory_quarantine_ttl_pending",
+							key: { createdAt: 1 },
+							expireAfterSeconds: 30 * 24 * 60 * 60,
+							partialFilterExpression: { status: "pending-review" },
+						},
+					],
+				}) as never,
 		)
+		await ensureStandardIndexes(db, "test_")
+
+		expect(quarantine.createIndex).toHaveBeenCalledWith(
+			{ createdAt: 1 },
+			expect.objectContaining({
+				name: "idx_memory_quarantine_ttl_pending_v2",
+			}),
+		)
+		expect(vi.mocked(quarantine.dropIndex).mock.calls).toEqual([
+			["idx_memory_quarantine_ttl_pending"],
+		])
 	})
 
 	it("honors quarantineRetentionDays override and explicit 0 disables the TTL (C-004)", async () => {
@@ -1401,6 +1437,8 @@ describe("TTL index convergence (F1)", () => {
 			createIndex: ReturnType<typeof vi.fn>
 			dropIndex: ReturnType<typeof vi.fn>
 		}
+		listsIndexes(db, "test_relevance_runs", "idx_relruns_ttl")
+		listsIndexes(db, "test_relevance_artifacts", "idx_relart_ttl")
 		await ensureStandardIndexes(db, "test_", { relevanceRetentionDays: 0 })
 		expect(runs.dropIndex).toHaveBeenCalledWith("idx_relruns_ttl")
 		expect(artifacts.dropIndex).toHaveBeenCalledWith("idx_relart_ttl")
@@ -1420,6 +1458,8 @@ describe("TTL index convergence (F1)", () => {
 			createIndex: ReturnType<typeof vi.fn>
 			dropIndex: ReturnType<typeof vi.fn>
 		}
+		listsIndexes(db, "test_files", "idx_files_ttl")
+		listsIndexes(db, "test_episodes", "idx_episodes_ttl_updated")
 		await ensureStandardIndexes(db, "test_", {
 			memoryTtlDays: 0,
 			episodesRetentionDays: 0,
@@ -1443,6 +1483,9 @@ describe("TTL index convergence (F1)", () => {
 describe("P3.8 index hygiene", () => {
 	it("drops the three strict-prefix-redundant indexes and never recreates them", async () => {
 		const db = mockDb()
+		listsIndexes(db, "test_chunks", "idx_chunks_path")
+		listsIndexes(db, "test_structured_mem", "idx_structured_agentid")
+		listsIndexes(db, "test_relations", "idx_relations_agent_scope_scoperef")
 		await ensureStandardIndexes(db, "test_")
 
 		const chunks = db.collection("test_chunks") as unknown as {

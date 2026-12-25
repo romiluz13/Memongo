@@ -19,6 +19,7 @@ import {
 // ---------------------------------------------------------------------------
 
 import {
+	dropIndexesIfPresent,
 	ensureTtlIndex,
 	handleUniqueIndexCreationError,
 } from "./mongodb-schema-index-utils.js"
@@ -36,11 +37,7 @@ export async function ensureCoreStandardIndexes(
 	// and of the ESR compound below, so it was pure write amplification. Drop
 	// it explicitly: removing it from the spec alone would leave it live on
 	// existing deployments (the structured_mem create/drop dance precedent).
-	try {
-		await chunks.dropIndex("idx_chunks_path")
-	} catch {
-		// Index may not exist — safe to ignore
-	}
+	await dropIndexesIfPresent(chunks, ["idx_chunks_path"])
 	// ESR compound for chunk reads: equality on (agentId, path), sort on
 	// startLine (readConversationChunk / readBridgeChunk previously filtered
 	// path only and sorted in memory).
@@ -98,22 +95,14 @@ export async function ensureCoreStandardIndexes(
 	} else {
 		// Ensure no ghost TTL index from a previous config
 		const files = filesCollection(db, prefix)
-		try {
-			await files.dropIndex("idx_files_ttl")
-		} catch {
-			// Index may not exist — safe to ignore
-		}
+		await dropIndexesIfPresent(files, ["idx_files_ttl"])
 	}
 
 	// Knowledge Base indexes
 	const kb = kbCollection(db, prefix)
 	// Migrate the old globally-unique hash index to the tenant-scoped one —
 	// otherwise it keeps enforcing cross-tenant uniqueness on upgraded clusters.
-	try {
-		await kb.dropIndex("uq_kb_hash")
-	} catch {
-		// Index may not exist — safe to ignore.
-	}
+	await dropIndexesIfPresent(kb, ["uq_kb_hash"])
 	try {
 		// Unique per tenant (scopeRef), not globally — otherwise one tenant's
 		// content hash blocks another tenant from ingesting the same content.
@@ -147,23 +136,17 @@ export async function ensureCoreStandardIndexes(
 	const kbChunks = kbChunksCollection(db, prefix)
 	await kbChunks.createIndex({ docId: 1 }, { name: "idx_kbchunks_docid" })
 	applied++
-	// Migrate the old globally-unique path+lines index to the tenant-scoped one.
-	try {
-		await kbChunks.dropIndex("uq_kbchunks_path_lines")
-	} catch {
-		// Index may not exist — safe to ignore.
-	}
 	// W07: widen the tenant-scoped unique chunk key with the emission ordinal.
 	// Multiple segments of one long source line share {startLine, endLine}, so
 	// the 4-field key rejected all but the last segment of such lines (the
 	// bulkWrite's unordered upserts raced on the unique index). The old index
 	// already enforced uniqueness on the 4-field prefix, so no existing data
 	// can violate the widened key — drop and recreate is a safe migration.
-	try {
-		await kbChunks.dropIndex("uq_kbchunks_scope_path_lines")
-	} catch {
-		// Index may not exist on a fresh install — safe to ignore.
-	}
+	// uq_kbchunks_path_lines is the older, globally-unique form.
+	await dropIndexesIfPresent(kbChunks, [
+		"uq_kbchunks_path_lines",
+		"uq_kbchunks_scope_path_lines",
+	])
 	try {
 		await kbChunks.createIndex(
 			{ scopeRef: 1, path: 1, startLine: 1, endLine: 1, ordinal: 1 },
@@ -179,16 +162,10 @@ export async function ensureCoreStandardIndexes(
 	// Structured Memory indexes
 	const structured = structuredMemCollection(db, prefix)
 	// Migrate old unique index (type+key) to agent-scoped unique key.
-	try {
-		await structured.dropIndex("uq_structured_type_key")
-	} catch {
-		// Index may not exist — safe to ignore.
-	}
-	try {
-		await structured.dropIndex("uq_structured_agent_type_key")
-	} catch {
-		// Index may not exist — safe to ignore.
-	}
+	await dropIndexesIfPresent(structured, [
+		"uq_structured_type_key",
+		"uq_structured_agent_type_key",
+	])
 	try {
 		await structured.createIndex(
 			{ agentId: 1, scope: 1, scopeRef: 1, type: 1, key: 1 },
@@ -210,11 +187,7 @@ export async function ensureCoreStandardIndexes(
 	// P3.8: idx_structured_agentid retired — a strict prefix of the unique
 	// (agentId, scope, scopeRef, type, key) index and of
 	// idx_structured_agent_source_event, so it was pure write amplification.
-	try {
-		await structured.dropIndex("idx_structured_agentid")
-	} catch {
-		// Index may not exist — safe to ignore
-	}
+	await dropIndexesIfPresent(structured, ["idx_structured_agentid"])
 	await structured.createIndex({ tags: 1 }, { name: "idx_structured_tags" })
 	applied++
 	await structured.createIndex(
@@ -279,11 +252,7 @@ export async function ensureCoreStandardIndexes(
 		})
 		applied++
 	} else {
-		try {
-			await relevanceRuns.dropIndex("idx_relruns_ttl")
-		} catch {
-			// Index may not exist — safe to ignore
-		}
+		await dropIndexesIfPresent(relevanceRuns, ["idx_relruns_ttl"])
 		await relevanceRuns.createIndex({ ts: 1 }, { name: "idx_relruns_ts" })
 		applied++
 	}
@@ -303,11 +272,7 @@ export async function ensureCoreStandardIndexes(
 		})
 		applied++
 	} else {
-		try {
-			await relevanceArtifacts.dropIndex("idx_relart_ttl")
-		} catch {
-			// Index may not exist — safe to ignore
-		}
+		await dropIndexesIfPresent(relevanceArtifacts, ["idx_relart_ttl"])
 		await relevanceArtifacts.createIndex({ ts: 1 }, { name: "idx_relart_ts" })
 		applied++
 	}

@@ -1,5 +1,6 @@
 // $jsonSchema collection validators + ensureCollections (P4.3 split from mongodb-schema.ts).
-import type { Db, Document } from "mongodb"
+import { isDeepStrictEqual } from "node:util"
+import type { CollectionInfo, Db, Document } from "mongodb"
 import { createSubsystemLogger } from "@memongo/lib"
 
 const log = createSubsystemLogger("memory:mongodb:schema")
@@ -170,12 +171,27 @@ export async function ensureSchemaValidation(
 	db: Db,
 	prefix: string,
 ): Promise<void> {
+	const existing = new Map(
+		(await db.listCollections({}, { nameOnly: false }).toArray()).map(
+			(info) => [info.name, (info as CollectionInfo).options],
+		),
+	)
 	const failures: string[] = []
 	for (const [baseName, validator] of Object.entries(VALIDATED_COLLECTIONS)) {
 		if (baseName === "memory_evidence" && !isEvidenceMirrorEnabled()) {
 			continue
 		}
 		const collName = `${prefix}${baseName}`
+		// collMod is refused while another starting process builds an index on
+		// the collection, so send it only when something would change.
+		const applied = existing.get(collName)
+		if (
+			applied?.validationLevel === "moderate" &&
+			applied.validationAction === "error" &&
+			isDeepStrictEqual(applied.validator, validator)
+		) {
+			continue
+		}
 		try {
 			await db.command({
 				collMod: collName,
