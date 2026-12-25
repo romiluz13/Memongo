@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto"
-import { createReadStream } from "node:fs"
 import path from "node:path"
 import type { FSWatcher } from "chokidar"
 import {
@@ -22,33 +21,24 @@ import type {
 	ResolvedMemoryBackendConfig,
 	ResolvedMongoDBConfig,
 } from "./backend-config.js"
-import { resolveSearchDefaultScope } from "./backend-config.js"
 import { normalizeExtraMemoryPaths } from "./internal.js"
 import type { AdmissionToken } from "./mongodb-erasure-epoch.js"
 import { type MemoryStats } from "./mongodb-analytics.js"
 import { MongoDBChangeStreamWatcher } from "./mongodb-change-stream.js"
-import { searchEpisodes } from "./mongodb-episodes.js"
-import { checkAutoEpisodeTriggers } from "./mongodb-episodes.js"
-import { recallConversation as recallConversationCore } from "./mongodb-conversation-recall.js"
 import {
 	importConversationDataset,
 	resolveConversationDatasetPath,
 } from "./mongodb-conversation-import.js"
 import type { OperationRunContext } from "./mongodb-operation-accounting.js"
-import { searchKB } from "./mongodb-kb-search.js"
 import type {
 	ProcedureEntry,
 	ProcedureLifecyclePatch,
 } from "./mongodb-procedures.js"
-import { buildDiscoveryProjection } from "./mongodb-discovery-projections.js"
 import type {
 	SearchBarrierRequest,
 	SearchBarrierResult,
 } from "./mongodb-search-barrier.js"
-import { hydrateActiveSlate } from "./mongodb-active-slate.js"
-import { buildContextBundle as composeContextBundle } from "./mongodb-context-bundle.js"
 import { type ProfileSynthesis } from "./mongodb-profile.js"
-import { invalidateQueryCache } from "./mongodb-query-cache.js"
 import type { QueryCacheInvalidationCoalescer } from "./mongodb-query-cache-invalidation.js"
 import {
 	MongoDBRelevanceRuntime,
@@ -56,8 +46,6 @@ import {
 	type RelevanceSampleState,
 	type RelevanceSourceScope,
 } from "./mongodb-relevance.js"
-import { applyPostRetrievalScoring } from "./mongodb-post-retrieval-scoring.js"
-import { resolveDecompositionMode } from "./mongodb-query-decomposition.js"
 import { type RetrievalPath } from "./mongodb-retrieval-planner.js"
 import {
 	type DeploymentFacts,
@@ -102,13 +90,6 @@ import type {
 	StructuredMemoryEntry,
 	StructuredMemoryLifecyclePatch,
 } from "./mongodb-structured-memory.js"
-import { searchStructuredMemory } from "./mongodb-structured-memory.js"
-import { syncToMongoDB } from "./mongodb-sync.js"
-import { emitTelemetry } from "./mongodb-telemetry.js"
-import { traceReasoningChain } from "./mongodb-reasoning-chain.js"
-import { scanNovelty } from "./mongodb-novelty.js"
-import { consolidateMemory } from "./mongodb-consolidator.js"
-import { expandSearchContext } from "./mongodb-context-expansion.js"
 import type {
 	ConversationRecallRequest,
 	ConversationRecallResponse,
@@ -152,7 +133,6 @@ import type {
 } from "./mongodb-manager-write.js"
 import { type V2Status } from "./mongodb-manager-admin.js"
 import type { TenantErasureReceipt } from "./mongodb-erasure.js"
-import { searchV2 } from "./mongodb-search-v2.js"
 import type { MongoDBManagerHost } from "./mongodb-manager-host.js"
 import { MongoDBManagerLifecycleOps } from "./mongodb-manager-lifecycle.js"
 import {
