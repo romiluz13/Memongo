@@ -534,8 +534,8 @@ describe("consolidation job failures are durable, with retry state", () => {
 					accounting: "engine-query-work",
 					aggregations: 1,
 					embeds: 0,
-					maxAggregations: 207,
-					maxEmbeds: 207,
+					maxAggregations: 235,
+					maxEmbeds: 235,
 				},
 			},
 		})

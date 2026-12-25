@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { writeFileSync } from "node:fs"
 import { BSON, Collection, type Document, MongoClient } from "mongodb"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
-import { consolidateMemory, matchPatterns } from "./mongodb-consolidator.js"
+import { consolidateMemory } from "./mongodb-consolidator.js"
 import { deleteAllForAgent } from "./mongodb-erasure.js"
 import { ensureCollections } from "./mongodb-schema.js"
 import { writeStructuredMemory } from "./mongodb-structured-memory.js"
@@ -28,10 +28,14 @@ vi.mock("./mongodb-graph.js", async (importOriginal) => ({
 		},
 	})),
 }))
-vi.mock("./mongodb-llm-enrichment.js", async (importOriginal) => ({
-	...(await importOriginal<typeof import("./mongodb-llm-enrichment.js")>()),
-	isExtractionLlmDisabled: () => true,
-}))
+vi.mock("./mongodb-llm-enrichment.js", async (importOriginal) => {
+	const { echoModel } = await import("./test-helpers/echo-model.js")
+	return {
+		...(await importOriginal<typeof import("./mongodb-llm-enrichment.js")>()),
+		isExtractionLlmDisabled: () => false,
+		resolveEnrichmentProvider: () => echoModel,
+	}
+})
 const uri = process.env.MEMONGO_TEST_MONGODB_URI
 if (
 	!uri ||
@@ -263,7 +267,7 @@ describe("ordinary consolidated structured writes on the owned database", () => 
 		expect(actual.structured_mem).toHaveLength(1)
 		expect(actual.structured_mem[0]).toMatchObject({
 			revision: 2,
-			key: matchPatterns(content)?.key,
+			key: "fact-06ab4e8d0f51",
 			value: content,
 		})
 		expect(actual.structured_mem_revisions).toHaveLength(1)

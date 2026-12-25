@@ -238,7 +238,7 @@ async function seed(family: Family) {
 				: family === "promote"
 					? "I prefer jasmine tea after dinner"
 					: "meeting notes",
-		role: "user",
+		role: "assistant",
 		timestamp: now,
 		importance: 1,
 		createdAt: now,

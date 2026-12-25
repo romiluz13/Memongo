@@ -332,8 +332,8 @@ describe("consolidation runs on one search ledger", () => {
 			accounting: "engine-query-work",
 			aggregations: 1,
 			embeds: 0,
-			maxAggregations: 205,
-			maxEmbeds: 205,
+			maxAggregations: 225,
+			maxEmbeds: 225,
 		})
 	})
 

@@ -2,10 +2,11 @@ import { randomUUID } from "node:crypto"
 import { writeFileSync } from "node:fs"
 import { Collection, type Document, MongoClient } from "mongodb"
 import { afterAll, beforeAll, expect, it, vi } from "vitest"
-import { consolidateMemory, matchPatterns } from "./mongodb-consolidator.js"
+import { consolidateMemory } from "./mongodb-consolidator.js"
 import type { EnrichmentProvider } from "./mongodb-llm-enrichment.js"
 import { ensureCollections } from "./mongodb-schema.js"
 import { captureAdmissionToken } from "./mongodb-write-fence.js"
+import { echoExtraction } from "./test-helpers/echo-model.js"
 const transport = vi.hoisted(() => ({
 	calls: [] as string[],
 	unexpected: [] as string[],
@@ -38,6 +39,8 @@ vi.mock("./mongodb-llm-enrichment.js", async (importOriginal) => ({
 	resolveEnrichmentProvider: (): EnrichmentProvider => ({
 		name: "owned-local-contradiction-fixture",
 		async chatCompletion(request) {
+			const echoed = echoExtraction(request.messages)
+			if (echoed) return echoed
 			const prompt = request.messages[0]?.content ?? ""
 			const kind = prompt.includes("strict entailment")
 				? "deduction"
@@ -91,11 +94,6 @@ function evidence(label: string, data: unknown) {
 }
 beforeAll(async () => {
 	evidence("fixture-worker", { fixturePid: process.pid })
-	expect(matchPatterns(body)).toEqual({
-		type: "fact",
-		key: "moving to Paris",
-		value: body,
-	})
 	await client.connect()
 	await ensureCollections(db, prefix)
 	await db.collection(`${prefix}consolidation_runs`).createIndex(
@@ -122,8 +120,7 @@ afterAll(async () => {
 })
 async function seed(
 	agentId: string,
-	candidateType = "fact",
-	candidateKey = "moving to Paris",
+	candidateKey = "fact-bc606b5e21e9",
 	candidateBody = body,
 ) {
 	transport.calls.length = 0
@@ -142,7 +139,7 @@ async function seed(
 			{ key: "city", value: "Lives in London", state: "active" },
 		].map((d) => ({
 			...d,
-			type: d.key === "city" ? "fact" : candidateType,
+			type: "fact",
 			agentId,
 			scope: "agent",
 			scopeRef: `agent:${agentId}`,
@@ -203,26 +200,15 @@ for (const mode of [
 	"retirement-audit-fault",
 	"target-stale",
 	"happy",
-	"decision-happy",
-	"decision-stale",
 	"quality-drop",
 ] as const) {
 	it(`${mode}: rejected candidate cannot retire an observed target`, async () => {
 		const agentId = `agent-${randomUUID()}`
-		const decisionCandidate = mode.startsWith("decision-")
-		const currentBody = decisionCandidate
-			? "We decided moving to Paris"
-			: mode === "quality-drop"
-				? "The project uses strict TypeScript"
-				: body
+		const currentBody =
+			mode === "quality-drop" ? "The project uses strict TypeScript" : body
 		const currentKey =
-			mode === "quality-drop" ? "strict TypeScript" : "moving to Paris"
-		await seed(
-			agentId,
-			decisionCandidate ? "decision" : "fact",
-			currentKey,
-			currentBody,
-		)
+			mode === "quality-drop" ? "fact-8d3a5bfd2a74" : "fact-bc606b5e21e9"
+		await seed(agentId, currentKey, currentBody)
 		const col = db.collection(`${prefix}structured_mem`)
 		const originalTarget = await col.findOne({ agentId, key: "city" })
 		let forced = false
@@ -295,7 +281,7 @@ for (const mode of [
 				return originalInsert.apply(this, args)
 			})
 		}
-		if (mode === "target-stale" || mode === "decision-stale") {
+		if (mode === "target-stale") {
 			// A real outside mutation after provider preparation and before candidate admission.
 			vi.spyOn(Collection.prototype, "aggregate").mockImplementation(function (
 				this: Collection<Document>,
@@ -341,7 +327,7 @@ for (const mode of [
 		})
 		expect(transport.unexpected).toEqual([])
 		expect(transport.contradictions).toBe(2)
-		if (mode === "happy" || mode === "decision-happy") {
+		if (mode === "happy") {
 			expect(error).toBeUndefined()
 			expect(actual.query_cache).toHaveLength(0)
 			expect(actual.structured_mem_revisions).toHaveLength(2)
@@ -364,7 +350,7 @@ for (const mode of [
 			expect(actual.query_cache).toHaveLength(1)
 			if (mode !== "quality-drop") expect(forced).toBe(true)
 			expect(actual.structured_mem.find((d) => d.key === "city")).toEqual(
-				mode === "target-stale" || mode === "decision-stale"
+				mode === "target-stale"
 					? { ...originalTarget, value: "Lives in Oslo", revision: 3 }
 					: originalTarget,
 			)

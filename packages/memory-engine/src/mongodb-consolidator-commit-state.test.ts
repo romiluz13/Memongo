@@ -4,8 +4,8 @@
 // failures, so the commit report is checked against the collection state the
 // run really left behind.
 //
-// Stubbed seams (not collection accessors): the enrichment provider (none
-// configured: the declared deterministic-only mode), the graph projection
+// Stubbed seams (not collection accessors): the enrichment provider (a model
+// that states each user message back as a fact), the graph projection
 // (its own suites cover it) and the novelty scan (switchable, for a failure
 // before any write).
 import type { Document } from "mongodb"
@@ -14,10 +14,13 @@ import { consolidateMemory } from "./mongodb-consolidator.js"
 import { SearchLaneError } from "./search-outcomes.js"
 import { createStatefulMongoFake } from "./test-helpers/stateful-mongo-fake.js"
 
-vi.mock("./mongodb-llm-enrichment.js", async (importOriginal) => ({
-	...(await importOriginal<Record<string, unknown>>()),
-	resolveEnrichmentProvider: () => null,
-}))
+vi.mock("./mongodb-llm-enrichment.js", async (importOriginal) => {
+	const { echoModel } = await import("./test-helpers/echo-model.js")
+	return {
+		...(await importOriginal<Record<string, unknown>>()),
+		resolveEnrichmentProvider: () => echoModel,
+	}
+})
 
 vi.mock("./mongodb-graph.js", async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),

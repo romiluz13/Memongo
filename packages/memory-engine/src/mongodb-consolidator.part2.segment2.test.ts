@@ -1,5 +1,6 @@
 import type { Collection, Db, Document, UpdateResult } from "mongodb"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { echoModel } from "./test-helpers/echo-model.js"
 
 // ---------------------------------------------------------------------------
 // Mock helpers
@@ -98,7 +99,7 @@ vi.mock("./mongodb-graph.js", () => ({
 }))
 
 const { resolveEnrichmentProviderMock } = vi.hoisted(() => ({
-	resolveEnrichmentProviderMock: vi.fn<() => unknown>(() => null),
+	resolveEnrichmentProviderMock: vi.fn<() => unknown>(),
 }))
 
 vi.mock("./mongodb-llm-enrichment.js", async () => {
@@ -128,6 +129,8 @@ vi.mock("./mongodb-consolidation-adjudication.js", async () => {
 		adjudicateFactMerge: adjudicateFactMergeMock,
 	}
 })
+
+resolveEnrichmentProviderMock.mockImplementation(() => echoModel)
 
 describe("consolidateMemory", () => {
 	beforeEach(() => {
@@ -457,104 +460,6 @@ describe("consolidateMemory", () => {
 		expect(result.orientStats?.byRole).toEqual([{ role: "user", count: 1 }])
 	})
 
-	it("matches 8 category patterns (Phase 2 — Extract)", async () => {
-		const { consolidateMemory } = await import("./mongodb-consolidator.js")
-		const { writeStructuredMemory } = await import(
-			"./mongodb-structured-memory.js"
-		)
-		const consolidationRunsCol = mockCollection({
-			findOne: vi.fn(async () => null),
-		})
-		const events = [
-			{ eventId: "e-decision", body: "I decided to use Bun", role: "user" },
-			{ eventId: "e-preference", body: "I prefer dark mode", role: "user" },
-			{ eventId: "e-fact", body: "The API uses port 3000", role: "user" },
-			{
-				eventId: "e-contact",
-				body: "Contact John at john@acme.com for support",
-				role: "user",
-			},
-			{
-				eventId: "e-todo",
-				body: "TODO: fix the login bug by Friday",
-				role: "user",
-			},
-			{
-				eventId: "e-milestone",
-				body: "We shipped v2.0 today",
-				role: "user",
-			},
-			{
-				eventId: "e-problem",
-				body: "There is a bug in the auth module",
-				role: "user",
-			},
-			{
-				eventId: "e-emotional",
-				body: "I'm frustrated with the deployment process",
-				role: "user",
-			},
-		].map((e) => ({
-			...e,
-			agentId: "agent-1",
-			timestamp: new Date(),
-		}))
-
-		const eventsCol = mockCollection({
-			find: vi.fn(() => ({
-				sort: vi.fn(() => ({
-					limit: vi.fn(() => ({
-						toArray: vi.fn(async () => events),
-					})),
-				})),
-			})),
-			updateMany: vi.fn(
-				async () => ({ modifiedCount: events.length }) as UpdateResult,
-			),
-			aggregate: vi.fn(() => ({
-				toArray: vi.fn(async () => [
-					{ unprocessed: [{ n: 8 }], byType: [], topTopics: [] },
-				]),
-			})),
-		})
-		const structuredCol = mockCollection({
-			findOne: vi.fn(async () => null),
-			aggregate: vi.fn(() => ({
-				toArray: vi.fn(async () => []),
-			})),
-		})
-		const db = mockDb({
-			test_consolidation_runs: consolidationRunsCol,
-			test_events: eventsCol,
-			test_structured_mem: structuredCol,
-		})
-
-		const result = await consolidateMemory({
-			db,
-			prefix: "test_",
-			agentId: "agent-1",
-			options: { minCombinedScore: 0 },
-		})
-
-		// All 8 events should match their respective categories and get promoted
-		expect(result.factsPromoted).toBe(8)
-		expect(writeStructuredMemory).toHaveBeenCalledTimes(8)
-
-		// Verify categories were extracted
-		const calls = (writeStructuredMemory as ReturnType<typeof vi.fn>).mock.calls
-		const types = calls.map(
-			(c: Array<{ entry: { type: string } }>) => c[0].entry.type,
-		)
-		expect(types).toContain("decision")
-		expect(types).toContain("preference")
-		expect(types).toContain("fact")
-		expect(types).toContain("contact")
-		expect(types).toContain("todo")
-		expect(types).toContain("milestone")
-		expect(types).toContain("problem")
-		expect(types).toContain("emotional")
-	})
-
 	it("uses similarity check to decide ADD vs NOOP (Phase 2 — Decide)", async () => {
 		const { consolidateMemory } = await import("./mongodb-consolidator.js")
 		const { writeStructuredMemory } = await import(
@@ -635,9 +540,9 @@ describe("consolidateMemory", () => {
 							{
 								eventId: "e1",
 								agentId: "agent-1",
-								body: "some event without pattern match",
+								body: "an assistant reply",
 								timestamp: new Date(),
-								role: "user",
+								role: "assistant",
 							},
 						]),
 					})),
@@ -733,9 +638,9 @@ describe("consolidateMemory", () => {
 							{
 								eventId: "e1",
 								agentId: "agent-1",
-								body: "some event without pattern match",
+								body: "an assistant reply",
 								timestamp: new Date(),
-								role: "user",
+								role: "assistant",
 							},
 						]),
 					})),

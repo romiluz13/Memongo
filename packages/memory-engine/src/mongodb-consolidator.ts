@@ -3,8 +3,8 @@
  *
  *   Phase 0 — Gate: rate limiter + event count check
  *   Phase 1 — Orient: $facet parallel stats (unprocessed count, roles, top scopes)
- *   Phase 2 — Extract + Decide: 8-category pattern matching + $vectorSearch
- *             similarity-based ADD/NOOP decisions
+ *   Phase 2 — Extract + Decide: the configured model reads each user message
+ *             (no model, no fact) + $vectorSearch similarity-based ADD/NOOP
  *   Phase 3 — Deduction: stub for future LLM agent
  *   Phase 4 — Induction: stub for future LLM agent
  *   Phase 5 — Prune + Profile: near-duplicate merge via $vectorSearch (> 0.92)
@@ -20,7 +20,7 @@
  * @module mongodb-consolidator
  */
 
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { startConsolidationHeartbeat } from "./consolidation-heartbeat.js"
 import type { ClientSession, Collection, Db, Document } from "mongodb"
 import {
@@ -36,12 +36,6 @@ import {
 	runWithSearchBudget,
 } from "./mongodb-search-budget.js"
 import { toTypedSearchError } from "./search-outcomes.js"
-import {
-	clipStatement,
-	opensWithQuestion,
-	saysSomething,
-	splitStatements,
-} from "./statement-text.js"
 import {
 	attachCommitReport,
 	type CommitState,
@@ -78,6 +72,7 @@ import {
 import { recordProjectionRun } from "./mongodb-ops.js"
 import { emitTelemetry } from "./mongodb-telemetry.js"
 import {
+	extractSessionEnrichment,
 	isExtractionLlmDisabled,
 	resolveEnrichmentProvider,
 } from "./mongodb-llm-enrichment.js"
@@ -109,7 +104,6 @@ import {
 	MemoryQuarantinedWriteError,
 	structuredEntryFromDoc,
 	structuredEntryInjectionText,
-	type StructuredMemoryType,
 } from "./mongodb-structured-memory.js"
 import {
 	CONFIDENCE_BY_SOURCE,
@@ -150,10 +144,14 @@ const DEFAULT_ACCESS_WEIGHT = 0
 // a scan FAILURE never reaches it, because scanNovelty throws and the run fails.
 const UNSCORED_NOVELTY = 0.5
 // One search ledger covers a whole consolidation run. The ceiling is the
-// run's own probe bounds (1 entity search, 30 novelty probes, up to maxEvents
-// similarity probes, 50 dedup probes, 50 prune probes) plus slack: it is
-// accounting with a runaway cap, not a throttle on normal work.
+// run's own probe bounds (1 entity search, 30 novelty probes, up to
+// maxEvents * MODEL_FACTS_PER_EVENT similarity probes, 50 dedup probes, 50
+// prune probes) plus slack: it is accounting with a runaway cap, not a throttle
+// on normal work.
 const CONSOLIDATION_PROBE_CEILING = 200
+// The model does not bound its answer. A denied probe fails the prune phase,
+// which leaves every event unacknowledged, so the same run repeats forever.
+const MODEL_FACTS_PER_EVENT = 5
 
 /**
  * #122 R2: the similarity, dedup and prune probes query the structured-memory
@@ -170,8 +168,9 @@ export function consolidationSearchBudgetLimits(maxEvents: number): {
 	maxEmbeds: number
 } {
 	return {
-		maxAggregations: maxEvents + CONSOLIDATION_PROBE_CEILING,
-		maxEmbeds: maxEvents + CONSOLIDATION_PROBE_CEILING,
+		maxAggregations:
+			maxEvents * MODEL_FACTS_PER_EVENT + CONSOLIDATION_PROBE_CEILING,
+		maxEmbeds: maxEvents * MODEL_FACTS_PER_EVENT + CONSOLIDATION_PROBE_CEILING,
 	}
 }
 // Cap the facts fed to the reasoning phases so a large memory does not blow the
@@ -179,112 +178,11 @@ export function consolidationSearchBudgetLimits(maxEvents: number): {
 const REASONING_MAX_FACTS = 40
 
 // ---------------------------------------------------------------------------
-// Rule-based pattern matching (conservative: false negatives OK,
-// false positives NOT OK) — expanded from 2 to 8 categories
-// ---------------------------------------------------------------------------
-
-type CategoryPattern = {
-	type: StructuredMemoryType
-	pattern: RegExp
-}
-
-const CATEGORY_PATTERNS: CategoryPattern[] = [
-	{
-		// First-person plural matters as much as singular here: in practice
-		// decisions get recorded as "we decided" / "we chose" far more often
-		// than "I decided", and the singular-only form silently dropped every
-		// one of them. Both readings are unambiguously a decision, so this stays
-		// within the false-positives-are-not-OK rule above.
-		type: "decision",
-		pattern:
-			/\b(?:(?:I|we)\s+(?:decided|chose|picked|selected|went with))\s+(.+)/i,
-	},
-	{
-		type: "preference",
-		pattern: /\b(?:I\s+(?:prefer|like|want|always use|love))\s+(.+)/i,
-	},
-	{
-		type: "fact",
-		pattern:
-			/\b(?:The\s+\w+\s+(?:uses?|is|has|runs?|supports?|requires?))\s+(.+)/i,
-	},
-	{
-		type: "contact",
-		pattern:
-			/\b(?:(?:contact|reach|email|call|ask)\s+\w+\s+(?:at|for|about))\s*(.+)/i,
-	},
-	{
-		type: "todo",
-		pattern:
-			/\b(?:TODO|FIXME|need\s+to|have\s+to|must|should)(?:\s*:)?\s+(.+)/i,
-	},
-	{
-		type: "milestone",
-		pattern:
-			/\b(?:(?:shipped|launched|released|completed|finished|deployed)\s+(.+))/i,
-	},
-	{
-		type: "problem",
-		pattern:
-			/\b(?:(?:there\s+is\s+a\s+(?:bug|issue|problem|error)|(?:bug|issue|problem|error)\s+in))\s+(.+)/i,
-	},
-	{
-		type: "emotional",
-		pattern:
-			/\b(?:I'm\s+(?:frustrated|happy|excited|worried|concerned|anxious|confused|delighted))\s*(.+)/i,
-	},
-]
-
-type PatternMatch = {
-	type: StructuredMemoryType
-	key: string
-	value: string
-}
-
-/**
- * Attempt to extract a deducible fact from event body text.
- * Returns null if no high-confidence pattern matches.
- * Checks all 8 category patterns in priority order.
- */
-export function matchPatterns(body: string): PatternMatch | null {
-	for (const { type, pattern } of CATEGORY_PATTERNS) {
-		const match = pattern.exec(body)
-		if (match?.[1]) {
-			const extracted = match[1].trim()
-			const key = extracted.length > 120 ? extracted.slice(0, 120) : extracted
-			return { type, key, value: body }
-		}
-	}
-	return null
-}
-
-// ---------------------------------------------------------------------------
 // Similarity threshold constants
 // ---------------------------------------------------------------------------
 
 const SIMILARITY_THRESHOLD_NOOP = 0.85
 const SIMILARITY_THRESHOLD_PRUNE = 0.92
-
-/**
- * What a user message states outright: its first sentence, when a category
- * pattern opens it (after at most "please", "I", "we" or "I have") and it is
- * not a question. Callers pass user messages only: nothing here knows the role.
- */
-export function matchUserStatement(body: string): PatternMatch | null {
-	const [first] = splitStatements(body)
-	if (!first || opensWithQuestion(first)) return null
-	const sentence = clipStatement(first)
-	const match = matchPatterns(sentence)
-	if (!match || !saysSomething(match.key)) return null
-	const lead = /^(?:please,?\s+)?(?:(?:I|we)(?:['’]ve|\s+have)?\s+)?/i.exec(
-		sentence,
-	)?.[0].length
-	const opens = CATEGORY_PATTERNS.some(({ type, pattern }) => {
-		const found = type === match.type ? pattern.exec(sentence) : null
-		return found !== null && found.index <= (lead ?? 0)
-	})
-	return opens ? match : null
-}
 
 /**
  * Phase 3.7 — Quality filter: heuristic patterns that indicate a memory is
@@ -1010,7 +908,7 @@ async function runConsolidation(
 			.toSorted((a, b) => b.combinedScore - a.combinedScore)
 
 		// ===================================================================
-		// Phase 2 — Extract + Decide (8 patterns + similarity-based ADD/NOOP)
+		// Phase 2 — Extract + Decide (model facts + similarity-based ADD/NOOP)
 		// ===================================================================
 
 		const structuredCol = db.collection(`${prefix}structured_mem`)
@@ -1022,6 +920,25 @@ async function runConsolidation(
 		let conflictsResolved = 0
 		const failedEventIds = new Set<string>()
 		let firstCandidateError: unknown
+		const failCandidate = (eventId: string, err: unknown) => {
+			if (
+				isErasureGateConflictError(err) ||
+				isMalformedGateError(err) ||
+				err instanceof ConsolidationLeaseLostError
+			)
+				throw err
+			failedEventIds.add(eventId)
+			firstCandidateError ??= err
+			log.warn(
+				`candidate processing failed for event=${eventId}: ${err instanceof Error ? err.message : String(err)}`,
+			)
+		}
+		const proposals: {
+			candidate: ConsolidationCandidate
+			candidateScope?: MemoryScope
+			candidateScopeRef?: string
+			match: { type: "fact"; key: string; value: string }
+		}[] = []
 
 		for (const candidate of filteredCandidates) {
 			// Scope-isolation safety: derive scope isolation from the CANDIDATE
@@ -1094,13 +1011,39 @@ async function runConsolidation(
 					continue
 				}
 
-				const match = userEventIds.has(candidate.eventId)
-					? matchUserStatement(candidate.body)
-					: null
-				if (!match) {
-					continue
+				if (!llmProvider || !userEventIds.has(candidate.eventId)) continue
+				const { facts } = await extractSessionEnrichment(
+					llmProvider,
+					candidate.body,
+					llmModel,
+				)
+				const values = [...new Set(facts.map((fact) => fact.trim()))]
+				if (values.length > MODEL_FACTS_PER_EVENT)
+					log.warn(
+						`event=${candidate.eventId}: keeping ${MODEL_FACTS_PER_EVENT} of ${values.length} model facts`,
+					)
+				for (const value of values.slice(0, MODEL_FACTS_PER_EVENT)) {
+					// The write path's identity, so both reach the same row.
+					const key = `fact-${createHash("sha1").update(value.toLowerCase()).digest("hex").slice(0, 12)}`
+					proposals.push({
+						candidate,
+						candidateScope,
+						candidateScopeRef,
+						match: { type: "fact", key, value },
+					})
 				}
+			} catch (err) {
+				failCandidate(candidate.eventId, err)
+			}
+		}
 
+		for (const {
+			candidate,
+			candidateScope,
+			candidateScopeRef,
+			match,
+		} of proposals) {
+			try {
 				// Check for conflicts with existing structured memory
 				const conflicted = await hasConflict({
 					db,
@@ -1341,17 +1284,7 @@ async function runConsolidation(
 
 				if (!heldForReview) factsPromoted++
 			} catch (err) {
-				if (
-					isErasureGateConflictError(err) ||
-					isMalformedGateError(err) ||
-					err instanceof ConsolidationLeaseLostError
-				)
-					throw err
-				failedEventIds.add(candidate.eventId)
-				firstCandidateError ??= err
-				log.warn(
-					`candidate processing failed for event=${candidate.eventId}: ${err instanceof Error ? err.message : String(err)}`,
-				)
+				failCandidate(candidate.eventId, err)
 			}
 		}
 

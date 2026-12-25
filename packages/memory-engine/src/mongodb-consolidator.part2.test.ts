@@ -1,5 +1,6 @@
 import type { Collection, Db, Document, UpdateResult } from "mongodb"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { echoModel } from "./test-helpers/echo-model.js"
 
 // ---------------------------------------------------------------------------
 // Mock helpers
@@ -95,7 +96,7 @@ vi.mock("./mongodb-graph.js", () => ({
 }))
 
 const { resolveEnrichmentProviderMock } = vi.hoisted(() => ({
-	resolveEnrichmentProviderMock: vi.fn<() => unknown>(() => null),
+	resolveEnrichmentProviderMock: vi.fn<() => unknown>(),
 }))
 
 vi.mock("./mongodb-llm-enrichment.js", async () => {
@@ -125,6 +126,8 @@ vi.mock("./mongodb-consolidation-adjudication.js", async () => {
 		adjudicateFactMerge: adjudicateFactMergeMock,
 	}
 })
+
+resolveEnrichmentProviderMock.mockImplementation(() => echoModel)
 
 describe("consolidateMemory", () => {
 	beforeEach(() => {
@@ -430,7 +433,7 @@ describe("consolidateMemory", () => {
 		expect(result.eventsProcessed).toBe(0)
 	})
 
-	it("extracts preference pattern", async () => {
+	it("writes the fact the model states", async () => {
 		const { consolidateMemory } = await import("./mongodb-consolidator.js")
 		const { writeStructuredMemory } = await import(
 			"./mongodb-structured-memory.js"
@@ -477,7 +480,8 @@ describe("consolidateMemory", () => {
 		expect(writeStructuredMemory).toHaveBeenCalledWith(
 			expect.objectContaining({
 				entry: expect.objectContaining({
-					type: "preference",
+					type: "fact",
+					value: "I prefer TypeScript over JavaScript",
 				}),
 			}),
 		)
@@ -582,8 +586,8 @@ describe("consolidateMemory", () => {
 		const consolidationRunsCol = mockCollection({
 			findOne: vi.fn(async () => null),
 		})
-		// One event that matches no extraction pattern → reaches the reasoning
-		// phase without promoting anything in phase 2.
+		// An assistant message reaches the reasoning phase without the model
+		// being asked for facts in phase 2.
 		const eventsCol = mockCollection({
 			find: vi.fn(() => ({
 				sort: vi.fn(() => ({
@@ -594,7 +598,7 @@ describe("consolidateMemory", () => {
 								agentId: "agent-1",
 								body: "just checking in",
 								timestamp: new Date(),
-								role: "user",
+								role: "assistant",
 							},
 						]),
 					})),
@@ -683,7 +687,7 @@ describe("consolidateMemory", () => {
 								agentId: "agent-1",
 								body: "just checking in",
 								timestamp: new Date(),
-								role: "user",
+								role: "assistant",
 							},
 						]),
 					})),
@@ -879,58 +883,6 @@ describe("consolidateMemory", () => {
 			}
 		}
 		expect(writeStructuredMemory).not.toHaveBeenCalled()
-	})
-
-	it("extracts decision pattern", async () => {
-		const { consolidateMemory } = await import("./mongodb-consolidator.js")
-		const { writeStructuredMemory } = await import(
-			"./mongodb-structured-memory.js"
-		)
-		const consolidationRunsCol = mockCollection({
-			findOne: vi.fn(async () => null),
-		})
-		const eventsCol = mockCollection({
-			find: vi.fn(() => ({
-				sort: vi.fn(() => ({
-					limit: vi.fn(() => ({
-						toArray: vi.fn(async () => [
-							{
-								eventId: "e2",
-								agentId: "agent-1",
-								body: "I decided to use Bun instead of Node",
-								timestamp: new Date(),
-								role: "user",
-							},
-						]),
-					})),
-				})),
-			})),
-			updateMany: vi.fn(async () => ({ modifiedCount: 1 }) as UpdateResult),
-		})
-		const structuredCol = mockCollection({
-			findOne: vi.fn(async () => null),
-		})
-		const db = mockDb({
-			test_consolidation_runs: consolidationRunsCol,
-			test_events: eventsCol,
-			test_structured_mem: structuredCol,
-		})
-
-		const result = await consolidateMemory({
-			db,
-			prefix: "test_",
-			agentId: "agent-1",
-			options: { minCombinedScore: 0 },
-		})
-
-		expect(result.factsPromoted).toBe(1)
-		expect(writeStructuredMemory).toHaveBeenCalledWith(
-			expect.objectContaining({
-				entry: expect.objectContaining({
-					type: "decision",
-				}),
-			}),
-		)
 	})
 
 	it("skips events below minCombinedScore", async () => {

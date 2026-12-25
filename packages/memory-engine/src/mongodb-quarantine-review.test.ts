@@ -29,10 +29,9 @@ const PREFIX = "test_"
 const AGENT = "agent-1"
 const OTHER = "agent-2"
 
-/** Content that the consolidator's pattern matcher extracts as a preference. */
 const PREFER_CONTENT = "I prefer tabs over spaces in TypeScript files"
-/** Content with no CATEGORY_PATTERNS match: no derivable memory shape. */
-const NO_PATTERN_CONTENT = "hello there, general weather today"
+/** Content no sentence shape would claim: kept as reviewed. */
+const PLAIN_CONTENT = "hello there, general weather today"
 
 async function seedPending(
 	fake: ReturnType<typeof createStatefulMongoFake>,
@@ -179,7 +178,7 @@ describe("listQuarantined — review queue listing (C-004)", () => {
 })
 
 describe("promoteQuarantined — classifier overrule (C-004)", () => {
-	it("writes structured memory via the consolidator's extraction and records the decision", async () => {
+	it("writes the reviewed text as a fact and records the decision", async () => {
 		const fake = createStatefulMongoFake({ prefix: PREFIX })
 		const quarantineId = await seedPending(fake)
 
@@ -212,15 +211,14 @@ describe("promoteQuarantined — classifier overrule (C-004)", () => {
 		})
 		expect(row?.reviewedAt).toBeInstanceOf(Date)
 
-		// The promoted memory mirrors the consolidator's write shape: same
-		// extraction (preference type), scope/scopeRef inherited from the
+		// The promoted memory holds the reviewed text verbatim, scope/scopeRef inherited from the
 		// candidate, provenance pointing back at the quarantine row.
 		const memory = fake.findDoc("structured_mem", {
 			agentId: AGENT,
-			type: "preference",
+			type: "fact",
 		})
 		expect(memory).toMatchObject({
-			key: "tabs over spaces in TypeScript files",
+			key: "fact-4edb869b6630",
 			value: PREFER_CONTENT,
 			agentId: AGENT,
 			scope: "user",
@@ -256,11 +254,26 @@ describe("promoteQuarantined — classifier overrule (C-004)", () => {
 		expect(audit?.mutationId).toBe(receipt.mutationId)
 	})
 
-	it("fails loudly when the content matches no memory pattern", async () => {
+	it("promotes any reviewed text verbatim: the person decided, no sentence shape is needed", async () => {
 		const fake = createStatefulMongoFake({ prefix: PREFIX })
-		const quarantineId = await seedPending(fake, {
-			content: NO_PATTERN_CONTENT,
+		const quarantineId = await seedPending(fake, { content: PLAIN_CONTENT })
+
+		await promoteQuarantined({
+			db: fake.db,
+			prefix: PREFIX,
+			agentId: AGENT,
+			quarantineId,
+			embeddingMode: "automated",
 		})
+
+		expect(fake.all("structured_mem")).toMatchObject([
+			{ type: "fact", key: "fact-9cd812205dd3", value: PLAIN_CONTENT },
+		])
+	})
+
+	it("fails loudly on an empty quarantine row and leaves it in the queue", async () => {
+		const fake = createStatefulMongoFake({ prefix: PREFIX })
+		const quarantineId = await seedPending(fake, { content: "  " })
 
 		await expect(
 			promoteQuarantined({
@@ -270,9 +283,8 @@ describe("promoteQuarantined — classifier overrule (C-004)", () => {
 				quarantineId,
 				embeddingMode: "automated",
 			}),
-		).rejects.toThrow(/matches no memory pattern/)
+		).rejects.toThrow(/no content to promote/)
 
-		// No decision was recorded: the row stays in the queue.
 		const row = fake.findDoc("memory_quarantine", { quarantineId })
 		expect(row?.status).toBe("pending-review")
 		expect(fake.all("structured_mem")).toEqual([])
@@ -379,7 +391,7 @@ describe("promoteQuarantined — classifier overrule (C-004)", () => {
 		const row = fake.findDoc("memory_quarantine", { quarantineId })
 		expect(row).toMatchObject({ status: "promoted", reviewerId: "reviewer-7" })
 		expect(
-			fake.findDoc("structured_mem", { agentId: AGENT, type: "preference" }),
+			fake.findDoc("structured_mem", { agentId: AGENT, type: "fact" }),
 		).toBeTruthy()
 		// No audit record exists for the decision.
 		expect(
@@ -462,10 +474,10 @@ describe("promoteQuarantined — classifier overrule (C-004)", () => {
 		expect(fake.all("structured_mem")).toEqual([])
 	})
 
-	it("W12: restores the persisted candidate shape verbatim (no matchPatterns reinterpretation)", async () => {
+	it("W12: restores the persisted candidate shape verbatim (no reinterpretation)", async () => {
 		const fake = createStatefulMongoFake({ prefix: PREFIX })
 		// A structured write was routed to quarantine; its FULL entry was
-		// persisted at ingress. The rendered content WOULD matchPatterns into
+		// persisted at ingress. The rendered content WOULD read as
 		// a preference — the promotion must NOT use that derivation.
 		const quarantineId = "cand-1"
 		await fake.collection("memory_quarantine").insertOne({

@@ -159,7 +159,7 @@ async function seed() {
 		eventId: randomUUID(),
 		...identity,
 		body: "meeting notes",
-		role: "user",
+		role: "assistant",
 		timestamp: now,
 		importance: 1,
 	})

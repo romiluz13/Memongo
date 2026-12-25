@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { writeFileSync } from "node:fs"
 import { Collection, type Document, MongoClient } from "mongodb"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
-import { consolidateMemory, matchPatterns } from "./mongodb-consolidator.js"
+import { consolidateMemory } from "./mongodb-consolidator.js"
 import { deleteAllForAgent } from "./mongodb-erasure.js"
 import type { EnrichmentProvider } from "./mongodb-llm-enrichment.js"
 import { ensureCollections } from "./mongodb-schema.js"
@@ -74,7 +74,6 @@ function evidence(label: string, data: unknown) {
 }
 beforeAll(async () => {
 	evidence("fixture-worker", { fixturePid: process.pid })
-	expect(matchPatterns(body)).toBeNull()
 	await client.connect()
 	await ensureCollections(db, prefix)
 	await db.collection(`${prefix}consolidation_runs`).createIndex(
@@ -126,7 +125,7 @@ async function seed(agentId: string) {
 		scope: "agent",
 		scopeRef: `agent:${agentId}`,
 		body,
-		role: "user",
+		role: "assistant",
 		timestamp: now,
 		importance: 1,
 		createdAt: now,

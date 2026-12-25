@@ -6,10 +6,13 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest"
 import { consolidateMemory } from "./mongodb-consolidator.js"
 import { createStatefulMongoFake } from "./test-helpers/stateful-mongo-fake.js"
 
-vi.mock("./mongodb-llm-enrichment.js", async (importOriginal) => ({
-	...(await importOriginal<Record<string, unknown>>()),
-	resolveEnrichmentProvider: () => null,
-}))
+vi.mock("./mongodb-llm-enrichment.js", async (importOriginal) => {
+	const { echoModel } = await import("./test-helpers/echo-model.js")
+	return {
+		...(await importOriginal<Record<string, unknown>>()),
+		resolveEnrichmentProvider: () => echoModel,
+	}
+})
 vi.mock("./mongodb-graph.js", async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
 	extractAndUpsertEntities: vi.fn(async () => ({ entities: [] })),

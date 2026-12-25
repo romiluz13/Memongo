@@ -25,7 +25,7 @@
 
 import { randomUUID } from "node:crypto"
 import { MongoClient, type Db } from "mongodb"
-import { describe, it, expect, beforeAll, afterAll } from "vitest"
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest"
 import { writeEvent } from "./mongodb-events.js"
 import { writeStructuredMemory } from "./mongodb-structured-memory.js"
 import { traceReasoningChain } from "./mongodb-reasoning-chain.js"
@@ -36,6 +36,8 @@ import {
 	consolidateMemory,
 	markEventsDreamerProcessed,
 } from "./mongodb-consolidator.js"
+import * as enrichment from "./mongodb-llm-enrichment.js"
+import { echoModel } from "./test-helpers/echo-model.js"
 import { computeImportanceDecay } from "./mongodb-trust.js"
 import {
 	ensureCollections,
@@ -1578,6 +1580,13 @@ describe.skipIf(!HAS_REAL_EMBEDDINGS)("Phase B: Baseline Verification", () => {
 describe.skipIf(!HAS_REAL_EMBEDDINGS)("Phase C: Consolidation", () => {
 	/** Track promoted facts per agent for scoring. */
 	const promotedByAgent: Map<string, number> = new Map()
+	// Without a model consolidation stores no fact.
+	beforeAll(() => {
+		vi.spyOn(enrichment, "resolveEnrichmentProvider").mockReturnValue(echoModel)
+	})
+	afterAll(() => {
+		vi.restoreAllMocks()
+	})
 
 	it("consolidateMemory promotes preferences and decisions (arch agent)", async () => {
 		const result = await consolidateMemory({

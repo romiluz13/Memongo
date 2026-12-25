@@ -10,6 +10,7 @@
 //     all route through it.
 //   - extractAndUpsertEntities (Phase 2.5 side effect; graph subsystem has
 //     its own suites).
+import { echoExtraction } from "./test-helpers/echo-model.js"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { Document } from "mongodb"
 import { consolidateMemory } from "./mongodb-consolidator.js"
@@ -37,6 +38,8 @@ vi.mock("./mongodb-llm-enrichment.js", async (importOriginal) => {
 			chatCompletion: async (params: {
 				messages: Array<{ role: string; content: string }>
 			}) => {
+				const echoed = echoExtraction(params.messages)
+				if (echoed) return echoed
 				const system = params.messages
 					.filter((message) => message.role === "system")
 					.map((message) => message.content)
@@ -138,7 +141,7 @@ beforeEach(() => {
 })
 
 describe("consolidation gate + promotion — collection state", () => {
-	it("claims the gate, promotes the pattern-matched fact, and marks every event dreamer-processed", async () => {
+	it("claims the gate, promotes the model's fact, and marks every event dreamer-processed", async () => {
 		const fake = createStatefulMongoFake({ prefix: PREFIX })
 		await seedEvent(fake, {
 			eventId: "evt-decision",
@@ -147,6 +150,7 @@ describe("consolidation gate + promotion — collection state", () => {
 		})
 		await seedEvent(fake, {
 			eventId: "evt-noise",
+			role: "assistant",
 			body: "the rain in spain stays mainly on the plain",
 			timestamp: new Date("2026-08-03T11:00:00.000Z"),
 		})
@@ -164,8 +168,8 @@ describe("consolidation gate + promotion — collection state", () => {
 		const facts = fake.all("structured_mem")
 		expect(facts).toHaveLength(1)
 		const fact = facts[0]
-		expect(fact.type).toBe("decision")
-		expect(fact.key).toBe("to use Biome for linting")
+		expect(fact.type).toBe("fact")
+		expect(fact.key).toBe("fact-a66b241ac3a6")
 		expect(fact.value).toBe("We decided to use Biome for linting")
 		expect(fact.state).toBe("active")
 		expect(fact.scope).toBe("agent")
@@ -198,7 +202,12 @@ describe("consolidation gate + promotion — collection state", () => {
 
 		// --- orient stats came from the real ($facet) aggregation ---
 		expect(result.orientStats?.unprocessedCount).toBe(2)
-		expect(result.orientStats?.byRole).toEqual([{ role: "user", count: 2 }])
+		expect(result.orientStats?.byRole).toEqual(
+			expect.arrayContaining([
+				{ role: "user", count: 1 },
+				{ role: "assistant", count: 1 },
+			]),
+		)
 	})
 
 	it("rate-limits an immediate second run at the gate (unique gateKey, empty result)", async () => {
@@ -323,7 +332,7 @@ describe("NOOP gate — similarity decision against stored state", () => {
 			expect(result.eventsProcessed).toBe(1)
 			if (promoted) {
 				expect(
-					fake.findDoc("structured_mem", { key: "to use Biome for linting" })
+					fake.findDoc("structured_mem", { key: "fact-a66b241ac3a6" })
 						?.sourceEventIds,
 				).toEqual(["evt-repeat"])
 			}
@@ -434,7 +443,7 @@ describe("P4.4.2 contradiction resolution — collection state", () => {
 		const fake = createStatefulMongoFake({ prefix: PREFIX })
 		// The conflicted same-key record that trips the hasConflict gate…
 		await seedFact(fake, {
-			key: "down after the deploy",
+			key: "fact-5c29c9e33e67",
 			value: "stale conflicted statement",
 			state: "conflicted",
 		})
@@ -470,14 +479,14 @@ describe("P4.4.2 contradiction resolution — collection state", () => {
 		expect(loser?.revision).toBe(2)
 		expect(loser?.invalidatedBy).toMatchObject({
 			reason: "contradiction",
-			byKey: "down after the deploy",
+			byKey: "fact-5c29c9e33e67",
 			byValue: "The server is down after the deploy",
 			rationale: "the server cannot be both up and down",
 		})
 
 		// --- winner state: the candidate was re-evaluated and written ---
 		const winner = fake.findDoc("structured_mem", {
-			key: "down after the deploy",
+			key: "fact-5c29c9e33e67",
 		})
 		expect(winner?.state).toBe("active")
 		expect(winner?.value).toBe("The server is down after the deploy")
@@ -499,7 +508,7 @@ describe("P4.4.2 contradiction resolution — collection state", () => {
 	it("a contradiction-detection failure fails the event and the run: no skip, no promotion, no invalidation", async () => {
 		const fake = createStatefulMongoFake({ prefix: PREFIX })
 		await seedFact(fake, {
-			key: "down after the deploy",
+			key: "fact-5c29c9e33e67",
 			value: "stale conflicted statement",
 			state: "conflicted",
 		})
@@ -524,7 +533,7 @@ describe("P4.4.2 contradiction resolution — collection state", () => {
 			fake.findDoc("structured_mem", { key: "server status" })?.state,
 		).toBe("active")
 		expect(
-			fake.findDoc("structured_mem", { key: "down after the deploy" })?.state,
+			fake.findDoc("structured_mem", { key: "fact-5c29c9e33e67" })?.state,
 		).toBe("conflicted")
 		expect(
 			fake.findDoc("events", { eventId: "evt-outage" })?.dreamerProcessedAt,
@@ -539,6 +548,7 @@ describe("write-decision failures fail the run and leave state untouched", () =>
 		const fake = createStatefulMongoFake({ prefix: PREFIX })
 		await seedEvent(fake, {
 			eventId: "evt-noise",
+			role: "assistant",
 			body: "the rain in spain stays mainly on the plain",
 		})
 		await seedFact(fake, { key: "alpha", value: "the alpha value is 1" })
@@ -560,6 +570,7 @@ describe("write-decision failures fail the run and leave state untouched", () =>
 		const fake = createStatefulMongoFake({ prefix: PREFIX })
 		await seedEvent(fake, {
 			eventId: "evt-noise",
+			role: "assistant",
 			body: "the rain in spain stays mainly on the plain",
 		})
 		await seedFact(fake, {
@@ -593,9 +604,10 @@ describe("write-decision failures fail the run and leave state untouched", () =>
 describe("prune — near-duplicate merge against stored state", () => {
 	it("invalidates the older near-duplicate and keeps the newer fact active", async () => {
 		const fake = createStatefulMongoFake({ prefix: PREFIX })
-		// An unprocessed event so the run reaches Phase 5 (matches no pattern).
+		// An unprocessed event so the run reaches Phase 5 (an assistant message).
 		await seedEvent(fake, {
 			eventId: "evt-noise",
+			role: "assistant",
 			body: "the rain in spain stays mainly on the plain",
 		})
 		await seedFact(fake, {
