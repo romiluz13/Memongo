@@ -8,11 +8,7 @@ import {
 	scrubSurvivors,
 	type Unverified,
 } from "./mongodb-forget-copies.js"
-import {
-	derivedKinds,
-	type ForgetEntry,
-	type Touched,
-} from "./mongodb-forget-plan.js"
+import { derivedKinds, type ForgetEntry } from "./mongodb-forget-plan.js"
 import { hashIdempotencyKey } from "./mongodb-forgotten-keys.js"
 import { invalidateQueryCache } from "./mongodb-query-cache-invalidation.js"
 import { recordMutation } from "./mongodb-mutations.js"
@@ -173,7 +169,6 @@ async function deleteAccessHistory(
 export async function deleteForgotten(
 	ctx: ForgetContext,
 	selected: ForgetEntry[],
-	touched: Touched[],
 	accessHistoryDeletable: boolean,
 ): Promise<{ forgotten: string[]; unverified: Unverified[] }> {
 	const { db, prefix, partition, session } = ctx
@@ -195,7 +190,6 @@ export async function deleteForgotten(
 		selected.flatMap(({ kind, doc }) =>
 			kind === "fact" || kind === "procedure" ? [identified(doc)] : [],
 		),
-		touched,
 		quarantineIds,
 	)
 	await scrubGraph(ctx, text.eventIds)

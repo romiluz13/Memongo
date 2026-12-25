@@ -47,11 +47,9 @@ describe("forget without a token", () => {
 			"quarantine:q1",
 			"structured:fact:gym-bag",
 			"structured:fact:locker",
-		])
-		expect(ids(result.related)).toEqual([
-			"events/m2",
 			"structured:fact:routine",
 		])
+		expect(ids(result.related)).toEqual(["events/m2"])
 		expect(result.items.find((row) => row.id === "events/m1")?.text).toBe(
 			"My locker code is 4411.",
 		)
@@ -147,23 +145,18 @@ describe("forget with the preview's token", () => {
 			"events/m1",
 			"procedure:open-locker",
 			"quarantine:q1",
-			"structured:fact:locker",
-		])
-		expect(ids(receipt.related)).toEqual([
 			"structured:fact:gym-bag",
+			"structured:fact:locker",
 			"structured:fact:routine",
 		])
+		// Facts that cite a forgotten message go with it, passed or not.
+		expect(ids(receipt.related)).toEqual([])
 		expect(fake.all("events").map((row) => row.eventId)).toEqual(["m2", "m3"])
 		expect(fake.all("chunks").map((row) => row.path)).toEqual([
 			"events/m2",
 			"events/m3",
 		])
-		expect(
-			fake.all("structured_mem").map((row) => [row.key, row.sourceEventIds]),
-		).toEqual([
-			["gym-bag", []],
-			["routine", ["m3"]],
-		])
+		expect(fake.all("structured_mem")).toEqual([])
 		expect(fake.all("procedures")).toEqual([])
 		expect(fake.all("memory_quarantine")).toEqual([])
 		expect(fake.all("episodes")).toEqual([])

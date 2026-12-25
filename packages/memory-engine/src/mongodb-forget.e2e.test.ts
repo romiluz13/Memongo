@@ -29,6 +29,7 @@ import {
 	type ForgetPreview,
 	type ForgetReceipt,
 } from "./mongodb-forget.js"
+import { makeEntityId } from "./mongodb-graph.js"
 import { MongoDBMemoryManager } from "./mongodb-manager.js"
 import { INDEX_AUTOEMBED_MODEL } from "./mongodb-schema-search-definitions.js"
 import {
@@ -313,7 +314,7 @@ describe("forget on a real replica set", () => {
 	}, 600_000)
 })
 
-describe("a corrected fact on a real replica set", () => {
+describe("history and graph on a real replica set", () => {
 	const agentId = "forget-history"
 	let db: Db
 
@@ -381,7 +382,7 @@ describe("a corrected fact on a real replica set", () => {
 		})
 	}
 
-	it("leaves no older value after either of two forgets", async () => {
+	it("leaves no value of a fact that cites the forgotten message", async () => {
 		const [one, two, three] = [1, 2, 3].map(
 			() => `tk${randomBytes(6).toString("hex")}`,
 		)
@@ -409,6 +410,55 @@ describe("a corrected fact on a real replica set", () => {
 		await forgetMessage("x1")
 
 		expect(await collectionsHolding(db, token)).toEqual([])
+	})
+
+	it("strips a graph row that keeps another source, and counts it", async () => {
+		const token = `tk${randomBytes(6).toString("hex")}`
+		await say("g1", token, 5)
+		await say("g2", "something else", 6)
+		const scopeRef = `agent:${agentId}`
+		const owner = {
+			agentId,
+			...PARTITION,
+			scopeRef,
+			updatedAt: new Date(),
+			sourceEventIds: ["g1", "g2"],
+		}
+		const entityId = makeEntityId("Dana", "person", agentId, "agent", scopeRef)
+		const entities = db.collection(`${PREFIX}entities`)
+		await entities.insertOne({
+			...owner,
+			entityId,
+			name: "Dana",
+			type: "person",
+			aliases: [token],
+		})
+		await db.collection(`${PREFIX}relations`).insertOne({
+			...owner,
+			fromEntityId: entityId,
+			toEntityId: entityId,
+			type: "knows",
+			provenance: { rationale: token },
+		})
+
+		const preview = (await forget(db, agentId, {
+			ids: ["events/g1"],
+		})) as ForgetPreview
+		await forget(db, agentId, {
+			ids: preview.items.map((item) => item.id),
+			token: preview.token,
+		})
+
+		expect(
+			preview.related
+				.filter((row) => row.kind === "derived")
+				.map((row) => row.id),
+		).toEqual(["entities", "relations"])
+		expect(await collectionsHolding(db, token)).toEqual([])
+		expect(await entities.findOne({ entityId })).toMatchObject({
+			name: "Dana",
+			sourceEventIds: ["g2"],
+		})
 	})
 })
 
@@ -477,8 +527,9 @@ describe.skipIf(!hasAtlasModelKey(process.env.VOYAGE_API_KEY))(
 					.sort({ body: 1 })
 					.toArray()),
 				...(await collection("structured_mem")
+					// The five that share a message with a secret go with it.
 					.find(
-						{ key: /^neighbor-/ },
+						{ key: /^neighbor-\d/ },
 						{ projection: { _id: 0, key: 1, value: 1, state: 1 } },
 					)
 					.sort({ key: 1 })
@@ -621,7 +672,7 @@ describe.skipIf(!hasAtlasModelKey(process.env.VOYAGE_API_KEY))(
 
 		it("leaves no token anywhere and the neighbors unchanged", async () => {
 			const before = await neighborHashes()
-			expect(before).toHaveLength(240)
+			expect(before).toHaveLength(235)
 
 			// Pause a consolidation after it has read its batch.
 			await collection("events").updateMany(
@@ -677,7 +728,7 @@ describe.skipIf(!hasAtlasModelKey(process.env.VOYAGE_API_KEY))(
 						secret.paraphraseId,
 					)
 				// The user adds every related row that has an id and carries the
-				// token, then confirms without the neighbor facts.
+				// token, then confirms without passing the neighbor facts.
 				const extra = first.related
 					.filter(
 						(row) =>
@@ -690,6 +741,10 @@ describe.skipIf(!hasAtlasModelKey(process.env.VOYAGE_API_KEY))(
 					...PARTITION,
 					ids: [secret.id, ...extra],
 				})) as ForgetPreview
+				if (secret.kind === "fact")
+					expect(preview.items.map((row) => row.id)).toContain(
+						secret.id.replace("secret-", "neighbor-s-"),
+					)
 				const receipt = (await manager.forget({
 					...PARTITION,
 					ids: preview.items
@@ -762,7 +817,7 @@ describe.skipIf(!hasAtlasModelKey(process.env.VOYAGE_API_KEY))(
 				await collection("structured_mem").countDocuments({
 					key: /^neighbor-s-/,
 				}),
-			).toBe(5)
+			).toBe(0)
 		}, 900_000)
 	},
 )

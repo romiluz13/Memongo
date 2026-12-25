@@ -188,12 +188,13 @@ The exported `projectChunksFromEvents` repair helper accepts an optional origina
 
 `manager.forget` first shows what would go, then deletes it with the token of
 that preview. Without a scope, forget and retract resolve it and its ref as a
-write does. A fact or procedure that a forgotten message touched loses its
-whole history. Text that only repeats is reported, never deleted, and only rows
-of the caller's scope and ref are read for it: files on disk and rows without a
-scope are not checked. A value saved with no source over a forgotten message's
-value is listed as an item, because the sources cannot tell a direct write from
-the message being read again.
+write does. A fact or procedure that cites a forgotten message anywhere in its
+history is deleted whole, even when other messages also support it: the preview
+shows it, so it can be saved again. In the graph, a row with another source keeps
+only what identifies it; the preview counts those rows and the ones that are
+deleted. Text that only repeats is reported, never deleted, and only rows of the
+caller's scope and ref are read for it: files on disk and rows without a scope
+are not checked.
 
 ## Writer inventory check (development)
 

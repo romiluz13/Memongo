@@ -1,12 +1,13 @@
-import type { Collection, Document } from "mongodb"
+import type { ClientSession, Collection, Db, Document } from "mongodb"
 import type { ForgetContext } from "./mongodb-forget-delete.js"
+import { makeEntityId } from "./mongodb-graph.js"
+import type { Partition } from "./mongodb-memory-ids.js"
 import {
 	AUDIT_SIDES,
 	auditCiting,
 	derivedKinds,
 	inPartition,
 	strings,
-	type Touched,
 } from "./mongodb-forget-plan.js"
 import {
 	entitiesCollection,
@@ -89,77 +90,25 @@ function updateOf(set: Document, unset: string[]): Document | null {
 	return Object.keys(update).length > 0 ? update : null
 }
 
-/** A row that stays, without what the forgotten messages put in it. */
-function withoutForgotten(
-	current: Document,
-	item: Touched,
-	forgotten: Forgotten,
-): Document | null {
-	const gone = new Set(forgotten.eventIds)
-	const { set, unset } = quotedFields(current, forgotten)
-	const writers = [...new Set(item.writers)].filter((id) => !gone.has(id))
-	set.sourceEventIds = writers
-	// Kept so that forgetting them later still finds their text here. They are
-	// not sources: they must not vouch for the value then.
-	const origins = [...item.context, ...item.rationale].filter(
-		(id) => !gone.has(id) && !writers.includes(id),
+const namesOtherScope = (partition: Partition, row: Document) =>
+	AUDIT_SIDES.some(
+		(side) => row[side]?.scope && !inPartition(partition, row[side]),
 	)
-	const supporting = strings(current.provenance?.supportingEventIds)
-	if (supporting.length > 0 || origins.length > 0)
-		set["provenance.supportingEventIds"] = [
-			...new Set([
-				...supporting.filter((id) => writers.includes(id)),
-				...origins,
-			]),
-		]
-	if (gone.has(String(current.sourceAgent?.runId)))
-		unset.push("sourceAgent.runId")
-	if (item.context.some((id) => gone.has(id))) unset.push("context")
-	if (item.rationale.some((id) => gone.has(id)))
-		unset.push("provenance.rationale")
-	return updateOf(set, unset)
-}
 
 /**
- * A touched fact or procedure loses every revision and audit row, and a
- * deleted one its audit rows. What quotes a forgotten fact exactly stops.
+ * A deleted fact or procedure loses its audit rows, and what quotes a forgotten
+ * fact exactly stops.
  */
 export async function scrubSurvivors(
 	ctx: ForgetContext,
 	forgotten: Forgotten,
 	deleted: Identified[],
-	touched: Touched[],
 	quarantineIds: string[],
 ): Promise<Unverified[]> {
 	const { db, prefix, partition, session } = ctx
 	const { agentId, scope, scopeRef } = partition
 	const { eventIds, values } = forgotten
-	const gone = new Set(eventIds)
-	const [facts, procedures] = derivedKinds(db, prefix)
-	const purged = touched.filter((item) => item.cites.some((id) => gone.has(id)))
-
-	const staying: Array<{
-		item: Touched
-		collection: Collection
-		current: Document
-	}> = []
-	for (const item of purged) {
-		const kind = item.kind === "fact" ? facts : procedures
-		const current = await kind.current.findOne(item.identity, { session })
-		const history = await kind.revisions
-			.find(item.identity, { session })
-			.toArray()
-		for (const row of history)
-			if (typeof row.value === "string" && row.value !== current?.value)
-				values.add(row.value)
-		await kind.revisions.deleteMany(item.identity, { session })
-		if (current) staying.push({ item, collection: kind.current, current })
-	}
-	for (const { item, collection, current } of staying) {
-		const update = withoutForgotten(current, item, forgotten)
-		if (update)
-			await collection.updateOne({ _id: current._id }, update, { session })
-	}
+	const [facts] = derivedKinds(db, prefix)
 
 	const audit = mutationsCollection(db, prefix)
 	if (quarantineIds.length > 0)
@@ -184,21 +133,20 @@ export async function scrubSurvivors(
 		]
 			.map((part) => encodeURIComponent(String(part)))
 			.join(":")
-	const named = [...deleted, ...purged.map((item) => identified(item.identity))]
 	const unverified: Unverified[] = []
-	if (named.length > 0) {
+	if (deleted.length > 0) {
 		const rows = await audit
 			.find(
 				{
 					agentId,
 					collectionName: { $in: ["structured_mem", "procedures"] },
-					documentId: { $in: named.flatMap((i) => [i.key, handle(i)]) },
+					documentId: { $in: deleted.flatMap((i) => [i.key, handle(i)]) },
 				},
 				{ session },
 			)
 			.toArray()
 		for (const row of rows) {
-			const owned = named.some(
+			const owned = deleted.some(
 				(item) =>
 					item.collectionName === row.collectionName &&
 					(row.documentId === handle(item) ||
@@ -231,12 +179,9 @@ export async function scrubSurvivors(
 	if (eventIds.length > 0)
 		for (const row of await audit
 			.find(auditCiting(agentId, eventIds), { session })
-			.toArray()) {
-			const theirs = AUDIT_SIDES.some(
-				(side) => row[side]?.scope && !inPartition(partition, row[side]),
-			)
-			if (!theirs) await audit.deleteOne({ _id: row._id }, { session })
-		}
+			.toArray())
+			if (!namesOtherScope(partition, row))
+				await audit.deleteOne({ _id: row._id }, { session })
 
 	if (forgotten.facts.length === 0 && values.size === 0) return unverified
 	const quoting = (on: string): Document[] => [
@@ -286,96 +231,164 @@ export async function scrubSurvivors(
 	return unverified
 }
 
-/** Entities, relations and links lose the source id, and go when none is left. */
-export async function scrubGraph(ctx: ForgetContext, eventIds: string[]) {
-	const { db, prefix, partition, session } = ctx
-	const { agentId, scope, scopeRef } = partition
-	if (eventIds.length === 0) return
+const GRAPH = [
+	["entities", entitiesCollection],
+	["relations", relationsCollection],
+	["entity_links", entityLinksCollection],
+] as const
+
+/** What a graph row that stays loses: any of these can hold forgotten text. */
+const STRIPPED = {
+	entities: [
+		"aliases",
+		"attributes",
+		"metadata",
+		"wikiUrl",
+		"ambiguousFlags",
+		"provenance",
+	],
+	relations: ["metadata", "provenance", "supersedes", "invalidatedBy"],
+	entity_links: ["provenance"],
+}
+
+/**
+ * A graph row with no other source goes, with every edge of a deleted entity.
+ * One with other sources keeps what identifies it: nothing says which message
+ * gave it the rest.
+ */
+export async function planGraph(params: {
+	db: Db
+	prefix: string
+	partition: Partition
+	eventIds: string[]
+	session?: ClientSession
+}) {
+	const { db, prefix, partition, eventIds, session } = params
+	if (eventIds.length === 0) return []
 	const gone = new Set(eventIds)
-	const audit = mutationsCollection(db, prefix)
-	const dropSource = async (collection: Collection) => {
-		const removed: Document[] = []
-		const kept: Document[] = []
-		const rows = await collection
-			.find({ ...partition, sourceEventIds: { $in: eventIds } }, { session })
-			.toArray()
-		for (const row of rows) {
-			const sources = strings(row.sourceEventIds).filter((id) => !gone.has(id))
-			if (sources.length === 0) {
-				await collection.deleteOne({ _id: row._id }, { session })
-				removed.push(row)
-				continue
-			}
-			await collection.updateOne(
-				{ _id: row._id },
+	const remaining = (row: Document) =>
+		strings(row.sourceEventIds).filter((id) => !gone.has(id))
+	const plan: Array<{
+		name: keyof typeof STRIPPED
+		collection: Collection
+		removed: Document[]
+		kept: Array<{ row: Document; sourceEventIds: string[] }>
+	}> = []
+	let removedIds: unknown[] = []
+	for (const [name, of] of GRAPH) {
+		const collection = of(db, prefix)
+		const citing = await collection
+			.find(
 				{
-					$set: { sourceEventIds: sources },
-					...(gone.has(String(row.provenance?.runId))
-						? { $unset: { "provenance.rationale": "" } }
-						: {}),
+					...partition,
+					$or: [
+						{ sourceEventIds: { $in: eventIds } },
+						{ "provenance.runId": { $in: eventIds } },
+					],
 				},
 				{ session },
 			)
-			kept.push(row)
+			.toArray()
+		const removed = new Map(
+			citing
+				.filter((row) => remaining(row).length === 0)
+				.map((row) => [String(row._id), row]),
+		)
+		if (name !== "entities" && removedIds.length > 0) {
+			const edges = await collection
+				.find(
+					{
+						...partition,
+						$or: [
+							{ fromEntityId: { $in: removedIds } },
+							{ toEntityId: { $in: removedIds } },
+						],
+					},
+					{ session },
+				)
+				.toArray()
+			for (const row of edges) removed.set(String(row._id), row)
 		}
-		return { removed, kept }
+		const kept = citing
+			.filter((row) => !removed.has(String(row._id)))
+			.map((row) => ({ row, sourceEventIds: remaining(row) }))
+		if (name === "entities")
+			removedIds = [...removed.values()].map((row) => row.entityId)
+		plan.push({ name, collection, removed: [...removed.values()], kept })
+	}
+	return plan
+}
+
+export async function scrubGraph(ctx: ForgetContext, eventIds: string[]) {
+	const { db, prefix, partition, session } = ctx
+	const { agentId, scope, scopeRef } = partition
+	const touched: Record<keyof typeof STRIPPED, Document[]> = {
+		entities: [],
+		relations: [],
+		entity_links: [],
+	}
+	for (const { name, collection, removed, kept } of await planGraph({
+		...ctx,
+		eventIds,
+	})) {
+		for (const row of removed)
+			await collection.deleteOne({ _id: row._id }, { session })
+		for (const { row, sourceEventIds } of kept) {
+			// An extracted id is a hash of the name, so such a name says nothing
+			// new. Any other name may come from the forgotten message alone.
+			const unnamed =
+				name === "entities" &&
+				makeEntityId(
+					String(row.name),
+					String(row.type),
+					agentId,
+					scope,
+					scopeRef,
+				) !== row.entityId
+			await collection.updateOne(
+				{ _id: row._id },
+				{
+					$set: {
+						sourceEventIds,
+						...(unnamed ? { name: row.entityId } : {}),
+					},
+					$unset: Object.fromEntries(STRIPPED[name].map((f) => [f, ""])),
+				},
+				{ session },
+			)
+		}
+		touched[name] = [...removed, ...kept.map(({ row }) => row)]
 	}
 
-	const entities = await dropSource(entitiesCollection(db, prefix))
-	const entityIds = entities.removed.map((row) => row.entityId)
-	const removedEdges: Document[] = []
-	const keptEdges: Document[] = []
-	for (const collection of [
-		relationsCollection(db, prefix),
-		entityLinksCollection(db, prefix),
-	]) {
-		const edges = await dropSource(collection)
-		removedEdges.push(...edges.removed)
-		keptEdges.push(...edges.kept)
-		if (entityIds.length === 0) continue
-		const touching = {
-			...partition,
-			$or: [
-				{ fromEntityId: { $in: entityIds } },
-				{ toEntityId: { $in: entityIds } },
-			],
-		}
-		removedEdges.push(
-			...(await collection.find(touching, { session }).toArray()),
-		)
-		await collection.deleteMany(touching, { session })
-	}
-
-	if (entityIds.length > 0)
-		await audit.deleteMany(
-			{ agentId, collectionName: "entities", documentId: { $in: entityIds } },
-			{ session },
-		)
 	const pair = (edge: Document) => `${edge.fromEntityId}:${edge.toEntityId}`
-	const removedTypes = new Set(
-		removedEdges.map((edge) => `${pair(edge)}:${edge.type}`),
+	const entityIds = touched.entities.map((row) => row.entityId)
+	const pairs = touched.relations.map(pair)
+	if (entityIds.length === 0 && pairs.length === 0) return
+	const edges = new Set(
+		touched.relations.map((edge) => `${pair(edge)}:${edge.type}`),
 	)
-	const pairs = [...removedEdges, ...keptEdges].map(pair)
-	if (pairs.length === 0) return
+	const audit = mutationsCollection(db, prefix)
 	const rows = await audit
 		.find(
-			{ agentId, collectionName: "relations", documentId: { $in: pairs } },
+			{
+				agentId,
+				$or: [
+					{ collectionName: "entities", documentId: { $in: entityIds } },
+					{ collectionName: "relations", documentId: { $in: pairs } },
+				],
+			},
 			{ session },
 		)
 		.toArray()
-	for (const row of rows) {
-		const holds = AUDIT_SIDES.some((side) => {
-			const value = row[side]
-			if (!value) return false
-			if (value.scope && (value.scope !== scope || value.scopeRef !== scopeRef))
-				return false
-			return (
-				removedTypes.has(`${row.documentId}:${value.type}`) ||
-				gone.has(value.provenance?.runId)
-			)
-		})
-		if (holds) await audit.deleteOne({ _id: row._id }, { session })
-	}
+	for (const row of rows)
+		if (
+			!namesOtherScope(partition, row) &&
+			(row.collectionName === "entities" ||
+				AUDIT_SIDES.some((side) =>
+					edges.has(`${row.documentId}:${row[side]?.type}`),
+				))
+		)
+			await audit.deleteOne({ _id: row._id }, { session })
 }
 
 /** Evidence rows, session chunks and recall traces, by the ids they hold. */
