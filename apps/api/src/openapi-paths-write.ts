@@ -345,12 +345,15 @@ export const writePaths = {
 				},
 				"200": {
 					description:
-						"Upsert result; a barrier write also carries its searchBarrier outcome",
+						"Upsert result; a barrier write also carries its searchBarrier outcome. historyOnly is true when the value was older than the current one: it was filed in history and the current value did not change.",
 					content: {
 						"application/json": {
 							schema: {
 								type: "object",
-								properties: { searchBarrier: searchBarrierResultSchema },
+								properties: {
+									historyOnly: { type: "boolean" },
+									searchBarrier: searchBarrierResultSchema,
+								},
 							},
 						},
 					},

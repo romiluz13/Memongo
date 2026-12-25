@@ -587,9 +587,12 @@ function buildRevisionDoc(params: {
 					? params.existing.updatedAt
 					: params.now
 
-	const closesAt = params.supersededFrom
-		? new Date(Math.max(validFrom.getTime(), params.supersededFrom.getTime()))
-		: params.now
+	const closesAt = new Date(
+		Math.max(
+			validFrom.getTime(),
+			(params.supersededFrom ?? params.now).getTime(),
+		),
+	)
 	const endedAt =
 		params.existing.validTo instanceof Date
 			? params.existing.validTo
@@ -1448,7 +1451,172 @@ export async function writeStructuredMemory(params: {
 			}
 		}
 
+		// One rule places every write: before the current value on the timeline,
+		// or onto it.
+		const from = entry.validFrom ?? now
+		const until = entry.validTo
+		const valueChanged =
+			String(existing.value ?? "") !== String(entry.value ?? "")
+		const live = existing.state !== "invalidated"
+		const reactivating = !live && state === "active"
+		const startSource = existing.provenance?.validTimeSource
+		const historyIdentity: Document = {
+			agentId: entry.agentId,
+			scope,
+			scopeRef,
+			type: entry.type,
+			key: entry.key,
+			structuredId: { $eq: existing._id },
+		}
+		// A recorded window that held at all, not one a later write emptied.
+		const held = { $expr: { $gt: ["$validTo", "$validFrom"] } }
+
+		// A direct write yields only to a start somebody stated, or when it ended
+		// before the current value began. An event's date yields to any start.
+		const beforeCurrent =
+			entry.validFrom !== undefined &&
+			from < currentValidFrom &&
+			(incomingTimeSource === "event" ||
+				incomingTimeSource === "extracted" ||
+				(live &&
+					(startSource === "stated" ||
+						startSource === "extracted" ||
+						(until !== undefined && until <= currentValidFrom))))
+		// The current value said again, with no other value in between, is not
+		// history: it moves the current start back.
+		const goesToHistory =
+			beforeCurrent &&
+			(valueChanged ||
+				!live ||
+				(until !== undefined && until < currentValidFrom) ||
+				(await revisions.findOne(
+					{
+						...historyIdentity,
+						...held,
+						value: { $ne: entry.value },
+						validFrom: { $gt: from, $lt: currentValidFrom },
+					},
+					session ? { session } : undefined,
+				)) !== null)
+
+		if (goesToHistory) {
+			const next = await revisions.findOne(
+				{ ...historyIdentity, ...held, validFrom: { $gt: from } },
+				{ sort: { validFrom: 1 }, ...(session ? { session } : {}) },
+			)
+			const windowEnd = new Date(
+				Math.min(
+					currentValidFrom.getTime(),
+					next?.validFrom.getTime() ?? Number.POSITIVE_INFINITY,
+					until?.getTime() ?? Number.POSITIVE_INFINITY,
+				),
+			)
+			const recorded = await revisions.findOne(
+				{
+					...historyIdentity,
+					value: entry.value,
+					validFrom: { $lte: from },
+					validTo: { $gte: windowEnd },
+				},
+				session ? { session } : undefined,
+			)
+			if (recorded) {
+				await restampUnchanged()
+				return {
+					upserted: false,
+					id: entry.key,
+					revision: currentRevision,
+					changed: false,
+					historyOnly: true,
+				}
+			}
+			// The current value stays. Bumping its revision reserves `rN` for the
+			// late row, and the receipt on it makes an event replay a no-op.
+			const claim: Document = {
+				revision: currentRevision + 1,
+				...(entry.sourceEventIds
+					? {
+							sourceEventIds: mergeSourceEventIds(
+								existing,
+								entry.sourceEventIds,
+							),
+						}
+					: {}),
+				...(params.searchWriteToken !== undefined
+					? { searchWriteToken: params.searchWriteToken }
+					: {}),
+			}
+			const claimed = await collection.updateOne(
+				revisionCasFilter(identityFilter, existing),
+				{ $set: claim },
+				session ? { session } : {},
+			)
+			if (claimed.matchedCount === 0) {
+				throw new StructuredMemoryRevisionConflictError(
+					`structured memory late write raced on ${entry.type}:${entry.key} at revision ${currentRevision}`,
+				)
+			}
+			await closeRevisionWindowsAt(
+				revisions,
+				{ ...historyIdentity, validFrom: { $lte: from } },
+				from,
+				session,
+			)
+			const lateRevision = buildRevisionDoc({
+				existing: {
+					...setDoc,
+					_id: existing._id,
+					revision: currentRevision,
+					createdAt: now,
+				},
+				scope,
+				scopeRef,
+				now,
+				supersededFrom: windowEnd,
+			})
+			// Replace, not insert: a sessionless writer that lost the swap may have
+			// left its snapshot of the current value under this `_id`.
+			await revisions.replaceOne(
+				{ _id: lateRevision._id } as unknown as Document,
+				lateRevision as unknown as Document,
+				{ upsert: true, ...(session ? { session } : {}) },
+			)
+			persistedSetDoc = { ...existing, ...claim }
+			return {
+				upserted: false,
+				id: entry.key,
+				revision: currentRevision + 1,
+				changed: true,
+				historyOnly: true,
+			}
+		}
+
+		// The same live value continues its window: it may start earlier or end
+		// later, never the reverse. Anything else opens a new window. A lifecycle
+		// edit changes the current record itself.
+		const isEdit = params.expectedRevision !== undefined
+		const currentEnd =
+			existing.validTo instanceof Date ? existing.validTo : undefined
+		const continues =
+			!valueChanged &&
+			!reactivating &&
+			(!live || isEdit || currentEnd === undefined || currentEnd > from)
+		const nextValidFrom =
+			continues && (isEdit || currentValidFrom <= from)
+				? currentValidFrom
+				: from
+		const nextValidTo = !continues
+			? until
+			: isEdit
+				? (until ?? currentEnd)
+				: currentEnd && until && until > currentEnd
+					? until
+					: currentEnd
+
 		if (
+			continues &&
+			nextValidFrom === currentValidFrom &&
+			nextValidTo?.getTime() === currentEnd?.getTime() &&
 			!hasStructuredValueChanged(existing, {
 				...entry,
 				state,
@@ -1459,9 +1627,10 @@ export async function writeStructuredMemory(params: {
 		) {
 			const reinforcementSetDoc = { ...persistedSetDoc }
 			delete reinforcementSetDoc.reinforcementCount
+			delete reinforcementSetDoc.validTo
 			const keptProvenance = withValidTimeSource(
 				reinforcementSetDoc.provenance ?? existing.provenance,
-				existing.provenance?.validTimeSource,
+				startSource,
 			)
 			if (keptProvenance !== undefined) {
 				reinforcementSetDoc.provenance = keptProvenance
@@ -1506,127 +1675,8 @@ export async function writeStructuredMemory(params: {
 			}
 		}
 
-		// This path also fires for a same-value re-mention from a NEW event,
-		// because provenance/sourceEventIds differ per event (hasStructuredValueChanged).
-		// Distinguish a genuine value change from a re-mention for valid-time (#32).
-		const incomingValidFrom = entry.validFrom ?? now
-		const existingValidFrom =
-			existing.validFrom instanceof Date ? existing.validFrom : undefined
-		const valueChanged =
-			String(existing.value ?? "") !== String(entry.value ?? "")
-		const reactivating = existing.state === "invalidated" && state === "active"
-		const historyIdentity: Document = {
-			agentId: entry.agentId,
-			scope,
-			scopeRef,
-			type: entry.type,
-			key: entry.key,
-			structuredId: { $eq: existing._id },
-		}
-
-		// A value that began before the current one is history, however late it
-		// arrives. When nobody stated the current start, only an event's date can
-		// show a value is older: a direct statement is the newest word and wins.
-		if (
-			valueChanged &&
-			entry.validFrom !== undefined &&
-			entry.validFrom < currentValidFrom &&
-			(incomingTimeSource === "event" ||
-				incomingTimeSource === "extracted" ||
-				typeof existing.provenance?.validTimeSource === "string")
-		) {
-			const from = entry.validFrom
-			const recorded = await revisions.findOne(
-				{
-					...historyIdentity,
-					value: entry.value,
-					validFrom: { $lte: from },
-					validTo: { $gt: from },
-				},
-				session ? { session } : undefined,
-			)
-			if (recorded) {
-				await restampUnchanged()
-				return {
-					upserted: false,
-					id: entry.key,
-					revision: currentRevision,
-					changed: false,
-					historyOnly: true,
-				}
-			}
-			// The current value stays. Bumping its revision reserves `rN` for the
-			// late row, and the receipt on it makes an event replay a no-op.
-			const claim: Document = {
-				revision: currentRevision + 1,
-				...(entry.sourceEventIds
-					? {
-							sourceEventIds: mergeSourceEventIds(
-								existing,
-								entry.sourceEventIds,
-							),
-						}
-					: {}),
-				...(params.searchWriteToken !== undefined
-					? { searchWriteToken: params.searchWriteToken }
-					: {}),
-			}
-			const claimed = await collection.updateOne(
-				revisionCasFilter(identityFilter, existing),
-				{ $set: claim },
-				session ? { session } : {},
-			)
-			if (claimed.matchedCount === 0) {
-				throw new StructuredMemoryRevisionConflictError(
-					`structured memory late write raced on ${entry.type}:${entry.key} at revision ${currentRevision}`,
-				)
-			}
-			const next = await revisions.findOne(
-				{
-					...historyIdentity,
-					validFrom: { $gt: from },
-					$expr: { $gt: ["$validTo", "$validFrom"] },
-				},
-				{ sort: { validFrom: 1 }, ...(session ? { session } : {}) },
-			)
-			await closeRevisionWindowsAt(
-				revisions,
-				{ ...historyIdentity, validFrom: { $lte: from } },
-				from,
-				session,
-			)
-			const lateRevision = buildRevisionDoc({
-				existing: {
-					...setDoc,
-					_id: existing._id,
-					revision: currentRevision,
-					createdAt: now,
-				},
-				scope,
-				scopeRef,
-				now,
-				supersededFrom:
-					next && next.validFrom < currentValidFrom
-						? next.validFrom
-						: currentValidFrom,
-			})
-			// Replace, not insert: a sessionless writer that lost the swap may have
-			// left its snapshot of the current value under this `_id`.
-			await revisions.replaceOne(
-				{ _id: lateRevision._id } as unknown as Document,
-				lateRevision as unknown as Document,
-				{ upsert: true, ...(session ? { session } : {}) },
-			)
-			persistedSetDoc = { ...existing, ...claim }
-			return {
-				upserted: false,
-				id: entry.key,
-				revision: currentRevision + 1,
-				changed: true,
-				historyOnly: true,
-			}
-		}
-
+		// A new window ends the old one where it starts, unless it closed before
+		// the old one ever began.
 		await insertRevisionSnapshot(
 			revisions,
 			buildRevisionDoc({
@@ -1634,27 +1684,22 @@ export async function writeStructuredMemory(params: {
 				scope,
 				scopeRef,
 				now,
-				...(valueChanged ? { supersededFrom: incomingValidFrom } : {}),
+				...(!continues && !(until && until <= currentValidFrom)
+					? { supersededFrom: from }
+					: {}),
 			}),
 			session,
 		)
-		// A value change or reactivation opens a new valid-time window. A same-value
-		// re-mention keeps the EARLIEST known start, or a later mention would push
-		// validFrom forward and wrongly drop the fact from an "as of T" query. (#32 F1)
-		const nextValidFrom =
-			valueChanged || reactivating || !existingValidFrom
-				? incomingValidFrom
-				: existingValidFrom.getTime() <= incomingValidFrom.getTime()
-					? existingValidFrom
-					: incomingValidFrom
 		const nextProvenance = withValidTimeSource(
 			persistedSetDoc.provenance ?? existing.provenance,
-			nextValidFrom === existingValidFrom
-				? existing.provenance?.validTimeSource
+			continues && nextValidFrom === currentValidFrom
+				? startSource
 				: incomingTimeSource,
 		)
+		const { validTo: _, ...unbounded } = persistedSetDoc
 		const nextSetDoc: Document = {
-			...persistedSetDoc,
+			...unbounded,
+			...(nextValidTo ? { validTo: nextValidTo } : {}),
 			...(nextProvenance !== undefined ? { provenance: nextProvenance } : {}),
 			revision: currentRevision + 1,
 			validFrom: nextValidFrom,
@@ -1674,15 +1719,10 @@ export async function writeStructuredMemory(params: {
 			]
 		}
 
-		// A value change or reactivation must not inherit the prior assertion's end-date;
-		// $set never removes an unspecified field, so clear a stale validTo when the
-		// new open-ended value carries none. (#32 F2)
+		// A new open-ended window must not inherit the old end; $set never removes
+		// an unspecified field. (#32 F2)
 		const nextUnset: Document = {}
-		if (
-			(valueChanged || reactivating) &&
-			entry.validTo === undefined &&
-			existing.validTo != null
-		) {
+		if (!nextValidTo && existing.validTo != null) {
 			nextUnset.validTo = ""
 		}
 		if (reactivating) {
@@ -1713,14 +1753,15 @@ export async function writeStructuredMemory(params: {
 			)
 		}
 		// After the swap, so a losing writer never rewrites history.
-		if (valueChanged || nextValidFrom < currentValidFrom) {
-			await closeRevisionWindowsAt(
-				revisions,
-				historyIdentity,
-				nextValidFrom,
-				session,
-			)
-		}
+		await closeRevisionWindowsAt(
+			revisions,
+			{
+				...historyIdentity,
+				...(nextValidTo ? { validFrom: { $lt: nextValidTo } } : {}),
+			},
+			nextValidFrom,
+			session,
+		)
 		return {
 			upserted: false,
 			id: entry.key,

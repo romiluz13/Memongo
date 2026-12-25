@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import {
 	getStructuredMemoryHistoryByHandle,
 	invalidateStructuredMemoryByHandle,
+	updateStructuredMemoryByHandle,
 	writeStructuredMemory,
 } from "./mongodb-structured-memory.js"
 import {
@@ -406,6 +407,41 @@ describe("structured fact placement rule (live MongoDB)", () => {
 	})
 })
 
+describe("structured fact lifecycle edits (live MongoDB)", () => {
+	async function edit(
+		start: number,
+		patch: Parameters<typeof updateStructuredMemoryByHandle>[0]["patch"],
+	) {
+		const agentId = `agent-${randomUUID()}`
+		await apply(agentId, direct("Paris", start))
+		await updateStructuredMemoryByHandle({
+			db,
+			prefix: PREFIX,
+			handle: handleFor(agentId, 1),
+			patch,
+			embeddingMode: "automated",
+			client,
+		})
+		return structuredMemCollection(db, PREFIX).findOne({ agentId })
+	}
+
+	it("ends a fact where the edit says, keeping its start", async () => {
+		const row = await edit(JAN, { validTo: new Date(JUN) })
+
+		expect([row?.validFrom, row?.validTo]).toEqual([
+			new Date(JAN),
+			new Date(JUN),
+		])
+	})
+
+	it("keeps a future start through an edit that does not date it", async () => {
+		const nextYear = Date.UTC(2027, 0, 1)
+		const row = await edit(nextYear, { tags: ["planned"] })
+
+		expect(row?.validFrom).toEqual(new Date(nextYear))
+	})
+})
+
 // ---------------------------------------------------------------------------
 // Random sequences against the model
 // ---------------------------------------------------------------------------
@@ -466,7 +502,11 @@ it("matches the model on random write sequences", async () => {
 			await apply(agentId, op)
 			const actual = await read(agentId)
 			const wanted = expected(model)
-			if (JSON.stringify(actual) !== JSON.stringify(wanted)) {
+			// The second check does not lean on the model: a date has one value.
+			if (
+				JSON.stringify(actual) !== JSON.stringify(wanted) ||
+				actual.asOf.some((values) => values.length > 1)
+			) {
 				failures.push([
 					...ops.slice(0, step + 1).map(describeOp),
 					`engine: ${actual.current} ${JSON.stringify(actual.asOf)}`,
