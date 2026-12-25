@@ -294,7 +294,6 @@ export interface MongoDBManagerHost {
 	ensureWatcher(): void
 	scheduleWatchSync(): void
 	enqueueDerivedWork(task: () => Promise<void>): void
-	enqueueDerivationScheduling(task: () => Promise<void>): void
 	shouldRunPostWriteDerivedWork(): boolean
 	isDuplicateKeyError(err: unknown): boolean
 	runClaimedBackgroundExtractionJob(

@@ -1466,10 +1466,6 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 		jobsOpsOf(this).enqueueDerivedWork(task)
 	}
 
-	private enqueueDerivationScheduling(task: () => Promise<void>): void {
-		jobsOpsOf(this).enqueueDerivationScheduling(task)
-	}
-
 	private shouldRunPostWriteDerivedWork(): boolean {
 		return jobsOpsOf(this).shouldRunPostWriteDerivedWork()
 	}
