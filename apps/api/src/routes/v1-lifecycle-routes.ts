@@ -10,7 +10,7 @@ import {
 	memongoBridgeRetract,
 } from "@memongo/memory-bridge"
 import type { Context } from "hono"
-import { internalError, jsonError } from "../lib/errors.js"
+import { apiErrorJson, internalError, jsonError } from "../lib/errors.js"
 
 import {
 	isStructuredMemoryRevisionConflictError,
@@ -59,9 +59,13 @@ function memoryIdsError(c: Context, err: unknown, fallbackCode: string) {
 	const name = err instanceof Error ? err.name : undefined
 	const message = err instanceof Error ? err.message : String(err)
 	if (name === "ForgetStaleError") {
-		return jsonError(c, 409, "FORGET_PREVIEW_STALE", message)
+		const { error } = apiErrorJson("FORGET_PREVIEW_STALE", message)
+		return c.json(
+			{ error: { ...error, ids: (err as { ids?: string[] }).ids } },
+			409,
+		)
 	}
-	if (name === "UnsupportedMemoryIdError") {
+	if (name === "UnsupportedMemoryIdError" || name === "ScopeRefMissingError") {
 		return jsonError(c, 400, "VALIDATION_ERROR", message)
 	}
 	if (isErasureGateConflictError(err)) {

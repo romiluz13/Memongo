@@ -41,6 +41,8 @@ export type ApiErrorBody = {
 	error: {
 		code: string
 		message: string
+		/** FORGET_PREVIEW_STALE: the ids to preview again. */
+		ids?: string[]
 	} & Partial<CommitFields>
 }
 

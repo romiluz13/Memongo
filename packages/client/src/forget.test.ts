@@ -19,7 +19,13 @@ beforeEach(() => {
 		return Response.json(
 			status === 200
 				? { kind: "preview", token: "digest" }
-				: { error: { code: "FORGET_PREVIEW_STALE", message: "events/1" } },
+				: {
+						error: {
+							code: "FORGET_PREVIEW_STALE",
+							message: "events/1",
+							ids: ["events/1"],
+						},
+					},
 			{ status },
 		)
 	})
@@ -49,7 +55,11 @@ describe("forget and retract", () => {
 			.catch((error: unknown) => error)
 
 		expect(stale).toBeInstanceOf(MemongoClientError)
-		expect(stale).toMatchObject({ status: 409, code: "FORGET_PREVIEW_STALE" })
+		expect(stale).toMatchObject({
+			status: 409,
+			code: "FORGET_PREVIEW_STALE",
+			ids,
+		})
 		expect(sent).toHaveLength(1)
 	})
 

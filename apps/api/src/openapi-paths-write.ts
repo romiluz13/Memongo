@@ -30,13 +30,14 @@ const memoryIdsProperties = {
 		minItems: 1,
 		maxItems: 100,
 		description:
-			"Memory ids as search results and context lines show them: messages (events/, event:), facts (structured:type:key), procedures (procedure:), and for forget also quarantine: and episode:. Documents (kb:), graph ids and memory files are refused",
+			"Memory ids as search results and context lines show them: messages (events/, event:), facts (structured:type:key), procedures (procedure:), and for forget also quarantine: and episode:. A write returns the bare event id: put events/ in front of it. Documents (kb:), conversation: locators, graph ids and memory files are refused",
 	},
 	agentId: { type: "string" },
 	scope: {
 		type: "string",
 		enum: memoryScopeEnum,
-		description: "Session and workspace scope also need scopeRef here",
+		description:
+			"Without it the default write scope is used. A named session, workspace, user or tenant scope also needs scopeRef here (userId stands for the user scope and its ref)",
 	},
 	scopeRef: { type: "string" },
 }
@@ -325,10 +326,32 @@ export const writePaths = {
 						},
 					},
 				},
-				"400": { description: "Validation error, or an unsupported id" },
+				"400": {
+					description:
+						"Validation error, an unsupported id, or a scope whose scopeRef is missing",
+				},
 				"409": {
 					description:
-						"FORGET_PREVIEW_STALE: the message names the ids to preview again; ERASURE_GATE_CONFLICT",
+						"FORGET_PREVIEW_STALE: error.ids holds the ids to preview again; ERASURE_GATE_CONFLICT",
+					content: {
+						"application/json": {
+							schema: {
+								type: "object",
+								required: ["error"],
+								properties: {
+									error: {
+										type: "object",
+										required: ["code", "message"],
+										properties: {
+											code: { type: "string" },
+											message: { type: "string" },
+											ids: { type: "array", items: { type: "string" } },
+										},
+									},
+								},
+							},
+						},
+					},
 				},
 				"500": { description: "Forget failed" },
 			},
@@ -367,7 +390,10 @@ export const writePaths = {
 						},
 					},
 				},
-				"400": { description: "Validation error, or an unsupported id" },
+				"400": {
+					description:
+						"Validation error, an unsupported id, or a scope whose scopeRef is missing",
+				},
 				"409": { description: "ERASURE_GATE_CONFLICT" },
 				"500": { description: "Retract failed" },
 			},

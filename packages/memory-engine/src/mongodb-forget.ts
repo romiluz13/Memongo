@@ -44,7 +44,7 @@ export type ForgetReceipt = {
 }
 
 export class ForgetStaleError extends Error {
-	constructor(ids: string[]) {
+	constructor(readonly ids: string[]) {
 		super(
 			`the preview is out of date for ${ids.join(", ")}; preview again before forgetting`,
 		)

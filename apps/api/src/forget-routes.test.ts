@@ -101,7 +101,7 @@ describe("POST /v1/forget", () => {
 		bridge.memongoBridgeForget.mockRejectedValue(
 			Object.assign(
 				new Error("the preview is out of date for events/1; preview again"),
-				{ name: "ForgetStaleError" },
+				{ name: "ForgetStaleError", ids },
 			),
 		)
 
@@ -112,6 +112,7 @@ describe("POST /v1/forget", () => {
 			error: {
 				code: "FORGET_PREVIEW_STALE",
 				message: expect.stringContaining("events/1"),
+				ids,
 			},
 		})
 	})
@@ -205,5 +206,21 @@ describe.each([
 	it("refuses a call without a key", async () => {
 		expect((await post(path, { ids, ...DANA }, "wrong")).status).toBe(401)
 		expect(mock).not.toHaveBeenCalled()
+	})
+})
+
+describe("a scope with no ref to derive", () => {
+	it.each(["forget", "retract"])("is a 400 from %s", async (route) => {
+		const message = "scopeRef is required for scope user"
+		const refusal = Object.assign(new Error(message), {
+			name: "ScopeRefMissingError",
+		})
+		bridge.memongoBridgeForget.mockRejectedValue(refusal)
+		bridge.memongoBridgeRetract.mockRejectedValue(refusal)
+
+		expect(await post(`/v1/${route}`, { ids })).toEqual({
+			status: 400,
+			body: { error: { code: "VALIDATION_ERROR", message } },
+		})
 	})
 })

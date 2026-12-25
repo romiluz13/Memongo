@@ -47,12 +47,12 @@ describe("forget and retract through the bridge", () => {
 		expect(manager.forget.mock.calls[0]?.[0].token).toBeUndefined()
 	})
 
-	it("retracts in the scope unnamed writes are stored under", async () => {
+	it("leaves an unnamed scope for the manager to resolve as a write does", async () => {
+		vi.stubEnv("MEMONGO_DEFAULT_SCOPE", "workspace")
+		await bridge.memongoBridgeForget({ ids: ["events/1"] })
 		await bridge.memongoBridgeRetract({ ids: ["events/1"] })
-		expect(manager.retract.mock.calls[0]?.[0].scope).toBe("agent")
 
-		vi.stubEnv("MEMONGO_DEFAULT_SCOPE", "global")
-		await bridge.memongoBridgeRetract({ ids: ["events/1"] })
-		expect(manager.retract.mock.calls[1]?.[0].scope).toBe("global")
+		expect(manager.forget.mock.calls[0]?.[0].scope).toBeUndefined()
+		expect(manager.retract.mock.calls[0]?.[0].scope).toBeUndefined()
 	})
 })

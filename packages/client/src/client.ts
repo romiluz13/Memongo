@@ -105,6 +105,7 @@ function parseErrorEnvelope(body: string): {
 	outcomes?: MemongoSearchOutcomes
 	commitState?: MemongoCommitState
 	commit?: MemongoCommitDetail
+	ids?: string[]
 } {
 	try {
 		const parsed = JSON.parse(body) as {
@@ -113,6 +114,7 @@ function parseErrorEnvelope(body: string): {
 				message?: unknown
 				commitState?: unknown
 				commit?: unknown
+				ids?: unknown
 			}
 			outcomes?: unknown
 		}
@@ -131,6 +133,10 @@ function parseErrorEnvelope(body: string): {
 				...(outcomes ? { outcomes } : {}),
 				...(commitState ? { commitState } : {}),
 				...(commit ? { commit } : {}),
+				...(Array.isArray(err.ids) &&
+				err.ids.every((id): id is string => typeof id === "string")
+					? { ids: err.ids }
+					: {}),
 			}
 		}
 	} catch {
@@ -270,6 +276,8 @@ export class MemongoClientError extends Error {
 	readonly commitState?: MemongoCommitState
 	/** M2 review D3: the bounded detail of the work known to be committed. */
 	readonly commit?: MemongoCommitDetail
+	/** A stale forget token: the ids to preview again. */
+	readonly ids?: string[]
 
 	constructor(status: number, body: string, message?: string) {
 		const envelope = parseErrorEnvelope(body)
@@ -293,6 +301,7 @@ export class MemongoClientError extends Error {
 		this.outcomes = envelope.outcomes
 		this.commitState = envelope.commitState
 		this.commit = envelope.commit
+		this.ids = envelope.ids
 	}
 }
 
