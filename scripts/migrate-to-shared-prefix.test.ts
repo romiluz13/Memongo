@@ -934,7 +934,7 @@ describe("discoverSources vs the real schema initializer", () => {
 })
 
 describe("migrate-to-shared-prefix process surface (serverless)", () => {
-	// The repo pins Bun 1.4.2 (root package.json packageManager). Where the
+	// The repo pins Bun 1.5.0 (root package.json packageManager). Where the
 	// PATH Bun differs from the pin and cannot import the CLI's mongodb
 	// dependency, export BUN_BIN with the pinned binary's absolute path
 	// (the public migration guide's convention).

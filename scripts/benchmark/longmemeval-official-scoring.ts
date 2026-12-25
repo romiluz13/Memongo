@@ -325,8 +325,7 @@ export function buildOfficialDatedAnswerMessages(
 // ---------------------------------------------------------------------------
 
 export type OfficialQaUnavailableReason =
-	| "missing-gold"
-	| "unsupported-question-type"
+	"missing-gold" | "unsupported-question-type"
 
 export type OfficialQaStats = {
 	attempts: { answerGeneration: number; answerJudge: number }
@@ -767,8 +766,7 @@ function* iterateBalancedObjects(content: string): Generator<string> {
 }
 
 export type ParsedOfficialHypothesis =
-	| { kind: "answer"; answer: string }
-	| { kind: "unreliable"; reason: string }
+	{ kind: "answer"; answer: string } | { kind: "unreliable"; reason: string }
 
 /**
  * Extract the hypothesis from an answer-model response. The chain-of-note

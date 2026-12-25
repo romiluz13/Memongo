@@ -380,27 +380,30 @@ describe("searchV2: every score on the similarity scale", () => {
 	it.each([
 		["facts", searchStructuredMemory],
 		["procedures", searchProcedures],
-	])("scores %s the text tier found like any text-only hit, not by raw BM25", async (_kind, lane) => {
-		store({ turns: [turn("t1", 0.82)] })
-		vi.mocked(lane).mockImplementation(
-			async (_collection, _query, _vector, opts) => {
-				opts.onTierOutcome?.({
-					stage: "atlas-search",
-					outcome: "ok",
-					resultCount: 1,
-				})
-				return [hit("structured:fact:fresh", "structured", 6)]
-			},
-		)
+	])(
+		"scores %s the text tier found like any text-only hit, not by raw BM25",
+		async (_kind, lane) => {
+			store({ turns: [turn("t1", 0.82)] })
+			vi.mocked(lane).mockImplementation(
+				async (_collection, _query, _vector, opts) => {
+					opts.onTierOutcome?.({
+						stage: "atlas-search",
+						outcome: "ok",
+						resultCount: 1,
+					})
+					return [hit("structured:fact:fresh", "structured", 6)]
+				},
+			)
 
-		const result = await search("billing")
+			const result = await search("billing")
 
-		// 0.5 + 0.25 * (1 - 0.5) * 6 / (6 + 2)
-		expect(result.results.map((entry) => [entry.path, entry.score])).toEqual([
-			["events/t1", 0.82],
-			["structured:fact:fresh", 0.59375],
-		])
-	})
+			// 0.5 + 0.25 * (1 - 0.5) * 6 / (6 + 2)
+			expect(result.results.map((entry) => [entry.path, entry.score])).toEqual([
+				["events/t1", 0.82],
+				["structured:fact:fresh", 0.59375],
+			])
+		},
+	)
 })
 
 describe("searchV2: what a request asks for appears", () => {
@@ -476,16 +479,19 @@ describe("searchV2: what a request asks for appears", () => {
 		[5, 1],
 		[2, 1],
 		[1, 0],
-	])("keeps of %i places at most %i for such hits", async (maxResults, places) => {
-		vi.mocked(searchEpisodes).mockResolvedValue(episodes(5) as never)
+	])(
+		"keeps of %i places at most %i for such hits",
+		async (maxResults, places) => {
+			vi.mocked(searchEpisodes).mockResolvedValue(episodes(5) as never)
 
-		const result = await askEpisodes(maxResults)
+			const result = await askEpisodes(maxResults)
 
-		expect(paths(result)).toEqual([
-			...first(maxResults - places),
-			...["episode:e1", "episode:e2", "episode:e3"].slice(0, places),
-		])
-	})
+			expect(paths(result)).toEqual([
+				...first(maxResults - places),
+				...["episode:e1", "episode:e2", "episode:e3"].slice(0, places),
+			])
+		},
+	)
 
 	it("shares the places between the lanes that were asked for", async () => {
 		vi.mocked(searchEpisodes).mockResolvedValue(episodes(3) as never)

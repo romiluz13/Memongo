@@ -36,23 +36,28 @@ describe("client customId validation", () => {
 		["writeEvents", ""],
 		["writeEvents", " \t "],
 		["writeEvents", 123],
-	] as const)("rejects %s invalid customId=%s before fetch", async (method, value) => {
-		const { client, fetchMock } = prepare()
-		const customId = value as unknown as string
-		const result =
-			method === "add"
-				? client.add({ content: "body", customId })
-				: method === "writeEvent"
-					? client.writeEvent({ role: "user", body: "body", customId })
-					: client.writeEvents({
-							events: [
-								{ role: "user", body: "valid", customId: "valid" },
-								{ role: "user", body: "body", customId },
-							],
-						})
-		await expect(result).rejects.toThrow("customId must be a non-empty string")
-		expect(fetchMock).not.toHaveBeenCalled()
-	})
+	] as const)(
+		"rejects %s invalid customId=%s before fetch",
+		async (method, value) => {
+			const { client, fetchMock } = prepare()
+			const customId = value as unknown as string
+			const result =
+				method === "add"
+					? client.add({ content: "body", customId })
+					: method === "writeEvent"
+						? client.writeEvent({ role: "user", body: "body", customId })
+						: client.writeEvents({
+								events: [
+									{ role: "user", body: "valid", customId: "valid" },
+									{ role: "user", body: "body", customId },
+								],
+							})
+			await expect(result).rejects.toThrow(
+				"customId must be a non-empty string",
+			)
+			expect(fetchMock).not.toHaveBeenCalled()
+		},
+	)
 
 	it.each([
 		["add", "היי"],
@@ -63,17 +68,20 @@ describe("client customId validation", () => {
 		["writeEvent", "a\nb"],
 		["writeEvent", "a\rb"],
 		["writeEvent", "a\u0000b"],
-	] as const)("rejects %s header-invalid customId=%s before fetch", async (method, customId) => {
-		const { client, fetchMock } = prepare()
-		const result =
-			method === "add"
-				? client.add({ content: "body", customId })
-				: client.writeEvent({ role: "user", body: "body", customId })
-		await expect(result).rejects.toThrow(
-			"customId must be a valid Idempotency-Key header value",
-		)
-		expect(fetchMock).not.toHaveBeenCalled()
-	})
+	] as const)(
+		"rejects %s header-invalid customId=%s before fetch",
+		async (method, customId) => {
+			const { client, fetchMock } = prepare()
+			const result =
+				method === "add"
+					? client.add({ content: "body", customId })
+					: client.writeEvent({ role: "user", body: "body", customId })
+			await expect(result).rejects.toThrow(
+				"customId must be a valid Idempotency-Key header value",
+			)
+			expect(fetchMock).not.toHaveBeenCalled()
+		},
+	)
 
 	it("preserves Latin-1 header IDs and Unicode body-only batch IDs", async () => {
 		const { client, fetchMock } = prepare()

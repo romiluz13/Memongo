@@ -140,20 +140,20 @@ describe("recall is one hybrid lane", () => {
 		expect(response.results[0]?.matchType).toBe("filter")
 	})
 
-	it.each([
-		"Mars/Olympus",
-		`private-timezone-marker-${"x".repeat(1_000)}`,
-	])("rejects an invalid timezone without echoing it (case %#)", async (timezone) => {
-		const { find, aggregate } = fakeEvents(async () => [])
-		const failure = await recall({
-			timezone,
-			startTime: "2026-04-08",
-		}).catch((error: unknown) => error)
-		expect(failure).toBeInstanceOf(Error)
-		expect((failure as Error).message).toBe("invalid timezone")
-		expect(find).not.toHaveBeenCalled()
-		expect(aggregate).not.toHaveBeenCalled()
-	})
+	it.each(["Mars/Olympus", `private-timezone-marker-${"x".repeat(1_000)}`])(
+		"rejects an invalid timezone without echoing it (case %#)",
+		async (timezone) => {
+			const { find, aggregate } = fakeEvents(async () => [])
+			const failure = await recall({
+				timezone,
+				startTime: "2026-04-08",
+			}).catch((error: unknown) => error)
+			expect(failure).toBeInstanceOf(Error)
+			expect((failure as Error).message).toBe("invalid timezone")
+			expect(find).not.toHaveBeenCalled()
+			expect(aggregate).not.toHaveBeenCalled()
+		},
+	)
 
 	it("charges the fused aggregate and its embed to the request ledger", async () => {
 		fakeEvents(async () => [event])

@@ -380,79 +380,84 @@ describe.skipIf(missing.length > 0)(
 		describe.each(USERS)("%s", (user) => {
 			const other = user === "alice" ? "bob" : "alice"
 
-			it.each(
-				MEMORY_ROUTES,
-			)("finds only their own turn, fact and procedure through %s", async (route) => {
-				const { answer } = await ask(client(ADMIN_KEY, user), route)
+			it.each(MEMORY_ROUTES)(
+				"finds only their own turn, fact and procedure through %s",
+				async (route) => {
+					const { answer } = await ask(client(ADMIN_KEY, user), route)
 
-				for (const word of Object.values(OWN[user])) {
-					expect(answer).toContain(word)
-				}
-				for (const word of Object.values(OWN[other])) {
-					expect(answer).not.toContain(word)
-				}
-				expect(answer).toContain(NOTES[user])
-				expect(answer).not.toContain(NOTES[other])
-				expect(answer).not.toContain(OTHER_DOC)
-			})
+					for (const word of Object.values(OWN[user])) {
+						expect(answer).toContain(word)
+					}
+					for (const word of Object.values(OWN[other])) {
+						expect(answer).not.toContain(word)
+					}
+					expect(answer).toContain(NOTES[user])
+					expect(answer).not.toContain(NOTES[other])
+					expect(answer).not.toContain(OTHER_DOC)
+				},
+			)
 
-			it.each(
-				DOCUMENT_ROUTES,
-			)("reads the agent's handbook through %s only where the key allows it", async (route) => {
-				for (const key of [ADMIN_KEY, SHARED_KEYS[user]]) {
-					const { items, answer } = await ask(client(key, user), route)
-					const hits = holding(items, HANDBOOK)
+			it.each(DOCUMENT_ROUTES)(
+				"reads the agent's handbook through %s only where the key allows it",
+				async (route) => {
+					for (const key of [ADMIN_KEY, SHARED_KEYS[user]]) {
+						const { items, answer } = await ask(client(key, user), route)
+						const hits = holding(items, HANDBOOK)
+						expect(hits).toHaveLength(1)
+						expect(originOf(hits[0])).toBe(SHARED_REF)
+						expect(answer).not.toContain(OTHER_DOC)
+					}
+
+					const limited = await ask(client(OWN_ONLY_KEYS[user], user), route)
+					expect(limited.answer).toContain(NOTES[user])
+					expect(limited.answer).not.toContain(NOTES[other])
+					expect(limited.answer).not.toContain(HANDBOOK)
+					// Only alice's own copy of the page is within an own-ref key.
+					expect(holding(limited.items, COPIED)).toHaveLength(
+						user === "alice" ? 1 : 0,
+					)
+					expect(limited.answer).not.toContain(OTHER_DOC)
+				},
+			)
+
+			it.each(DOCUMENT_ROUTES)(
+				"sees the copied page once through %s",
+				async (route) => {
+					const { items } = await ask(client(ADMIN_KEY, user), route)
+					const hits = holding(items, COPIED)
+
 					expect(hits).toHaveLength(1)
-					expect(originOf(hits[0])).toBe(SHARED_REF)
+					// alice holds a copy, served as hers; bob reads the agent's.
+					if (user === "alice") {
+						expect(originOf(hits[0])).not.toBe(SHARED_REF)
+					} else {
+						expect(originOf(hits[0])).toBe(SHARED_REF)
+					}
+				},
+			)
+		})
+
+		it.each([{ tags: ["handbook"] }, { category: "policy" }])(
+			"filters both refs by %o",
+			async (filter) => {
+				for (const user of USERS) {
+					const response = await client(ADMIN_KEY, user).searchKB({
+						query: QUERY,
+						limit: 20,
+						filter,
+					})
+					const answer = JSON.stringify(response)
+
+					expect(answer).toContain(HANDBOOK)
+					expect(answer).toContain(NOTES[user])
+					expect(answer).not.toContain(
+						NOTES[user === "alice" ? "bob" : "alice"],
+					)
+					expect(answer).not.toContain(COPIED)
 					expect(answer).not.toContain(OTHER_DOC)
 				}
-
-				const limited = await ask(client(OWN_ONLY_KEYS[user], user), route)
-				expect(limited.answer).toContain(NOTES[user])
-				expect(limited.answer).not.toContain(NOTES[other])
-				expect(limited.answer).not.toContain(HANDBOOK)
-				// Only alice's own copy of the page is within an own-ref key.
-				expect(holding(limited.items, COPIED)).toHaveLength(
-					user === "alice" ? 1 : 0,
-				)
-				expect(limited.answer).not.toContain(OTHER_DOC)
-			})
-
-			it.each(
-				DOCUMENT_ROUTES,
-			)("sees the copied page once through %s", async (route) => {
-				const { items } = await ask(client(ADMIN_KEY, user), route)
-				const hits = holding(items, COPIED)
-
-				expect(hits).toHaveLength(1)
-				// alice holds a copy, served as hers; bob reads the agent's.
-				if (user === "alice") {
-					expect(originOf(hits[0])).not.toBe(SHARED_REF)
-				} else {
-					expect(originOf(hits[0])).toBe(SHARED_REF)
-				}
-			})
-		})
-
-		it.each([
-			{ tags: ["handbook"] },
-			{ category: "policy" },
-		])("filters both refs by %o", async (filter) => {
-			for (const user of USERS) {
-				const response = await client(ADMIN_KEY, user).searchKB({
-					query: QUERY,
-					limit: 20,
-					filter,
-				})
-				const answer = JSON.stringify(response)
-
-				expect(answer).toContain(HANDBOOK)
-				expect(answer).toContain(NOTES[user])
-				expect(answer).not.toContain(NOTES[user === "alice" ? "bob" : "alice"])
-				expect(answer).not.toContain(COPIED)
-				expect(answer).not.toContain(OTHER_DOC)
-			}
-		})
+			},
+		)
 
 		it("refuses another user before anything is sent", async () => {
 			const alice = client(ADMIN_KEY, "alice")

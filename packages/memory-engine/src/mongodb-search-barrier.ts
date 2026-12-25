@@ -55,16 +55,10 @@ export type SearchBarrierTarget = {
 }
 
 export type SearchBarrierStatus =
-	| "searchable"
-	| "not-yet-searchable"
-	| "cancelled"
+	"searchable" | "not-yet-searchable" | "cancelled"
 
 export type SearchBarrierReason =
-	| "timeout"
-	| "projection-failed"
-	| "probe-failed"
-	| "cancelled"
-	| "quarantined"
+	"timeout" | "projection-failed" | "probe-failed" | "cancelled" | "quarantined"
 
 export type SearchBarrierTargetResult = {
 	index: SearchBarrierIndex

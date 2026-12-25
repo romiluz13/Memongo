@@ -774,30 +774,33 @@ describe("MongoDBMemoryManager background extraction", () => {
 		["content-filter", true],
 		["length", true],
 		["empty-content", false],
-	])("routes typed provider shape %s through failClaimedMemoryJob (terminal=%s, truthful attempts) (N5)", async (shape, terminal) => {
-		const { EnrichmentResponseError } = await import(
-			"./mongodb-llm-enrichment.js"
-		)
-		const typedShape = shape as "refusal"
-		const error = new EnrichmentResponseError(
-			`relation extraction: provider response unusable (shape=${shape}, finishReason=stop, refusal=${shape === "refusal"}, provider=mock-provider)`,
-			typedShape,
-			"stop",
-			shape === "refusal",
-		)
-		const failCall = await runClaimedExtractionWithProviderError(error)
-		expect(failCall).toBeDefined()
-		expect(failCall).toEqual(
-			expect.objectContaining({
-				agentId: "n5-terminal",
-				attempts: 1, // truthful attempt count of the claimed job
-				error: error.message, // self-describing cause persisted verbatim
-			}),
-		)
-		if (terminal) {
-			expect(failCall).toHaveProperty("terminal", true)
-		} else {
-			expect(failCall).not.toHaveProperty("terminal")
-		}
-	})
+	])(
+		"routes typed provider shape %s through failClaimedMemoryJob (terminal=%s, truthful attempts) (N5)",
+		async (shape, terminal) => {
+			const { EnrichmentResponseError } = await import(
+				"./mongodb-llm-enrichment.js"
+			)
+			const typedShape = shape as "refusal"
+			const error = new EnrichmentResponseError(
+				`relation extraction: provider response unusable (shape=${shape}, finishReason=stop, refusal=${shape === "refusal"}, provider=mock-provider)`,
+				typedShape,
+				"stop",
+				shape === "refusal",
+			)
+			const failCall = await runClaimedExtractionWithProviderError(error)
+			expect(failCall).toBeDefined()
+			expect(failCall).toEqual(
+				expect.objectContaining({
+					agentId: "n5-terminal",
+					attempts: 1, // truthful attempt count of the claimed job
+					error: error.message, // self-describing cause persisted verbatim
+				}),
+			)
+			if (terminal) {
+				expect(failCall).toHaveProperty("terminal", true)
+			} else {
+				expect(failCall).not.toHaveProperty("terminal")
+			}
+		},
+	)
 })

@@ -18,56 +18,56 @@ This matrix maps the supported Memongo memory engine to the standalone product s
 
 ## Surface map
 
-| Capability | Engine | Bridge | HTTP | SDK | Verification |
-|---|---|---|---|---|---|
-| Memory search | `packages/memory-engine/src/mongodb-manager.ts` `search()` | `packages/memory-bridge/src/memongo-bridge.ts` `memongoBridgeSearch()` | `POST /v1/search` | `packages/client/src/client.ts` `search()` | `apps/api/src/app.test.ts`, `packages/memory-engine` unit suite |
-| Memory search (detailed) | `searchDetailed()` | `memongoBridgeSearchDetailed()` | `POST /v1/search-detailed` | `client.searchDetailed()` | production readiness E2E |
-| KB search | `packages/memory-engine/src/mongodb-manager.ts` `searchKB()` | `memongoBridgeSearchKB()` | `POST /v1/search-kb` | `searchKB()` | `packages/memory-engine` unit suite |
-| Memory reopen | `packages/memory-engine/src/types.ts` `readFile()` contract | `memongoBridgeReadFile()` | `POST /v1/read-file` | `readFile()` | `packages/memory-engine` unit suite |
-| Conversation ingest | `writeConversationEvent()` | `memongoBridgeWriteConversationEvent()` | `POST /v1/write-event` | `writeEvent()` | `packages/memory-engine` unit suite |
-| User-message shortcut | `writeConversationEvent({ role: "user" })` | `memongoBridgeAdd()` | `POST /v1/add` | `add()` | `apps/api/src/app.test.ts` |
-| Structured memory | `packages/memory-engine/src/mongodb-structured-memory.ts` | `memongoBridgeWriteStructuredMemory()` | `POST /v1/write-structured` | `writeStructured()` | `packages/memory-engine` unit suite |
-| Procedures | `packages/memory-engine/src/mongodb-procedures.ts` | `memongoBridgeWriteProcedure()` | `POST /v1/write-procedure` | `writeProcedure()` | `packages/memory-engine` unit suite |
-| Profile synthesis | `packages/memory-engine/src/mongodb-profile.ts` | `memongoBridgeProfile()` | `POST /v1/profile` | `profile()` | `apps/api/src/app.test.ts`, `packages/memory-engine` unit suite |
-| Context bundle | `packages/memory-engine/src/mongodb-context-bundle.ts` | `memongoBridgeBuildContextBundle()` | `POST /v1/context-bundle` | `buildContextBundle()` | `packages/memory-engine/src/mongodb-context-bundle.test.ts`, `apps/api/src/app.test.ts`, `scripts/proof-pack.ts`, `scripts/real-agent-smoke.ts` |
-| Status | `status()` | `memongoBridgeStatus()` | `GET /v1/status` | `status()` | `apps/api/src/app.test.ts`, `scripts/proof-pack.ts` |
-| Detailed status | `getDetailedStatus()` | `memongoBridgeGetDetailedStatus()` | `GET /v1/status/detailed` | `getDetailedStatus()` | `packages/memory-engine` unit suite |
-| Stats | `stats()` | `memongoBridgeStats()` | `GET /v1/stats` | `stats()` | `scripts/proof-pack.ts` |
-| Sync | `sync()` | `memongoBridgeSync()` | `POST /v1/sync` | `sync()` | `packages/memory-engine` unit suite |
-| Embedding probe | `probeEmbeddingAvailability()` | `memongoBridgeProbeEmbedding()` | `GET /v1/probes/embedding` | `probeEmbedding()` | `scripts/proof-pack.ts` |
-| Vector probe | `probeVectorAvailability()` | `memongoBridgeProbeVector()` | `GET /v1/probes/vector` | `probeVector()` | `scripts/proof-pack.ts` |
-| Relevance explain | `packages/memory-engine/src/mongodb-relevance.ts` | `memongoBridgeRelevanceExplain()` | `POST /v1/admin/relevance/explain` | `relevanceExplain()` | `packages/memory-engine` unit suite |
-| Relevance benchmark | `scripts/benchmark/mongodb-manager-benchmark.ts` | -- | -- | -- | `scripts/benchmark/*.test.ts` |
-| Relevance report | `relevanceReport()` | `memongoBridgeRelevanceReport()` | `GET /v1/admin/relevance/report` | `relevanceReport()` | `scripts/proof-pack.ts` |
-| Relevance sample rate | `relevanceSampleRate()` | `memongoBridgeRelevanceSampleRate()` | `GET /v1/admin/relevance/sample-rate` | `relevanceSampleRate()` | `packages/memory-engine` unit suite |
-| Reasoning chain trace | `packages/memory-engine/src/mongodb-reasoning-chain.ts` | `memongoBridgeTraceChain()` | `POST /v1/chain-trace` | `traceChain()` | `packages/memory-engine` unit suite |
-| Novelty scan | `packages/memory-engine/src/mongodb-novelty.ts` | `memongoBridgeScanNovelty()` | `POST /v1/novelty-scan` | `scanNovelty()` | `packages/memory-engine` unit suite |
-| Consolidate (Dreamer) | `packages/memory-engine/src/mongodb-consolidator.ts` | `memongoBridgeConsolidate()` | `POST /v1/consolidate` | `consolidate()` | `packages/memory-engine` unit suite |
-| Access tracking | `packages/memory-engine/src/mongodb-access-tracker.ts` (`AccessTracker`) | -- | -- | -- | `packages/memory-engine` unit suite |
-| Importance decay | `computeImportanceDecay()` in `packages/memory-engine/src/mongodb-trust.ts` | -- | -- | -- | `packages/memory-engine` unit suite |
-| Wiki source categorization | `wikiSource`/`vault`/`section` fields on KB schema | -- | -- | -- | `packages/memory-engine` unit suite |
+| Capability                 | Engine                                                                      | Bridge                                                                 | HTTP                                  | SDK                                        | Verification                                                                                                                                    |
+| -------------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Memory search              | `packages/memory-engine/src/mongodb-manager.ts` `search()`                  | `packages/memory-bridge/src/memongo-bridge.ts` `memongoBridgeSearch()` | `POST /v1/search`                     | `packages/client/src/client.ts` `search()` | `apps/api/src/app.test.ts`, `packages/memory-engine` unit suite                                                                                 |
+| Memory search (detailed)   | `searchDetailed()`                                                          | `memongoBridgeSearchDetailed()`                                        | `POST /v1/search-detailed`            | `client.searchDetailed()`                  | production readiness E2E                                                                                                                        |
+| KB search                  | `packages/memory-engine/src/mongodb-manager.ts` `searchKB()`                | `memongoBridgeSearchKB()`                                              | `POST /v1/search-kb`                  | `searchKB()`                               | `packages/memory-engine` unit suite                                                                                                             |
+| Memory reopen              | `packages/memory-engine/src/types.ts` `readFile()` contract                 | `memongoBridgeReadFile()`                                              | `POST /v1/read-file`                  | `readFile()`                               | `packages/memory-engine` unit suite                                                                                                             |
+| Conversation ingest        | `writeConversationEvent()`                                                  | `memongoBridgeWriteConversationEvent()`                                | `POST /v1/write-event`                | `writeEvent()`                             | `packages/memory-engine` unit suite                                                                                                             |
+| User-message shortcut      | `writeConversationEvent({ role: "user" })`                                  | `memongoBridgeAdd()`                                                   | `POST /v1/add`                        | `add()`                                    | `apps/api/src/app.test.ts`                                                                                                                      |
+| Structured memory          | `packages/memory-engine/src/mongodb-structured-memory.ts`                   | `memongoBridgeWriteStructuredMemory()`                                 | `POST /v1/write-structured`           | `writeStructured()`                        | `packages/memory-engine` unit suite                                                                                                             |
+| Procedures                 | `packages/memory-engine/src/mongodb-procedures.ts`                          | `memongoBridgeWriteProcedure()`                                        | `POST /v1/write-procedure`            | `writeProcedure()`                         | `packages/memory-engine` unit suite                                                                                                             |
+| Profile synthesis          | `packages/memory-engine/src/mongodb-profile.ts`                             | `memongoBridgeProfile()`                                               | `POST /v1/profile`                    | `profile()`                                | `apps/api/src/app.test.ts`, `packages/memory-engine` unit suite                                                                                 |
+| Context bundle             | `packages/memory-engine/src/mongodb-context-bundle.ts`                      | `memongoBridgeBuildContextBundle()`                                    | `POST /v1/context-bundle`             | `buildContextBundle()`                     | `packages/memory-engine/src/mongodb-context-bundle.test.ts`, `apps/api/src/app.test.ts`, `scripts/proof-pack.ts`, `scripts/real-agent-smoke.ts` |
+| Status                     | `status()`                                                                  | `memongoBridgeStatus()`                                                | `GET /v1/status`                      | `status()`                                 | `apps/api/src/app.test.ts`, `scripts/proof-pack.ts`                                                                                             |
+| Detailed status            | `getDetailedStatus()`                                                       | `memongoBridgeGetDetailedStatus()`                                     | `GET /v1/status/detailed`             | `getDetailedStatus()`                      | `packages/memory-engine` unit suite                                                                                                             |
+| Stats                      | `stats()`                                                                   | `memongoBridgeStats()`                                                 | `GET /v1/stats`                       | `stats()`                                  | `scripts/proof-pack.ts`                                                                                                                         |
+| Sync                       | `sync()`                                                                    | `memongoBridgeSync()`                                                  | `POST /v1/sync`                       | `sync()`                                   | `packages/memory-engine` unit suite                                                                                                             |
+| Embedding probe            | `probeEmbeddingAvailability()`                                              | `memongoBridgeProbeEmbedding()`                                        | `GET /v1/probes/embedding`            | `probeEmbedding()`                         | `scripts/proof-pack.ts`                                                                                                                         |
+| Vector probe               | `probeVectorAvailability()`                                                 | `memongoBridgeProbeVector()`                                           | `GET /v1/probes/vector`               | `probeVector()`                            | `scripts/proof-pack.ts`                                                                                                                         |
+| Relevance explain          | `packages/memory-engine/src/mongodb-relevance.ts`                           | `memongoBridgeRelevanceExplain()`                                      | `POST /v1/admin/relevance/explain`    | `relevanceExplain()`                       | `packages/memory-engine` unit suite                                                                                                             |
+| Relevance benchmark        | `scripts/benchmark/mongodb-manager-benchmark.ts`                            | --                                                                     | --                                    | --                                         | `scripts/benchmark/*.test.ts`                                                                                                                   |
+| Relevance report           | `relevanceReport()`                                                         | `memongoBridgeRelevanceReport()`                                       | `GET /v1/admin/relevance/report`      | `relevanceReport()`                        | `scripts/proof-pack.ts`                                                                                                                         |
+| Relevance sample rate      | `relevanceSampleRate()`                                                     | `memongoBridgeRelevanceSampleRate()`                                   | `GET /v1/admin/relevance/sample-rate` | `relevanceSampleRate()`                    | `packages/memory-engine` unit suite                                                                                                             |
+| Reasoning chain trace      | `packages/memory-engine/src/mongodb-reasoning-chain.ts`                     | `memongoBridgeTraceChain()`                                            | `POST /v1/chain-trace`                | `traceChain()`                             | `packages/memory-engine` unit suite                                                                                                             |
+| Novelty scan               | `packages/memory-engine/src/mongodb-novelty.ts`                             | `memongoBridgeScanNovelty()`                                           | `POST /v1/novelty-scan`               | `scanNovelty()`                            | `packages/memory-engine` unit suite                                                                                                             |
+| Consolidate (Dreamer)      | `packages/memory-engine/src/mongodb-consolidator.ts`                        | `memongoBridgeConsolidate()`                                           | `POST /v1/consolidate`                | `consolidate()`                            | `packages/memory-engine` unit suite                                                                                                             |
+| Access tracking            | `packages/memory-engine/src/mongodb-access-tracker.ts` (`AccessTracker`)    | --                                                                     | --                                    | --                                         | `packages/memory-engine` unit suite                                                                                                             |
+| Importance decay           | `computeImportanceDecay()` in `packages/memory-engine/src/mongodb-trust.ts` | --                                                                     | --                                    | --                                         | `packages/memory-engine` unit suite                                                                                                             |
+| Wiki source categorization | `wikiSource`/`vault`/`section` fields on KB schema                          | --                                                                     | --                                    | --                                         | `packages/memory-engine` unit suite                                                                                                             |
 
 ## Memory coverage
 
-| Memongo memory area | Active modules |
-|---|---|
-| Event sourcing and projection | `packages/memory-engine/src/mongodb-events.ts`, `packages/memory-engine/src/mongodb-manager.ts` |
-| Retrieval planning | `packages/memory-engine/src/mongodb-retrieval-planner.ts` |
-| Native hybrid search and fusion | `packages/memory-engine/src/mongodb-search.ts` (`$scoreFusion`, `$rankFusion`), `packages/memory-engine/src/mongodb-hybrid.ts` (query-side helpers) |
-| Structured memory | `packages/memory-engine/src/mongodb-structured-memory.ts` |
-| Procedures | `packages/memory-engine/src/mongodb-procedures.ts` |
-| Profile synthesis | `packages/memory-engine/src/mongodb-profile.ts` |
-| Context assembly | `packages/memory-engine/src/mongodb-context-bundle.ts`, `packages/memory-engine/src/mongodb-active-slate.ts`, `packages/memory-engine/src/mongodb-discovery-projections.ts` |
-| Knowledge base | `packages/memory-engine/src/mongodb-kb.ts`, `packages/memory-engine/src/mongodb-kb-search.ts` |
-| Graph and entities | `packages/memory-engine/src/mongodb-graph.ts`, `packages/memory-engine/src/mongodb-entity-extractor.ts` |
-| Episodes | `packages/memory-engine/src/mongodb-episodes.ts` |
-| Relevance and telemetry | `packages/memory-engine/src/mongodb-relevance.ts`, `packages/memory-engine/src/mongodb-telemetry.ts` |
-| Reasoning chains | `packages/memory-engine/src/mongodb-reasoning-chain.ts` |
-| Novelty detection | `packages/memory-engine/src/mongodb-novelty.ts` |
-| Access tracking | `packages/memory-engine/src/mongodb-access-tracker.ts` |
-| Importance decay | `packages/memory-engine/src/mongodb-trust.ts` |
-| Consolidation (Dreamer) | `packages/memory-engine/src/mongodb-consolidator.ts` |
-| Migration | `packages/memory-engine/src/mongodb-migration.ts` |
+| Memongo memory area             | Active modules                                                                                                                                                              |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Event sourcing and projection   | `packages/memory-engine/src/mongodb-events.ts`, `packages/memory-engine/src/mongodb-manager.ts`                                                                             |
+| Retrieval planning              | `packages/memory-engine/src/mongodb-retrieval-planner.ts`                                                                                                                   |
+| Native hybrid search and fusion | `packages/memory-engine/src/mongodb-search.ts` (`$scoreFusion`, `$rankFusion`), `packages/memory-engine/src/mongodb-hybrid.ts` (query-side helpers)                         |
+| Structured memory               | `packages/memory-engine/src/mongodb-structured-memory.ts`                                                                                                                   |
+| Procedures                      | `packages/memory-engine/src/mongodb-procedures.ts`                                                                                                                          |
+| Profile synthesis               | `packages/memory-engine/src/mongodb-profile.ts`                                                                                                                             |
+| Context assembly                | `packages/memory-engine/src/mongodb-context-bundle.ts`, `packages/memory-engine/src/mongodb-active-slate.ts`, `packages/memory-engine/src/mongodb-discovery-projections.ts` |
+| Knowledge base                  | `packages/memory-engine/src/mongodb-kb.ts`, `packages/memory-engine/src/mongodb-kb-search.ts`                                                                               |
+| Graph and entities              | `packages/memory-engine/src/mongodb-graph.ts`, `packages/memory-engine/src/mongodb-entity-extractor.ts`                                                                     |
+| Episodes                        | `packages/memory-engine/src/mongodb-episodes.ts`                                                                                                                            |
+| Relevance and telemetry         | `packages/memory-engine/src/mongodb-relevance.ts`, `packages/memory-engine/src/mongodb-telemetry.ts`                                                                        |
+| Reasoning chains                | `packages/memory-engine/src/mongodb-reasoning-chain.ts`                                                                                                                     |
+| Novelty detection               | `packages/memory-engine/src/mongodb-novelty.ts`                                                                                                                             |
+| Access tracking                 | `packages/memory-engine/src/mongodb-access-tracker.ts`                                                                                                                      |
+| Importance decay                | `packages/memory-engine/src/mongodb-trust.ts`                                                                                                                               |
+| Consolidation (Dreamer)         | `packages/memory-engine/src/mongodb-consolidator.ts`                                                                                                                        |
+| Migration                       | `packages/memory-engine/src/mongodb-migration.ts`                                                                                                                           |
 
 Search results are always produced by live retrieval. The legacy
 `query_cache` collection is no longer created. Where an older release left one,
@@ -92,15 +92,15 @@ the request names them. A lane without a similarity score that the request asked
 for keeps up to 3 places. Scores and `minScore` are described in
 [`BEHAVIOR-CHANGES.md`](../../BEHAVIOR-CHANGES.md#search-reads-four-kinds-and-orders-them-on-one-score).
 
-| Surface | Lanes | Required Search indexes (default profile) | Native operation |
-|---|---|---|---|
-| Conversation memory | `hybrid:chunks` | `chunks_text`, `chunks_vector` | `$scoreFusion` (vector score plus bounded text bonus) or `$rankFusion` over `$search` and `$vectorSearch`, chosen by `fusionMethod` |
-| Events | `raw-window`, `conversation-evidence` | `events_text`, `events_vector` | One `$search`, `$vectorSearch` or `$rankFusion` aggregate per lane |
-| Structured memory | `structured`, `active-critical` | `structured_mem_text`, `structured_mem_vector`, `structured_mem_revisions_text` | `$vectorSearch`, then the planned `$search` follow-up below |
-| Procedures | `procedural`, `backstop:procedural-exact` | `procedures_text`, `procedures_vector` | `$vectorSearch`, then the planned `$search` follow-up below |
-| Knowledge base | `kb` | `kb_chunks_text`, `kb_chunks_vector` | `$scoreFusion` (vector score plus bounded text bonus) or `$rankFusion` |
-| Graph entities | `graph` | `entity_autocomplete` | `$search` autocomplete |
-| Episodes | `episodic` | `episode_autocomplete` | `$search` autocomplete |
+| Surface             | Lanes                                     | Required Search indexes (default profile)                                       | Native operation                                                                                                                    |
+| ------------------- | ----------------------------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Conversation memory | `hybrid:chunks`                           | `chunks_text`, `chunks_vector`                                                  | `$scoreFusion` (vector score plus bounded text bonus) or `$rankFusion` over `$search` and `$vectorSearch`, chosen by `fusionMethod` |
+| Events              | `raw-window`, `conversation-evidence`     | `events_text`, `events_vector`                                                  | One `$search`, `$vectorSearch` or `$rankFusion` aggregate per lane                                                                  |
+| Structured memory   | `structured`, `active-critical`           | `structured_mem_text`, `structured_mem_vector`, `structured_mem_revisions_text` | `$vectorSearch`, then the planned `$search` follow-up below                                                                         |
+| Procedures          | `procedural`, `backstop:procedural-exact` | `procedures_text`, `procedures_vector`                                          | `$vectorSearch`, then the planned `$search` follow-up below                                                                         |
+| Knowledge base      | `kb`                                      | `kb_chunks_text`, `kb_chunks_vector`                                            | `$scoreFusion` (vector score plus bounded text bonus) or `$rankFusion`                                                              |
+| Graph entities      | `graph`                                   | `entity_autocomplete`                                                           | `$search` autocomplete                                                                                                              |
+| Episodes            | `episodic`                                | `episode_autocomplete`                                                          | `$search` autocomplete                                                                                                              |
 
 The LongMemEval search-index profile builds only the chunk, structured,
 procedure and event indexes. A lane
@@ -110,14 +110,14 @@ exist.
 
 ### When a lane cannot run
 
-| Condition | Result |
-|---|---|
-| Boot: an index is absent, building past the 180 s deadline, FAILED, STALE, of the wrong type or serving another definition | The process refuses to start with a typed `MemongoBootError` code. The API does not bind. |
-| Request: an index the lane uses is observed absent, building, stale or unreadable | The lane fails typed (`index-missing`, `index-not-ready`, `index-stale` or `index-unavailable`). The route answers 503 `SEARCH_LANES_UNAVAILABLE`. |
-| Request: the query or the driver fails | The lane fails typed (`query-error`, `query-timeout`, `dependency-unavailable` or `internal-error`). The route answers 500 `SEARCH_LANES_FAILED`, or 503 for a dependency outage. |
-| Request: the search ledger denies the lane | The outcome row is `budget-denied`. The route answers 503 `SEARCH_BUDGET_EXHAUSTED` with `Retry-After` when the denial carries a retry hint. `/v1/search` keeps a 200 and carries the `degradation` marker instead. |
-| Reranking is requested | Boot fails with `rerank-unsupported` when `reranking.enabled` or `MEMONGO_RERANKING_ENABLED` is true, and a request with `rerank: true` is rejected with the same code. Reranking is not part of the contract. |
-| A healthy answer with no hits | `ok-empty` with reason `zero-hits`, a 200 and an empty result list. It is final, except for the planned follow-ups below. |
+| Condition                                                                                                                  | Result                                                                                                                                                                                                              |
+| -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Boot: an index is absent, building past the 180 s deadline, FAILED, STALE, of the wrong type or serving another definition | The process refuses to start with a typed `MemongoBootError` code. The API does not bind.                                                                                                                           |
+| Request: an index the lane uses is observed absent, building, stale or unreadable                                          | The lane fails typed (`index-missing`, `index-not-ready`, `index-stale` or `index-unavailable`). The route answers 503 `SEARCH_LANES_UNAVAILABLE`.                                                                  |
+| Request: the query or the driver fails                                                                                     | The lane fails typed (`query-error`, `query-timeout`, `dependency-unavailable` or `internal-error`). The route answers 500 `SEARCH_LANES_FAILED`, or 503 for a dependency outage.                                   |
+| Request: the search ledger denies the lane                                                                                 | The outcome row is `budget-denied`. The route answers 503 `SEARCH_BUDGET_EXHAUSTED` with `Retry-After` when the denial carries a retry hint. `/v1/search` keeps a 200 and carries the `degradation` marker instead. |
+| Reranking is requested                                                                                                     | Boot fails with `rerank-unsupported` when `reranking.enabled` or `MEMONGO_RERANKING_ENABLED` is true, and a request with `rerank: true` is rejected with the same code. Reranking is not part of the contract.      |
+| A healthy answer with no hits                                                                                              | `ok-empty` with reason `zero-hits`, a 200 and an empty result list. It is final, except for the planned follow-ups below.                                                                                           |
 
 The two routes that are not search routes but run engine Search underneath,
 `/v1/consolidate` and `/v1/probes/vector`, answer a typed Search failure with
@@ -140,11 +140,11 @@ hits. Each is a native Search operation listed in the plan, is charged to the
 request's search ledger and appears as its own row in `outcomes`. None runs
 after a failure or a budget denial.
 
-| Follow-up | Runs when | Visible as |
-|---|---|---|
-| Structured `$search` tier | The `$vectorSearch` tier succeeded with zero hits | The vector tier row `ok-empty` with `zero-hits`, then an `atlas-search` tier row |
-| Procedure `$search` tier | The `$vectorSearch` tier succeeded with zero hits | Same pair of rows |
-| `backstop:procedural-exact` | The procedural path was available and no procedure hit was found, with no lane failed | A lane row of that name |
+| Follow-up                   | Runs when                                                                             | Visible as                                                                       |
+| --------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Structured `$search` tier   | The `$vectorSearch` tier succeeded with zero hits                                     | The vector tier row `ok-empty` with `zero-hits`, then an `atlas-search` tier row |
+| Procedure `$search` tier    | The `$vectorSearch` tier succeeded with zero hits                                     | Same pair of rows                                                                |
+| `backstop:procedural-exact` | The procedural path was available and no procedure hit was found, with no lane failed | A lane row of that name                                                          |
 
 ## AutoEmbed quantization
 

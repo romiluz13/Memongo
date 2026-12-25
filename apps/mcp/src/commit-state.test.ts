@@ -93,24 +93,24 @@ describe("MCP tool errors carry the commit state of the failed operation (D3)", 
 		expect(payload.commit).toEqual(SYNC_COMMIT)
 	})
 
-	it.each([
-		"none",
-		"unknown",
-	])("carries the %s state with no detail", async (state) => {
-		const sync = vi
-			.fn()
-			.mockRejectedValue(
-				failure(500, { code: "SYNC_FAILED", commitState: state }),
-			)
+	it.each(["none", "unknown"])(
+		"carries the %s state with no detail",
+		async (state) => {
+			const sync = vi
+				.fn()
+				.mockRejectedValue(
+					failure(500, { code: "SYNC_FAILED", commitState: state }),
+				)
 
-		const out = await handleToolCall("memongo_sync", {}, {
-			sync,
-		} as unknown as MemongoClient)
+			const out = await handleToolCall("memongo_sync", {}, {
+				sync,
+			} as unknown as MemongoClient)
 
-		const payload = JSON.parse(out.content[0].text)
-		expect(payload.commitState).toBe(state)
-		expect(payload).not.toHaveProperty("commit")
-	})
+			const payload = JSON.parse(out.content[0].text)
+			expect(payload.commitState).toBe(state)
+			expect(payload).not.toHaveProperty("commit")
+		},
+	)
 
 	it("an error with no commit claim carries neither field", async () => {
 		const sync = vi

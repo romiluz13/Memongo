@@ -28,21 +28,21 @@ describe("MCP search outcome passthrough (#101)", () => {
 	it.each([
 		{ name: "memongo_search", method: "search" },
 		{ name: "memongo_search_kb", method: "searchKB" },
-	])("$name keeps a partial summary on its result", async ({
-		name,
-		method,
-	}) => {
-		const dispatch = vi
-			.fn()
-			.mockResolvedValue({ results: [], outcomes: PARTIAL })
+	])(
+		"$name keeps a partial summary on its result",
+		async ({ name, method }) => {
+			const dispatch = vi
+				.fn()
+				.mockResolvedValue({ results: [], outcomes: PARTIAL })
 
-		const out = await handleToolCall(name, { query: "q" }, {
-			[method]: dispatch,
-		} as unknown as MemongoClient)
+			const out = await handleToolCall(name, { query: "q" }, {
+				[method]: dispatch,
+			} as unknown as MemongoClient)
 
-		expect(out.isError).toBeUndefined()
-		expect(JSON.parse(out.content[0].text).outcomes).toEqual(PARTIAL)
-	})
+			expect(out.isError).toBeUndefined()
+			expect(JSON.parse(out.content[0].text).outcomes).toEqual(PARTIAL)
+		},
+	)
 
 	it("a failed search is a tool error naming its code", async () => {
 		const dispatch = vi.fn().mockRejectedValue(
@@ -102,65 +102,65 @@ describe("MCP index-health reasons (M2)", () => {
 	it.each([
 		{ name: "memongo_search", method: "search" },
 		{ name: "memongo_search_kb", method: "searchKB" },
-	])("$name keeps a partial index-health summary on its result", async ({
-		name,
-		method,
-	}) => {
-		const partial = {
-			status: "partial",
-			lanes: [
-				{
-					lane: "structured",
-					stage: "lane",
-					outcome: "ok-empty",
-					reason: "zero-hits",
-				},
-				...ROWS,
-			],
-		}
-		const dispatch = vi
-			.fn()
-			.mockResolvedValue({ results: [], outcomes: partial })
+	])(
+		"$name keeps a partial index-health summary on its result",
+		async ({ name, method }) => {
+			const partial = {
+				status: "partial",
+				lanes: [
+					{
+						lane: "structured",
+						stage: "lane",
+						outcome: "ok-empty",
+						reason: "zero-hits",
+					},
+					...ROWS,
+				],
+			}
+			const dispatch = vi
+				.fn()
+				.mockResolvedValue({ results: [], outcomes: partial })
 
-		const out = await handleToolCall(name, { query: "q" }, {
-			[method]: dispatch,
-		} as unknown as MemongoClient)
+			const out = await handleToolCall(name, { query: "q" }, {
+				[method]: dispatch,
+			} as unknown as MemongoClient)
 
-		expect(out.isError).toBeUndefined()
-		expect(JSON.parse(out.content[0].text).outcomes).toEqual(partial)
-	})
+			expect(out.isError).toBeUndefined()
+			expect(JSON.parse(out.content[0].text).outcomes).toEqual(partial)
+		},
+	)
 
 	it.each([
 		{ name: "memongo_search", method: "search" },
 		{ name: "memongo_search_kb", method: "searchKB" },
-	])("$name: a failed index-health search is a 503 tool error with both reasons", async ({
-		name,
-		method,
-	}) => {
-		const dispatch = vi.fn().mockRejectedValue(
-			new MemongoClientError(
-				503,
-				JSON.stringify({
-					error: {
-						code: "SEARCH_LANES_UNAVAILABLE",
-						message: "search failed (request id: r-3)",
-					},
-					outcomes: { status: "failed", lanes: ROWS },
-				}),
-			),
-		)
+	])(
+		"$name: a failed index-health search is a 503 tool error with both reasons",
+		async ({ name, method }) => {
+			const dispatch = vi.fn().mockRejectedValue(
+				new MemongoClientError(
+					503,
+					JSON.stringify({
+						error: {
+							code: "SEARCH_LANES_UNAVAILABLE",
+							message: "search failed (request id: r-3)",
+						},
+						outcomes: { status: "failed", lanes: ROWS },
+					}),
+				),
+			)
 
-		const out = await handleToolCall(name, { query: "q" }, {
-			[method]: dispatch,
-		} as unknown as MemongoClient)
+			const out = await handleToolCall(name, { query: "q" }, {
+				[method]: dispatch,
+			} as unknown as MemongoClient)
 
-		expect(out.isError).toBe(true)
-		const payload = JSON.parse(out.content[0].text)
-		expect(payload.error).toContain("SEARCH_LANES_UNAVAILABLE")
-		expect(payload.code).toBe("SEARCH_LANES_UNAVAILABLE")
-		expect(payload.status).toBe(503)
-		expect(payload.outcomes).toEqual({ status: "failed", lanes: ROWS })
-	})
+			expect(out.isError).toBe(true)
+			const payload = JSON.parse(out.content[0].text)
+			expect(payload.error).toContain("SEARCH_LANES_UNAVAILABLE")
+			expect(payload.code).toBe("SEARCH_LANES_UNAVAILABLE")
+			expect(payload.status).toBe(503)
+			expect(payload.outcomes).toEqual({ status: "failed", lanes: ROWS })
+		},
+	)
 
 	it("an API error without outcomes carries its status and code and no rows", async () => {
 		const dispatch = vi.fn().mockRejectedValue(

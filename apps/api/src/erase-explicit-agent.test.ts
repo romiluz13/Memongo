@@ -46,17 +46,20 @@ describe("explicit erasure target", () => {
 		{ agentId: " \t" },
 		{ agentId: null },
 		{ agentId: 3 },
-	])("rejects absent or blank target %j before bridge dispatch", async (body) => {
-		const res = await request(body)
-		expect(res.status).toBe(400)
-		expect(await res.json()).toEqual({
-			error: {
-				code: "VALIDATION_ERROR",
-				message: "agentId must be explicitly provided for erasure",
-			},
-		})
-		expect(bridge.memongoBridgeDeleteAllForAgent).not.toHaveBeenCalled()
-	})
+	])(
+		"rejects absent or blank target %j before bridge dispatch",
+		async (body) => {
+			const res = await request(body)
+			expect(res.status).toBe(400)
+			expect(await res.json()).toEqual({
+				error: {
+					code: "VALIDATION_ERROR",
+					message: "agentId must be explicitly provided for erasure",
+				},
+			})
+			expect(bridge.memongoBridgeDeleteAllForAgent).not.toHaveBeenCalled()
+		},
+	)
 	it("preserves normalized body targets", async () => {
 		expect((await request({ agentId: " agent-42 " })).status).toBe(200)
 		expect(

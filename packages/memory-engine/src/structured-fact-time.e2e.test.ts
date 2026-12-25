@@ -376,22 +376,25 @@ describe("structured fact valid time (live MongoDB)", () => {
 	it.each([
 		["transactional", true],
 		["sessionless", false],
-	])("loses no history when a late and a newer %s write race", async (_, transactional) => {
-		for (let round = 0; round < 8; round++) {
-			const agentId = `agent-${randomUUID()}`
-			await write(city(agentId, "Rome", { validFrom: JUN }))
-			await Promise.all([
-				write(city(agentId, "Paris", { validFrom: JAN }), transactional),
-				write(city(agentId, "Oslo", { validFrom: SEP }), transactional),
-			])
-			expect((await current(agentId))?.value).toBe("Oslo")
-			expect(await windows(agentId)).toEqual([
-				["Paris", JAN, JUN],
-				["Rome", JUN, SEP],
-				["Oslo", SEP, undefined],
-			])
-		}
-	})
+	])(
+		"loses no history when a late and a newer %s write race",
+		async (_, transactional) => {
+			for (let round = 0; round < 8; round++) {
+				const agentId = `agent-${randomUUID()}`
+				await write(city(agentId, "Rome", { validFrom: JUN }))
+				await Promise.all([
+					write(city(agentId, "Paris", { validFrom: JAN }), transactional),
+					write(city(agentId, "Oslo", { validFrom: SEP }), transactional),
+				])
+				expect((await current(agentId))?.value).toBe("Oslo")
+				expect(await windows(agentId)).toEqual([
+					["Paris", JAN, JUN],
+					["Rome", JUN, SEP],
+					["Oslo", SEP, undefined],
+				])
+			}
+		},
+	)
 
 	it("lets a direct dated statement replace an undated value", async () => {
 		const agentId = `agent-${randomUUID()}`
@@ -410,27 +413,27 @@ describe("structured fact valid time (live MongoDB)", () => {
 		])
 	})
 
-	it.each([
-		"event",
-		"extracted",
-	])("files an older %s value behind an undated one and says so", async (validTimeSource) => {
-		const agentId = `agent-${randomUUID()}`
-		await write(city(agentId, "Paris"))
-		const paris = await current(agentId)
-		const old = city(agentId, "Rome", {
-			validFrom: SINCE_2024,
-			provenance: { validTimeSource },
-		})
+	it.each(["event", "extracted"])(
+		"files an older %s value behind an undated one and says so",
+		async (validTimeSource) => {
+			const agentId = `agent-${randomUUID()}`
+			await write(city(agentId, "Paris"))
+			const paris = await current(agentId)
+			const old = city(agentId, "Rome", {
+				validFrom: SINCE_2024,
+				provenance: { validTimeSource },
+			})
 
-		expect(await write(old)).toMatchObject({ historyOnly: true })
-		expect(await write(old)).toMatchObject({ historyOnly: true })
-		expect((await current(agentId))?.value).toBe("Paris")
-		expect((await windows(agentId))[0]).toEqual([
-			"Rome",
-			SINCE_2024,
-			paris?.validFrom,
-		])
-	})
+			expect(await write(old)).toMatchObject({ historyOnly: true })
+			expect(await write(old)).toMatchObject({ historyOnly: true })
+			expect((await current(agentId))?.value).toBe("Paris")
+			expect((await windows(agentId))[0]).toEqual([
+				"Rome",
+				SINCE_2024,
+				paris?.validFrom,
+			])
+		},
+	)
 
 	it("leaves no older window running past a replacing statement", async () => {
 		const agentId = `agent-${randomUUID()}`

@@ -74,14 +74,22 @@ const addSchema = z.object({
 	scopeRef: z.string().optional(),
 })
 
+const isoTime = z.union([z.iso.datetime(), z.iso.datetime({ precision: -1 })])
+
+// The union stays out of the JSON schema: a model needs the format, not two patterns.
+const timestampSchema = z
+	.string()
+	.refine((value) => isoTime.safeParse(value).success, "Invalid datetime")
+	.meta({ format: "date-time" })
+
 const writeEventSchema = z.object({
 	role: z.enum(["user", "assistant", "system", "tool"]),
 	body: z.string(),
 	agentId: z.string().optional(),
 	sessionId: z.string().optional(),
-	timestamp: z.string().datetime().optional(),
-	validAt: z.string().datetime().optional(),
-	invalidAt: z.string().datetime().optional(),
+	timestamp: timestampSchema.optional(),
+	validAt: timestampSchema.optional(),
+	invalidAt: timestampSchema.optional(),
 	scope: memoryScopeSchema.optional(),
 	scopeRef: z.string().optional(),
 })

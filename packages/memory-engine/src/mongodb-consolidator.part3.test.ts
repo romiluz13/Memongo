@@ -301,23 +301,23 @@ describe("P4.4.3 LLM-adjudicated dedup", () => {
 		{ score: 0.75, expectedCalls: 1 },
 		{ score: 0.92, expectedCalls: 1 },
 		{ score: 0.93, expectedCalls: 0 },
-	])("adjudicates only inside the band [0.75, 0.92] (score=$score → $expectedCalls calls)", async ({
-		score,
-		expectedCalls,
-	}) => {
-		const { consolidateMemory } = await import("./mongodb-consolidator.js")
-		const { db } = makeDedupSetup({ dupScore: score })
-		resolveEnrichmentProviderMock.mockReturnValueOnce(stubProvider)
+	])(
+		"adjudicates only inside the band [0.75, 0.92] (score=$score → $expectedCalls calls)",
+		async ({ score, expectedCalls }) => {
+			const { consolidateMemory } = await import("./mongodb-consolidator.js")
+			const { db } = makeDedupSetup({ dupScore: score })
+			resolveEnrichmentProviderMock.mockReturnValueOnce(stubProvider)
 
-		await consolidateMemory({
-			db,
-			prefix: "test_",
-			agentId: "agent-1",
-			options: { minCombinedScore: 0, llmDedup: true },
-		})
+			await consolidateMemory({
+				db,
+				prefix: "test_",
+				agentId: "agent-1",
+				options: { minCombinedScore: 0, llmDedup: true },
+			})
 
-		expect(adjudicateFactMergeMock).toHaveBeenCalledTimes(expectedCalls)
-	})
+			expect(adjudicateFactMergeMock).toHaveBeenCalledTimes(expectedCalls)
+		},
+	)
 
 	it("MERGE of two inferences keeps what both were inferred from", async () => {
 		const { consolidateMemory } = await import("./mongodb-consolidator.js")

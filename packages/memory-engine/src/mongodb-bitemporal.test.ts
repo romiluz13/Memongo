@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from "vitest"
-import fc from "fast-check"
+import * as fc from "fast-check"
 import {
 	buildBitemporalFilter,
 	buildVectorBitemporalFilter,
@@ -89,8 +89,8 @@ describe("isMemoryValidAt ()", () => {
 })
 
 describe("bi-temporal validity invariant (property test — fast-check)", () => {
-	it("Property 11 (): no retrieval returns a memory where invalidAt <= queryTime", () => {
-		fc.assert(
+	it("Property 11 (): no retrieval returns a memory where invalidAt <= queryTime", async () => {
+		await fc.assert(
 			fc.property(
 				fc.array(
 					fc.record({
@@ -134,8 +134,8 @@ describe("bi-temporal validity invariant (property test — fast-check)", () => 
 		)
 	})
 
-	it("Property 11 duality: filtered set ∪ rejected set === input set", () => {
-		fc.assert(
+	it("Property 11 duality: filtered set ∪ rejected set === input set", async () => {
+		await fc.assert(
 			fc.property(
 				fc.array(
 					fc.record({

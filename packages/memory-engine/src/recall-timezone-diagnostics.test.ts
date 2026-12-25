@@ -41,29 +41,27 @@ const TENANT = { scope: "agent", scopeRef: "agent:a1" } as const
 
 describe("invalid recall timezone diagnostics", () => {
 	beforeEach(() => vi.clearAllMocks())
-	it.each([
-		"Mars/Olympus",
-		`private-timezone-marker-${"x".repeat(100_000)}`,
-	])("rejects an invalid timezone with a constant message and no read (case %#)", async (timezone) => {
-		const failure = await recall(timezone).catch((error: unknown) => error)
-		expect(failure).toBeInstanceOf(Error)
-		expect((failure as Error).message).toBe("invalid timezone")
-		expect(warn).not.toHaveBeenCalled()
-		expect(vi.mocked(eventsCollection)().find).not.toHaveBeenCalled()
-	})
-	it.each([
-		undefined,
-		"",
-		"  ",
-		"UTC",
-	])("preserves quiet UTC/default recall for %s", async (timezone) => {
-		const { filter } = await recall(timezone)
-		expect(warn).not.toHaveBeenCalled()
-		expect(filter?.timestamp).toEqual({
-			$gte: new Date("2026-04-08T00:00:00Z"),
-			$lte: new Date("2026-04-08T23:59:59.999Z"),
-		})
-	})
+	it.each(["Mars/Olympus", `private-timezone-marker-${"x".repeat(100_000)}`])(
+		"rejects an invalid timezone with a constant message and no read (case %#)",
+		async (timezone) => {
+			const failure = await recall(timezone).catch((error: unknown) => error)
+			expect(failure).toBeInstanceOf(Error)
+			expect((failure as Error).message).toBe("invalid timezone")
+			expect(warn).not.toHaveBeenCalled()
+			expect(vi.mocked(eventsCollection)().find).not.toHaveBeenCalled()
+		},
+	)
+	it.each([undefined, "", "  ", "UTC"])(
+		"preserves quiet UTC/default recall for %s",
+		async (timezone) => {
+			const { filter } = await recall(timezone)
+			expect(warn).not.toHaveBeenCalled()
+			expect(filter?.timestamp).toEqual({
+				$gte: new Date("2026-04-08T00:00:00Z"),
+				$lte: new Date("2026-04-08T23:59:59.999Z"),
+			})
+		},
+	)
 	it("preserves a valid IANA timezone", async () => {
 		const { filter } = await recall("America/New_York")
 		expect(warn).not.toHaveBeenCalled()

@@ -47,49 +47,48 @@ function post(path: string, body: Record<string, unknown>) {
 }
 
 describe("fusion method validation", () => {
-	it.each([
-		"js-merge",
-		"vector-only",
-		"",
-	])("/v1/search-kb rejects fusionMethod %j with a typed 400", async (value) => {
-		const res = await post("/v1/search-kb", { fusionMethod: value })
+	it.each(["js-merge", "vector-only", ""])(
+		"/v1/search-kb rejects fusionMethod %j with a typed 400",
+		async (value) => {
+			const res = await post("/v1/search-kb", { fusionMethod: value })
 
-		expect(res.status).toBe(400)
-		const body = (await res.json()) as { error: { code: string } }
-		expect(body.error.code).toBe("VALIDATION_ERROR")
-		expect(bridge.memongoBridgeSearchKBWithDegradation).not.toHaveBeenCalled()
-	})
+			expect(res.status).toBe(400)
+			const body = (await res.json()) as { error: { code: string } }
+			expect(body.error.code).toBe("VALIDATION_ERROR")
+			expect(bridge.memongoBridgeSearchKBWithDegradation).not.toHaveBeenCalled()
+		},
+	)
 
-	it.each([
-		"js-merge",
-		"vector-only",
-	])("/v1/search-detailed rejects searchConfig.fusionMethod %j with a typed 400", async (value) => {
-		const res = await post("/v1/search-detailed", {
-			searchConfig: { fusionMethod: value },
-		})
+	it.each(["js-merge", "vector-only"])(
+		"/v1/search-detailed rejects searchConfig.fusionMethod %j with a typed 400",
+		async (value) => {
+			const res = await post("/v1/search-detailed", {
+				searchConfig: { fusionMethod: value },
+			})
 
-		expect(res.status).toBe(400)
-		const body = (await res.json()) as {
-			error: { code: string; message: string }
-		}
-		expect(body.error.code).toBe("VALIDATION_ERROR")
-		expect(body.error.message).toContain("fusionMethod")
-		expect(bridge.memongoBridgeSearchDetailed).not.toHaveBeenCalled()
-	})
+			expect(res.status).toBe(400)
+			const body = (await res.json()) as {
+				error: { code: string; message: string }
+			}
+			expect(body.error.code).toBe("VALIDATION_ERROR")
+			expect(body.error.message).toContain("fusionMethod")
+			expect(bridge.memongoBridgeSearchDetailed).not.toHaveBeenCalled()
+		},
+	)
 
-	it.each([
-		"scoreFusion",
-		"rankFusion",
-	])("/v1/search-kb forwards the native method %s", async (value) => {
-		bridge.memongoBridgeSearchKBWithDegradation.mockResolvedValue({
-			results: [],
-		})
+	it.each(["scoreFusion", "rankFusion"])(
+		"/v1/search-kb forwards the native method %s",
+		async (value) => {
+			bridge.memongoBridgeSearchKBWithDegradation.mockResolvedValue({
+				results: [],
+			})
 
-		const res = await post("/v1/search-kb", { fusionMethod: value })
+			const res = await post("/v1/search-kb", { fusionMethod: value })
 
-		expect(res.status).toBe(200)
-		expect(bridge.memongoBridgeSearchKBWithDegradation).toHaveBeenCalledWith(
-			expect.objectContaining({ fusionMethod: value }),
-		)
-	})
+			expect(res.status).toBe(200)
+			expect(bridge.memongoBridgeSearchKBWithDegradation).toHaveBeenCalledWith(
+				expect.objectContaining({ fusionMethod: value }),
+			)
+		},
+	)
 })

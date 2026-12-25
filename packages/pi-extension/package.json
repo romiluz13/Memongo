@@ -1,10 +1,10 @@
 {
 	"name": "@memongo/pi-extension",
-	"version": "4.0.0",
+	"version": "4.1.0",
 	"description": "Pi coding-agent extension — exposes Memongo's durable, cross-project, MongoDB-backed semantic memory as additive tools alongside pi-hermes-memory.",
 	"type": "module",
 	"engines": {
-		"node": ">=20.19.0"
+		"node": ">=22.24.0"
 	},
 	"license": "Apache-2.0",
 	"repository": {
@@ -40,8 +40,8 @@
 		"prepublishOnly": "bun run build"
 	},
 	"dependencies": {
-		"@memongo/client": "^4.0.0",
-		"@memongo/tools": "^4.0.0"
+		"@memongo/client": "^4.1.0",
+		"@memongo/tools": "^4.1.0"
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-ai": "*",
@@ -49,10 +49,10 @@
 		"typebox": "*"
 	},
 	"devDependencies": {
-		"@earendil-works/pi-ai": "0.83.0",
-		"@earendil-works/pi-coding-agent": "0.83.0",
-		"typebox": "1.1.33",
-		"typescript": "^5.8.0"
+		"@earendil-works/pi-ai": "1.11.0",
+		"@earendil-works/pi-coding-agent": "1.11.0",
+		"typebox": "1.4.12",
+		"typescript": "^7.1.2"
 	},
 	"homepage": "https://github.com/romiluz13/memongo#readme",
 	"bugs": {

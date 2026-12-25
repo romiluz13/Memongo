@@ -169,55 +169,61 @@ describe("S4-S8 vector stage and vector-bearing tiers", () => {
 	it.each([
 		["S6 vectorSearch", "vector"],
 		["S7 scoreFusion", "score-fusion"],
-	] as const)("%s reports not-applicable/empty-query for an empty query", async (_label, stage) => {
-		const { collection, pipelines } = fixture()
-		const rows: SearchTierOutcome[] = []
-		const common = {
-			...baseOpts,
-			vectorWeight: 0.7,
-			textWeight: 0.3,
-			indexName: "v",
-			queryText: "",
-			onTierOutcome: (row: SearchTierOutcome) => rows.push(row),
-		}
-		const results =
-			stage === "vector"
-				? await vectorSearch(collection, null, common)
-				: await hybridSearchScoreFusion(collection, "", null, common)
-		expect(results).toEqual([])
-		expect(pipelines).toHaveLength(0)
-		expect(rows).toEqual([
-			{ stage, outcome: "not-applicable", reason: "empty-query" },
-		])
-	})
+	] as const)(
+		"%s reports not-applicable/empty-query for an empty query",
+		async (_label, stage) => {
+			const { collection, pipelines } = fixture()
+			const rows: SearchTierOutcome[] = []
+			const common = {
+				...baseOpts,
+				vectorWeight: 0.7,
+				textWeight: 0.3,
+				indexName: "v",
+				queryText: "",
+				onTierOutcome: (row: SearchTierOutcome) => rows.push(row),
+			}
+			const results =
+				stage === "vector"
+					? await vectorSearch(collection, null, common)
+					: await hybridSearchScoreFusion(collection, "", null, common)
+			expect(results).toEqual([])
+			expect(pipelines).toHaveLength(0)
+			expect(rows).toEqual([
+				{ stage, outcome: "not-applicable", reason: "empty-query" },
+			])
+		},
+	)
 
 	it.each([
 		["S6 vectorSearch", "vector"],
 		["S7 scoreFusion", "score-fusion"],
 		["S8 rankFusion", "rank-fusion"],
-	] as const)("%s propagates a budget denial at its stage", async (_label, stage) => {
-		const { collection } = fixture()
-		const common = {
-			...baseOpts,
-			vectorWeight: 0.7,
-			textWeight: 0.3,
-			indexName: "v",
-			queryText: "garden",
-		}
-		await expect(
-			runWithSearchBudget({ maxAggregations: 5, maxEmbeds: 0 }, () =>
-				stage === "vector"
-					? vectorSearch(collection, null, common)
-					: stage === "score-fusion"
-						? hybridSearchScoreFusion(collection, "garden", null, common)
-						: mongoSearch(collection, "garden", null, {
-								...baseOpts,
-								...common,
-								fusionMethod: "rankFusion",
-							}),
-			),
-		).rejects.toMatchObject({ stage, reason: "budget-embeds" })
-	})
+	] as const)(
+		"%s propagates a budget denial at its stage",
+		async (_label, stage) => {
+			const { collection } = fixture()
+			const common = {
+				...baseOpts,
+				vectorWeight: 0.7,
+				textWeight: 0.3,
+				indexName: "v",
+				queryText: "garden",
+			}
+			await expect(
+				runWithSearchBudget({ maxAggregations: 5, maxEmbeds: 0 }, () =>
+					stage === "vector"
+						? vectorSearch(collection, null, common)
+						: stage === "score-fusion"
+							? hybridSearchScoreFusion(collection, "garden", null, common)
+							: mongoSearch(collection, "garden", null, {
+									...baseOpts,
+									...common,
+									fusionMethod: "rankFusion",
+								}),
+				),
+			).rejects.toMatchObject({ stage, reason: "budget-embeds" })
+		},
+	)
 })
 
 describe("S9-S18 mongoSearch: one native operation, no fallback after a failure", () => {
@@ -243,22 +249,25 @@ describe("S9-S18 mongoSearch: one native operation, no fallback after a failure"
 	it.each([
 		["scoreFusion", "score-fusion"],
 		["rankFusion", "rank-fusion"],
-	] as const)("S10: %s embed denial is budget-denied and runs no other query", async (method, stage) => {
-		const { collection, pipelines } = fixture()
-		const err = await runWithSearchBudget(
-			{ maxAggregations: 5, maxEmbeds: 1 },
-			async () => {
-				tryConsumeSearchEmbed()
-				return mongoSearch(collection, "garden", null, {
-					...baseOpts,
-					fusionMethod: method,
-				})
-			},
-		).catch((e: unknown) => e)
-		expect(err).toBeInstanceOf(SearchBudgetDeniedError)
-		expect(err).toMatchObject({ stage, reason: "budget-embeds" })
-		expect(pipelines).toHaveLength(0)
-	})
+	] as const)(
+		"S10: %s embed denial is budget-denied and runs no other query",
+		async (method, stage) => {
+			const { collection, pipelines } = fixture()
+			const err = await runWithSearchBudget(
+				{ maxAggregations: 5, maxEmbeds: 1 },
+				async () => {
+					tryConsumeSearchEmbed()
+					return mongoSearch(collection, "garden", null, {
+						...baseOpts,
+						fusionMethod: method,
+					})
+				},
+			).catch((e: unknown) => e)
+			expect(err).toBeInstanceOf(SearchBudgetDeniedError)
+			expect(err).toMatchObject({ stage, reason: "budget-embeds" })
+			expect(pipelines).toHaveLength(0)
+		},
+	)
 
 	it.each([
 		[
@@ -273,19 +282,22 @@ describe("S9-S18 mongoSearch: one native operation, no fallback after a failure"
 			"rank-fusion",
 			"$rankFusion",
 		],
-	] as const)("%s: an error stops the lane with a typed failure", async (_label, override, stage, failingStage) => {
-		const { collection, pipelines } = fixture((pipeline) =>
-			stageOf(pipeline) === failingStage ? serverError() : [hit],
-		)
-		const err = await mongoSearch(collection, "garden", null, {
-			...baseOpts,
-			...override,
-		}).catch((e: unknown) => e)
-		expect(err).toBeInstanceOf(SearchLaneError)
-		expect(err).toMatchObject({ stage, reason: "query-error" })
-		expect(pipelines.map(stageOf)).toEqual([failingStage])
-		expect(JSON.stringify(err)).not.toContain("secret")
-	})
+	] as const)(
+		"%s: an error stops the lane with a typed failure",
+		async (_label, override, stage, failingStage) => {
+			const { collection, pipelines } = fixture((pipeline) =>
+				stageOf(pipeline) === failingStage ? serverError() : [hit],
+			)
+			const err = await mongoSearch(collection, "garden", null, {
+				...baseOpts,
+				...override,
+			}).catch((e: unknown) => e)
+			expect(err).toBeInstanceOf(SearchLaneError)
+			expect(err).toMatchObject({ stage, reason: "query-error" })
+			expect(pipelines.map(stageOf)).toEqual([failingStage])
+			expect(JSON.stringify(err)).not.toContain("secret")
+		},
+	)
 })
 
 describe("S19 explain capture", () => {

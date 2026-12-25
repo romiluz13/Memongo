@@ -715,33 +715,34 @@ describe("main baseline sidecar gate (R2-1)", () => {
 		},
 	]
 
-	it.each(invalidPrimary)("refuses malformed primary artifacts: $name", async ({
-		mutate,
-	}) => {
-		const result = await runBaselineFixture(mutate, [], true)
-		expect(result.code).toBe(1)
-		expect(result.stdout).toBe("")
-		expect(result.stderr).toMatch(/invalid run coverage/)
-	})
+	it.each(invalidPrimary)(
+		"refuses malformed primary artifacts: $name",
+		async ({ mutate }) => {
+			const result = await runBaselineFixture(mutate, [], true)
+			expect(result.code).toBe(1)
+			expect(result.stdout).toBe("")
+			expect(result.stderr).toMatch(/invalid run coverage/)
+		},
+	)
 
-	it.each([
-		"answered",
-		"unreliable",
-	])("preserves partial primary %s/null rows", async (stage) => {
-		const result = await runBaselineFixture(
-			(_a, b) => {
-				b.sidecar.rows.q1.stage = stage
-				b.sidecar.rows.q1.verdict = null
-			},
-			[],
-			true,
-		)
-		expect(result.code).toBe(1)
-		expect(result.stderr).toContain("incomplete pairs")
-		const report = JSON.parse(result.stdout)
-		expect(report.judgedInBoth).toBe(2)
-		expect(report.partialQ.incomplete).toBe(true)
-	})
+	it.each(["answered", "unreliable"])(
+		"preserves partial primary %s/null rows",
+		async (stage) => {
+			const result = await runBaselineFixture(
+				(_a, b) => {
+					b.sidecar.rows.q1.stage = stage
+					b.sidecar.rows.q1.verdict = null
+				},
+				[],
+				true,
+			)
+			expect(result.code).toBe(1)
+			expect(result.stderr).toContain("incomplete pairs")
+			const report = JSON.parse(result.stdout)
+			expect(report.judgedInBoth).toBe(2)
+			expect(report.partialQ.incomplete).toBe(true)
+		},
+	)
 
 	it("preserves repeated cases in earlier measurement passes", async () => {
 		const result = await runBaselineFixture(
@@ -825,24 +826,28 @@ describe("main baseline sidecar gate (R2-1)", () => {
 		expect(result.stdout).toBe("")
 	})
 
-	it.each([
-		"0",
-		"3",
-		"003",
-		"+3",
-		" 3 ",
-	])("preserves complete baseline calibration with minimum %j", async (minimum) => {
-		const result = await runBaselineFixture(() => {}, ["--min-judged", minimum])
-		expect(result.code).toBe(1)
-		expect(result.stderr).not.toContain("below --min-judged")
-		expect(result.stderr).not.toContain("--min-judged requires")
-		const report = JSON.parse(result.stdout)
-		expect(report.judgedInBoth).toBe(3)
-		expect(report.netQFlips).toBe(3)
-		expect(report.flipRate).toEqual({ judgedInBoth: 3, flips: 0, flipRate: 0 })
-		expect(report.noiseRule.threshold).toBe(3)
-		expect(report.noiseRule.real).toBe(false)
-	})
+	it.each(["0", "3", "003", "+3", " 3 "])(
+		"preserves complete baseline calibration with minimum %j",
+		async (minimum) => {
+			const result = await runBaselineFixture(() => {}, [
+				"--min-judged",
+				minimum,
+			])
+			expect(result.code).toBe(1)
+			expect(result.stderr).not.toContain("below --min-judged")
+			expect(result.stderr).not.toContain("--min-judged requires")
+			const report = JSON.parse(result.stdout)
+			expect(report.judgedInBoth).toBe(3)
+			expect(report.netQFlips).toBe(3)
+			expect(report.flipRate).toEqual({
+				judgedInBoth: 3,
+				flips: 0,
+				flipRate: 0,
+			})
+			expect(report.noiseRule.threshold).toBe(3)
+			expect(report.noiseRule.real).toBe(false)
+		},
+	)
 
 	it("preserves omission of the optional minimum", async () => {
 		const result = await runBaselineFixture(() => {})
@@ -858,72 +863,74 @@ describe("main baseline sidecar gate (R2-1)", () => {
 		expect(JSON.parse(result.stdout).inference.eligible).toBe(false)
 	})
 
-	it.each([
-		[],
-		["not-a-count"],
-		["9007199254740992"],
-	])("validates an invalid minimum before reading artifacts with %j", async (...values) => {
-		const dir = await mkdtemp(path.join(tmpdir(), "b2-invalid-minimum-"))
-		try {
-			const result = await runMain([
-				"--a",
-				path.join(dir, "missing-a.json"),
-				"--b",
-				path.join(dir, "missing-b.json"),
+	it.each([[], ["not-a-count"], ["9007199254740992"]])(
+		"validates an invalid minimum before reading artifacts with %j",
+		async (...values) => {
+			const dir = await mkdtemp(path.join(tmpdir(), "b2-invalid-minimum-"))
+			try {
+				const result = await runMain([
+					"--a",
+					path.join(dir, "missing-a.json"),
+					"--b",
+					path.join(dir, "missing-b.json"),
+					"--min-judged",
+					...values,
+				])
+				expect(result.code).toBe(1)
+				expect(result.stderr).toContain(
+					"--min-judged requires a non-negative decimal safe integer",
+				)
+				expect(result.stderr).not.toContain("ENOENT")
+				expect(result.stdout).toBe("")
+			} finally {
+				await rm(dir, { recursive: true, force: true })
+			}
+		},
+	)
+
+	it.each(["0", "not-a-count"])(
+		"applies explicit minimum validation in r-only mode with %j",
+		async (minimum) => {
+			const result = await runBaselineFixture(() => {}, [
+				"--r-only",
 				"--min-judged",
-				...values,
+				minimum,
 			])
 			expect(result.code).toBe(1)
-			expect(result.stderr).toContain(
-				"--min-judged requires a non-negative decimal safe integer",
-			)
-			expect(result.stderr).not.toContain("ENOENT")
-			expect(result.stdout).toBe("")
-		} finally {
-			await rm(dir, { recursive: true, force: true })
-		}
-	})
-
-	it.each([
-		"0",
-		"not-a-count",
-	])("applies explicit minimum validation in r-only mode with %j", async (minimum) => {
-		const result = await runBaselineFixture(() => {}, [
-			"--r-only",
-			"--min-judged",
-			minimum,
-		])
-		expect(result.code).toBe(1)
-		if (minimum === "0") {
-			expect(JSON.parse(result.stdout).noiseRule.rOnly).toBe(true)
-		} else {
-			expect(result.stderr).toContain(
-				"--min-judged requires a non-negative decimal safe integer",
-			)
-			expect(result.stdout).toBe("")
-		}
-	})
+			if (minimum === "0") {
+				expect(JSON.parse(result.stdout).noiseRule.rOnly).toBe(true)
+			} else {
+				expect(result.stderr).toContain(
+					"--min-judged requires a non-negative decimal safe integer",
+				)
+				expect(result.stdout).toBe("")
+			}
+		},
+	)
 
 	it.each([
 		["3", "not-a-count", true],
 		["not-a-count", "3", false],
-	])("preserves the first repeated minimum value %j", async (first, second, valid) => {
-		const result = await runBaselineFixture(() => {}, [
-			"--min-judged",
-			String(first),
-			"--min-judged",
-			String(second),
-		])
-		expect(result.code).toBe(1)
-		if (valid) {
-			expect(JSON.parse(result.stdout).judgedInBoth).toBe(3)
-		} else {
-			expect(result.stderr).toContain(
-				"--min-judged requires a non-negative decimal safe integer",
-			)
-			expect(result.stdout).toBe("")
-		}
-	})
+	])(
+		"preserves the first repeated minimum value %j",
+		async (first, second, valid) => {
+			const result = await runBaselineFixture(() => {}, [
+				"--min-judged",
+				String(first),
+				"--min-judged",
+				String(second),
+			])
+			expect(result.code).toBe(1)
+			if (valid) {
+				expect(JSON.parse(result.stdout).judgedInBoth).toBe(3)
+			} else {
+				expect(result.stderr).toContain(
+					"--min-judged requires a non-negative decimal safe integer",
+				)
+				expect(result.stdout).toBe("")
+			}
+		},
+	)
 
 	const incompleteBaselines: Array<{
 		name: string
@@ -1034,16 +1041,17 @@ describe("main baseline sidecar gate (R2-1)", () => {
 		},
 	]
 
-	it.each(incompleteBaselines)("refuses calibration for $name", async ({
-		mutate,
-	}) => {
-		const result = await runBaselineFixture(mutate)
-		expect(result.code).toBe(1)
-		expect(result.stderr).toMatch(
-			/incomplete baseline coverage|invalid run coverage/,
-		)
-		expect(result.stdout).toBe("")
-	})
+	it.each(incompleteBaselines)(
+		"refuses calibration for $name",
+		async ({ mutate }) => {
+			const result = await runBaselineFixture(mutate)
+			expect(result.code).toBe(1)
+			expect(result.stderr).toMatch(
+				/incomplete baseline coverage|invalid run coverage/,
+			)
+			expect(result.stdout).toBe("")
+		},
+	)
 
 	it("requires complete supplied baselines even in r-only mode", async () => {
 		const result = await runBaselineFixture(

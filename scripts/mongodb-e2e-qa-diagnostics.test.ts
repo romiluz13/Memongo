@@ -325,21 +325,24 @@ describe("runE2eQa gold sent status (containment-v2)", () => {
 			[complete(1, ["q::s1::turn_1"]), lineage(2)],
 			null,
 		],
-	] as const)("leaves the status unknown for %s, never absent", async (_name, passages, sent, sentRank) => {
-		const result = await run({
-			passages: [...passages],
-			sent: [...sent],
-			retrievedSessions: [["q::s1", 1]],
-		})
-		expect(result.gold).toMatchObject({
-			turns: [{ sentStatus: "unknown", sentRank, candidateDefect: false }],
-			counts: { candidate: 0, present: 0, unknown: 1 },
-		})
-		expect(result.goldTurnInContext).toEqual({
-			any: "unknown",
-			all: "unknown",
-		})
-	})
+	] as const)(
+		"leaves the status unknown for %s, never absent",
+		async (_name, passages, sent, sentRank) => {
+			const result = await run({
+				passages: [...passages],
+				sent: [...sent],
+				retrievedSessions: [["q::s1", 1]],
+			})
+			expect(result.gold).toMatchObject({
+				turns: [{ sentStatus: "unknown", sentRank, candidateDefect: false }],
+				counts: { candidate: 0, present: 0, unknown: 1 },
+			})
+			expect(result.goldTurnInContext).toEqual({
+				any: "unknown",
+				all: "unknown",
+			})
+		},
+	)
 
 	it("reports a gold turn retrieved beyond the 20 passage cap as absent from what was sent", async () => {
 		const passages = Array.from({ length: 25 }, (_, i) => `filler ${i + 1}`)

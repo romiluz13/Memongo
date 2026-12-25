@@ -75,23 +75,21 @@ describe("exact inferred replay", () => {
 		expect(effects.audit).not.toHaveBeenCalled()
 	})
 
-	it.each([
-		"rationale",
-		"derivedFrom",
-		"confidence",
-		"origin",
-	])("keeps the changed write path for a different %s", async (field) => {
-		await write(entry("first-run"))
-		const value = entry()
-		if (field === "confidence") value.confidence = 0.8
-		else
-			value.provenance = {
-				...value.provenance,
-				[field]: field === "derivedFrom" ? ["A different source"] : "changed",
-			}
-		expect(await write(value)).toMatchObject({ changed: true })
-		expect(await stored()).toMatchObject({ revision: 2 })
-	})
+	it.each(["rationale", "derivedFrom", "confidence", "origin"])(
+		"keeps the changed write path for a different %s",
+		async (field) => {
+			await write(entry("first-run"))
+			const value = entry()
+			if (field === "confidence") value.confidence = 0.8
+			else
+				value.provenance = {
+					...value.provenance,
+					[field]: field === "derivedFrom" ? ["A different source"] : "changed",
+				}
+			expect(await write(value)).toMatchObject({ changed: true })
+			expect(await stored()).toMatchObject({ revision: 2 })
+		},
+	)
 
 	it("does not conflate reordered supporting sources", async () => {
 		await write(entry("first-run"))
@@ -103,22 +101,22 @@ describe("exact inferred replay", () => {
 		expect(await write(value)).toMatchObject({ changed: true })
 	})
 
-	it.each([
-		"invalidated",
-		"expired",
-	])("keeps the existing %s-row path", async (kind) => {
-		await write(entry("first-run"))
-		await fake.db.collection(`${prefix}structured_mem`).updateOne(
-			{ agentId: "agent-1" },
-			{
-				$set:
-					kind === "invalidated"
-						? { state: "invalidated" }
-						: { expiresAt: new Date(0) },
-			},
-		)
-		expect(await write(entry())).toMatchObject({ changed: true })
-	})
+	it.each(["invalidated", "expired"])(
+		"keeps the existing %s-row path",
+		async (kind) => {
+			await write(entry("first-run"))
+			await fake.db.collection(`${prefix}structured_mem`).updateOne(
+				{ agentId: "agent-1" },
+				{
+					$set:
+						kind === "invalidated"
+							? { state: "invalidated" }
+							: { expiresAt: new Date(0) },
+				},
+			)
+			expect(await write(entry())).toMatchObject({ changed: true })
+		},
+	)
 
 	it("keeps explicit expiry changes", async () => {
 		await write(entry("first-run"))

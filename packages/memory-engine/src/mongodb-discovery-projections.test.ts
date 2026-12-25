@@ -337,28 +337,28 @@ describe("mongodb-discovery-projections", () => {
 		)
 	})
 
-	it.each([
-		undefined,
-		"   ",
-	])("treats query %j as no query for what-changed and contradiction reads", async (query) => {
-		await model.seed("relations", [
-			{
-				...TENANT,
-				fromEntityId: "a",
-				toEntityId: "b",
-				type: "owns",
-				state: "conflicted",
-				updatedAt: new Date(),
-			},
-		])
-		const result = await run("contradiction-report", { query })
-		expect(result.sections[0]?.title).toBe("Relation contradictions")
-		expect(
-			["entities", "structured_mem", "procedures"].flatMap((suffix) =>
-				model.searchPipelines(suffix),
-			),
-		).toEqual([])
-	})
+	it.each([undefined, "   "])(
+		"treats query %j as no query for what-changed and contradiction reads",
+		async (query) => {
+			await model.seed("relations", [
+				{
+					...TENANT,
+					fromEntityId: "a",
+					toEntityId: "b",
+					type: "owns",
+					state: "conflicted",
+					updatedAt: new Date(),
+				},
+			])
+			const result = await run("contradiction-report", { query })
+			expect(result.sections[0]?.title).toBe("Relation contradictions")
+			expect(
+				["entities", "structured_mem", "procedures"].flatMap((suffix) =>
+					model.searchPipelines(suffix),
+				),
+			).toEqual([])
+		},
+	)
 })
 
 describe("TTL expiry guards (B1)", () => {
@@ -391,15 +391,18 @@ describe("TTL expiry guards (B1)", () => {
 	it.each([
 		["entity-brief", "Durable context"],
 		["topic-brief", "Durable memory"],
-	] as const)("%s excludes expired structured records", async (kind, section) => {
-		await seedStructured("active")
-		const projection = await run(kind, { query: "phoenix rollback" })
-		expect(
-			projection.sections
-				.find((entry) => entry.title === section)
-				?.evidence.map((entry) => entry.title),
-		).toEqual(["live"])
-	})
+	] as const)(
+		"%s excludes expired structured records",
+		async (kind, section) => {
+			await seedStructured("active")
+			const projection = await run(kind, { query: "phoenix rollback" })
+			expect(
+				projection.sections
+					.find((entry) => entry.title === section)
+					?.evidence.map((entry) => entry.title),
+			).toEqual(["live"])
+		},
+	)
 
 	it("what-changed current-state lane excludes expired structured records", async () => {
 		await model.seed("structured_mem_revisions", [
@@ -428,16 +431,16 @@ describe("TTL expiry guards (B1)", () => {
 		expect(summary).not.toContain("current but expired")
 	})
 
-	it.each([
-		undefined,
-		"phoenix",
-	])("contradiction report excludes expired structured records (query %s)", async (query) => {
-		await seedStructured("conflicted")
-		const projection = await run("contradiction-report", { query })
-		expect(
-			projection.sections
-				.find((entry) => entry.title === "Structured contradictions")
-				?.evidence.map((entry) => entry.title),
-		).toEqual(["live"])
-	})
+	it.each([undefined, "phoenix"])(
+		"contradiction report excludes expired structured records (query %s)",
+		async (query) => {
+			await seedStructured("conflicted")
+			const projection = await run("contradiction-report", { query })
+			expect(
+				projection.sections
+					.find((entry) => entry.title === "Structured contradictions")
+					?.evidence.map((entry) => entry.title),
+			).toEqual(["live"])
+		},
+	)
 })

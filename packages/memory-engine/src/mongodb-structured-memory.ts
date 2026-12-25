@@ -222,10 +222,7 @@ export type StructuredMemoryType =
 
 export type StructuredMemorySalience = "critical" | "high" | "normal" | "low"
 export type StructuredMemoryTemporalScope =
-	| "ongoing"
-	| "bounded"
-	| "permanent"
-	| "transient"
+	"ongoing" | "bounded" | "permanent" | "transient"
 export type StructuredMemoryState = "active" | "invalidated" | "conflicted"
 
 export type StructuredMemoryEntry = {

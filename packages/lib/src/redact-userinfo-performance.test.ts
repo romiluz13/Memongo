@@ -1,6 +1,10 @@
 import { spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
-import { ModuleKind, ScriptTarget, transpileModule } from "typescript"
+import {
+	ModuleKind,
+	ScriptTarget,
+	transpileModule,
+} from "@typescript/typescript6"
 import { describe, expect, it } from "vitest"
 import { sanitizeDiagnostic } from "../../pi-extension/extensions/diagnostics.js"
 import { redactSensitiveText } from "./redact.js"
@@ -70,20 +74,17 @@ describe.each(classifiers)("$name userinfo scheme runs", (classifier) => {
 		expect(result.stdout.trim()).toBe("completed")
 	})
 
-	it.each([
-		"09.-+",
-		"Z",
-		"K",
-		"é",
-		"_",
-	])("retains credentials after prefix %s", (prefix) => {
-		expect(classifier.run(`${prefix}redis://user:private@host`)).toBe(
-			`${prefix}redis://user:***@host`,
-		)
-		expect(classifier.run(`${prefix}redis://private@host`)).toBe(
-			`${prefix}redis://***@host`,
-		)
-	})
+	it.each(["09.-+", "Z", "K", "é", "_"])(
+		"retains credentials after prefix %s",
+		(prefix) => {
+			expect(classifier.run(`${prefix}redis://user:private@host`)).toBe(
+				`${prefix}redis://user:***@host`,
+			)
+			expect(classifier.run(`${prefix}redis://private@host`)).toBe(
+				`${prefix}redis://***@host`,
+			)
+		},
+	)
 
 	it("preserves baseline userinfo masking over a seeded corpus", () => {
 		let seed = 41

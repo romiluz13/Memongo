@@ -1,4 +1,4 @@
-import fc from "fast-check"
+import * as fc from "fast-check"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { resolveRetryConfig, retryAsync, type RetryInfo } from "./retry.js"
 
@@ -76,8 +76,8 @@ describe("retry: resolveRetryConfig", () => {
 		})
 	})
 
-	it("keeps every resolved config within documented bounds (property)", () => {
-		fc.assert(
+	it("keeps every resolved config within documented bounds (property)", async () => {
+		await fc.assert(
 			fc.property(
 				fc.record(
 					{

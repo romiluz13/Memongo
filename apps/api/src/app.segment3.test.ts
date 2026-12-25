@@ -1374,18 +1374,21 @@ describe("createApp", () => {
 		["scope", "scopeRef=workspace%3Ademo"],
 		["scopeRef", "scope=workspace"],
 		["scope and scopeRef", "agentId=agent-42"],
-	])("rejects a quarantine list with no %s before the bridge (M2 T13)", async (_label, query) => {
-		bridgeMocks.memongoBridgeListQuarantined.mockResolvedValue([])
-		const res = await createApp().request(`/v1/admin/quarantine?${query}`)
-		expect(res.status).toBe(400)
-		expect(await res.json()).toEqual({
-			error: {
-				code: "VALIDATION_ERROR",
-				message: "scope and scopeRef are required",
-			},
-		})
-		expect(bridgeMocks.memongoBridgeListQuarantined).not.toHaveBeenCalled()
-	})
+	])(
+		"rejects a quarantine list with no %s before the bridge (M2 T13)",
+		async (_label, query) => {
+			bridgeMocks.memongoBridgeListQuarantined.mockResolvedValue([])
+			const res = await createApp().request(`/v1/admin/quarantine?${query}`)
+			expect(res.status).toBe(400)
+			expect(await res.json()).toEqual({
+				error: {
+					code: "VALIDATION_ERROR",
+					message: "scope and scopeRef are required",
+				},
+			})
+			expect(bridgeMocks.memongoBridgeListQuarantined).not.toHaveBeenCalled()
+		},
+	)
 
 	it("rejects an invalid quarantine status filter before the bridge", async () => {
 		bridgeMocks.memongoBridgeListQuarantined.mockResolvedValue([])

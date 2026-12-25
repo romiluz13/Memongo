@@ -139,42 +139,39 @@ it("default repair projects then empty retry adds no serial or diagnostic", asyn
 	)
 	expect((await rows(e.agentId)).runs).toHaveLength(1)
 })
-it.each([
-	"wrong-kind",
-	"wrong-owner",
-	"malformed",
-	"stale",
-	"erasing",
-])("supplied %s refuses before source query", async (mode) => {
-	const e = entry()
-	await event(e)
-	const original = await token(e)
-	if (mode === "stale") await erase(e)
-	if (mode === "erasing")
-		await beginErasure({ db: otherDb, prefix, agentId: e.agentId })
-	const supplied =
-		mode === "wrong-kind"
-			? { ...original, kind: "erasure", runId: "wrong" }
-			: mode === "wrong-owner"
-				? { ...original, agentId: "foreign-agent" }
-				: mode === "malformed"
-					? { ...original, epoch: Number.NaN }
-					: original
-	const find = Collection.prototype.find
-	let queries = 0
-	vi.spyOn(Collection.prototype, "find").mockImplementation(function (
-		this: Collection,
-		filter,
-		options,
-	) {
-		if (this.collectionName === `${prefix}events`) queries++
-		return find.call(this, filter, options)
-	})
-	await expect(repair(e, supplied as AdmissionToken)).rejects.toMatchObject({
-		code: "ERASURE_GATE_CONFLICT",
-	})
-	expect(queries).toBe(0)
-})
+it.each(["wrong-kind", "wrong-owner", "malformed", "stale", "erasing"])(
+	"supplied %s refuses before source query",
+	async (mode) => {
+		const e = entry()
+		await event(e)
+		const original = await token(e)
+		if (mode === "stale") await erase(e)
+		if (mode === "erasing")
+			await beginErasure({ db: otherDb, prefix, agentId: e.agentId })
+		const supplied =
+			mode === "wrong-kind"
+				? { ...original, kind: "erasure", runId: "wrong" }
+				: mode === "wrong-owner"
+					? { ...original, agentId: "foreign-agent" }
+					: mode === "malformed"
+						? { ...original, epoch: Number.NaN }
+						: original
+		const find = Collection.prototype.find
+		let queries = 0
+		vi.spyOn(Collection.prototype, "find").mockImplementation(function (
+			this: Collection,
+			filter,
+			options,
+		) {
+			if (this.collectionName === `${prefix}events`) queries++
+			return find.call(this, filter, options)
+		})
+		await expect(repair(e, supplied as AdmissionToken)).rejects.toMatchObject({
+			code: "ERASURE_GATE_CONFLICT",
+		})
+		expect(queries).toBe(0)
+	},
+)
 it("default repair refuses while erasing before source query", async () => {
 	const e = entry()
 	await event(e)
@@ -247,40 +244,41 @@ it("retained source snapshot cannot project or mark same-ID fresh reimport", asy
 		erased,
 	)
 })
-it.each([
-	1, 2,
-])("marker failure at item %s rolls back only that item and reports prior commits", async (item) => {
-	const e = entry()
-	await event(e)
-	if (item === 2) await event(e, "Second repair content")
-	const update = Collection.prototype.updateMany
-	let markers = 0
-	vi.spyOn(Collection.prototype, "updateMany").mockImplementation(function (
-		this: Collection,
-		filter,
-		changes,
-		options,
-	) {
-		if (
-			this.collectionName === `${prefix}events` &&
-			!Array.isArray(changes) &&
-			Reflect.has(changes.$set ?? {}, "projectedAt") &&
-			++markers === item
-		)
-			return Promise.reject(new Error("E132 marker failure"))
-		return update.call(this, filter, changes, options)
-	})
-	await expect(repair(e)).rejects.toThrow("E132 marker failure")
-	const actual = await rows(e.agentId)
-	expect(actual.chunks).toHaveLength(item - 1)
-	expect(actual.events.filter((v) => v.projectedAt)).toHaveLength(item - 1)
-	expect(actual.runs).toEqual([
-		expect.objectContaining({ status: "failed", itemsProjected: item - 1 }),
-	])
-	expect(
-		(await readErasureGate({ db, prefix, agentId: e.agentId }))?.serial,
-	).toBe(item)
-})
+it.each([1, 2])(
+	"marker failure at item %s rolls back only that item and reports prior commits",
+	async (item) => {
+		const e = entry()
+		await event(e)
+		if (item === 2) await event(e, "Second repair content")
+		const update = Collection.prototype.updateMany
+		let markers = 0
+		vi.spyOn(Collection.prototype, "updateMany").mockImplementation(function (
+			this: Collection,
+			filter,
+			changes,
+			options,
+		) {
+			if (
+				this.collectionName === `${prefix}events` &&
+				!Array.isArray(changes) &&
+				Reflect.has(changes.$set ?? {}, "projectedAt") &&
+				++markers === item
+			)
+				return Promise.reject(new Error("E132 marker failure"))
+			return update.call(this, filter, changes, options)
+		})
+		await expect(repair(e)).rejects.toThrow("E132 marker failure")
+		const actual = await rows(e.agentId)
+		expect(actual.chunks).toHaveLength(item - 1)
+		expect(actual.events.filter((v) => v.projectedAt)).toHaveLength(item - 1)
+		expect(actual.runs).toEqual([
+			expect.objectContaining({ status: "failed", itemsProjected: item - 1 }),
+		])
+		expect(
+			(await readErasureGate({ db, prefix, agentId: e.agentId }))?.serial,
+		).toBe(item)
+	},
+)
 it("success diagnostic failure preserves completed repair", async () => {
 	const e = entry()
 	await event(e)
@@ -306,60 +304,60 @@ it("success diagnostic failure preserves completed repair", async () => {
 		(await readErasureGate({ db, prefix, agentId: e.agentId }))?.serial,
 	).toBe(1)
 })
-it.each([
-	false,
-	true,
-])("old diagnostic does not resurrect failure=%s", async (failed) => {
-	const e = entry()
-	await event(e)
-	let done = false,
-		erased: Awaited<ReturnType<typeof erase>> | undefined
-	const action = async () => {
-		if (done) return
-		done = true
-		erased = await erase(e)
-	}
-	beforeStage(2, action)
-	const update = Collection.prototype.updateMany,
-		insert = Collection.prototype.insertOne
-	vi.spyOn(Collection.prototype, "updateMany").mockImplementation(function (
-		this: Collection,
-		filter,
-		changes,
-		options,
-	) {
-		if (
-			failed &&
-			this.collectionName === `${prefix}events` &&
-			!Array.isArray(changes) &&
-			Reflect.has(changes.$set ?? {}, "projectedAt")
-		) {
-			if (options?.session)
-				return Promise.reject(new Error("E132 marker failure"))
-			return action().then(() => {
-				throw new Error("E132 marker failure")
-			})
+it.each([false, true])(
+	"old diagnostic does not resurrect failure=%s",
+	async (failed) => {
+		const e = entry()
+		await event(e)
+		let done = false,
+			erased: Awaited<ReturnType<typeof erase>> | undefined
+		const action = async () => {
+			if (done) return
+			done = true
+			erased = await erase(e)
 		}
-		return update.call(this, filter, changes, options)
-	})
-	vi.spyOn(Collection.prototype, "insertOne").mockImplementation(
-		async function (this: Collection, doc, options) {
+		beforeStage(2, action)
+		const update = Collection.prototype.updateMany,
+			insert = Collection.prototype.insertOne
+		vi.spyOn(Collection.prototype, "updateMany").mockImplementation(function (
+			this: Collection,
+			filter,
+			changes,
+			options,
+		) {
 			if (
-				this.collectionName === `${prefix}projection_runs` &&
-				!options?.session
-			)
-				await action()
-			return insert.call(this, doc, options)
-		},
-	)
-	if (failed) await expect(repair(e)).rejects.toThrow("E132 marker failure")
-	else await repair(e)
-	expect(done).toBe(true)
-	expect((await rows(e.agentId)).runs).toEqual([])
-	expect(await readErasureGate({ db, prefix, agentId: e.agentId })).toEqual(
-		erased,
-	)
-})
+				failed &&
+				this.collectionName === `${prefix}events` &&
+				!Array.isArray(changes) &&
+				Reflect.has(changes.$set ?? {}, "projectedAt")
+			) {
+				if (options?.session)
+					return Promise.reject(new Error("E132 marker failure"))
+				return action().then(() => {
+					throw new Error("E132 marker failure")
+				})
+			}
+			return update.call(this, filter, changes, options)
+		})
+		vi.spyOn(Collection.prototype, "insertOne").mockImplementation(
+			async function (this: Collection, doc, options) {
+				if (
+					this.collectionName === `${prefix}projection_runs` &&
+					!options?.session
+				)
+					await action()
+				return insert.call(this, doc, options)
+			},
+		)
+		if (failed) await expect(repair(e)).rejects.toThrow("E132 marker failure")
+		else await repair(e)
+		expect(done).toBe(true)
+		expect((await rows(e.agentId)).runs).toEqual([])
+		expect(await readErasureGate({ db, prefix, agentId: e.agentId })).toEqual(
+			erased,
+		)
+	},
+)
 it("known-aborted projection commit retries without duplicate chunk count", async () => {
 	const e = entry()
 	await event(e)

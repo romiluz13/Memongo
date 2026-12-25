@@ -115,48 +115,47 @@ describe("middleware owner-coordinate serialization", () => {
 			"session1",
 		])
 	})
-	it.each([
-		undefined,
-		"main",
-	])("gives each named user their own scope, session %s", async (sessionId) => {
-		const core = createMemongoMiddlewareCore(options)
-		for (const userId of ["dana", " bob "]) {
-			await core.captureTurn({ userId, sessionId }, { user: "my salary" })
-			await core.getContextBundle({ userId, sessionId }, "my salary?")
-		}
-		expect(requests.map((request) => owner(request.body))).toEqual(
-			["user:dana", "user:dana", "user:bob", "user:bob"].map((scopeRef) => ({
-				agentId: "shared-agent",
-				scope: "user",
-				scopeRef,
-				sessionId,
-			})),
-		)
-	})
-	it.each([
-		"",
-		" ",
-		"x\ud800",
-	])("never sends an unusable user id %j to shared memory", async (userId) => {
-		for (const agentId of ["shared-agent", undefined]) {
+	it.each([undefined, "main"])(
+		"gives each named user their own scope, session %s",
+		async (sessionId) => {
+			const core = createMemongoMiddlewareCore(options)
+			for (const userId of ["dana", " bob "]) {
+				await core.captureTurn({ userId, sessionId }, { user: "my salary" })
+				await core.getContextBundle({ userId, sessionId }, "my salary?")
+			}
+			expect(requests.map((request) => owner(request.body))).toEqual(
+				["user:dana", "user:dana", "user:bob", "user:bob"].map((scopeRef) => ({
+					agentId: "shared-agent",
+					scope: "user",
+					scopeRef,
+					sessionId,
+				})),
+			)
+		},
+	)
+	it.each(["", " ", "x\ud800"])(
+		"never sends an unusable user id %j to shared memory",
+		async (userId) => {
+			for (const agentId of ["shared-agent", undefined]) {
+				const core = createMemongoMiddlewareCore({ ...options, agentId })
+				await core.getContextBundle({ userId, sessionId: "main" }, "question")
+				await core.captureTurn({ userId }, { user: "question" })
+			}
+			expect(requests).toEqual([])
+		},
+	)
+	it.each(["", " "])(
+		"treats a blank agent id %j as missing",
+		async (agentId) => {
 			const core = createMemongoMiddlewareCore({ ...options, agentId })
-			await core.getContextBundle({ userId, sessionId: "main" }, "question")
-			await core.captureTurn({ userId }, { user: "question" })
-		}
-		expect(requests).toEqual([])
-	})
-	it.each([
-		"",
-		" ",
-	])("treats a blank agent id %j as missing", async (agentId) => {
-		const core = createMemongoMiddlewareCore({ ...options, agentId })
-		await core.getContextBundle({ userId: "dana" }, "question")
-		await core.captureTurn({ userId: "dana" }, { user: "question" })
-		expect(requests.map((request) => request.body.agentId)).toEqual([
-			"dana",
-			"dana",
-		])
-	})
+			await core.getContextBundle({ userId: "dana" }, "question")
+			await core.captureTurn({ userId: "dana" }, { user: "question" })
+			expect(requests.map((request) => request.body.agentId)).toEqual([
+				"dana",
+				"dana",
+			])
+		},
+	)
 	it("keeps numeric Vercel ids apart and refuses other types", async () => {
 		const model = withMemongo(
 			{
@@ -298,41 +297,41 @@ describe("middleware owner-coordinate serialization", () => {
 			),
 		)
 	})
-	it.each([
-		undefined,
-		"  ",
-	])("keeps missing or blank user identity fail-closed (%s)", async (userId) => {
-		const errors = vi.fn()
-		const core = createMemongoMiddlewareCore({
-			...options,
-			scope: "user",
-			...(userId === undefined ? {} : { userId }),
-			onError: errors,
-		})
-		globalThis.fetch = vi.fn(async (input, init) => {
-			const body = JSON.parse(String(init?.body))
-			requests.push({ path: String(input), body })
-			if (body.scope === "user" && !body.scopeRef)
-				return new Response(
-					JSON.stringify({
-						error: "INVALID_REQUEST",
-						message: "requires scopeRef",
-					}),
-					{ status: 400 },
-				)
-			return new Response(JSON.stringify({ rendered: "unexpected" }))
-		})
-		expect(await core.getContextBundle({})).toBe("")
-		await core.captureTurn({}, { user: "question" })
-		// A blank id is refused before a request; a missing one by the server.
-		expect(requests).toHaveLength(userId === undefined ? 2 : 0)
-		for (const request of requests)
-			expect(request.body).not.toHaveProperty("scopeRef")
-		expect(errors.mock.calls.map((call) => call[1])).toEqual([
-			"inject",
-			"capture",
-		])
-	})
+	it.each([undefined, "  "])(
+		"keeps missing or blank user identity fail-closed (%s)",
+		async (userId) => {
+			const errors = vi.fn()
+			const core = createMemongoMiddlewareCore({
+				...options,
+				scope: "user",
+				...(userId === undefined ? {} : { userId }),
+				onError: errors,
+			})
+			globalThis.fetch = vi.fn(async (input, init) => {
+				const body = JSON.parse(String(init?.body))
+				requests.push({ path: String(input), body })
+				if (body.scope === "user" && !body.scopeRef)
+					return new Response(
+						JSON.stringify({
+							error: "INVALID_REQUEST",
+							message: "requires scopeRef",
+						}),
+						{ status: 400 },
+					)
+				return new Response(JSON.stringify({ rendered: "unexpected" }))
+			})
+			expect(await core.getContextBundle({})).toBe("")
+			await core.captureTurn({}, { user: "question" })
+			// A blank id is refused before a request; a missing one by the server.
+			expect(requests).toHaveLength(userId === undefined ? 2 : 0)
+			for (const request of requests)
+				expect(request.body).not.toHaveProperty("scopeRef")
+			expect(errors.mock.calls.map((call) => call[1])).toEqual([
+				"inject",
+				"capture",
+			])
+		},
+	)
 	it("keeps blank refs absent for legacy keys", async () => {
 		const defaults = { ...options, scopeRef: " " }
 		const core = createMemongoMiddlewareCore(defaults)

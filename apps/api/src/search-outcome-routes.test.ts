@@ -321,26 +321,25 @@ describe.each(ROUTES)("$path outcome mapping (R3)", (route) => {
 		).toEqual(summary)
 	})
 
-	it.each(FAILED_ROWS)("failed, $name → $status $code", async ({
-		lanes,
-		status,
-		code,
-	}) => {
-		route.resolve({ status: "failed", lanes })
+	it.each(FAILED_ROWS)(
+		"failed, $name → $status $code",
+		async ({ lanes, status, code }) => {
+			route.resolve({ status: "failed", lanes })
 
-		const res = await post(route.path)
+			const res = await post(route.path)
 
-		expect(res.status).toBe(status)
-		const json = (await res.json()) as {
-			error: { code: string; message: string }
-			outcomes: Summary
-			results?: unknown
-		}
-		expect(json.error.code).toBe(code)
-		expect(json.error.message).toMatch(/^search failed \(request id: .+\)$/)
-		expect(json.outcomes).toEqual({ status: "failed", lanes })
-		expect(json).not.toHaveProperty("results")
-	})
+			expect(res.status).toBe(status)
+			const json = (await res.json()) as {
+				error: { code: string; message: string }
+				outcomes: Summary
+				results?: unknown
+			}
+			expect(json.error.code).toBe(code)
+			expect(json.error.message).toMatch(/^search failed \(request id: .+\)$/)
+			expect(json.outcomes).toEqual({ status: "failed", lanes })
+			expect(json).not.toHaveProperty("results")
+		},
+	)
 
 	it.each([
 		{
@@ -425,28 +424,26 @@ describe.each(ROUTES)("$path outcome mapping (R3)", (route) => {
 				reason: "query-error",
 			},
 		},
-	])("strict mode: a thrown $name maps through the same table", async ({
-		err,
-		status,
-		code,
-		row,
-	}) => {
-		route.reject(
-			Object.assign(new Error("typed search failure"), err, {
-				name: err.name,
-			}),
-		)
+	])(
+		"strict mode: a thrown $name maps through the same table",
+		async ({ err, status, code, row }) => {
+			route.reject(
+				Object.assign(new Error("typed search failure"), err, {
+					name: err.name,
+				}),
+			)
 
-		const res = await post(route.path)
+			const res = await post(route.path)
 
-		expect(res.status).toBe(status)
-		const json = (await res.json()) as {
-			error: { code: string; message: string }
-			outcomes: Summary
-		}
-		expect(json.error.code).toBe(code)
-		expect(json.outcomes).toEqual({ status: "failed", lanes: [row] })
-	})
+			expect(res.status).toBe(status)
+			const json = (await res.json()) as {
+				error: { code: string; message: string }
+				outcomes: Summary
+			}
+			expect(json.error.code).toBe(code)
+			expect(json.outcomes).toEqual({ status: "failed", lanes: [row] })
+		},
+	)
 
 	it("an untyped failure keeps the generic internal error envelope", async () => {
 		route.reject(new Error("mongodb memory unavailable"))
@@ -550,26 +547,26 @@ describe("an admission denial is a typed 503, never a 200 marker (review 1237 ru
 					},
 				}),
 		},
-	])("$path answers 503 SEARCH_BUDGET_EXHAUSTED with the admission's Retry-After", async ({
-		path,
-		arrange,
-	}) => {
-		arrange()
+	])(
+		"$path answers 503 SEARCH_BUDGET_EXHAUSTED with the admission's Retry-After",
+		async ({ path, arrange }) => {
+			arrange()
 
-		const res = await post(path)
+			const res = await post(path)
 
-		expect(res.status).toBe(503)
-		expect(res.headers.get("Retry-After")).toBe("4")
-		const json = (await res.json()) as {
-			error: { code: string }
-			degradation?: unknown
-			outcomes: Summary
-		}
-		expect(json.error.code).toBe("SEARCH_BUDGET_EXHAUSTED")
-		expect(json.degradation).toBeUndefined()
-		expect(json.outcomes.status).toBe("failed")
-		expect(json.outcomes.lanes[0]?.outcome).toBe("budget-denied")
-	})
+			expect(res.status).toBe(503)
+			expect(res.headers.get("Retry-After")).toBe("4")
+			const json = (await res.json()) as {
+				error: { code: string }
+				degradation?: unknown
+				outcomes: Summary
+			}
+			expect(json.error.code).toBe("SEARCH_BUDGET_EXHAUSTED")
+			expect(json.degradation).toBeUndefined()
+			expect(json.outcomes.status).toBe("failed")
+			expect(json.outcomes.lanes[0]?.outcome).toBe("budget-denied")
+		},
+	)
 })
 
 describe("budget 503 carries Retry-After from the denial (T11)", () => {
@@ -587,21 +584,21 @@ describe("budget 503 carries Retry-After from the denial (T11)", () => {
 		{ ms: 1000, header: "1" },
 		{ ms: 1001, header: "2" },
 		{ ms: 2500, header: "3" },
-	])("an admission denial with retryAfterMs $ms sends Retry-After $header", async ({
-		ms,
-		header,
-	}) => {
-		bridge.memongoBridgeSearchKBWithDegradation.mockRejectedValue(
-			budgetError(ms),
-		)
+	])(
+		"an admission denial with retryAfterMs $ms sends Retry-After $header",
+		async ({ ms, header }) => {
+			bridge.memongoBridgeSearchKBWithDegradation.mockRejectedValue(
+				budgetError(ms),
+			)
 
-		const res = await post("/v1/search-kb")
+			const res = await post("/v1/search-kb")
 
-		expect(res.status).toBe(503)
-		expect(res.headers.get("Retry-After")).toBe(header)
-		const json = (await res.json()) as { error: { code: string } }
-		expect(json.error.code).toBe("SEARCH_BUDGET_EXHAUSTED")
-	})
+			expect(res.status).toBe(503)
+			expect(res.headers.get("Retry-After")).toBe(header)
+			const json = (await res.json()) as { error: { code: string } }
+			expect(json.error.code).toBe("SEARCH_BUDGET_EXHAUSTED")
+		},
+	)
 
 	it("a per-request budget denial has no retry hint and sends no Retry-After", async () => {
 		bridge.memongoBridgeSearchKBWithDegradation.mockRejectedValue(budgetError())
@@ -751,21 +748,21 @@ describe("OpenAPI documents the outcome fields and statuses (#101)", () => {
 		return json.paths[path].post
 	}
 
-	it.each([
-		"/v1/search",
-		"/v1/search-kb",
-	])("%s documents outcomes on its 200 body", async (path) => {
-		const op = await operation(path)
-		const outcomes =
-			op.responses["200"].content?.["application/json"]?.schema?.properties
-				?.outcomes
-		expect(outcomes?.properties?.status?.enum).toEqual([
-			"complete",
-			"partial",
-			"failed",
-		])
-		expect(outcomes?.properties).toHaveProperty("lanes")
-	})
+	it.each(["/v1/search", "/v1/search-kb"])(
+		"%s documents outcomes on its 200 body",
+		async (path) => {
+			const op = await operation(path)
+			const outcomes =
+				op.responses["200"].content?.["application/json"]?.schema?.properties
+					?.outcomes
+			expect(outcomes?.properties?.status?.enum).toEqual([
+				"complete",
+				"partial",
+				"failed",
+			])
+			expect(outcomes?.properties).toHaveProperty("lanes")
+		},
+	)
 
 	it("/v1/search-detailed documents laneOutcomes and outcomeStatus", async () => {
 		const op = await operation("/v1/search-detailed")
@@ -780,15 +777,14 @@ describe("OpenAPI documents the outcome fields and statuses (#101)", () => {
 		])
 	})
 
-	it.each([
-		"/v1/search",
-		"/v1/search-kb",
-		"/v1/search-detailed",
-	])("%s documents index-stale and index-unavailable as 503 reasons (M2)", async (path) => {
-		const op = await operation(path)
-		expect(op.responses["503"]?.description).toContain("index-stale")
-		expect(op.responses["503"]?.description).toContain("index-unavailable")
-	})
+	it.each(["/v1/search", "/v1/search-kb", "/v1/search-detailed"])(
+		"%s documents index-stale and index-unavailable as 503 reasons (M2)",
+		async (path) => {
+			const op = await operation(path)
+			expect(op.responses["503"]?.description).toContain("index-stale")
+			expect(op.responses["503"]?.description).toContain("index-unavailable")
+		},
+	)
 
 	it("the outcome row schema enumerates both index-health reasons and stage (M2)", async () => {
 		const res = await createApp().request("/openapi.json")
@@ -836,57 +832,56 @@ describe("OpenAPI documents the outcome fields and statuses (#101)", () => {
 		expect(lanes?.items?.properties?.stage).toBeDefined()
 	})
 
-	it.each([
-		"/v1/search",
-		"/v1/search-kb",
-		"/v1/search-detailed",
-	])("%s documents the 503 and 500 search failure codes", async (path) => {
-		const op = await operation(path)
-		expect(op.responses["503"]?.description).toContain(
-			"SEARCH_LANES_UNAVAILABLE",
-		)
-		expect(op.responses["503"]?.description).toContain(
-			"SEARCH_BUDGET_EXHAUSTED",
-		)
-		expect(op.responses["500"]?.description).toContain("SEARCH_LANES_FAILED")
-		expect(op.responses["503"]?.description).toContain("outcomes")
-	})
+	it.each(["/v1/search", "/v1/search-kb", "/v1/search-detailed"])(
+		"%s documents the 503 and 500 search failure codes",
+		async (path) => {
+			const op = await operation(path)
+			expect(op.responses["503"]?.description).toContain(
+				"SEARCH_LANES_UNAVAILABLE",
+			)
+			expect(op.responses["503"]?.description).toContain(
+				"SEARCH_BUDGET_EXHAUSTED",
+			)
+			expect(op.responses["500"]?.description).toContain("SEARCH_LANES_FAILED")
+			expect(op.responses["503"]?.description).toContain("outcomes")
+		},
+	)
 })
 
 describe("/v1/recall-conversation maps typed index-health failures (M2)", () => {
-	it.each([
-		"index-stale",
-		"index-unavailable",
-	] as const)("a recall gated on %s is a retryable 503 with the failing row", async (reason) => {
-		bridge.memongoBridgeRecallConversation.mockRejectedValue(
-			Object.assign(new Error("PRIVATE provider text"), {
-				name: "SearchLaneError",
-				lane: "search",
-				stage: "index-health",
-				reason,
-			}),
-		)
+	it.each(["index-stale", "index-unavailable"] as const)(
+		"a recall gated on %s is a retryable 503 with the failing row",
+		async (reason) => {
+			bridge.memongoBridgeRecallConversation.mockRejectedValue(
+				Object.assign(new Error("PRIVATE provider text"), {
+					name: "SearchLaneError",
+					lane: "search",
+					stage: "index-health",
+					reason,
+				}),
+			)
 
-		const res = await post("/v1/recall-conversation", {
-			scope: "agent",
-			scopeRef: "agent:owner",
-		})
+			const res = await post("/v1/recall-conversation", {
+				scope: "agent",
+				scopeRef: "agent:owner",
+			})
 
-		expect(res.status).toBe(503)
-		const text = await res.text()
-		expect(text).not.toContain("PRIVATE")
-		const json = JSON.parse(text) as {
-			error: { code: string }
-			outcomes: Summary
-		}
-		expect(json.error.code).toBe("SEARCH_LANES_UNAVAILABLE")
-		expect(json.outcomes).toEqual({
-			status: "failed",
-			lanes: [
-				{ lane: "search", stage: "index-health", outcome: "failed", reason },
-			],
-		})
-	})
+			expect(res.status).toBe(503)
+			const text = await res.text()
+			expect(text).not.toContain("PRIVATE")
+			const json = JSON.parse(text) as {
+				error: { code: string }
+				outcomes: Summary
+			}
+			expect(json.error.code).toBe("SEARCH_LANES_UNAVAILABLE")
+			expect(json.outcomes).toEqual({
+				status: "failed",
+				lanes: [
+					{ lane: "search", stage: "index-health", outcome: "failed", reason },
+				],
+			})
+		},
+	)
 
 	it("an untyped recall failure keeps the route's internal error envelope", async () => {
 		bridge.memongoBridgeRecallConversation.mockRejectedValue(

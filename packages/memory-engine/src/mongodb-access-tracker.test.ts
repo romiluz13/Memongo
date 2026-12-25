@@ -1,5 +1,5 @@
 import type { ClientSession, Collection, Db } from "mongodb"
-import fc from "fast-check"
+import * as fc from "fast-check"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 // These tests mock the data layer: every fact is still there. The recheck
@@ -684,7 +684,7 @@ describe("AccessTracker", () => {
 	it("fast-check Property (access-count safety): total flushed $inc count === total recordAccess calls", async () => {
 		vi.useRealTimers()
 		await fc.assert(
-			fc.asyncProperty(
+			fc.property(
 				fc.array(
 					fc.record({
 						id: fc.constantFrom("a", "b", "c", "d", "e"),

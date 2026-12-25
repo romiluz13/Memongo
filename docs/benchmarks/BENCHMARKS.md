@@ -15,12 +15,12 @@ This measures the context an agent receives, not the ranked list behind it: the
 share of questions for which `rendered` contains **every** turn that LongMemEval
 marks as evidence, each in full.
 
-| Setting | Build `3f36a8cec3` | 3.0.0 | Better / worse | Exact test |
-|---|---:|---:|---:|---:|
-| Default call | 6.7% (432 tokens) | **83.3%** (3,962 tokens) | 23 / 0 | p < 0.0001 |
-| Old build at 4,000 tokens and 8 items, 3.0.0 default | 60.0% (2,452) | **83.3%** (3,962) | 7 / 0 | p = 0.016 |
-| Same old setting, 3.0.0 at 2,000 tokens | 60.0% (2,452) | 76.7% (1,978) | 7 / 2 | p = 0.18, not proven |
-| Same old setting, 3.0.0 at 8,000 tokens | 60.0% (2,452) | **90.0%** (7,528) | 9 / 0 | p = 0.004 |
+| Setting                                              | Build `3f36a8cec3` |                    3.0.0 | Better / worse |           Exact test |
+| ---------------------------------------------------- | -----------------: | -----------------------: | -------------: | -------------------: |
+| Default call                                         |  6.7% (432 tokens) | **83.3%** (3,962 tokens) |         23 / 0 |           p < 0.0001 |
+| Old build at 4,000 tokens and 8 items, 3.0.0 default |      60.0% (2,452) |        **83.3%** (3,962) |          7 / 0 |            p = 0.016 |
+| Same old setting, 3.0.0 at 2,000 tokens              |      60.0% (2,452) |            76.7% (1,978) |          7 / 2 | p = 0.18, not proven |
+| Same old setting, 3.0.0 at 8,000 tokens              |      60.0% (2,452) |        **90.0%** (7,528) |          9 / 0 |            p = 0.004 |
 
 Search on the same questions, 3.0.0 against the old build: evidence turns in the
 top 10 went from 76.1% to 85.0% (4 better, 1 worse, p = 0.38, not proven), in the
@@ -74,18 +74,18 @@ This was a complete 500-question retrieval run against the pinned
 MongoDB-native `$scoreFusion`, Voyage 4 Large query embeddings, Voyage
 `rerank-2.5`, parallel conversation evidence, and no generative LLM enrichment.
 
-| Metric | Unit | Result |
-|---|---|---:|
-| Execution success | scenarios | 500/500 |
-| Official RecallAny@10 | session | **98.57%** |
-| Official RecallAll@10 | session | **94.75%** |
-| Official nDCGAny@10 | session | **87.63%** |
-| Official RecallAny@10 | turn | 46.30% |
-| Internal hit rate | scored case | **98.94%** |
-| Internal R@5 | scored case | **93.15%** |
-| Internal R@10 | scored case | **97.16%** |
-| Internal nDCG@10 | scored case | **89.38%** |
-| p50 / p95 | scored query | 792 ms / 1,244 ms |
+| Metric                | Unit         |            Result |
+| --------------------- | ------------ | ----------------: |
+| Execution success     | scenarios    |           500/500 |
+| Official RecallAny@10 | session      |        **98.57%** |
+| Official RecallAll@10 | session      |        **94.75%** |
+| Official nDCGAny@10   | session      |        **87.63%** |
+| Official RecallAny@10 | turn         |            46.30% |
+| Internal hit rate     | scored case  |        **98.94%** |
+| Internal R@5          | scored case  |        **93.15%** |
+| Internal R@10         | scored case  |        **97.16%** |
+| Internal nDCG@10      | scored case  |        **89.38%** |
+| p50 / p95             | scored query | 792 ms / 1,244 ms |
 
 The session and turn rows are deliberately shown together. Memongo retrieved
 the relevant session very reliably, but exact turn targeting remains much
@@ -120,15 +120,15 @@ These public results answer different questions. A larger percentage does not
 establish a win unless dataset, retrieval unit, top-k, answer model, judge, and
 aggregation all match.
 
-| System | Public result | Measurement | Directly comparable? |
-|---|---:|---|---|
-| Memongo | 98.57% | LongMemEval session RecallAny@10, retrieval only | Baseline |
-| [Mem0](https://mem0.ai/research) | 94.4% | LongMemEval generated-answer accuracy | No, answer generation and judging |
-| [Zep / Graphiti](https://www.getzep.com/research/) | 90.2% | LongMemEval answer accuracy | No, answer generation and judging |
-| [Supermemory](https://supermemory.ai/research/longmembench/) | 95% | LongMemEval overall Recall@15 with aggregation | No, different top-k and aggregation |
-| [Mastra Observational Memory](https://mastra.ai/research/observational-memory) | 95% | LongMemEval end-to-end result | No, answer pipeline rather than retrieval-only session recall |
-| [Letta Filesystem](https://www.letta.com/blog/benchmarking-ai-agent-memory/) | 74.0% | LoCoMo answer quality | No, different dataset and evaluator |
-| [LangMem](https://github.com/langchain-ai/langmem) | No first-party LongMemEval result found in the August 16 audit | Framework documentation | No result to compare |
+| System                                                                         |                                                  Public result | Measurement                                      | Directly comparable?                                          |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------------: | ------------------------------------------------ | ------------------------------------------------------------- |
+| Memongo                                                                        |                                                         98.57% | LongMemEval session RecallAny@10, retrieval only | Baseline                                                      |
+| [Mem0](https://mem0.ai/research)                                               |                                                          94.4% | LongMemEval generated-answer accuracy            | No, answer generation and judging                             |
+| [Zep / Graphiti](https://www.getzep.com/research/)                             |                                                          90.2% | LongMemEval answer accuracy                      | No, answer generation and judging                             |
+| [Supermemory](https://supermemory.ai/research/longmembench/)                   |                                                            95% | LongMemEval overall Recall@15 with aggregation   | No, different top-k and aggregation                           |
+| [Mastra Observational Memory](https://mastra.ai/research/observational-memory) |                                                            95% | LongMemEval end-to-end result                    | No, answer pipeline rather than retrieval-only session recall |
+| [Letta Filesystem](https://www.letta.com/blog/benchmarking-ai-agent-memory/)   |                                                          74.0% | LoCoMo answer quality                            | No, different dataset and evaluator                           |
+| [LangMem](https://github.com/langchain-ai/langmem)                             | No first-party LongMemEval result found in the August 16 audit | Framework documentation                          | No result to compare                                          |
 
 Graphiti is the open-source graph framework behind Zep, so the Zep row is not
 duplicated as a separate competitor score. Hindsight, Cognee, and Weaviate
@@ -145,14 +145,14 @@ systems.
 These rows are retrieval-lane comparisons against MemPalace committed artifacts.
 They are not Mem0 claims and not judged-answer claims.
 
-| Lane | Metric | Retrieval unit | Memongo | MemPalace | Status |
-|---|---|---|---:|---:|---|
-| LongMemEval raw session full 500 | RecallAny@5 | session | 99.15% | 96.60% | Scoped retrieval win |
-| LongMemEval held-out 450 hybrid no-LLM | RecallAny@5 | session | 99.11% | 98.44% | Scoped retrieval win |
-| LoCoMo raw session top-10 | average recall | session | 91.71% | 60.29% | Scoped retrieval win |
-| LoCoMo hybrid session top-10 | average recall | session | 93.30% | 88.91% | Scoped retrieval win |
-| ConvoMem raw message top-10 | average recall | message | 100.00% | 92.87% | Scoped retrieval win |
-| MemBench hybrid turn top-5 | hit@5 | turn | 88.75% | 80.33% | Scoped retrieval win |
+| Lane                                   | Metric         | Retrieval unit | Memongo | MemPalace | Status               |
+| -------------------------------------- | -------------- | -------------- | ------: | --------: | -------------------- |
+| LongMemEval raw session full 500       | RecallAny@5    | session        |  99.15% |    96.60% | Scoped retrieval win |
+| LongMemEval held-out 450 hybrid no-LLM | RecallAny@5    | session        |  99.11% |    98.44% | Scoped retrieval win |
+| LoCoMo raw session top-10              | average recall | session        |  91.71% |    60.29% | Scoped retrieval win |
+| LoCoMo hybrid session top-10           | average recall | session        |  93.30% |    88.91% | Scoped retrieval win |
+| ConvoMem raw message top-10            | average recall | message        | 100.00% |    92.87% | Scoped retrieval win |
+| MemBench hybrid turn top-5             | hit@5          | turn           |  88.75% |    80.33% | Scoped retrieval win |
 
 The previous LongMemEval full-500 hybrid no-LLM row is excluded from the launch
 summary because it mixed MemPalace raw and rerank lanes in one line. It can be

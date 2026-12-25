@@ -26,21 +26,24 @@ describe("consolidation supplied original admission", () => {
 		{ kind: "admission", agentId: "agent1", epoch: Number.POSITIVE_INFINITY },
 		{ kind: "admission", agentId: "agent1", epoch: "0" },
 		null,
-	])("rejects an invalid supplied token before provider or database effects: %j", async (admission) => {
-		const collection = vi.fn(() => {
-			throw new Error("unexpected database access")
-		})
-		await expect(
-			consolidateMemory({
-				db: { collection } as unknown as Db,
-				prefix: "test_",
-				agentId: "agent1",
-				admission: admission as AdmissionToken,
-			}),
-		).rejects.toThrow(TypeError)
-		expect(provider).not.toHaveBeenCalled()
-		expect(collection).not.toHaveBeenCalled()
-	})
+	])(
+		"rejects an invalid supplied token before provider or database effects: %j",
+		async (admission) => {
+			const collection = vi.fn(() => {
+				throw new Error("unexpected database access")
+			})
+			await expect(
+				consolidateMemory({
+					db: { collection } as unknown as Db,
+					prefix: "test_",
+					agentId: "agent1",
+					admission: admission as AdmissionToken,
+				}),
+			).rejects.toThrow(TypeError)
+			expect(provider).not.toHaveBeenCalled()
+			expect(collection).not.toHaveBeenCalled()
+		},
+	)
 	it("reuses a matching supplied token and passes the session to the claim", async () => {
 		const f = createStatefulMongoFake()
 		const admission = await captureAdmissionToken({

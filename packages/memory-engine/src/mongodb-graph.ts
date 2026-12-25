@@ -119,9 +119,7 @@ export type Relation = {
 }
 
 export type EntityLinkType =
-	| "confirmed_same"
-	| "candidate_same"
-	| "related_mention"
+	"confirmed_same" | "candidate_same" | "related_mention"
 export type EntityLinkStatus = "active" | "rejected"
 
 export type EntityLink = {

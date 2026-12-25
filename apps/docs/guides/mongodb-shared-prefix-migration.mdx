@@ -50,8 +50,8 @@ Read this list before planning the window:
 - The support claim is bounded to the server versions and topologies accepted
   by this repository's combined validation gate. Publishing this procedure
   does not establish broader release readiness.
-- These instructions target a repository checkout with Node (>= 20.19.0),
-  Bun 1.4.2, and workspace dependencies installed. They are **not** supported
+- These instructions target a repository checkout with Node (>= 22.24.0),
+  Bun 1.5.0, and workspace dependencies installed. They are **not** supported
   from the published release containers: the release runtime provides Node
   without Bun, and its production-filtered install does not include the
   private scripts workspace.
@@ -84,8 +84,8 @@ session and abort if the version check fails. Every Bun command below uses
 processes that spawn `bun` by name.
 
 ```bash
-BUN_BIN='<absolute-path-to-bun-1.4.2>'
-test "$("$BUN_BIN" --version)" = "1.4.2"
+BUN_BIN='<absolute-path-to-bun-1.5.0>'
+test "$("$BUN_BIN" --version)" = "1.5.0"
 export PATH="$(dirname "$BUN_BIN"):$PATH"
 ```
 

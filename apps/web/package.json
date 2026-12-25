@@ -12,16 +12,16 @@
 	},
 	"dependencies": {
 		"@memongo/client": "workspace:*",
-		"gsap": "3.15.0",
-		"next": "^15.5.31",
-		"react": "^19.2.8",
-		"react-dom": "^19.2.8"
+		"gsap": "3.15.1",
+		"next": "^16.5.3",
+		"react": "^19.3.1",
+		"react-dom": "^19.3.1"
 	},
 	"devDependencies": {
-		"@opennextjs/cloudflare": "^1.20.2",
-		"@types/node": "^22.20.1",
-		"@types/react": "^19.2.18",
-		"typescript": "^5.8.0",
-		"wrangler": "^4.86.0"
+		"@opennextjs/cloudflare": "^1.21.2",
+		"@types/node": "^22.20.8",
+		"@types/react": "^19.3.4",
+		"typescript": "^7.1.2",
+		"wrangler": "^4.177.0"
 	}
 }

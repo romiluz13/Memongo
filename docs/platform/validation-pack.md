@@ -27,6 +27,7 @@ bun run proof-pack
 ```
 
 This validates the supported HTTP contract for:
+
 - `GET /health`
 - `GET /openapi.json`
 - `POST /v1/add`
@@ -52,6 +53,7 @@ bun run check-publishability
 ```
 
 This validates:
+
 - built `dist` entrypoints
 - tarball hygiene
 - runtime dependency closure
@@ -90,6 +92,7 @@ vector-only assertions in `production-readiness.e2e.test.ts` will skip.
 ### 5. `live-capability`
 
 These lanes are real but environment-specific:
+
 - Auto-embed/search:
   `packages/memory-engine/src/real-e2e-v2.e2e.test.ts` against managed Atlas cloud or the Atlas Local stack with a valid `al-...` Atlas Model key. MongoDB Automated Embedding is Preview and not for production use, so this is preview capability evidence only.
 - Replica-set-only:
@@ -112,6 +115,7 @@ bun run agent-smoke
 ```
 
 This lane proves a real tool-calling agent can:
+
 - call an OpenAI-compatible chat-completions endpoint
 - persist events into Memongo through the supported HTTP API
 - search memory through live retrieval paths
@@ -132,6 +136,7 @@ bun run memory-eval
 ```
 
 This lane seeds realistic multi-scope memory and scores:
+
 - stale fact supersession
 - abstention on missing exact evidence
 - scope isolation
@@ -153,6 +158,7 @@ bun run compare-memory-eval
 ```
 
 This emits a release-gate summary with:
+
 - pass-rate delta
 - average-score delta
 - exact-evidence delta
@@ -164,6 +170,7 @@ This emits a release-gate summary with:
 ## Proof artifacts
 
 `bun run proof-pack`, `bun run memory-eval`, `bun run compare-memory-eval`, `bun run agent-smoke`, and `bun run capability-stress` can persist comparable JSON run artifacts when one of these is true:
+
 - `MEMONGO_PROOF_ARTIFACT_DIR` is set
 
 This keeps baseline and candidate evidence local-only by default while still making the proof lanes reproducible.
@@ -173,5 +180,6 @@ This keeps baseline and candidate evidence local-only by default while still mak
 Memongo is ready for release only when every release-blocking lane is green and every claimed capability was validated in its correct environment.
 
 ## Related
+
 - [Benchmark pack](benchmark-pack.md)
 - [Self-host runbook](self-host.md)

@@ -492,54 +492,57 @@ describe("writeEventsBatch outcome reconciliation (W09)", () => {
 			{ nested: {} },
 			{ nested: { optional: null } },
 		],
-	])("batch replay uses the %s representation for nested undefined metadata", async (_label, bsonOptions, storedMetadata, conflictingMetadata) => {
-		const attempted = {
-			...batchInput[0],
-			metadata: { nested: { optional: undefined } },
-		}
-		const col = createReconcileCol({
-			insertManyImpl: async () => {
-				throw Object.assign(new Error("BulkWriteError"), {
-					name: "MongoBulkWriteError",
-					writeErrors: [{ index: 0, code: 11000, errmsg: "E11000" }],
-				})
-			},
-			findImpl: () => ({
-				toArray: vi.fn(async () => [
-					{
-						...matchingBatchStoredEvent("evt-r1"),
-						metadata: storedMetadata,
-					},
-				]),
-			}),
-			bsonOptions,
-		})
-		vi.mocked(eventsCollection).mockReturnValue(col)
+	])(
+		"batch replay uses the %s representation for nested undefined metadata",
+		async (_label, bsonOptions, storedMetadata, conflictingMetadata) => {
+			const attempted = {
+				...batchInput[0],
+				metadata: { nested: { optional: undefined } },
+			}
+			const col = createReconcileCol({
+				insertManyImpl: async () => {
+					throw Object.assign(new Error("BulkWriteError"), {
+						name: "MongoBulkWriteError",
+						writeErrors: [{ index: 0, code: 11000, errmsg: "E11000" }],
+					})
+				},
+				findImpl: () => ({
+					toArray: vi.fn(async () => [
+						{
+							...matchingBatchStoredEvent("evt-r1"),
+							metadata: storedMetadata,
+						},
+					]),
+				}),
+				bsonOptions,
+			})
+			vi.mocked(eventsCollection).mockReturnValue(col)
 
-		await expect(
-			writeEventsBatch({
-				db: mockDb(),
-				prefix: "test_",
-				events: [attempted],
-			}),
-		).resolves.toMatchObject([
-			{ ok: true, eventId: "evt-r1", duplicateKey: true },
-		])
-		await expect(
-			writeEventsBatch({
-				db: mockDb(),
-				prefix: "test_",
-				events: [
-					{
-						...batchInput[0],
-						metadata: conflictingMetadata,
-					},
-				],
-			}),
-		).resolves.toMatchObject([
-			{ ok: false, eventId: "evt-r1", duplicateKey: false },
-		])
-	})
+			await expect(
+				writeEventsBatch({
+					db: mockDb(),
+					prefix: "test_",
+					events: [attempted],
+				}),
+			).resolves.toMatchObject([
+				{ ok: true, eventId: "evt-r1", duplicateKey: true },
+			])
+			await expect(
+				writeEventsBatch({
+					db: mockDb(),
+					prefix: "test_",
+					events: [
+						{
+							...batchInput[0],
+							metadata: conflictingMetadata,
+						},
+					],
+				}),
+			).resolves.toMatchObject([
+				{ ok: false, eventId: "evt-r1", duplicateKey: false },
+			])
+		},
+	)
 
 	it("rejects a conflicting duplicate event ID while preserving its inserted sibling", async () => {
 		const storedTimestamp = new Date("2024-02-03T04:05:06.000Z")
@@ -2082,26 +2085,29 @@ describe("writeEvent", () => {
 		["body", { body: "Changed body" }, { body: "Stored private body" }],
 		["role", { role: "assistant" as const }, { role: "system" as const }],
 		["channel", { channel: "api" }, { channel: "discord" }],
-	])("rejects a duplicate eventId with conflicting %s identity", async (_label, inputOverrides, storedOverrides) => {
-		const col = createMatchedEventCol(storedEvent(storedOverrides))
-		vi.mocked(eventsCollection).mockReturnValue(col)
+	])(
+		"rejects a duplicate eventId with conflicting %s identity",
+		async (_label, inputOverrides, storedOverrides) => {
+			const col = createMatchedEventCol(storedEvent(storedOverrides))
+			vi.mocked(eventsCollection).mockReturnValue(col)
 
-		let thrown: unknown
-		try {
-			await writeEvent({
-				db: mockDb(),
-				prefix: "test_",
-				event: replayInput(inputOverrides),
-			})
-		} catch (err) {
-			thrown = err
-		}
-		expect(thrown).toBeInstanceOf(Error)
-		expect((thrown as Error).message).toBe(
-			'event ID "existing-id" is already assigned to a different event',
-		)
-		expect((thrown as Error).message).not.toContain("Stored private body")
-	})
+			let thrown: unknown
+			try {
+				await writeEvent({
+					db: mockDb(),
+					prefix: "test_",
+					event: replayInput(inputOverrides),
+				})
+			} catch (err) {
+				thrown = err
+			}
+			expect(thrown).toBeInstanceOf(Error)
+			expect((thrown as Error).message).toBe(
+				'event ID "existing-id" is already assigned to a different event',
+			)
+			expect((thrown as Error).message).not.toContain("Stored private body")
+		},
+	)
 
 	it("accepts BSON metadata with reordered object keys", async () => {
 		const col = createMatchedEventCol(
@@ -2236,55 +2242,66 @@ describe("writeEvent", () => {
 			{ ranked: ["first", "second"] },
 			{ ranked: ["second", "first"] },
 		],
-	])("rejects metadata with %s", async (_label, storedMetadata, attemptedMetadata) => {
-		const col = createMatchedEventCol(storedEvent({ metadata: storedMetadata }))
-		vi.mocked(eventsCollection).mockReturnValue(col)
+	])(
+		"rejects metadata with %s",
+		async (_label, storedMetadata, attemptedMetadata) => {
+			const col = createMatchedEventCol(
+				storedEvent({ metadata: storedMetadata }),
+			)
+			vi.mocked(eventsCollection).mockReturnValue(col)
 
-		await expect(
-			writeEvent({
-				db: mockDb(),
-				prefix: "test_",
-				event: replayInput({ metadata: attemptedMetadata }),
-			}),
-		).rejects.toThrow(
-			'event ID "existing-id" is already assigned to a different event',
-		)
-	})
+			await expect(
+				writeEvent({
+					db: mockDb(),
+					prefix: "test_",
+					event: replayInput({ metadata: attemptedMetadata }),
+				}),
+			).rejects.toThrow(
+				'event ID "existing-id" is already assigned to a different event',
+			)
+		},
+	)
 
 	it.each([
 		["sessionId", { sessionId: "stored-session" }],
 		["channel", { channel: "stored-channel" }],
 		["metadata", { metadata: { stored: true } }],
-	])("rejects omitted %s when the stored event contains it", async (_label, storedOverrides) => {
-		const col = createMatchedEventCol(storedEvent(storedOverrides))
-		vi.mocked(eventsCollection).mockReturnValue(col)
+	])(
+		"rejects omitted %s when the stored event contains it",
+		async (_label, storedOverrides) => {
+			const col = createMatchedEventCol(storedEvent(storedOverrides))
+			vi.mocked(eventsCollection).mockReturnValue(col)
 
-		await expect(
-			writeEvent({
-				db: mockDb(),
-				prefix: "test_",
-				event: replayInput(),
-			}),
-		).rejects.toThrow(
-			'event ID "existing-id" is already assigned to a different event',
-		)
-	})
+			await expect(
+				writeEvent({
+					db: mockDb(),
+					prefix: "test_",
+					event: replayInput(),
+				}),
+			).rejects.toThrow(
+				'event ID "existing-id" is already assigned to a different event',
+			)
+		},
+	)
 
 	it.each([
 		["sessionId", { sessionId: "" }],
 		["channel", { channel: "" }],
-	])("normalizes an empty %s to canonical omission", async (_label, inputOverrides) => {
-		const col = createMatchedEventCol(storedEvent())
-		vi.mocked(eventsCollection).mockReturnValue(col)
+	])(
+		"normalizes an empty %s to canonical omission",
+		async (_label, inputOverrides) => {
+			const col = createMatchedEventCol(storedEvent())
+			vi.mocked(eventsCollection).mockReturnValue(col)
 
-		await expect(
-			writeEvent({
-				db: mockDb(),
-				prefix: "test_",
-				event: replayInput(inputOverrides),
-			}),
-		).resolves.toMatchObject({ eventId: "existing-id" })
-	})
+			await expect(
+				writeEvent({
+					db: mockDb(),
+					prefix: "test_",
+					event: replayInput(inputOverrides),
+				}),
+			).resolves.toMatchObject({ eventId: "existing-id" })
+		},
+	)
 
 	it("keeps absent metadata distinct from supplied empty metadata", async () => {
 		const col = createMatchedEventCol(storedEvent())

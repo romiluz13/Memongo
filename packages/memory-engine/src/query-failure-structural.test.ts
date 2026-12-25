@@ -2,7 +2,11 @@ import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import type { Db } from "mongodb"
-import { ModuleKind, ScriptTarget, transpileModule } from "typescript"
+import {
+	ModuleKind,
+	ScriptTarget,
+	transpileModule,
+} from "@typescript/typescript6"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { getLaneCoverage } from "./mongodb-lane-coverage.js"
 import { HEALTHY_TEST_CAPABILITIES } from "./test-helpers/search-capabilities.js"

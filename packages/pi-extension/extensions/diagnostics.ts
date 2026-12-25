@@ -18,7 +18,10 @@ function maskCapturedValue(text: string, pattern: RegExp): string {
 		let redacted = match[0]
 		for (let group = 1; group < match.length; group++) {
 			if (!match[group]) continue
-			const [start, end] = (match.indices as RegExpIndicesArray)[group]
+			const [start, end] = (match.indices as RegExpIndicesArray)[group] as [
+				number,
+				number,
+			]
 			redacted =
 				match[0].slice(0, start - match.index) +
 				"***" +

@@ -59,83 +59,82 @@ async function rows(agentId: string) {
 			.toArray()
 	return result
 }
-it.each([
-	"root",
-	"nested",
-	"extra",
-] as const)("incomplete %s enumeration preserves persisted rows then healthy cleanup resumes", async (mode) => {
-	const agentId = `agent-${randomUUID()}`,
-		workspaceDir = path.join(sandbox, agentId),
-		root = path.join(workspaceDir, "memory"),
-		child = path.join(root, "nested"),
-		extra = path.join(workspaceDir, "extra")
-	await fs.mkdir(child, { recursive: true })
-	await fs.writeFile(
-		path.join(child, "old.md"),
-		"Stored content that must survive incomplete enumeration",
-	)
-	await fs.mkdir(extra)
-	await fs.writeFile(path.join(extra, "extra.md"), "Configured extra source")
-	const admission = await captureAdmissionToken({ db, prefix, agentId })
-	const sync = () =>
-		syncToMongoDB({
-			db,
-			prefix,
-			client,
-			agentId,
-			workspaceDir,
-			extraPaths: mode === "extra" ? [extra] : [],
-			embeddingMode: "automated",
-			sessionMemoryEnabled: false,
-			admission,
-		})
-	const initial = await sync()
-	expect(initial.enumerationComplete).toBe(true)
-	const before = await rows(agentId)
-	expect(before.chunks.length).toBe(mode === "extra" ? 2 : 1)
-	expect(before.files.length).toBe(mode === "extra" ? 2 : 1)
-	const original = fs.readdir
-	let hit = mode === "extra"
-	let actualError: unknown
-	if (mode === "extra") await fs.rm(extra, { recursive: true })
-	else
-		vi.spyOn(fs, "readdir").mockImplementation(async (...args) => {
-			if (mode === "root" && String(args[0]) === root && !hit) {
-				hit = true
-				await fs.rm(root, { recursive: true })
-			}
-			try {
-				const entries = await Reflect.apply(original, fs, args)
-				if (mode === "nested" && String(args[0]) === root && !hit) {
+it.each(["root", "nested", "extra"] as const)(
+	"incomplete %s enumeration preserves persisted rows then healthy cleanup resumes",
+	async (mode) => {
+		const agentId = `agent-${randomUUID()}`,
+			workspaceDir = path.join(sandbox, agentId),
+			root = path.join(workspaceDir, "memory"),
+			child = path.join(root, "nested"),
+			extra = path.join(workspaceDir, "extra")
+		await fs.mkdir(child, { recursive: true })
+		await fs.writeFile(
+			path.join(child, "old.md"),
+			"Stored content that must survive incomplete enumeration",
+		)
+		await fs.mkdir(extra)
+		await fs.writeFile(path.join(extra, "extra.md"), "Configured extra source")
+		const admission = await captureAdmissionToken({ db, prefix, agentId })
+		const sync = () =>
+			syncToMongoDB({
+				db,
+				prefix,
+				client,
+				agentId,
+				workspaceDir,
+				extraPaths: mode === "extra" ? [extra] : [],
+				embeddingMode: "automated",
+				sessionMemoryEnabled: false,
+				admission,
+			})
+		const initial = await sync()
+		expect(initial.enumerationComplete).toBe(true)
+		const before = await rows(agentId)
+		expect(before.chunks.length).toBe(mode === "extra" ? 2 : 1)
+		expect(before.files.length).toBe(mode === "extra" ? 2 : 1)
+		const original = fs.readdir
+		let hit = mode === "extra"
+		let actualError: unknown
+		if (mode === "extra") await fs.rm(extra, { recursive: true })
+		else
+			vi.spyOn(fs, "readdir").mockImplementation(async (...args) => {
+				if (mode === "root" && String(args[0]) === root && !hit) {
 					hit = true
-					await fs.rm(child, { recursive: true })
+					await fs.rm(root, { recursive: true })
 				}
-				return entries
-			} catch (error) {
-				actualError = error
-				throw error
-			}
-		})
-	const failed = await sync()
-	expect(hit).toBe(true)
-	expect(failed.enumerationComplete).toBe(false)
-	expect(failed.staleDeleted).toBe(0)
-	expect(await rows(agentId)).toEqual(before)
-	if (mode !== "extra")
-		expect(actualError).toMatchObject({
-			code: "ENOENT",
-			path: mode === "root" ? root : child,
-		})
-	evidence(`preserved-${mode}`, { agentId, hit, failed, rowsUnchanged: true })
-	vi.restoreAllMocks()
-	await fs.mkdir(root, { recursive: true })
-	await fs.writeFile(path.join(root, "fresh.md"), "Fresh source")
-	if (mode === "extra") await fs.mkdir(extra)
-	const healthy = await sync()
-	expect(healthy.enumerationComplete).toBe(true)
-	expect(healthy.staleDeleted).toBeGreaterThan(0)
-	const after = await rows(agentId)
-	expect(after.chunks.length).toBe(mode === "extra" ? 2 : 1)
-	expect(after.files.length).toBe(mode === "extra" ? 2 : 1)
-	evidence(`healthy-${mode}`, { healthy, rows: after })
-})
+				try {
+					const entries = await Reflect.apply(original, fs, args)
+					if (mode === "nested" && String(args[0]) === root && !hit) {
+						hit = true
+						await fs.rm(child, { recursive: true })
+					}
+					return entries
+				} catch (error) {
+					actualError = error
+					throw error
+				}
+			})
+		const failed = await sync()
+		expect(hit).toBe(true)
+		expect(failed.enumerationComplete).toBe(false)
+		expect(failed.staleDeleted).toBe(0)
+		expect(await rows(agentId)).toEqual(before)
+		if (mode !== "extra")
+			expect(actualError).toMatchObject({
+				code: "ENOENT",
+				path: mode === "root" ? root : child,
+			})
+		evidence(`preserved-${mode}`, { agentId, hit, failed, rowsUnchanged: true })
+		vi.restoreAllMocks()
+		await fs.mkdir(root, { recursive: true })
+		await fs.writeFile(path.join(root, "fresh.md"), "Fresh source")
+		if (mode === "extra") await fs.mkdir(extra)
+		const healthy = await sync()
+		expect(healthy.enumerationComplete).toBe(true)
+		expect(healthy.staleDeleted).toBeGreaterThan(0)
+		const after = await rows(agentId)
+		expect(after.chunks.length).toBe(mode === "extra" ? 2 : 1)
+		expect(after.files.length).toBe(mode === "extra" ? 2 : 1)
+		evidence(`healthy-${mode}`, { healthy, rows: after })
+	},
+)

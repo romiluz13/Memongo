@@ -109,78 +109,78 @@ async function seed() {
 	return { agentId, old, newer }
 }
 
-it.each([
-	"driver retired",
-	"driver kept",
-] as const)("%s: remaining pairs use only a live driver", async (kind) => {
-	const e = await seed(),
-		third = {
-			...e.old,
-			_id: new ObjectId(),
-			key: "third",
-			value: "Third cycling observation.",
-			updatedAt: new Date(e.old.updatedAt.getTime() - 10000),
-		}
-	await col.insertOne(third)
-	const original = Collection.prototype.aggregate
-	let calls = 0
-	vi.spyOn(Collection.prototype, "aggregate").mockImplementation(function (
-		this: Collection<Document>,
-		...args: Parameters<typeof original>
-	) {
-		const cursor = original.apply(this, args)
-		if (
-			this.collectionName === col.collectionName &&
-			args[0]?.[0]?.$vectorSearch?.filter?.agentId === e.agentId
+it.each(["driver retired", "driver kept"] as const)(
+	"%s: remaining pairs use only a live driver",
+	async (kind) => {
+		const e = await seed(),
+			third = {
+				...e.old,
+				_id: new ObjectId(),
+				key: "third",
+				value: "Third cycling observation.",
+				updatedAt: new Date(e.old.updatedAt.getTime() - 10000),
+			}
+		await col.insertOne(third)
+		const original = Collection.prototype.aggregate
+		let calls = 0
+		vi.spyOn(Collection.prototype, "aggregate").mockImplementation(function (
+			this: Collection<Document>,
+			...args: Parameters<typeof original>
 		) {
-			vi.spyOn(cursor, "toArray").mockImplementation(async () => {
-				if (++calls !== 1) return []
-				if (kind === "driver retired") {
-					e.old.updatedAt = new Date(e.newer.updatedAt.getTime() + 10000)
-					await col.updateOne(
-						{ _id: e.old._id },
-						{ $set: { updatedAt: e.old.updatedAt } },
-					)
-				}
-				return [
-					{ ...e.old, score: 0.97 },
-					{ ...third, score: 0.97 },
-				]
+			const cursor = original.apply(this, args)
+			if (
+				this.collectionName === col.collectionName &&
+				args[0]?.[0]?.$vectorSearch?.filter?.agentId === e.agentId
+			) {
+				vi.spyOn(cursor, "toArray").mockImplementation(async () => {
+					if (++calls !== 1) return []
+					if (kind === "driver retired") {
+						e.old.updatedAt = new Date(e.newer.updatedAt.getTime() + 10000)
+						await col.updateOne(
+							{ _id: e.old._id },
+							{ $set: { updatedAt: e.old.updatedAt } },
+						)
+					}
+					return [
+						{ ...e.old, score: 0.97 },
+						{ ...third, score: 0.97 },
+					]
+				})
+			}
+			return cursor
+		})
+		const result = await consolidateMemory({
+			db,
+			prefix,
+			agentId: e.agentId,
+			options: { maxEvents: 1, minCombinedScore: 0, minIntervalMs: 0 },
+		})
+		const count = kind === "driver retired" ? 1 : 2
+		expect(result.factsPruned).toBe(count)
+		expect(await revisions.countDocuments({ agentId: e.agentId })).toBe(count)
+		expect(
+			await audits.countDocuments({
+				agentId: e.agentId,
+				operation: "invalidate",
+			}),
+		).toBe(count)
+		if (kind === "driver retired") {
+			expect(await col.findOne({ _id: e.newer._id })).toMatchObject({
+				state: "invalidated",
+				revision: 2,
+			})
+			expect(await col.findOne({ _id: third._id })).toEqual(third)
+			expect(await col.findOne({ _id: e.old._id })).toEqual(e.old)
+		} else {
+			expect(await col.findOne({ _id: e.newer._id })).toEqual(e.newer)
+			expect(await col.findOne({ _id: e.old._id })).toMatchObject({
+				state: "invalidated",
+				revision: 2,
+			})
+			expect(await col.findOne({ _id: third._id })).toMatchObject({
+				state: "invalidated",
+				revision: 2,
 			})
 		}
-		return cursor
-	})
-	const result = await consolidateMemory({
-		db,
-		prefix,
-		agentId: e.agentId,
-		options: { maxEvents: 1, minCombinedScore: 0, minIntervalMs: 0 },
-	})
-	const count = kind === "driver retired" ? 1 : 2
-	expect(result.factsPruned).toBe(count)
-	expect(await revisions.countDocuments({ agentId: e.agentId })).toBe(count)
-	expect(
-		await audits.countDocuments({
-			agentId: e.agentId,
-			operation: "invalidate",
-		}),
-	).toBe(count)
-	if (kind === "driver retired") {
-		expect(await col.findOne({ _id: e.newer._id })).toMatchObject({
-			state: "invalidated",
-			revision: 2,
-		})
-		expect(await col.findOne({ _id: third._id })).toEqual(third)
-		expect(await col.findOne({ _id: e.old._id })).toEqual(e.old)
-	} else {
-		expect(await col.findOne({ _id: e.newer._id })).toEqual(e.newer)
-		expect(await col.findOne({ _id: e.old._id })).toMatchObject({
-			state: "invalidated",
-			revision: 2,
-		})
-		expect(await col.findOne({ _id: third._id })).toMatchObject({
-			state: "invalidated",
-			revision: 2,
-		})
-	}
-})
+	},
+)

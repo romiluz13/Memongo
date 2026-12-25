@@ -68,20 +68,23 @@ describe("LoCoMo turn-level admission (table 3.3, decision 3)", () => {
 			{ speaker: "", text: null },
 			"turn-invalid-speaker",
 		],
-	])("rejects a turn with %s and keeps its siblings", async (_label, bad, reason) => {
-		const dataset = await load([withTurn(bad)])
-		expect(dataset.adapterDiagnostics?.entries).toEqual([at(0, reason, 1)])
-		expect(dataset.adapterDiagnostics?.totals).toEqual({
-			...ZERO_TOTALS,
-			rejectedTurns: 1,
-		})
-		expect(
-			countBenchmarkRejections(undefined, dataset.adapterDiagnostics),
-		).toEqual({ rejectedTurns: 1, rejectedConversations: 0 })
-		expect(dataset.conversations[0]?.turns.map((t) => t.body)).toEqual([
-			"kept fact",
-		])
-	})
+	])(
+		"rejects a turn with %s and keeps its siblings",
+		async (_label, bad, reason) => {
+			const dataset = await load([withTurn(bad)])
+			expect(dataset.adapterDiagnostics?.entries).toEqual([at(0, reason, 1)])
+			expect(dataset.adapterDiagnostics?.totals).toEqual({
+				...ZERO_TOTALS,
+				rejectedTurns: 1,
+			})
+			expect(
+				countBenchmarkRejections(undefined, dataset.adapterDiagnostics),
+			).toEqual({ rejectedTurns: 1, rejectedConversations: 0 })
+			expect(dataset.conversations[0]?.turns.map((t) => t.body)).toEqual([
+				"kept fact",
+			])
+		},
+	)
 
 	it("maps speaker_a to user and speaker_b to assistant, matched trimmed", async () => {
 		const dataset = await load([

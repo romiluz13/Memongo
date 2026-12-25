@@ -635,15 +635,18 @@ describe("same-time context neighbors", () => {
 		["a", ["events/a", "events/b"]],
 		["b", ["events/a", "events/b", "events/c"]],
 		["c", ["events/b", "events/c"]],
-	])("keeps distinct tied neighbors around %s without the parent twice", async (id, expected) => {
-		const { db } = createMockDb([event("c"), event("b"), event("a")])
-		const rows = await expandSearchContext({
-			...options,
-			db,
-			results: [parent(id)],
-		})
-		expect(rows.map((row) => row.path).sort()).toEqual(expected)
-	})
+	])(
+		"keeps distinct tied neighbors around %s without the parent twice",
+		async (id, expected) => {
+			const { db } = createMockDb([event("c"), event("b"), event("a")])
+			const rows = await expandSearchContext({
+				...options,
+				db,
+				results: [parent(id)],
+			})
+			expect(rows.map((row) => row.path).sort()).toEqual(expected)
+		},
+	)
 
 	it("keeps timestamp precedence and two neighbors per side across a tie", async () => {
 		const { db } = createMockDb([

@@ -83,19 +83,20 @@ describe("enforceBootContract: the total deadline bounds every operation", () =>
 		["the first $listSearchIndexes", (op) => op.kind === "listSearchIndexes"],
 	]
 
-	it.each(
-		stalledOps,
-	)("fails typed at the deadline when %s never answers", async (_name, isStalled) => {
-		vi.useFakeTimers()
-		const started = Date.now()
-		const { settled } = boot({
-			indexes: servingIndexes(),
-			before: (op) => (isStalled(op) ? never() : undefined),
-		})
-		const err = await deadlineFailure(settled)
-		expect(Date.now() - started).toBeLessThanOrEqual(DEADLINE_MS + 1)
-		expect(err.failures).toHaveLength(1)
-	})
+	it.each(stalledOps)(
+		"fails typed at the deadline when %s never answers",
+		async (_name, isStalled) => {
+			vi.useFakeTimers()
+			const started = Date.now()
+			const { settled } = boot({
+				indexes: servingIndexes(),
+				before: (op) => (isStalled(op) ? never() : undefined),
+			})
+			const err = await deadlineFailure(settled)
+			expect(Date.now() - started).toBeLessThanOrEqual(DEADLINE_MS + 1)
+			expect(err.failures).toHaveLength(1)
+		},
+	)
 
 	it("fails typed at the deadline on slow metadata that would finish long after it", async () => {
 		vi.useFakeTimers()

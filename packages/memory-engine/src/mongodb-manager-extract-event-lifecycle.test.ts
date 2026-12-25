@@ -86,24 +86,27 @@ describe("extractEvent applies the event lifecycle to its ownership check", () =
 		["expired", { expiresAt: ago(1) }],
 		["invalidated", { invalidAt: ago(1) }],
 		["not yet valid", { validAt: ahead(1) }],
-	])("refuses an %s event as EventNotInScopeError and schedules nothing", async (_label, lifecycle) => {
-		const ops = await writeOps([event("dead", lifecycle)])
+	])(
+		"refuses an %s event as EventNotInScopeError and schedules nothing",
+		async (_label, lifecycle) => {
+			const ops = await writeOps([event("dead", lifecycle)])
 
-		const unscoped = await failureOf(ops.extractEvent({ eventId: "dead" }))
-		const scoped = await failureOf(
-			ops.extractEvent({
-				eventId: "dead",
-				scope: "agent",
-				scopeRef: `agent:${AGENT_ID}`,
-			}),
-		)
+			const unscoped = await failureOf(ops.extractEvent({ eventId: "dead" }))
+			const scoped = await failureOf(
+				ops.extractEvent({
+					eventId: "dead",
+					scope: "agent",
+					scopeRef: `agent:${AGENT_ID}`,
+				}),
+			)
 
-		for (const failure of [unscoped, scoped]) {
-			expect(failure).toBeInstanceOf(Error)
-			expect((failure as Error).name).toBe("EventNotInScopeError")
-		}
-		expect(scheduleBackgroundExtraction).not.toHaveBeenCalled()
-	})
+			for (const failure of [unscoped, scoped]) {
+				expect(failure).toBeInstanceOf(Error)
+				expect((failure as Error).name).toBe("EventNotInScopeError")
+			}
+			expect(scheduleBackgroundExtraction).not.toHaveBeenCalled()
+		},
+	)
 
 	it("refuses an unknown event and another agent's event without a scope", async () => {
 		const ops = await writeOps([event("theirs", { agentId: "agent-2" })])

@@ -215,26 +215,25 @@ for (const seam of ["conversation"] as const) {
 			expect(budget).toMatchObject({ aggregations: 0, embeds: 0 })
 		})
 
-		it.each([
-			"vectorSearch",
-			"textSearch",
-			"rankFusion",
-		] as const)("without %s the lane is not-applicable and never runs a single branch", async (capability) => {
-			const { db, pipelines } = database("ok")
-			const rows: SearchTierOutcome[] = []
-			const result = await run(db, {
-				capabilities: { ...capabilities, [capability]: false },
-				onTierOutcome: (row) => rows.push(row),
-			})
-			expect(result).toEqual([])
-			expect(pipelines).toHaveLength(0)
-			expect(rows).toEqual([
-				{
-					stage: "rank-fusion",
-					outcome: "not-applicable",
-					reason: "capability-absent",
-				},
-			])
-		})
+		it.each(["vectorSearch", "textSearch", "rankFusion"] as const)(
+			"without %s the lane is not-applicable and never runs a single branch",
+			async (capability) => {
+				const { db, pipelines } = database("ok")
+				const rows: SearchTierOutcome[] = []
+				const result = await run(db, {
+					capabilities: { ...capabilities, [capability]: false },
+					onTierOutcome: (row) => rows.push(row),
+				})
+				expect(result).toEqual([])
+				expect(pipelines).toHaveLength(0)
+				expect(rows).toEqual([
+					{
+						stage: "rank-fusion",
+						outcome: "not-applicable",
+						reason: "capability-absent",
+					},
+				])
+			},
+		)
 	})
 }

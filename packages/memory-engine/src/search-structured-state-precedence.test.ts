@@ -60,64 +60,64 @@ for (const vector of [true, false]) {
 			currentOnly: false,
 			expected: { $in: ["conflicted", "invalidated"] },
 		},
-	])(`honors leaf state and validity with vector=${vector}: $state / $currentOnly`, async ({
-		state,
-		currentOnly,
-		expected,
-	}) => {
-		const { col, aggregate } = collection()
-		await searchStructuredMemory(col, "choice", null, {
-			maxResults: 5,
-			filter: {
-				agentId: "agent-1",
-				scope: "agent",
-				scopeRef: "agent:agent-1",
-				state: state as
-					| StructuredMemoryState
-					| StructuredMemoryState[]
-					| undefined,
-				currentOnly,
-				asOf,
-			},
-			capabilities: {
-				vectorSearch: vector,
-				textSearch: true,
-				scoreFusion: false,
-				rankFusion: false,
-				storedSource: false,
-				vectorIndexMethod: false,
-				queryableSearchIndexes: ["structured_text"],
-			},
-			vectorIndexName: "structured_vector",
-			textIndexName: "structured_text",
-			embeddingMode: "automated",
-		})
-		expect(aggregate).toHaveBeenCalledOnce()
-		const pipeline = aggregate.mock.calls[0][0] as Document[]
-		// #101: with no vector tier the $search tier runs; its full filter is
-		// revalidated by the post-stage $match.
-		if (!vector) expect(pipeline[0].$search).toBeDefined()
-		const filter = vector
-			? pipeline[0].$vectorSearch.filter
-			: pipeline[1].$match
-		const clauses: Document[] = filter.$and ?? [filter]
-		expect(clauses).toContainEqual(
-			expect.objectContaining({
-				agentId: "agent-1",
-				scope: "agent",
-				scopeRef: "agent:agent-1",
-			}),
-		)
-		if (currentOnly) {
-			expect(clauses).toContainEqual({ state: expected })
-			for (const clause of validity) expect(clauses).toContainEqual(clause)
-		} else {
+	])(
+		`honors leaf state and validity with vector=${vector}: $state / $currentOnly`,
+		async ({ state, currentOnly, expected }) => {
+			const { col, aggregate } = collection()
+			await searchStructuredMemory(col, "choice", null, {
+				maxResults: 5,
+				filter: {
+					agentId: "agent-1",
+					scope: "agent",
+					scopeRef: "agent:agent-1",
+					state: state as
+						| StructuredMemoryState
+						| StructuredMemoryState[]
+						| undefined,
+					currentOnly,
+					asOf,
+				},
+				capabilities: {
+					vectorSearch: vector,
+					textSearch: true,
+					scoreFusion: false,
+					rankFusion: false,
+					storedSource: false,
+					vectorIndexMethod: false,
+					queryableSearchIndexes: ["structured_text"],
+				},
+				vectorIndexName: "structured_vector",
+				textIndexName: "structured_text",
+				embeddingMode: "automated",
+			})
+			expect(aggregate).toHaveBeenCalledOnce()
+			const pipeline = aggregate.mock.calls[0][0] as Document[]
+			// #101: with no vector tier the $search tier runs; its full filter is
+			// revalidated by the post-stage $match.
+			if (!vector) expect(pipeline[0].$search).toBeDefined()
+			const filter = vector
+				? pipeline[0].$vectorSearch.filter
+				: pipeline[1].$match
+			const clauses: Document[] = filter.$and ?? [filter]
 			expect(clauses).toContainEqual(
-				expect.objectContaining({ state: expected }),
+				expect.objectContaining({
+					agentId: "agent-1",
+					scope: "agent",
+					scopeRef: "agent:agent-1",
+				}),
 			)
-			for (const clause of validity) expect(clauses).not.toContainEqual(clause)
-		}
-	})
+			if (currentOnly) {
+				expect(clauses).toContainEqual({ state: expected })
+				for (const clause of validity) expect(clauses).toContainEqual(clause)
+			} else {
+				expect(clauses).toContainEqual(
+					expect.objectContaining({ state: expected }),
+				)
+				for (const clause of validity)
+					expect(clauses).not.toContainEqual(clause)
+			}
+		},
+	)
 }
 
 it.each([
@@ -129,27 +129,27 @@ it.each([
 	},
 	{ state: "active", expected: "active", current: true },
 	{ state: "invalidated", expected: "invalidated", current: false },
-])("searchV2 reaches the real structured leaf with $state", async ({
-	state,
-	expected,
-	current,
-}) => {
-	const { col, aggregate } = collection()
-	vi.mocked(structuredMemCollection).mockReturnValue(col)
-	await searchV2({} as Db, "test_", "preference choice", "agent-1", {
-		availablePaths: new Set(["structured"]),
-		searchOptions: {
-			capabilities: HEALTHY_TEST_CAPABILITIES,
-			structuredScope: { state },
-			timeRange: { start: "2026-04-10T00:00:00Z", end: asOf.toISOString() },
-		},
-	})
-	expect(aggregate).toHaveBeenCalledOnce()
-	const pipeline = aggregate.mock.calls[0][0] as Document[]
-	const filter = pipeline[0].$vectorSearch?.filter ?? pipeline[0].$match
-	const clauses = (filter.$and ?? [filter]) as Document[]
-	expect(clauses).toContainEqual(expect.objectContaining({ state: expected }))
-	if (current)
-		for (const clause of validity) expect(clauses).toContainEqual(clause)
-	else for (const clause of validity) expect(clauses).not.toContainEqual(clause)
-})
+])(
+	"searchV2 reaches the real structured leaf with $state",
+	async ({ state, expected, current }) => {
+		const { col, aggregate } = collection()
+		vi.mocked(structuredMemCollection).mockReturnValue(col)
+		await searchV2({} as Db, "test_", "preference choice", "agent-1", {
+			availablePaths: new Set(["structured"]),
+			searchOptions: {
+				capabilities: HEALTHY_TEST_CAPABILITIES,
+				structuredScope: { state },
+				timeRange: { start: "2026-04-10T00:00:00Z", end: asOf.toISOString() },
+			},
+		})
+		expect(aggregate).toHaveBeenCalledOnce()
+		const pipeline = aggregate.mock.calls[0][0] as Document[]
+		const filter = pipeline[0].$vectorSearch?.filter ?? pipeline[0].$match
+		const clauses = (filter.$and ?? [filter]) as Document[]
+		expect(clauses).toContainEqual(expect.objectContaining({ state: expected }))
+		if (current)
+			for (const clause of validity) expect(clauses).toContainEqual(clause)
+		else
+			for (const clause of validity) expect(clauses).not.toContainEqual(clause)
+	},
+)

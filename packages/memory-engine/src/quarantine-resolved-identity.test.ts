@@ -115,53 +115,52 @@ describe("quarantine resolved identity", () => {
 		})
 	})
 
-	it.each([
-		"user",
-		"tenant",
-		"session",
-	] as const)("rejects missing %s identity before inserting quarantine", async (scope) => {
-		const fake = createStatefulMongoFake({ prefix })
-		await expect(
-			writeStructuredMemory({
-				db: fake.db,
-				prefix,
-				entry: { ...base, scope },
-				embeddingMode: "automated",
-			}),
-		).rejects.toThrow(`${scope} scope requires`)
-		expect(fake.collection("memory_quarantine").docs).toHaveLength(0)
-	})
+	it.each(["user", "tenant", "session"] as const)(
+		"rejects missing %s identity before inserting quarantine",
+		async (scope) => {
+			const fake = createStatefulMongoFake({ prefix })
+			await expect(
+				writeStructuredMemory({
+					db: fake.db,
+					prefix,
+					entry: { ...base, scope },
+					embeddingMode: "automated",
+				}),
+			).rejects.toThrow(`${scope} scope requires`)
+			expect(fake.collection("memory_quarantine").docs).toHaveLength(0)
+		},
+	)
 
-	it.each([
-		"user",
-		"tenant",
-		"session",
-		"workspace",
-	] as const)("holds ambiguous legacy %s rows without any writes", async (scope) => {
-		const fake = createStatefulMongoFake({ prefix })
-		const { quarantineId } = await insertQuarantinedForReview({
-			db: fake.db,
-			prefix,
-			agentId,
-			content: "I prefer tabs over spaces",
-			scope,
-		})
-		const before = structuredClone(
-			fake.findDoc("memory_quarantine", { quarantineId }),
-		)
-		await expect(
-			promoteQuarantined({
+	it.each(["user", "tenant", "session", "workspace"] as const)(
+		"holds ambiguous legacy %s rows without any writes",
+		async (scope) => {
+			const fake = createStatefulMongoFake({ prefix })
+			const { quarantineId } = await insertQuarantinedForReview({
 				db: fake.db,
 				prefix,
 				agentId,
-				quarantineId,
-				embeddingMode: "automated",
-			}),
-		).rejects.toBeInstanceOf(QuarantineReviewError)
-		expect(fake.findDoc("memory_quarantine", { quarantineId })).toEqual(before)
-		expect(fake.collection("structured_mem").docs).toHaveLength(0)
-		expect(fake.collection("memory_mutations").docs).toHaveLength(0)
-	})
+				content: "I prefer tabs over spaces",
+				scope,
+			})
+			const before = structuredClone(
+				fake.findDoc("memory_quarantine", { quarantineId }),
+			)
+			await expect(
+				promoteQuarantined({
+					db: fake.db,
+					prefix,
+					agentId,
+					quarantineId,
+					embeddingMode: "automated",
+				}),
+			).rejects.toBeInstanceOf(QuarantineReviewError)
+			expect(fake.findDoc("memory_quarantine", { quarantineId })).toEqual(
+				before,
+			)
+			expect(fake.collection("structured_mem").docs).toHaveLength(0)
+			expect(fake.collection("memory_mutations").docs).toHaveLength(0)
+		},
+	)
 
 	it("does not reclaim an ambiguous expired promoting row", async () => {
 		const fake = createStatefulMongoFake({ prefix })
@@ -194,29 +193,28 @@ describe("quarantine resolved identity", () => {
 		expect(fake.collection("structured_mem").docs).toHaveLength(0)
 	})
 
-	it.each([
-		undefined,
-		"agent",
-		"global",
-	] as const)("keeps derivable legacy %s rows promotable", async (scope) => {
-		const fake = createStatefulMongoFake({ prefix })
-		const { quarantineId } = await insertQuarantinedForReview({
-			db: fake.db,
-			prefix,
-			agentId,
-			content: "I prefer tabs over spaces",
-			...(scope ? { scope } : {}),
-		})
-		await promoteQuarantined({
-			db: fake.db,
-			prefix,
-			agentId,
-			quarantineId,
-			embeddingMode: "automated",
-		})
-		expect(fake.findDoc("structured_mem", { agentId })).toMatchObject({
-			scope: scope ?? "agent",
-			scopeRef: scope === "global" ? "global" : `agent:${agentId}`,
-		})
-	})
+	it.each([undefined, "agent", "global"] as const)(
+		"keeps derivable legacy %s rows promotable",
+		async (scope) => {
+			const fake = createStatefulMongoFake({ prefix })
+			const { quarantineId } = await insertQuarantinedForReview({
+				db: fake.db,
+				prefix,
+				agentId,
+				content: "I prefer tabs over spaces",
+				...(scope ? { scope } : {}),
+			})
+			await promoteQuarantined({
+				db: fake.db,
+				prefix,
+				agentId,
+				quarantineId,
+				embeddingMode: "automated",
+			})
+			expect(fake.findDoc("structured_mem", { agentId })).toMatchObject({
+				scope: scope ?? "agent",
+				scopeRef: scope === "global" ? "global" : `agent:${agentId}`,
+			})
+		},
+	)
 })

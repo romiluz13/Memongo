@@ -84,17 +84,20 @@ describe("document search and the agent's own documents", () => {
 	it.each([
 		["user", "user:dana"],
 		["session", "session:run"],
-	] as const)("reads the caller's and the agent's documents in %s scope", async (scope, scopeRef) => {
-		const { manager } = fixture()
+	] as const)(
+		"reads the caller's and the agent's documents in %s scope",
+		async (scope, scopeRef) => {
+			const { manager } = fixture()
 
-		const results = await manager.searchKB("architecture", {
-			scope,
-			scopeRef,
-			kbAgentRefAllowed: true,
-		})
+			const results = await manager.searchKB("architecture", {
+				scope,
+				scopeRef,
+				kbAgentRefAllowed: true,
+			})
 
-		expect(paths(results)).toEqual(["kb:agent:owner.md", `kb:${scopeRef}.md`])
-	})
+			expect(paths(results)).toEqual(["kb:agent:owner.md", `kb:${scopeRef}.md`])
+		},
+	)
 
 	it("reads only the caller's ref when no authorization decision is passed", async () => {
 		const { manager, vectorFilter } = fixture()
@@ -223,17 +226,20 @@ describe.each([
 	it.each([
 		["user", "user:dana"],
 		["session", "session:run"],
-	] as const)("reads both refs in %s scope when authorized", async (scope, scopeRef) => {
-		const { manager } = fixture()
+	] as const)(
+		"reads both refs in %s scope when authorized",
+		async (scope, scopeRef) => {
+			const { manager } = fixture()
 
-		const results = await run(manager, {
-			scope,
-			scopeRef,
-			kbAgentRefAllowed: true,
-		})
+			const results = await run(manager, {
+				scope,
+				scopeRef,
+				kbAgentRefAllowed: true,
+			})
 
-		expect(paths(results)).toEqual(["kb:agent:owner.md", `kb:${scopeRef}.md`])
-	})
+			expect(paths(results)).toEqual(["kb:agent:owner.md", `kb:${scopeRef}.md`])
+		},
+	)
 
 	it("reads only the caller's ref without the decision", async () => {
 		const { manager, vectorFilter } = fixture()
@@ -419,33 +425,33 @@ describe("identical copies under both refs", () => {
 		expect(results).toHaveLength(2)
 	})
 
-	it.each([
-		"scoreFusion",
-		"rankFusion",
-	] as const)("asks %s for twice the results only when a second ref is read", async (fusionMethod) => {
-		const { manager, double } = fixture(COPIES)
-		const limits = async (kbAgentRefAllowed: boolean) => {
-			await manager.searchKB("page", {
-				...request,
-				kbAgentRefAllowed,
-				fusionMethod,
-			})
-			return stageLimits(double.pipelines.at(-1))
-		}
-		const vectorDepth = fusionMethod === "scoreFusion" ? 4 : 1
+	it.each(["scoreFusion", "rankFusion"] as const)(
+		"asks %s for twice the results only when a second ref is read",
+		async (fusionMethod) => {
+			const { manager, double } = fixture(COPIES)
+			const limits = async (kbAgentRefAllowed: boolean) => {
+				await manager.searchKB("page", {
+					...request,
+					kbAgentRefAllowed,
+					fusionMethod,
+				})
+				return stageLimits(double.pipelines.at(-1))
+			}
+			const vectorDepth = fusionMethod === "scoreFusion" ? 4 : 1
 
-		expect(await limits(false)).toEqual({
-			returned: 4,
-			vector: 4 * vectorDepth,
-			words: 16,
-		})
-		expect(await limits(true)).toEqual({
-			returned: 8,
-			vector: 8 * vectorDepth,
-			words: 32,
-		})
-		expect(double.pipelines).toHaveLength(2)
-	})
+			expect(await limits(false)).toEqual({
+				returned: 4,
+				vector: 4 * vectorDepth,
+				words: 16,
+			})
+			expect(await limits(true)).toEqual({
+				returned: 8,
+				vector: 8 * vectorDepth,
+				words: 32,
+			})
+			expect(double.pipelines).toHaveLength(2)
+		},
+	)
 })
 
 describe("a filtered search over more parent documents than one lookup holds", () => {

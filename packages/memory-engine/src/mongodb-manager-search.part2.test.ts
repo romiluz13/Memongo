@@ -441,35 +441,38 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 		["says no data", { hybrid: { count: 0, hasData: false } }],
 		["says data exists", { hybrid: { count: 3, hasData: true } }],
 		["has no document", null],
-	])("reads the turns once when lane coverage %s, though the plan omits them", async (_name, lanes) => {
-		mocked(planRetrieval).mockReturnValue({
-			paths: ["episodic"],
-			confidence: "low",
-			reasoning: "plan without turns",
-		})
-		mocked(getLaneCoverage).mockResolvedValue(
-			lanes && ({ agentId: "agent-1", lanes } as never),
-		)
-		const aggregate = vi.fn().mockReturnValue({
-			toArray: vi.fn().mockResolvedValue([]),
-		})
-		mocked(chunksCollection).mockReturnValue({ aggregate } as never)
+	])(
+		"reads the turns once when lane coverage %s, though the plan omits them",
+		async (_name, lanes) => {
+			mocked(planRetrieval).mockReturnValue({
+				paths: ["episodic"],
+				confidence: "low",
+				reasoning: "plan without turns",
+			})
+			mocked(getLaneCoverage).mockResolvedValue(
+				lanes && ({ agentId: "agent-1", lanes } as never),
+			)
+			const aggregate = vi.fn().mockReturnValue({
+				toArray: vi.fn().mockResolvedValue([]),
+			})
+			mocked(chunksCollection).mockReturnValue({ aggregate } as never)
 
-		const result = await searchV2(
-			fakeDb,
-			fakePrefix,
-			"qzx sparse marker",
-			"agent-1",
-			{
-				availablePaths: new Set(["episodic", "hybrid"]),
-				maxResults: 10,
-				searchOptions: {},
-			},
-		)
+			const result = await searchV2(
+				fakeDb,
+				fakePrefix,
+				"qzx sparse marker",
+				"agent-1",
+				{
+					availablePaths: new Set(["episodic", "hybrid"]),
+					maxResults: 10,
+					searchOptions: {},
+				},
+			)
 
-		expect(aggregate).toHaveBeenCalledOnce()
-		expect(result.metadata.pathsExecuted).toEqual(["hybrid"])
-	})
+			expect(aggregate).toHaveBeenCalledOnce()
+			expect(result.metadata.pathsExecuted).toEqual(["hybrid"])
+		},
+	)
 
 	it("keeps an empty-corpus sparse query within the aggregation budget (P3.2)", async () => {
 		mocked(planRetrieval).mockReturnValue({

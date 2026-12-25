@@ -35,9 +35,7 @@ export const CUSTOM_QA_JUDGE_MAX_TOKENS = 8192
 export const MAX_CONTEXT_PASSAGES = 20
 
 export type E2eQaProviderOperation =
-	| "answer-generation"
-	| "answer-judge"
-	| "decoy-judge"
+	"answer-generation" | "answer-judge" | "decoy-judge"
 export type ProviderCallOutcome = "attempted" | "succeeded" | "failed"
 /** Fixed outcome of an ended call; never response or error text. */
 export type E2eQaCallResult = {

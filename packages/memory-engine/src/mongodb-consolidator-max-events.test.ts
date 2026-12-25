@@ -103,86 +103,86 @@ const controls = [
 beforeEach(() => vi.clearAllMocks())
 
 describe("consolidation maxEvents admission", () => {
-	it.each(
-		invalid,
-	)("engine rejects %s before provider or database access", async (value) => {
-		const f = fixture()
-		const options = Object.freeze({ maxEvents: value })
-		const before = structuredClone(options)
-		await expect(
-			consolidateMemory({
+	it.each(invalid)(
+		"engine rejects %s before provider or database access",
+		async (value) => {
+			const f = fixture()
+			const options = Object.freeze({ maxEvents: value })
+			const before = structuredClone(options)
+			await expect(
+				consolidateMemory({
+					db: f.db,
+					prefix: "test_",
+					agentId: "agent-1",
+					options,
+				}),
+			).rejects.toThrow("maxEvents must be a positive integer")
+			expect(f.collection).not.toHaveBeenCalled()
+			expect(seams.provider).not.toHaveBeenCalled()
+			expect(options).toEqual(before)
+		},
+	)
+
+	it.each(invalid)(
+		"lifecycle rejects %s before tracking or cache effects",
+		async (value) => {
+			const f = fixture()
+			const options = Object.freeze({ maxEvents: value })
+			await expect(f.lifecycle.consolidate(options)).rejects.toThrow(
+				"maxEvents must be a positive integer",
+			)
+			expect(seams.createJob).not.toHaveBeenCalled()
+			expect(seams.updateJob).not.toHaveBeenCalled()
+			expect(seams.invalidate).not.toHaveBeenCalled()
+			expect(f.collection).not.toHaveBeenCalled()
+			expect(seams.provider).not.toHaveBeenCalled()
+		},
+	)
+
+	it.each(controls)(
+		"engine keeps $value -> $expected and the empty receipt",
+		async ({ value, expected }) => {
+			const f = fixture()
+			const options = Object.freeze({ maxEvents: value })
+			const result = await consolidateMemory({
 				db: f.db,
 				prefix: "test_",
 				agentId: "agent-1",
 				options,
-			}),
-		).rejects.toThrow("maxEvents must be a positive integer")
-		expect(f.collection).not.toHaveBeenCalled()
-		expect(seams.provider).not.toHaveBeenCalled()
-		expect(options).toEqual(before)
-	})
-
-	it.each(
-		invalid,
-	)("lifecycle rejects %s before tracking or cache effects", async (value) => {
-		const f = fixture()
-		const options = Object.freeze({ maxEvents: value })
-		await expect(f.lifecycle.consolidate(options)).rejects.toThrow(
-			"maxEvents must be a positive integer",
-		)
-		expect(seams.createJob).not.toHaveBeenCalled()
-		expect(seams.updateJob).not.toHaveBeenCalled()
-		expect(seams.invalidate).not.toHaveBeenCalled()
-		expect(f.collection).not.toHaveBeenCalled()
-		expect(seams.provider).not.toHaveBeenCalled()
-	})
-
-	it.each(
-		controls,
-	)("engine keeps $value -> $expected and the empty receipt", async ({
-		value,
-		expected,
-	}) => {
-		const f = fixture()
-		const options = Object.freeze({ maxEvents: value })
-		const result = await consolidateMemory({
-			db: f.db,
-			prefix: "test_",
-			agentId: "agent-1",
-			options,
-		})
-		expect(f.cursor.sort).toHaveBeenCalledExactlyOnceWith({ timestamp: -1 })
-		expect(f.cursor.limit).toHaveBeenCalledExactlyOnceWith(expected)
-		expect(f.cursor.sort.mock.invocationCallOrder[0]).toBeLessThan(
-			f.cursor.limit.mock.invocationCallOrder[0],
-		)
-		expect(f.runs.findOneAndUpdate).toHaveBeenCalledOnce()
-		expect(f.runs.updateOne).toHaveBeenCalledExactlyOnceWith(
-			expect.objectContaining({
-				runId: result.runId,
-				status: "running",
-				leaseToken: expect.any(String),
-			}),
-			expect.objectContaining({
-				$set: expect.objectContaining({
-					status: "completed",
-					eventsProcessed: 0,
+			})
+			expect(f.cursor.sort).toHaveBeenCalledExactlyOnceWith({ timestamp: -1 })
+			expect(f.cursor.limit).toHaveBeenCalledExactlyOnceWith(expected)
+			expect(f.cursor.sort.mock.invocationCallOrder[0]).toBeLessThan(
+				f.cursor.limit.mock.invocationCallOrder[0],
+			)
+			expect(f.runs.findOneAndUpdate).toHaveBeenCalledOnce()
+			expect(f.runs.updateOne).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({
+					runId: result.runId,
+					status: "running",
+					leaseToken: expect.any(String),
 				}),
-			}),
-			expect.any(Object),
-		)
-		expect(result).toEqual({
-			runId: expect.any(String),
-			agentId: "agent-1",
-			eventsProcessed: 0,
-			factsPromoted: 0,
-			factsPruned: 0,
-			conflictsResolved: 0,
-			durationMs: expect.any(Number),
-			candidates: [],
-		})
-		expect(options.maxEvents).toBe(value)
-	})
+				expect.objectContaining({
+					$set: expect.objectContaining({
+						status: "completed",
+						eventsProcessed: 0,
+					}),
+				}),
+				expect.any(Object),
+			)
+			expect(result).toEqual({
+				runId: expect.any(String),
+				agentId: "agent-1",
+				eventsProcessed: 0,
+				factsPromoted: 0,
+				factsPruned: 0,
+				conflictsResolved: 0,
+				durationMs: expect.any(Number),
+				candidates: [],
+			})
+			expect(options.maxEvents).toBe(value)
+		},
+	)
 
 	it("lifecycle retains positive-limit tracking metadata and completion", async () => {
 		const f = fixture()

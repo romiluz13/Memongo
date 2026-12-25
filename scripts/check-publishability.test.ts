@@ -148,14 +148,15 @@ describe("publishability CLI modes", () => {
 		expect(result.output).toContain("artifact-build-reached")
 	})
 
-	it.each([
-		0, 2,
-	])("artifact mode reaches build validation without registry lookup (npm status %s)", (npmStatus) => {
-		const result = runGate(["--artifacts-only"], npmStatus)
-		expect(result.status).toBe(1)
-		expect(result.registryProbed).toBe(false)
-		expect(result.output).toContain("artifact-build-reached")
-	})
+	it.each([0, 2])(
+		"artifact mode reaches build validation without registry lookup (npm status %s)",
+		(npmStatus) => {
+			const result = runGate(["--artifacts-only"], npmStatus)
+			expect(result.status).toBe(1)
+			expect(result.registryProbed).toBe(false)
+			expect(result.output).toContain("artifact-build-reached")
+		},
+	)
 
 	it("rejects unknown options before running either gate", () => {
 		const result = runGate(["--artifact-only"])
@@ -210,66 +211,72 @@ input.on("line", line => { const request = JSON.parse(line); if (process.env.MEM
 			rejects: true,
 			body: 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);',
 		},
-	])("$name", ({ body, rejects }) => {
-		const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "memongo-bin-test-"))
-		const originalEnv = { ...process.env }
-		try {
-			for (const key of Object.keys(process.env)) delete process.env[key]
-			Object.assign(process.env, {
-				PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`,
-				HOME: path.join(fixture, "home"),
-				npm_config_cache: path.join(fixture, "cache"),
-				npm_config_userconfig: path.join(fixture, "user.npmrc"),
-				npm_config_globalconfig: path.join(fixture, "global.npmrc"),
-				npm_config_offline: "true",
-				npm_config_audit: "false",
-				npm_config_fund: "false",
-				npm_config_update_notifier: "false",
-				MEMONGO_MCP_TRANSPORT: "http",
-			})
-			fs.mkdirSync(process.env.HOME ?? "", { recursive: true })
-			fs.writeFileSync(path.join(fixture, "user.npmrc"), "")
-			fs.writeFileSync(path.join(fixture, "global.npmrc"), "")
-			fs.writeFileSync(
-				path.join(fixture, "package.json"),
-				JSON.stringify({
-					name: "@memongo/mcp",
-					version: "1.2.3",
-					type: "module",
-					exports: "./index.js",
-					bin: { "memongo-mcp": "./cli.js" },
-					files: ["index.js", "cli.js"],
-				}),
+	])(
+		"$name",
+		({ body, rejects }) => {
+			const fixture = fs.mkdtempSync(
+				path.join(os.tmpdir(), "memongo-bin-test-"),
 			)
-			fs.writeFileSync(
-				path.join(fixture, "index.js"),
-				"export const fixture = true;\n",
-			)
-			fs.writeFileSync(
-				path.join(fixture, "cli.js"),
-				`#!/usr/bin/env node\n${body}\n`,
-				{ mode: 0o755 },
-			)
-			const packed = JSON.parse(
-				execFileSync("npm", ["pack", "--json", "--ignore-scripts"], {
-					cwd: fixture,
-					encoding: "utf8",
-					timeout: 10_000,
-				}),
-			) as { filename: string }[]
-			const first = packed[0]
-			if (!first) throw new Error("fixture npm pack returned no package")
-			const run = () =>
-				installSmoke(
-					{ name: "@memongo/mcp", dir: "apps/mcp", supportedSurface: true },
-					new Map([["@memongo/mcp", path.join(fixture, first.filename)]]),
+			const originalEnv = { ...process.env }
+			try {
+				for (const key of Object.keys(process.env)) delete process.env[key]
+				Object.assign(process.env, {
+					PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`,
+					HOME: path.join(fixture, "home"),
+					npm_config_cache: path.join(fixture, "cache"),
+					npm_config_userconfig: path.join(fixture, "user.npmrc"),
+					npm_config_globalconfig: path.join(fixture, "global.npmrc"),
+					npm_config_offline: "true",
+					npm_config_audit: "false",
+					npm_config_fund: "false",
+					npm_config_update_notifier: "false",
+					MEMONGO_MCP_TRANSPORT: "http",
+				})
+				fs.mkdirSync(process.env.HOME ?? "", { recursive: true })
+				fs.writeFileSync(path.join(fixture, "user.npmrc"), "")
+				fs.writeFileSync(path.join(fixture, "global.npmrc"), "")
+				fs.writeFileSync(
+					path.join(fixture, "package.json"),
+					JSON.stringify({
+						name: "@memongo/mcp",
+						version: "1.2.3",
+						type: "module",
+						exports: "./index.js",
+						bin: { "memongo-mcp": "./cli.js" },
+						files: ["index.js", "cli.js"],
+					}),
 				)
-			if (rejects) expect(run).toThrow()
-			else expect(run).not.toThrow()
-		} finally {
-			for (const key of Object.keys(process.env)) delete process.env[key]
-			Object.assign(process.env, originalEnv)
-			fs.rmSync(fixture, { recursive: true, force: true })
-		}
-	}, 25_000)
+				fs.writeFileSync(
+					path.join(fixture, "index.js"),
+					"export const fixture = true;\n",
+				)
+				fs.writeFileSync(
+					path.join(fixture, "cli.js"),
+					`#!/usr/bin/env node\n${body}\n`,
+					{ mode: 0o755 },
+				)
+				const packed = JSON.parse(
+					execFileSync("npm", ["pack", "--json", "--ignore-scripts"], {
+						cwd: fixture,
+						encoding: "utf8",
+						timeout: 10_000,
+					}),
+				) as { filename: string }[]
+				const first = packed[0]
+				if (!first) throw new Error("fixture npm pack returned no package")
+				const run = () =>
+					installSmoke(
+						{ name: "@memongo/mcp", dir: "apps/mcp", supportedSurface: true },
+						new Map([["@memongo/mcp", path.join(fixture, first.filename)]]),
+					)
+				if (rejects) expect(run).toThrow()
+				else expect(run).not.toThrow()
+			} finally {
+				for (const key of Object.keys(process.env)) delete process.env[key]
+				Object.assign(process.env, originalEnv)
+				fs.rmSync(fixture, { recursive: true, force: true })
+			}
+		},
+		25_000,
+	)
 })

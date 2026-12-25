@@ -53,22 +53,16 @@ describe("benchmark answer temperature", () => {
 		).toBe(expected)
 	})
 
-	it.each([
-		"2.5",
-		"-1",
-		"abc",
-		"1e0",
-		"NaN",
-		"Infinity",
-		".5",
-		"1.",
-	])("refuses %j", (raw) => {
-		expect(() =>
-			resolveBenchmarkAnswerTemperature({
-				MEMONGO_BENCHMARK_ANSWER_TEMPERATURE: raw,
-			}),
-		).toThrow("must be a decimal from 0 to 2")
-	})
+	it.each(["2.5", "-1", "abc", "1e0", "NaN", "Infinity", ".5", "1."])(
+		"refuses %j",
+		(raw) => {
+			expect(() =>
+				resolveBenchmarkAnswerTemperature({
+					MEMONGO_BENCHMARK_ANSWER_TEMPERATURE: raw,
+				}),
+			).toThrow("must be a decimal from 0 to 2")
+		},
+	)
 
 	it("sends no temperature when unset, as before", async () => {
 		const { answers, judges } = await requests()

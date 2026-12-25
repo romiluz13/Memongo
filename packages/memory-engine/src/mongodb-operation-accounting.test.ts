@@ -487,17 +487,17 @@ describe("operation run accounting", () => {
 		})
 	})
 
-	it.each([
-		Number.NaN,
-		Number.POSITIVE_INFINITY,
-	])("refuses a non-finite setting that would hash like null (%s)", (value) => {
-		const configuration = {
-			maxResults: 10,
-			minScore: 0.01,
-			settings: { knob: value },
-		}
-		expect(() =>
-			createOperationRunContext({ runId: "run", configuration }),
-		).toThrow(RangeError)
-	})
+	it.each([Number.NaN, Number.POSITIVE_INFINITY])(
+		"refuses a non-finite setting that would hash like null (%s)",
+		(value) => {
+			const configuration = {
+				maxResults: 10,
+				minScore: 0.01,
+				settings: { knob: value },
+			}
+			expect(() =>
+				createOperationRunContext({ runId: "run", configuration }),
+			).toThrow(RangeError)
+		},
+	)
 })

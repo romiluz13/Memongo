@@ -32,11 +32,14 @@ describe("exact evidence anchor boundary matching", () => {
 		["c++  guide", "c++\tguide"],
 		["alpha", "alpha"],
 		["user@example.com", "user@example.com"],
-	])("retains quoted anchor %s when its literal text is present", (anchor, snippet) => {
-		const result = evaluate(`find "${anchor}"`, snippet)
-		expect(result.accepted).toHaveLength(1)
-		expect(result.rejected).toHaveLength(0)
-	})
+	])(
+		"retains quoted anchor %s when its literal text is present",
+		(anchor, snippet) => {
+			const result = evaluate(`find "${anchor}"`, snippet)
+			expect(result.accepted).toHaveLength(1)
+			expect(result.rejected).toHaveLength(0)
+		},
+	)
 
 	it.each([
 		["alpha", "alphabet"],
@@ -46,19 +49,25 @@ describe("exact evidence anchor boundary matching", () => {
 		["value-", "xvalue-"],
 		["user@example.com", "user@example.company"],
 		["(foo)", "(bar)"],
-	])("retains word-edge or literal mismatch rejection for %s", (anchor, snippet) => {
-		const result = evaluate(`find "${anchor}"`, snippet)
-		expect(result.accepted).toHaveLength(0)
-		expect(result.rejected[0]?.reason).toBe(
-			"missing requested entity/value anchor",
-		)
-	})
+	])(
+		"retains word-edge or literal mismatch rejection for %s",
+		(anchor, snippet) => {
+			const result = evaluate(`find "${anchor}"`, snippet)
+			expect(result.accepted).toHaveLength(0)
+			expect(result.rejected[0]?.reason).toBe(
+				"missing requested entity/value anchor",
+			)
+		},
+	)
 	it.each([
 		["(foo)", "x(foo)y"],
 		["-10", "x-10"],
-	])("preserves existing adjacent-word acceptance for %s", (anchor, snippet) => {
-		expect(evaluate(`find "${anchor}"`, snippet).accepted).toHaveLength(1)
-	})
+	])(
+		"preserves existing adjacent-word acceptance for %s",
+		(anchor, snippet) => {
+			expect(evaluate(`find "${anchor}"`, snippet).accepted).toHaveLength(1)
+		},
+	)
 	it("characterizes unconstrained non-word edges as substring acceptance", () => {
 		expect(evaluate('find "c++"', "c+++").accepted).toHaveLength(1)
 	})

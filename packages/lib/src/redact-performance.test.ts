@@ -1,6 +1,10 @@
 import { spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
-import { ModuleKind, ScriptTarget, transpileModule } from "typescript"
+import {
+	ModuleKind,
+	ScriptTarget,
+	transpileModule,
+} from "@typescript/typescript6"
 import { describe, expect, it } from "vitest"
 import { redactSensitiveText } from "./redact.js"
 
@@ -31,30 +35,24 @@ describe("redact: bounded credential-path matching", () => {
 		expect(result.stdout.trim()).toBe("completed")
 	})
 
-	it.each([
-		"token",
-		"secret",
-		"credentials",
-		"passwd",
-		"password",
-	])("masks %s after mixed path delimiters and preserves the query", (word) => {
-		const text = `see https://example.test/a.b_c-d/api-${word}/dummy-value?q=1 end`
-		const expected = "see https://example.test/***?q=1 end"
-		expect(redactSensitiveText(text)).toBe(expected)
-		expect(redactSensitiveText(expected)).toBe(expected)
-	})
+	it.each(["token", "secret", "credentials", "passwd", "password"])(
+		"masks %s after mixed path delimiters and preserves the query",
+		(word) => {
+			const text = `see https://example.test/a.b_c-d/api-${word}/dummy-value?q=1 end`
+			const expected = "see https://example.test/***?q=1 end"
+			expect(redactSensitiveText(text)).toBe(expected)
+			expect(redactSensitiveText(expected)).toBe(expected)
+		},
+	)
 
-	it.each([
-		"token",
-		"secrets",
-		"credentials",
-		"passwd",
-		"password",
-	])("masks a credential word at the beginning and end of the path: %s", (word) => {
-		expect(redactSensitiveText(`https://example.test/${word}`)).toBe(
-			"https://example.test/***",
-		)
-	})
+	it.each(["token", "secrets", "credentials", "passwd", "password"])(
+		"masks a credential word at the beginning and end of the path: %s",
+		(word) => {
+			expect(redactSensitiveText(`https://example.test/${word}`)).toBe(
+				"https://example.test/***",
+			)
+		},
+	)
 
 	it.each([
 		"tokenization/intro",

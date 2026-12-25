@@ -96,97 +96,97 @@ afterAll(async () => {
 	}
 })
 
-it.each([
-	false,
-	true,
-])("discloses retained memory after actual promotion and failed finalize (audit failure: %s)", async (auditFails) => {
-	const entry = await seed()
-	const admin = manager(entry.agentId)
-	const update = Collection.prototype.updateOne
-	const finalize = vi
-		.spyOn(Collection.prototype, "updateOne")
-		.mockImplementation(function (this: Collection, ...args) {
-			const fields = Reflect.get(Object(args[1]), "$set")
-			if (
-				this.dbName === name &&
-				this.collectionName === `${prefix}memory_quarantine` &&
-				fields?.status === "promoted"
-			)
-				return Promise.reject(new Error("fixture finalize failed"))
-			return Reflect.apply(update, this, args)
-		})
-	const promoted = await admin.promoteQuarantined({
-		quarantineId: entry.quarantineId,
-	})
-	finalize.mockRestore()
-	expect(promoted.finalizeError).toBe("fixture finalize failed")
-	expect(promoted.memoryId).toBeTruthy()
-	const memory = await db.collection(`${prefix}structured_mem`).findOne({
-		agentId: entry.agentId,
-		scope: "session",
-		scopeRef: entry.scopeRef,
-	})
-	expect(memory).toMatchObject({
-		value: content,
-		state: "active",
-		provenance: { quarantineId: entry.quarantineId },
-	})
-	expect(memory?._id.toString()).toBe(promoted.memoryId)
-	expect(
-		await db.collection(`${prefix}memory_quarantine`).findOne({
+it.each([false, true])(
+	"discloses retained memory after actual promotion and failed finalize (audit failure: %s)",
+	async (auditFails) => {
+		const entry = await seed()
+		const admin = manager(entry.agentId)
+		const update = Collection.prototype.updateOne
+		const finalize = vi
+			.spyOn(Collection.prototype, "updateOne")
+			.mockImplementation(function (this: Collection, ...args) {
+				const fields = Reflect.get(Object(args[1]), "$set")
+				if (
+					this.dbName === name &&
+					this.collectionName === `${prefix}memory_quarantine` &&
+					fields?.status === "promoted"
+				)
+					return Promise.reject(new Error("fixture finalize failed"))
+				return Reflect.apply(update, this, args)
+			})
+		const promoted = await admin.promoteQuarantined({
 			quarantineId: entry.quarantineId,
-		}),
-	).toMatchObject({ status: "promoting" })
-	await expire(entry.quarantineId)
-	if (auditFails) failAudit()
-	const receipt = await admin.rejectQuarantined({
-		quarantineId: entry.quarantineId,
-		reviewerId: "fixture-reviewer",
-	})
-	expect(receipt.status).toBe("rejected")
-	expect(receipt.auditError).toBe(
-		auditFails ? "fixture reject audit failed" : undefined,
-	)
-	expect(
-		await db
-			.collection(`${prefix}structured_mem`)
-			.findOne({ _id: memory?._id }),
-	).toEqual(memory)
-	evidence(`retained-${auditFails}`, { promoted, receipt, memory })
-	expect(receipt).toHaveProperty("memoryMayRemain", true)
-})
-
-it.each([
-	false,
-	true,
-])("discloses possibility for a crashed claim with no memory (audit failure: %s)", async (auditFails) => {
-	const entry = await seed()
-	await db.collection(`${prefix}memory_quarantine`).updateOne(
-		{ quarantineId: entry.quarantineId },
-		{
-			$set: {
-				status: "promoting",
-				promoteClaimedAt: new Date(Date.now() - 121_000),
-				promoteLeaseExpiresAt: new Date(Date.now() - 1000),
-			},
-		},
-	)
-	if (auditFails) failAudit()
-	const receipt = await manager(entry.agentId).rejectQuarantined({
-		quarantineId: entry.quarantineId,
-	})
-	expect(receipt.status).toBe("rejected")
-	expect(receipt.auditError).toBe(
-		auditFails ? "fixture reject audit failed" : undefined,
-	)
-	expect(
-		await db.collection(`${prefix}structured_mem`).countDocuments({
+		})
+		finalize.mockRestore()
+		expect(promoted.finalizeError).toBe("fixture finalize failed")
+		expect(promoted.memoryId).toBeTruthy()
+		const memory = await db.collection(`${prefix}structured_mem`).findOne({
 			agentId: entry.agentId,
-		}),
-	).toBe(0)
-	evidence(`no-memory-${auditFails}`, { receipt, memoryCount: 0 })
-	expect(receipt).toHaveProperty("memoryMayRemain", true)
-})
+			scope: "session",
+			scopeRef: entry.scopeRef,
+		})
+		expect(memory).toMatchObject({
+			value: content,
+			state: "active",
+			provenance: { quarantineId: entry.quarantineId },
+		})
+		expect(memory?._id.toString()).toBe(promoted.memoryId)
+		expect(
+			await db.collection(`${prefix}memory_quarantine`).findOne({
+				quarantineId: entry.quarantineId,
+			}),
+		).toMatchObject({ status: "promoting" })
+		await expire(entry.quarantineId)
+		if (auditFails) failAudit()
+		const receipt = await admin.rejectQuarantined({
+			quarantineId: entry.quarantineId,
+			reviewerId: "fixture-reviewer",
+		})
+		expect(receipt.status).toBe("rejected")
+		expect(receipt.auditError).toBe(
+			auditFails ? "fixture reject audit failed" : undefined,
+		)
+		expect(
+			await db
+				.collection(`${prefix}structured_mem`)
+				.findOne({ _id: memory?._id }),
+		).toEqual(memory)
+		evidence(`retained-${auditFails}`, { promoted, receipt, memory })
+		expect(receipt).toHaveProperty("memoryMayRemain", true)
+	},
+)
+
+it.each([false, true])(
+	"discloses possibility for a crashed claim with no memory (audit failure: %s)",
+	async (auditFails) => {
+		const entry = await seed()
+		await db.collection(`${prefix}memory_quarantine`).updateOne(
+			{ quarantineId: entry.quarantineId },
+			{
+				$set: {
+					status: "promoting",
+					promoteClaimedAt: new Date(Date.now() - 121_000),
+					promoteLeaseExpiresAt: new Date(Date.now() - 1000),
+				},
+			},
+		)
+		if (auditFails) failAudit()
+		const receipt = await manager(entry.agentId).rejectQuarantined({
+			quarantineId: entry.quarantineId,
+		})
+		expect(receipt.status).toBe("rejected")
+		expect(receipt.auditError).toBe(
+			auditFails ? "fixture reject audit failed" : undefined,
+		)
+		expect(
+			await db.collection(`${prefix}structured_mem`).countDocuments({
+				agentId: entry.agentId,
+			}),
+		).toBe(0)
+		evidence(`no-memory-${auditFails}`, { receipt, memoryCount: 0 })
+		expect(receipt).toHaveProperty("memoryMayRemain", true)
+	},
+)
 
 it("ordinary pending rejection omits recovery disclosure", async () => {
 	const entry = await seed()

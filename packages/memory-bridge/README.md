@@ -17,7 +17,10 @@ npm install @memongo/memory-bridge
 ## Example
 
 ```ts
-import { memongoBridgeSearch, memongoBridgeStatus } from "@memongo/memory-bridge"
+import {
+	memongoBridgeSearch,
+	memongoBridgeStatus,
+} from "@memongo/memory-bridge"
 
 const status = await memongoBridgeStatus({ agentId: "main" })
 const { results, outcomes, degradation } = await memongoBridgeSearch({

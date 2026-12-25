@@ -477,45 +477,44 @@ describe("recall-trace failure privacy through manager search paths", () => {
 		vi.unstubAllEnvs()
 		vi.mocked(recordRecallTrace).mockResolvedValue("trace")
 	})
-	it.each([
-		"success",
-		"empty",
-		"detailed",
-	])("preserves %s results without logging private trace errors", async (branch) => {
-		const privateText = "violet confidential trace CANARY90"
-		const traceError = new MongoServerError({
-			errmsg: privateText,
-			code: 11000,
-		})
-		const lines: string[] = []
-		vi.spyOn(console, "warn").mockImplementation((...args) =>
-			lines.push(args.join(" ")),
-		)
-		vi.mocked(recordRecallTrace).mockRejectedValue(traceError)
-		searchV2State.responses.push({
-			results: branch === "success" || branch === "detailed" ? [v2Hit] : [],
-			metadata: v2Metadata,
-		})
-		const manager = buildMockManager({
-			relevance: buildRelevanceStub(),
-			recordSearchAccess: vi.fn(),
-		})
-		const results =
-			branch === "detailed"
-				? (await manager.searchDetailed({ query: "public topic" })).results
-				: await manager.search("public topic")
-		expect(results).toHaveLength(branch === "empty" ? 0 : 1)
-		await new Promise<void>((resolve) => setImmediate(resolve))
-		const traceLines = lines.filter((line) =>
-			line.includes("recall trace write failed"),
-		)
-		expect(traceLines).toHaveLength(1)
-		for (const line of traceLines) {
-			expect(line).not.toContain(privateText)
-			expect(line).toContain('"code":11000')
-			expect(line).not.toContain("queryDigest")
-		}
-	})
+	it.each(["success", "empty", "detailed"])(
+		"preserves %s results without logging private trace errors",
+		async (branch) => {
+			const privateText = "violet confidential trace CANARY90"
+			const traceError = new MongoServerError({
+				errmsg: privateText,
+				code: 11000,
+			})
+			const lines: string[] = []
+			vi.spyOn(console, "warn").mockImplementation((...args) =>
+				lines.push(args.join(" ")),
+			)
+			vi.mocked(recordRecallTrace).mockRejectedValue(traceError)
+			searchV2State.responses.push({
+				results: branch === "success" || branch === "detailed" ? [v2Hit] : [],
+				metadata: v2Metadata,
+			})
+			const manager = buildMockManager({
+				relevance: buildRelevanceStub(),
+				recordSearchAccess: vi.fn(),
+			})
+			const results =
+				branch === "detailed"
+					? (await manager.searchDetailed({ query: "public topic" })).results
+					: await manager.search("public topic")
+			expect(results).toHaveLength(branch === "empty" ? 0 : 1)
+			await new Promise<void>((resolve) => setImmediate(resolve))
+			const traceLines = lines.filter((line) =>
+				line.includes("recall trace write failed"),
+			)
+			expect(traceLines).toHaveLength(1)
+			for (const line of traceLines) {
+				expect(line).not.toContain(privateText)
+				expect(line).toContain('"code":11000')
+				expect(line).not.toContain("queryDigest")
+			}
+		},
+	)
 })
 
 describe("remaining original relevance admission connections", () => {

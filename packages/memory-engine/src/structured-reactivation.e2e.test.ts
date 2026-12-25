@@ -160,24 +160,28 @@ it("preserves the invalidated snapshot end on a changed-value reassertion", asyn
 	expect(row?.value).toBe("Paris")
 	expect(row).not.toHaveProperty("invalidatedBy")
 })
-it.each([
-	"past",
-	"future",
-] as const)("honors explicit %s validity bounds and removes stale invalidation reason", async (position) => {
-	const e = await seedClosed()
-	const start = new Date(Date.now() + (position === "past" ? -120_000 : 60_000))
-	const end = new Date(start.getTime() + 30_000)
-	await write(
-		{ ...e.value, state: "active", validFrom: start, validTo: end },
-		e.admission,
-	)
-	const row = await col.findOne(e.identity)
-	expect(row?.validFrom).toEqual(start)
-	expect(row?.validTo).toEqual(end)
-	expect(row).not.toHaveProperty("invalidatedBy")
-	expect(await currentCount(e.identity, new Date(start.getTime() + 1))).toBe(1)
-	expect(await currentCount(e.identity, new Date(end.getTime()))).toBe(0)
-})
+it.each(["past", "future"] as const)(
+	"honors explicit %s validity bounds and removes stale invalidation reason",
+	async (position) => {
+		const e = await seedClosed()
+		const start = new Date(
+			Date.now() + (position === "past" ? -120_000 : 60_000),
+		)
+		const end = new Date(start.getTime() + 30_000)
+		await write(
+			{ ...e.value, state: "active", validFrom: start, validTo: end },
+			e.admission,
+		)
+		const row = await col.findOne(e.identity)
+		expect(row?.validFrom).toEqual(start)
+		expect(row?.validTo).toEqual(end)
+		expect(row).not.toHaveProperty("invalidatedBy")
+		expect(await currentCount(e.identity, new Date(start.getTime() + 1))).toBe(
+			1,
+		)
+		expect(await currentCount(e.identity, new Date(end.getTime()))).toBe(0)
+	},
+)
 it("does not open a new window when explicitly keeping the row invalidated", async () => {
 	const e = await seedClosed()
 	await write({ ...e.value, state: "invalidated" }, e.admission)

@@ -524,42 +524,45 @@ describe("MongoDBMemoryManager write idempotency (P0.1)", () => {
 		["validAt", { validAt: new Date("2026-04-08T12:00:00.000Z") }],
 		["invalidAt", { invalidAt: new Date("2026-05-09T12:00:00.000Z") }],
 		["expiresAt", { expiresAt: new Date("2026-06-09T12:00:00.000Z") }],
-	])("rejects with IdempotencyConflictError when a stored-fingerprint key is reused with changed %s (B4)", async (_label, patch) => {
-		const { eventsCollection } = await import("./mongodb-schema.js")
-		await mockWritePathDefaults()
-		const original = {
-			role: "user" as const,
-			body: "fingerprinted hello",
-			scope: "agent" as const,
-			metadata: { source: "chat", nested: { a: 1, b: 2 } },
-			timestamp: new Date("2026-04-09T12:00:00.000Z"),
-		}
-		// B4: with only role/body/session/scope compared, each of these
-		// changed immutable inputs replayed silently — the caller believed
-		// a write landed that never did.
-		mocked(eventsCollection).mockReturnValue({
-			findOne: vi.fn(async () => ({
-				eventId: "evt-fp",
-				agentId: "agent-1",
-				...original,
-				scopeRef: "agent:agent-1",
-				idempotencyKey: "key-fp2",
-				idempotencyFingerprint: computeIdempotencyFingerprint(
-					original,
-					"agent-1",
-				),
-			})),
-		} as unknown as import("mongodb").Collection)
+	])(
+		"rejects with IdempotencyConflictError when a stored-fingerprint key is reused with changed %s (B4)",
+		async (_label, patch) => {
+			const { eventsCollection } = await import("./mongodb-schema.js")
+			await mockWritePathDefaults()
+			const original = {
+				role: "user" as const,
+				body: "fingerprinted hello",
+				scope: "agent" as const,
+				metadata: { source: "chat", nested: { a: 1, b: 2 } },
+				timestamp: new Date("2026-04-09T12:00:00.000Z"),
+			}
+			// B4: with only role/body/session/scope compared, each of these
+			// changed immutable inputs replayed silently — the caller believed
+			// a write landed that never did.
+			mocked(eventsCollection).mockReturnValue({
+				findOne: vi.fn(async () => ({
+					eventId: "evt-fp",
+					agentId: "agent-1",
+					...original,
+					scopeRef: "agent:agent-1",
+					idempotencyKey: "key-fp2",
+					idempotencyFingerprint: computeIdempotencyFingerprint(
+						original,
+						"agent-1",
+					),
+				})),
+			} as unknown as import("mongodb").Collection)
 
-		const manager = makeManager()
-		await expect(
-			manager.writeConversationEvent({
-				...original,
-				...patch,
-				idempotencyKey: "key-fp2",
-			}),
-		).rejects.toMatchObject({ name: "IdempotencyConflictError" })
-	})
+			const manager = makeManager()
+			await expect(
+				manager.writeConversationEvent({
+					...original,
+					...patch,
+					idempotencyKey: "key-fp2",
+				}),
+			).rejects.toMatchObject({ name: "IdempotencyConflictError" })
+		},
+	)
 
 	it("rejects a fingerprinted Date/string metadata collision in the fenced pre-read", async () => {
 		const { eventsCollection } = await import("./mongodb-schema.js")
@@ -702,52 +705,52 @@ describe("MongoDBMemoryManager write idempotency (P0.1)", () => {
 	it.each([
 		{ storedMetadata: undefined, attemptedMetadata: {} },
 		{ storedMetadata: {}, attemptedMetadata: undefined },
-	])("keeps absent metadata equivalent to an empty document for fingerprinted and legacy rows", ({
-		storedMetadata,
-		attemptedMetadata,
-	}) => {
-		const manager = makeManager()
-		const writeOps = new MongoDBManagerWriteOps(manager as never)
-		const event = {
-			role: "user" as const,
-			body: "absence compatibility",
-			scope: "agent" as const,
-			...(attemptedMetadata === undefined
-				? {}
-				: { metadata: attemptedMetadata }),
-		}
-		const stored = {
-			eventId: "evt-absence",
-			agentId: "agent-1",
-			role: event.role,
-			body: event.body,
-			scope: event.scope,
-			scopeRef: "agent:agent-1",
-			timestamp: new Date("2026-04-09T12:00:00.000Z"),
-			...(storedMetadata === undefined ? {} : { metadata: storedMetadata }),
-		}
+	])(
+		"keeps absent metadata equivalent to an empty document for fingerprinted and legacy rows",
+		({ storedMetadata, attemptedMetadata }) => {
+			const manager = makeManager()
+			const writeOps = new MongoDBManagerWriteOps(manager as never)
+			const event = {
+				role: "user" as const,
+				body: "absence compatibility",
+				scope: "agent" as const,
+				...(attemptedMetadata === undefined
+					? {}
+					: { metadata: attemptedMetadata }),
+			}
+			const stored = {
+				eventId: "evt-absence",
+				agentId: "agent-1",
+				role: event.role,
+				body: event.body,
+				scope: event.scope,
+				scopeRef: "agent:agent-1",
+				timestamp: new Date("2026-04-09T12:00:00.000Z"),
+				...(storedMetadata === undefined ? {} : { metadata: storedMetadata }),
+			}
 
-		expect(
-			writeOps.idempotencyPayloadMatches(
-				{
-					...stored,
-					idempotencyFingerprint: computeIdempotencyFingerprint(
-						event,
-						"agent-1",
-					),
-				},
-				event,
-				DEFAULT_EVENT_WRITE_OPTIONS,
-			),
-		).toBe(true)
-		expect(
-			writeOps.idempotencyPayloadMatches(
-				stored,
-				event,
-				DEFAULT_EVENT_WRITE_OPTIONS,
-			),
-		).toBe(true)
-	})
+			expect(
+				writeOps.idempotencyPayloadMatches(
+					{
+						...stored,
+						idempotencyFingerprint: computeIdempotencyFingerprint(
+							event,
+							"agent-1",
+						),
+					},
+					event,
+					DEFAULT_EVENT_WRITE_OPTIONS,
+				),
+			).toBe(true)
+			expect(
+				writeOps.idempotencyPayloadMatches(
+					stored,
+					event,
+					DEFAULT_EVENT_WRITE_OPTIONS,
+				),
+			).toBe(true)
+		},
+	)
 
 	it("preserves BSON metadata types when comparing legacy rows", () => {
 		const manager = makeManager()
@@ -811,41 +814,42 @@ describe("MongoDBMemoryManager write idempotency (P0.1)", () => {
 	it.each([
 		{ label: "fingerprint", idempotencyFingerprint: "known-mismatch" },
 		{ label: "legacy fields", idempotencyFingerprint: undefined },
-	])("short-circuits a failed $label gate before BSON metadata normalization", ({
-		idempotencyFingerprint,
-	}) => {
-		const manager = makeManager()
-		const writeOps = new MongoDBManagerWriteOps(manager as never)
-		const metadataThatCannotBeSerialized = {
-			value: {
-				toBSON() {
-					throw new Error("metadata BSON normalization must not run")
+	])(
+		"short-circuits a failed $label gate before BSON metadata normalization",
+		({ idempotencyFingerprint }) => {
+			const manager = makeManager()
+			const writeOps = new MongoDBManagerWriteOps(manager as never)
+			const metadataThatCannotBeSerialized = {
+				value: {
+					toBSON() {
+						throw new Error("metadata BSON normalization must not run")
+					},
 				},
-			},
-		}
+			}
 
-		expect(
-			writeOps.idempotencyPayloadMatches(
-				{
-					eventId: "evt-mismatch",
-					agentId: "agent-1",
-					role: "user",
-					body: "original",
-					scope: "agent",
-					scopeRef: "agent:agent-1",
-					timestamp: new Date("2026-04-09T12:00:00.000Z"),
-					...(idempotencyFingerprint ? { idempotencyFingerprint } : {}),
-				},
-				{
-					role: "user",
-					body: "changed",
-					scope: "agent",
-					metadata: metadataThatCannotBeSerialized,
-				},
-				DEFAULT_EVENT_WRITE_OPTIONS,
-			),
-		).toBe(false)
-	})
+			expect(
+				writeOps.idempotencyPayloadMatches(
+					{
+						eventId: "evt-mismatch",
+						agentId: "agent-1",
+						role: "user",
+						body: "original",
+						scope: "agent",
+						scopeRef: "agent:agent-1",
+						timestamp: new Date("2026-04-09T12:00:00.000Z"),
+						...(idempotencyFingerprint ? { idempotencyFingerprint } : {}),
+					},
+					{
+						role: "user",
+						body: "changed",
+						scope: "agent",
+						metadata: metadataThatCannotBeSerialized,
+					},
+					DEFAULT_EVENT_WRITE_OPTIONS,
+				),
+			).toBe(false)
+		},
+	)
 
 	it("does not probe when no idempotency key is provided", async () => {
 		const { eventsCollection } = await import("./mongodb-schema.js")
@@ -1556,97 +1560,97 @@ describe("MongoDBMemoryManager writeConversationEventsBatch (P3.9)", () => {
 		}
 	})
 
-	it.each([
-		"before",
-		"after",
-	] as const)("isolates an unserializable keyed preflight item %s a matching replay sibling", async (position) => {
-		const { writeEventsBatch } = await mockBatchPath()
-		const { eventsCollection } = await import("./mongodb-schema.js")
-		const failedStoredPayload = {
-			role: "user" as const,
-			body: "unserializable keyed metadata",
-			scope: "agent" as const,
-			metadata: {},
-		}
-		const matchingPayload = {
-			role: "assistant" as const,
-			body: "matching keyed sibling",
-			scope: "agent" as const,
-			metadata: { source: "stored" },
-		}
-		const find = vi.fn(() => ({
-			toArray: vi.fn(async () => [
-				{
-					eventId: "evt-unserializable",
-					agentId: "agent-1",
-					...failedStoredPayload,
-					scopeRef: "agent:agent-1",
-					idempotencyKey: "key-unserializable",
-					idempotencyFingerprint: computeIdempotencyFingerprint(
-						failedStoredPayload,
-						"agent-1",
-					),
-					timestamp: new Date("2026-04-09T12:00:00.000Z"),
+	it.each(["before", "after"] as const)(
+		"isolates an unserializable keyed preflight item %s a matching replay sibling",
+		async (position) => {
+			const { writeEventsBatch } = await mockBatchPath()
+			const { eventsCollection } = await import("./mongodb-schema.js")
+			const failedStoredPayload = {
+				role: "user" as const,
+				body: "unserializable keyed metadata",
+				scope: "agent" as const,
+				metadata: {},
+			}
+			const matchingPayload = {
+				role: "assistant" as const,
+				body: "matching keyed sibling",
+				scope: "agent" as const,
+				metadata: { source: "stored" },
+			}
+			const find = vi.fn(() => ({
+				toArray: vi.fn(async () => [
+					{
+						eventId: "evt-unserializable",
+						agentId: "agent-1",
+						...failedStoredPayload,
+						scopeRef: "agent:agent-1",
+						idempotencyKey: "key-unserializable",
+						idempotencyFingerprint: computeIdempotencyFingerprint(
+							failedStoredPayload,
+							"agent-1",
+						),
+						timestamp: new Date("2026-04-09T12:00:00.000Z"),
+					},
+					{
+						eventId: "evt-matching-sibling",
+						agentId: "agent-1",
+						...matchingPayload,
+						scopeRef: "agent:agent-1",
+						idempotencyKey: "key-matching-sibling",
+						idempotencyFingerprint: computeIdempotencyFingerprint(
+							matchingPayload,
+							"agent-1",
+						),
+						timestamp: new Date("2026-04-09T12:00:00.000Z"),
+					},
+				]),
+			}))
+			mocked(eventsCollection).mockReturnValue({
+				bsonOptions: DEFAULT_EVENT_WRITE_OPTIONS,
+				find,
+			} as unknown as import("mongodb").Collection)
+			const failedAttempt = {
+				...failedStoredPayload,
+				metadata: {
+					toBSON() {
+						throw new Error("sensitive metadata serialization failure")
+					},
 				},
-				{
-					eventId: "evt-matching-sibling",
-					agentId: "agent-1",
-					...matchingPayload,
-					scopeRef: "agent:agent-1",
-					idempotencyKey: "key-matching-sibling",
-					idempotencyFingerprint: computeIdempotencyFingerprint(
-						matchingPayload,
-						"agent-1",
-					),
-					timestamp: new Date("2026-04-09T12:00:00.000Z"),
-				},
-			]),
-		}))
-		mocked(eventsCollection).mockReturnValue({
-			bsonOptions: DEFAULT_EVENT_WRITE_OPTIONS,
-			find,
-		} as unknown as import("mongodb").Collection)
-		const failedAttempt = {
-			...failedStoredPayload,
-			metadata: {
-				toBSON() {
-					throw new Error("sensitive metadata serialization failure")
-				},
-			},
-			idempotencyKey: "key-unserializable",
-		}
-		const matchingAttempt = {
-			...matchingPayload,
-			idempotencyKey: "key-matching-sibling",
-		}
-		const inputs =
-			position === "before"
-				? [failedAttempt, matchingAttempt]
-				: [matchingAttempt, failedAttempt]
+				idempotencyKey: "key-unserializable",
+			}
+			const matchingAttempt = {
+				...matchingPayload,
+				idempotencyKey: "key-matching-sibling",
+			}
+			const inputs =
+				position === "before"
+					? [failedAttempt, matchingAttempt]
+					: [matchingAttempt, failedAttempt]
 
-		const manager = makeManager()
-		const receipts = await manager.writeConversationEventsBatch(inputs)
-		const failedIndex = position === "before" ? 0 : 1
-		const matchingIndex = position === "before" ? 1 : 0
-		const failedReceipt = receipts[failedIndex]
+			const manager = makeManager()
+			const receipts = await manager.writeConversationEventsBatch(inputs)
+			const failedIndex = position === "before" ? 0 : 1
+			const matchingIndex = position === "before" ? 1 : 0
+			const failedReceipt = receipts[failedIndex]
 
-		expect(failedReceipt).toEqual({
-			ok: false,
-			code: "WRITE_ERROR",
-			message: "idempotency payload comparison could not be completed",
-		})
-		if (failedReceipt.ok) {
-			throw new Error("expected failed preflight receipt")
-		}
-		expect(failedReceipt.message).not.toContain("sensitive")
-		expect(receipts[matchingIndex]).toEqual({
-			ok: true,
-			eventId: "evt-matching-sibling",
-			chunkCreated: false,
-			replayed: true,
-		})
-		expect(mocked(writeEventsBatch)).not.toHaveBeenCalled()
-	})
+			expect(failedReceipt).toEqual({
+				ok: false,
+				code: "WRITE_ERROR",
+				message: "idempotency payload comparison could not be completed",
+			})
+			if (failedReceipt.ok) {
+				throw new Error("expected failed preflight receipt")
+			}
+			expect(failedReceipt.message).not.toContain("sensitive")
+			expect(receipts[matchingIndex]).toEqual({
+				ok: true,
+				eventId: "evt-matching-sibling",
+				chunkCreated: false,
+				replayed: true,
+			})
+			expect(mocked(writeEventsBatch)).not.toHaveBeenCalled()
+		},
+	)
 
 	it("batch pre-read rejects a fingerprinted Date/string metadata collision", async () => {
 		const { writeEventsBatch } = await mockBatchPath()

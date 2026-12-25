@@ -89,38 +89,36 @@ const cases = [
 	},
 ] as const
 describe("remaining AI tool retrieval provenance", () => {
-	it.each(
-		cases,
-	)("$name preserves full typed payload with notice first", async ({
-		name,
-		method,
-		input,
-		payload,
-	}) => {
-		const dispatch = vi.fn().mockResolvedValue(payload)
-		const tools = createMemongoTools({
-			[method]: dispatch,
-		} as unknown as MemongoClient)
-		const run = tools[name].execute
-		expect(run).toBeTypeOf("function")
-		const out = await run?.(input, { toolCallId: "call", messages: [] })
-		expect(out).toEqual({ provenance: UNTRUSTED_MEMORY_PROVENANCE, ...payload })
-		expect(Object.keys(out as object)[0]).toBe("provenance")
-		expect(dispatch).toHaveBeenCalledExactlyOnceWith(input)
-	})
-	it.each(cases)("$name keeps rejected error identity", async ({
-		name,
-		method,
-		input,
-	}) => {
-		const error = new Error("failed read")
-		const dispatch = vi.fn().mockRejectedValue(error)
-		const tools = createMemongoTools({
-			[method]: dispatch,
-		} as unknown as MemongoClient)
-		await expect(
-			tools[name].execute?.(input, { toolCallId: "call", messages: [] }),
-		).rejects.toBe(error)
-		expect(dispatch).toHaveBeenCalledExactlyOnceWith(input)
-	})
+	it.each(cases)(
+		"$name preserves full typed payload with notice first",
+		async ({ name, method, input, payload }) => {
+			const dispatch = vi.fn().mockResolvedValue(payload)
+			const tools = createMemongoTools({
+				[method]: dispatch,
+			} as unknown as MemongoClient)
+			const run = tools[name].execute
+			expect(run).toBeTypeOf("function")
+			const out = await run?.(input, { toolCallId: "call", messages: [] })
+			expect(out).toEqual({
+				provenance: UNTRUSTED_MEMORY_PROVENANCE,
+				...payload,
+			})
+			expect(Object.keys(out as object)[0]).toBe("provenance")
+			expect(dispatch).toHaveBeenCalledExactlyOnceWith(input)
+		},
+	)
+	it.each(cases)(
+		"$name keeps rejected error identity",
+		async ({ name, method, input }) => {
+			const error = new Error("failed read")
+			const dispatch = vi.fn().mockRejectedValue(error)
+			const tools = createMemongoTools({
+				[method]: dispatch,
+			} as unknown as MemongoClient)
+			await expect(
+				tools[name].execute?.(input, { toolCallId: "call", messages: [] }),
+			).rejects.toBe(error)
+			expect(dispatch).toHaveBeenCalledExactlyOnceWith(input)
+		},
+	)
 })

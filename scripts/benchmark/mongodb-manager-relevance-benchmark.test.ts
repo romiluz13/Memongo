@@ -931,15 +931,18 @@ describe("relevanceBenchmark resume admission binds the executable digest", () =
 	it.each([
 		[2, 0, "2 weekday labels"],
 		[0, 17, "17 twelve-am labels"],
-	] as const)("reports timestamp interpretation counts %s/%s", async (weekdayMismatches, literalMidnightLabels, message) => {
-		const t = await setup(weekdayMismatches, literalMidnightLabels)
-		try {
-			const result = await t.run(false)
-			expect(result.benchmarkReport?.warnings.join(" ")).toContain(message)
-		} finally {
-			await rm(t.workspaceDir, { recursive: true, force: true })
-		}
-	})
+	] as const)(
+		"reports timestamp interpretation counts %s/%s",
+		async (weekdayMismatches, literalMidnightLabels, message) => {
+			const t = await setup(weekdayMismatches, literalMidnightLabels)
+			try {
+				const result = await t.run(false)
+				expect(result.benchmarkReport?.warnings.join(" ")).toContain(message)
+			} finally {
+				await rm(t.workspaceDir, { recursive: true, force: true })
+			}
+		},
+	)
 
 	it("reports the identity observed at admission, not an env claim", async () => {
 		const t = await setup()

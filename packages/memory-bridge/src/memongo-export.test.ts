@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from "vitest"
-import fc from "fast-check"
+import * as fc from "fast-check"
 import {
 	canonicalizeExportBundle,
 	signExportBundle,
@@ -249,8 +249,8 @@ describe("signExportBundle + verifyExportBundle", () => {
 })
 
 describe("export determinism invariant", () => {
-	it("signed bundle is byte-identical across two exports with no intervening writes", () => {
-		fc.assert(
+	it("signed bundle is byte-identical across two exports with no intervening writes", async () => {
+		await fc.assert(
 			fc.property(
 				fc.record({
 					agentId: fc.string({ minLength: 1, maxLength: 24 }),

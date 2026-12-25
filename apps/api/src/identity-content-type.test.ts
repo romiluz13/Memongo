@@ -49,46 +49,52 @@ describe("identity/body content-type parity", () => {
 		"application/jsonx",
 		'text/plain; x="application/json"',
 		"application/x-www-form-urlencoded",
-	])("rejects nonempty operation bodies with unsupported media (%s)", async (contentType) => {
-		const response = await createApp().request(
-			"/v1/write-event?agentId=query-agent",
-			{
-				method: "POST",
-				headers: headers(contentType),
-				body: JSON.stringify(validBody),
-			},
-		)
-		expect(response.status).toBe(415)
-		expect(await response.json()).toEqual({
-			error: {
-				code: "UNSUPPORTED_MEDIA_TYPE",
-				message:
-					"request body must be sent with Content-Type: application/json",
-			},
-		})
-		expect(bridge.memongoBridgeWriteConversationEvent).not.toHaveBeenCalled()
-	})
+	])(
+		"rejects nonempty operation bodies with unsupported media (%s)",
+		async (contentType) => {
+			const response = await createApp().request(
+				"/v1/write-event?agentId=query-agent",
+				{
+					method: "POST",
+					headers: headers(contentType),
+					body: JSON.stringify(validBody),
+				},
+			)
+			expect(response.status).toBe(415)
+			expect(await response.json()).toEqual({
+				error: {
+					code: "UNSUPPORTED_MEDIA_TYPE",
+					message:
+						"request body must be sent with Content-Type: application/json",
+				},
+			})
+			expect(bridge.memongoBridgeWriteConversationEvent).not.toHaveBeenCalled()
+		},
+	)
 	it.each([
 		"application/json",
 		"application/json; charset=utf-8",
 		"Application/JSON",
 		" application/json ; charset=UTF-8",
-	])("preserves explicit JSON body-over-query identity (%s)", async (contentType) => {
-		const response = await createApp().request(
-			"/v1/write-event?agentId=query-agent",
-			{
-				method: "POST",
-				headers: headers(contentType),
-				body: JSON.stringify(validBody),
-			},
-		)
-		expect(response.status).toBe(200)
-		expect(
-			bridge.memongoBridgeWriteConversationEvent,
-		).toHaveBeenCalledExactlyOnceWith(
-			expect.objectContaining({ agentId: "body-agent", body: "event text" }),
-		)
-	})
+	])(
+		"preserves explicit JSON body-over-query identity (%s)",
+		async (contentType) => {
+			const response = await createApp().request(
+				"/v1/write-event?agentId=query-agent",
+				{
+					method: "POST",
+					headers: headers(contentType),
+					body: JSON.stringify(validBody),
+				},
+			)
+			expect(response.status).toBe(200)
+			expect(
+				bridge.memongoBridgeWriteConversationEvent,
+			).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ agentId: "body-agent", body: "event text" }),
+			)
+		},
+	)
 	it("preserves malformed JSON's explicit error", async () => {
 		const response = await createApp().request("/v1/write-event", {
 			method: "POST",
@@ -256,7 +262,10 @@ describe("identity/body content-type parity", () => {
 		["application/jsonx", false],
 		["application/merge-patch+json", false],
 		['text/plain; x="application/json"', false],
-	] as const)("recognizes only the JSON media essence (%s)", (value, expected) => {
-		expect(isJsonContentType(value)).toBe(expected)
-	})
+	] as const)(
+		"recognizes only the JSON media essence (%s)",
+		(value, expected) => {
+			expect(isJsonContentType(value)).toBe(expected)
+		},
+	)
 })

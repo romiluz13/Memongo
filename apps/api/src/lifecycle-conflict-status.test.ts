@@ -91,85 +91,87 @@ function request(
 		}),
 	})
 }
-describe.each(cases)("$path $family conflicts", ({
-	path,
-	family,
-	fields,
-	mock,
-}) => {
-	it.each([
-		"stale-revision",
-		"invalidated",
-	])("maps %s to a constant 409 without raw error disclosure", async (reason) => {
-		const err = Object.assign(new Error("synthetic private source detail"), {
-			name: "MemoryLifecycleConflictError",
-			reason,
+describe.each(cases)(
+	"$path $family conflicts",
+	({ path, family, fields, mock }) => {
+		it.each(["stale-revision", "invalidated"])(
+			"maps %s to a constant 409 without raw error disclosure",
+			async (reason) => {
+				const err = Object.assign(
+					new Error("synthetic private source detail"),
+					{
+						name: "MemoryLifecycleConflictError",
+						reason,
+					},
+				)
+				mock.mockRejectedValue(err)
+				const res = await request(path, family, fields)
+				expect(res.status).toBe(409)
+				expect(await res.json()).toEqual({
+					error: {
+						code: "MEMORY_LIFECYCLE_CONFLICT",
+						message: conflictMessage,
+					},
+				})
+				expect(mock).toHaveBeenCalledTimes(1)
+				expect(console.error).not.toHaveBeenCalled()
+			},
+		)
+		it("keeps unexpected failures at 500 and Mongo network failures at 503", async () => {
+			for (const err of [
+				new Error("synthetic"),
+				"MemoryLifecycleConflictError",
+				{ name: "MemoryLifecycleConflictError" },
+			]) {
+				mock.mockRejectedValueOnce(err)
+				expect((await request(path, family, fields)).status).toBe(500)
+			}
+			mock.mockRejectedValueOnce(
+				Object.assign(new Error("synthetic network"), {
+					name: "MongoNetworkError",
+				}),
+			)
+			expect((await request(path, family, fields)).status).toBe(503)
+			expect(mock).toHaveBeenCalledTimes(4)
 		})
-		mock.mockRejectedValue(err)
-		const res = await request(path, family, fields)
-		expect(res.status).toBe(409)
-		expect(await res.json()).toEqual({
-			error: { code: "MEMORY_LIFECYCLE_CONFLICT", message: conflictMessage },
+		it("rejects a mismatched authorized owner before dispatch", async () => {
+			const res = await request(path, family, fields, 2, true)
+			expect(res.status).toBe(403)
+			expect(mock).not.toHaveBeenCalled()
 		})
-		expect(mock).toHaveBeenCalledTimes(1)
-		expect(console.error).not.toHaveBeenCalled()
-	})
-	it("keeps unexpected failures at 500 and Mongo network failures at 503", async () => {
-		for (const err of [
-			new Error("synthetic"),
-			"MemoryLifecycleConflictError",
-			{ name: "MemoryLifecycleConflictError" },
-		]) {
-			mock.mockRejectedValueOnce(err)
-			expect((await request(path, family, fields)).status).toBe(500)
-		}
-		mock.mockRejectedValueOnce(
-			Object.assign(new Error("synthetic network"), {
-				name: "MongoNetworkError",
+		it("preserves success, not found and malformed handle admission", async () => {
+			const item = { id: "memory", data: { value: "synthetic" } }
+			mock.mockResolvedValueOnce(item)
+			const res = await request(path, family, fields)
+			expect(res.status).toBe(200)
+			expect(await res.json()).toEqual(item)
+			mock.mockResolvedValueOnce(null)
+			expect((await request(path, family, fields)).status).toBe(404)
+			expect((await request(path, family, fields, 0)).status).toBe(400)
+			expect(mock).toHaveBeenCalledTimes(2)
+		})
+	},
+)
+it.each([cases[0], cases[4]])(
+	"$path preserves quarantine 202",
+	async ({ path, family, fields, mock }) => {
+		mock.mockRejectedValue(
+			Object.assign(new Error("synthetic"), {
+				name: "MemoryQuarantinedWriteError",
+				quarantineId: "quarantine",
+				matchedPatterns: ["synthetic"],
 			}),
 		)
-		expect((await request(path, family, fields)).status).toBe(503)
-		expect(mock).toHaveBeenCalledTimes(4)
-	})
-	it("rejects a mismatched authorized owner before dispatch", async () => {
-		const res = await request(path, family, fields, 2, true)
-		expect(res.status).toBe(403)
-		expect(mock).not.toHaveBeenCalled()
-	})
-	it("preserves success, not found and malformed handle admission", async () => {
-		const item = { id: "memory", data: { value: "synthetic" } }
-		mock.mockResolvedValueOnce(item)
 		const res = await request(path, family, fields)
-		expect(res.status).toBe(200)
-		expect(await res.json()).toEqual(item)
-		mock.mockResolvedValueOnce(null)
-		expect((await request(path, family, fields)).status).toBe(404)
-		expect((await request(path, family, fields, 0)).status).toBe(400)
-		expect(mock).toHaveBeenCalledTimes(2)
-	})
-})
-it.each([cases[0], cases[4]])("$path preserves quarantine 202", async ({
-	path,
-	family,
-	fields,
-	mock,
-}) => {
-	mock.mockRejectedValue(
-		Object.assign(new Error("synthetic"), {
-			name: "MemoryQuarantinedWriteError",
+		expect(res.status).toBe(202)
+		expect(await res.json()).toEqual({
+			quarantined: true,
 			quarantineId: "quarantine",
 			matchedPatterns: ["synthetic"],
-		}),
-	)
-	const res = await request(path, family, fields)
-	expect(res.status).toBe(202)
-	expect(await res.json()).toEqual({
-		quarantined: true,
-		quarantineId: "quarantine",
-		matchedPatterns: ["synthetic"],
-	})
-	expect(console.error).not.toHaveBeenCalled()
-})
+		})
+		expect(console.error).not.toHaveBeenCalled()
+	},
+)
 
 it("OpenAPI documents exactly the three lifecycle conflict operations", () => {
 	const paths = Object.entries(lifecyclePaths)

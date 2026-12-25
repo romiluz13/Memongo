@@ -107,66 +107,66 @@ async function fixture(
 }
 
 describe("per-question private QA evidence", () => {
-	it.each([
-		"official",
-		"custom-judge",
-	] as const)("joins delivered context, calls and terminal verdict without changing %s prompts", async (protocol) => {
-		const f = await fixture({ protocol })
-		try {
-			await f.score([material("q-1"), material("q-2")])
-			const entries = await records(f.capturePath)
-			const requests = entries.filter((e) => e.kind === "request")
-			expect(requests.filter((e) => e.phase === "preflight")).toHaveLength(1)
-			expect(requests.find((e) => e.phase === "preflight")).not.toHaveProperty(
-				"questionId",
-			)
-			for (const [index, questionId] of ["q-1", "q-2"].entries()) {
-				const answer = requests.find(
-					(e) => e.phase === "answer" && e.questionId === questionId,
-				)
-				expect(answer.messages).toEqual(f.answer.calls[index + 1].messages)
-				expect(answer.messages[1].content).toContain(
-					`${questionId}: I enjoy pottery after work.`,
-				)
-				expect(answer.messages[1].content).toContain(
-					"[2024/04/12] User: I avoid noisy venues.",
-				)
-				expect(JSON.stringify(answer)).not.toContain("private gold rubric")
-				const judge = requests.find(
-					(e) => e.phase === "judge" && e.questionId === questionId,
-				)
-				expect(judge.messages).toEqual(f.judge.calls[index].messages)
-				for (const request of [answer, judge]) {
-					expect(
-						entries.find(
-							(e) => e.kind === "outcome" && e.sequence === request.sequence,
-						),
-					).toMatchObject({ questionId, status: "succeeded" })
-				}
+	it.each(["official", "custom-judge"] as const)(
+		"joins delivered context, calls and terminal verdict without changing %s prompts",
+		async (protocol) => {
+			const f = await fixture({ protocol })
+			try {
+				await f.score([material("q-1"), material("q-2")])
+				const entries = await records(f.capturePath)
+				const requests = entries.filter((e) => e.kind === "request")
+				expect(requests.filter((e) => e.phase === "preflight")).toHaveLength(1)
 				expect(
-					entries
-						.filter((e) => e.kind === "case" && e.questionId === questionId)
-						.sort((a, b) => a.sequence - b.sequence)
-						.map(({ stage, status }) => [stage, status]),
-				).toEqual([
-					["answer", "started"],
-					["judge", "started"],
-					["result", "incorrect"],
-				])
+					requests.find((e) => e.phase === "preflight"),
+				).not.toHaveProperty("questionId")
+				for (const [index, questionId] of ["q-1", "q-2"].entries()) {
+					const answer = requests.find(
+						(e) => e.phase === "answer" && e.questionId === questionId,
+					)
+					expect(answer.messages).toEqual(f.answer.calls[index + 1].messages)
+					expect(answer.messages[1].content).toContain(
+						`${questionId}: I enjoy pottery after work.`,
+					)
+					expect(answer.messages[1].content).toContain(
+						"[2024/04/12] User: I avoid noisy venues.",
+					)
+					expect(JSON.stringify(answer)).not.toContain("private gold rubric")
+					const judge = requests.find(
+						(e) => e.phase === "judge" && e.questionId === questionId,
+					)
+					expect(judge.messages).toEqual(f.judge.calls[index].messages)
+					for (const request of [answer, judge]) {
+						expect(
+							entries.find(
+								(e) => e.kind === "outcome" && e.sequence === request.sequence,
+							),
+						).toMatchObject({ questionId, status: "succeeded" })
+					}
+					expect(
+						entries
+							.filter((e) => e.kind === "case" && e.questionId === questionId)
+							.sort((a, b) => a.sequence - b.sequence)
+							.map(({ stage, status }) => [stage, status]),
+					).toEqual([
+						["answer", "started"],
+						["judge", "started"],
+						["result", "incorrect"],
+					])
+				}
+				expect(f.context.stats.attempts).toEqual({
+					answerGeneration: 2,
+					answerJudge: 2,
+				})
+				expect((await stat(f.capturePath)).mode & 0o777).toBe(0o700)
+				for (const name of await readdir(f.capturePath))
+					expect(
+						(await stat(path.join(f.capturePath, name))).mode & 0o777,
+					).toBe(0o600)
+			} finally {
+				await rm(f.dir, { recursive: true, force: true })
 			}
-			expect(f.context.stats.attempts).toEqual({
-				answerGeneration: 2,
-				answerJudge: 2,
-			})
-			expect((await stat(f.capturePath)).mode & 0o777).toBe(0o700)
-			for (const name of await readdir(f.capturePath))
-				expect((await stat(path.join(f.capturePath, name))).mode & 0o777).toBe(
-					0o600,
-				)
-		} finally {
-			await rm(f.dir, { recursive: true, force: true })
-		}
-	})
+		},
+	)
 
 	it.each([
 		{ answer: "{", stage: "answer-validation", status: "unreliable" },
@@ -181,32 +181,35 @@ describe("per-question private QA evidence", () => {
 			stage: "judge",
 			status: "failed",
 		},
-	])("distinguishes $stage/$status from an incorrect judged answer", async (options) => {
-		const f = await fixture(options)
-		try {
-			const run = f.score([material("q-1")])
-			if (options.status === "failed") await expect(run).rejects.toThrow()
-			else await run
-			const entries = await records(f.capturePath)
-			expect(
-				entries
-					.filter((e) => e.kind === "case")
-					.sort((a, b) => a.sequence - b.sequence)
-					.at(-1),
-			).toMatchObject({
-				questionId: "q-1",
-				stage: options.stage,
-				status: options.status,
-			})
-			expect(
-				entries.some((e) => e.kind === "case" && e.stage === "result"),
-			).toBe(false)
-			expect(JSON.stringify(entries)).not.toContain("sensitive-answer-body")
-			expect(JSON.stringify(entries)).not.toContain("sensitive-judge-body")
-		} finally {
-			await rm(f.dir, { recursive: true, force: true })
-		}
-	})
+	])(
+		"distinguishes $stage/$status from an incorrect judged answer",
+		async (options) => {
+			const f = await fixture(options)
+			try {
+				const run = f.score([material("q-1")])
+				if (options.status === "failed") await expect(run).rejects.toThrow()
+				else await run
+				const entries = await records(f.capturePath)
+				expect(
+					entries
+						.filter((e) => e.kind === "case")
+						.sort((a, b) => a.sequence - b.sequence)
+						.at(-1),
+				).toMatchObject({
+					questionId: "q-1",
+					stage: options.stage,
+					status: options.status,
+				})
+				expect(
+					entries.some((e) => e.kind === "case" && e.stage === "result"),
+				).toBe(false)
+				expect(JSON.stringify(entries)).not.toContain("sensitive-answer-body")
+				expect(JSON.stringify(entries)).not.toContain("sensitive-judge-body")
+			} finally {
+				await rm(f.dir, { recursive: true, force: true })
+			}
+		},
+	)
 
 	it("records unavailable and reused cases without inventing a new answer request", async () => {
 		const f = await fixture({ judge: "yes" })

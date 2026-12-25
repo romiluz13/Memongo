@@ -469,32 +469,32 @@ describe("supporting events check the job's index-health snapshot (#122 R2)", ()
 	it.each([
 		{ damage: "STALE", patch: { status: "STALE" }, reason: "index-stale" },
 		{ damage: "missing", patch: null, reason: "index-unavailable" },
-	])("a $damage events text index fails the promotion decision typed and never runs the Search aggregate", async ({
-		patch,
-		reason,
-	}) => {
-		const fake = stage([
-			{ indexed: stored({ eventId: "evt-current", body: PREFERENCE }) },
-			hit("evt-a", PREFERENCE),
-		])
-		const health = createIndexHealthSource({
-			prefix: PREFIX,
-			patch: { events_text: patch },
-		})
-
-		const failure = await runWithIndexHealth(health, () =>
-			resolveStructuredCandidatesForPromotion({
-				db: fake.db,
+	])(
+		"a $damage events text index fails the promotion decision typed and never runs the Search aggregate",
+		async ({ patch, reason }) => {
+			const fake = stage([
+				{ indexed: stored({ eventId: "evt-current", body: PREFERENCE }) },
+				hit("evt-a", PREFERENCE),
+			])
+			const health = createIndexHealthSource({
 				prefix: PREFIX,
-				event: currentEvent(PREFERENCE),
-				prefetchedLlmFacts: [VALUE],
-			}),
-		).catch((err: unknown) => err)
+				patch: { events_text: patch },
+			})
 
-		expect(failure).toBeInstanceOf(SearchLaneError)
-		expect(failure).toMatchObject({ stage: "index-health", reason })
-		expect(fake.pipelines).toEqual([])
-	})
+			const failure = await runWithIndexHealth(health, () =>
+				resolveStructuredCandidatesForPromotion({
+					db: fake.db,
+					prefix: PREFIX,
+					event: currentEvent(PREFERENCE),
+					prefetchedLlmFacts: [VALUE],
+				}),
+			).catch((err: unknown) => err)
+
+			expect(failure).toBeInstanceOf(SearchLaneError)
+			expect(failure).toMatchObject({ stage: "index-health", reason })
+			expect(fake.pipelines).toEqual([])
+		},
+	)
 
 	it("a healthy events text index serves the lookup inside the snapshot", async () => {
 		const fake = stage([

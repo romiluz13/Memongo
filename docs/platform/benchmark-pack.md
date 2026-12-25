@@ -8,13 +8,13 @@ query-governance policy, see
 
 ## What to compare
 
-| Dimension | What “good” means | Memongo lever |
-|-----------|-------------------|---------------|
-| **Retrieval quality** | Correct items in top-k for realistic agent queries | Hybrid vector + lexical fusion, reranking, relevance telemetry |
-| **Write latency** | Stable p95 for `add` / `write-event` under concurrency | MongoDB indexing, batching, engine write paths |
-| **Search latency** | Stable p95 for `search` with your index size | Query planner, cache, index health |
-| **Operational cost** | Self-hosted MongoDB + API footprint vs hosted SaaS | Your cluster sizing, not ours |
-| **Data ownership** | No mandatory third-party memory store | MongoDB-native design |
+| Dimension             | What “good” means                                      | Memongo lever                                                  |
+| --------------------- | ------------------------------------------------------ | -------------------------------------------------------------- |
+| **Retrieval quality** | Correct items in top-k for realistic agent queries     | Hybrid vector + lexical fusion, reranking, relevance telemetry |
+| **Write latency**     | Stable p95 for `add` / `write-event` under concurrency | MongoDB indexing, batching, engine write paths                 |
+| **Search latency**    | Stable p95 for `search` with your index size           | Query planner, cache, index health                             |
+| **Operational cost**  | Self-hosted MongoDB + API footprint vs hosted SaaS     | Your cluster sizing, not ours                                  |
+| **Data ownership**    | No mandatory third-party memory store                  | MongoDB-native design                                          |
 
 ## Required baseline: validation + proof
 

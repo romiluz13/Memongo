@@ -7,25 +7,22 @@ function payload(result: { content: Array<{ text?: string }> }) {
 }
 
 describe("MCP explicit erasure target", () => {
-	it.each([
-		undefined,
-		null,
-		"",
-		" \t",
-		3,
-	])("rejects missing target %s before client dispatch", async (agentId) => {
-		const eraseAgent = vi.fn(async () => ({ status: "complete" }))
-		const result = await handleToolCall(
-			"memongo_erase_agent",
-			{ confirm: "erase", agentId },
-			{ eraseAgent } as unknown as MemongoClient,
-		)
-		expect(result.isError).toBe(true)
-		expect(payload(result)).toEqual({
-			error: "agentId must be explicitly provided for erasure",
-		})
-		expect(eraseAgent).not.toHaveBeenCalled()
-	})
+	it.each([undefined, null, "", " \t", 3])(
+		"rejects missing target %s before client dispatch",
+		async (agentId) => {
+			const eraseAgent = vi.fn(async () => ({ status: "complete" }))
+			const result = await handleToolCall(
+				"memongo_erase_agent",
+				{ confirm: "erase", agentId },
+				{ eraseAgent } as unknown as MemongoClient,
+			)
+			expect(result.isError).toBe(true)
+			expect(payload(result)).toEqual({
+				error: "agentId must be explicitly provided for erasure",
+			})
+			expect(eraseAgent).not.toHaveBeenCalled()
+		},
+	)
 	it("preserves normalized explicit targets and takeover", async () => {
 		const eraseAgent = vi.fn(async () => ({ status: "complete" }))
 		const result = await handleToolCall(

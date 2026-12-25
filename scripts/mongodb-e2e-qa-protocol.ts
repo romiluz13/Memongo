@@ -8,11 +8,7 @@
  * empty answer with no failure) as a fixed sentence after the answer call.
  */
 export type E2eQaProtocol =
-	| "custom-v1"
-	| "custom-v2"
-	| "custom-v3"
-	| "custom-v4"
-	| "custom-v5"
+	"custom-v1" | "custom-v2" | "custom-v3" | "custom-v4" | "custom-v5"
 
 const CUSTOM_HARNESS_PROTOCOLS: ReadonlySet<string> = new Set<E2eQaProtocol>([
 	"custom-v1",

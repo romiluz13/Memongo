@@ -20,11 +20,7 @@ const log = createSubsystemLogger("memory:mongodb:ops")
 // ---------------------------------------------------------------------------
 
 export type IngestSource =
-	| "file-sync"
-	| "session-sync"
-	| "kb-import"
-	| "manual"
-	| "event-write"
+	"file-sync" | "session-sync" | "kb-import" | "manual" | "event-write"
 export type RunStatus = "ok" | "partial" | "failed"
 export type ProjectionType =
 	| "chunks"

@@ -52,19 +52,21 @@ const capabilities = [
 	],
 ]
 
-const codeSample = `const memongo = new MemongoClient({
-  baseUrl: "http://127.0.0.1:3847"
+const codeSample = `import { MemongoClient } from "@memongo/client"
+
+const memory = new MemongoClient({
+  baseUrl: "http://127.0.0.1:3847",
+  apiKey: "local-dev-secret",
+  userId: "dana"
 })
 
-await memongo.add({
-  sessionId: "agent-42",
-  content: "Romi prefers concise release notes."
+await memory.writeEvent({
+  role: "user",
+  body: "I'm allergic to peanuts."
 })
 
-const context = await memongo.search({
-  sessionKey: "agent-42",
-  query: "How should I write the launch note?",
-  limit: 8
+const { rendered } = await memory.buildContextBundle({
+  query: "What must dinner avoid?"
 })`
 
 export default function LandingPage() {
@@ -310,14 +312,14 @@ export default function LandingPage() {
 					</p>
 				</div>
 				<div className="proof-card">
-					<span className="proof-card__status">Public posture</span>
+					<span className="proof-card__status">Measured in 4.0</span>
 					<strong>
-						Selected retrieval evidence is published. Broad ecosystem leadership
-						is not claimed.
+						In 2,000 tokens, the context held every message needed for 44 of 48
+						LongMemEval-S questions.
 					</strong>
 					<p>
-						The product is open source now. The benchmark work remains honest,
-						reproducible, and deliberately scoped.
+						It was 35 in 3.0.2. We used these questions while building, and they
+						measure retrieval, not the answers a model gives.
 					</p>
 				</div>
 			</section>
@@ -325,7 +327,7 @@ export default function LandingPage() {
 			<section id="quickstart" className="quickstart-section reveal">
 				<div>
 					<p className="eyebrow">Use it like infrastructure</p>
-					<h2>Add memory, search memory, inspect the answer.</h2>
+					<h2>Write a turn, ask for context, put it in the prompt.</h2>
 					<p>
 						Run the API, connect the SDK, then let your agent retrieve context
 						from the same place that stores the source evidence.

@@ -72,9 +72,7 @@ const TIMESTAMP =
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const
 
 export type SelectionReason =
-	| "quota-all-sessions-after-question-date"
-	| "quota-abstention"
-	| "type-fill"
+	"quota-all-sessions-after-question-date" | "quota-abstention" | "type-fill"
 
 export type ClassifiedQuestion = {
 	caseId: string

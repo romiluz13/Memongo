@@ -44,53 +44,58 @@ describe("LongMemEval turn admission (decision 3, OPEN-7 B, OPEN-10 B, OPEN-13 A
 			{ role: "user", content: "x", has_answer: null },
 			"turn-invalid-has-answer",
 		],
-	])("rejects a turn with %s and keeps its question and siblings", async (_label, turn, reason) => {
-		const dataset = await load([question("a"), withNonEvidenceTurn(turn)])
-		expect(dataset.scenarios?.map((scenario) => scenario.scenarioId)).toEqual([
-			"a",
-			"b",
-		])
-		expect(
-			dataset.scenarios?.[1]?.conversations[0]?.turns.map(
-				(entry) => entry.body,
-			),
-		).toEqual(["kept"])
-		expect(dataset.adapterDiagnostics).toEqual({
-			entries: [
-				{
-					format: "longmemeval",
-					questionIndex: 1,
-					sessionIndex: 0,
-					turnIndex: 1,
-					reason,
-				},
-			],
-			totals: { ...ZERO_TOTALS, rejectedTurns: 1 },
-		})
-	})
+	])(
+		"rejects a turn with %s and keeps its question and siblings",
+		async (_label, turn, reason) => {
+			const dataset = await load([question("a"), withNonEvidenceTurn(turn)])
+			expect(dataset.scenarios?.map((scenario) => scenario.scenarioId)).toEqual(
+				["a", "b"],
+			)
+			expect(
+				dataset.scenarios?.[1]?.conversations[0]?.turns.map(
+					(entry) => entry.body,
+				),
+			).toEqual(["kept"])
+			expect(dataset.adapterDiagnostics).toEqual({
+				entries: [
+					{
+						format: "longmemeval",
+						questionIndex: 1,
+						sessionIndex: 0,
+						turnIndex: 1,
+						reason,
+					},
+				],
+				totals: { ...ZERO_TOTALS, rejectedTurns: 1 },
+			})
+		},
+	)
 
 	it.each([
 		["empty", ""],
 		["whitespace", " \n\t"],
-	])("records an %s non-answer, non-evidence turn as an informational skip", async (_label, content) => {
-		const dataset = await load([
-			question("a"),
-			withNonEvidenceTurn({ role: "assistant", content, has_answer: false }),
-		])
-		expect(dataset.scenarios).toHaveLength(2)
-		expect(dataset.adapterDiagnostics).toEqual({
-			entries: [
-				{
-					format: "longmemeval",
-					questionIndex: 1,
-					sessionIndex: 0,
-					turnIndex: 1,
-					reason: "skipped-empty-turn",
-				},
-			],
-			totals: { ...ZERO_TOTALS, informationalSkips: 1 },
-		})
-	})
+	])(
+		"records an %s non-answer, non-evidence turn as an informational skip",
+		async (_label, content) => {
+			const dataset = await load([
+				question("a"),
+				withNonEvidenceTurn({ role: "assistant", content, has_answer: false }),
+			])
+			expect(dataset.scenarios).toHaveLength(2)
+			expect(dataset.adapterDiagnostics).toEqual({
+				entries: [
+					{
+						format: "longmemeval",
+						questionIndex: 1,
+						sessionIndex: 0,
+						turnIndex: 1,
+						reason: "skipped-empty-turn",
+					},
+				],
+				totals: { ...ZERO_TOTALS, informationalSkips: 1 },
+			})
+		},
+	)
 
 	it("rejects an empty answer-target turn and the question it was evidence for", async () => {
 		const dataset = await load([

@@ -169,20 +169,19 @@ describe.skipIf(!resolvePreviewVoyageApiKey())(
 			await client?.close()
 		})
 
-		it.each([
-			"one",
-			"two",
-			"three",
-		] as const)("returns every matching chunk of a knowledge base of %s", async (tenant) => {
-			const results = await search(
-				tenant,
-				"how often do we rotate database credentials and passwords",
-			)
+		it.each(["one", "two", "three"] as const)(
+			"returns every matching chunk of a knowledge base of %s",
+			async (tenant) => {
+				const results = await search(
+					tenant,
+					"how often do we rotate database credentials and passwords",
+				)
 
-			expect(results.map((result) => result.text).toSorted()).toEqual(
-				TENANTS[tenant].toSorted(),
-			)
-		})
+				expect(results.map((result) => result.text).toSorted()).toEqual(
+					TENANTS[tenant].toSorted(),
+				)
+			},
+		)
 
 		it("ranks a strong semantic-only hit above a weak double hit", async () => {
 			const results = await search(

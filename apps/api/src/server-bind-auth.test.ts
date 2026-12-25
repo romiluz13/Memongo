@@ -48,25 +48,27 @@ afterEach(() => {
 const whitespace = ["", " ", "\t\r\n", "\u00a0\ufeff"]
 
 describe("server bind authentication parity", () => {
-	it.each(
-		whitespace,
-	)("rejects blank legacy key %j on a routable bind", async (value) => {
-		vi.stubEnv("MEMONGO_API_KEY", value)
-		await expect(import("./server.js")).rejects.toThrow(
-			"Refusing to bind 0.0.0.0",
-		)
-		expect(seams.serve).not.toHaveBeenCalled()
-		expect(seams.shutdown).not.toHaveBeenCalled()
-	})
-	it.each(
-		whitespace,
-	)("rejects blank scoped keys %j on a routable bind", async (value) => {
-		vi.stubEnv("MEMONGO_API_SCOPED_KEYS", value)
-		await expect(import("./server.js")).rejects.toThrow(
-			"Refusing to bind 0.0.0.0",
-		)
-		expect(seams.serve).not.toHaveBeenCalled()
-	})
+	it.each(whitespace)(
+		"rejects blank legacy key %j on a routable bind",
+		async (value) => {
+			vi.stubEnv("MEMONGO_API_KEY", value)
+			await expect(import("./server.js")).rejects.toThrow(
+				"Refusing to bind 0.0.0.0",
+			)
+			expect(seams.serve).not.toHaveBeenCalled()
+			expect(seams.shutdown).not.toHaveBeenCalled()
+		},
+	)
+	it.each(whitespace)(
+		"rejects blank scoped keys %j on a routable bind",
+		async (value) => {
+			vi.stubEnv("MEMONGO_API_SCOPED_KEYS", value)
+			await expect(import("./server.js")).rejects.toThrow(
+				"Refusing to bind 0.0.0.0",
+			)
+			expect(seams.serve).not.toHaveBeenCalled()
+		},
+	)
 	it("rejects both whitespace keys together", async () => {
 		vi.stubEnv("MEMONGO_API_KEY", " ")
 		vi.stubEnv("MEMONGO_API_SCOPED_KEYS", "\t")
@@ -129,15 +131,14 @@ describe("server bind authentication parity", () => {
 			expect.stringContaining("Serving UNAUTHENTICATED"),
 		)
 	})
-	it.each([
-		"[]",
-		"{",
-		"{}",
-	])("retains startup rejection for invalid scoped config %j", async (value) => {
-		vi.stubEnv("MEMONGO_API_SCOPED_KEYS", value)
-		await expect(import("./server.js")).rejects.toThrow(
-			"MEMONGO_API_SCOPED_KEYS",
-		)
-		expect(seams.serve).not.toHaveBeenCalled()
-	})
+	it.each(["[]", "{", "{}"])(
+		"retains startup rejection for invalid scoped config %j",
+		async (value) => {
+			vi.stubEnv("MEMONGO_API_SCOPED_KEYS", value)
+			await expect(import("./server.js")).rejects.toThrow(
+				"MEMONGO_API_SCOPED_KEYS",
+			)
+			expect(seams.serve).not.toHaveBeenCalled()
+		},
+	)
 })

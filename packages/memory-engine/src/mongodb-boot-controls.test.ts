@@ -309,13 +309,16 @@ describe("boot control: removals", () => {
 		expect(dropped).not.toContain("idx_kbchunks_text")
 	})
 
-	it.each([
-		"MEMONGO_STRICT_SEARCH_INDEX_READY",
-		"MEMONGO_REQUIRE_VECTOR",
-	])("fails boot when the removed %s is set", (setting) => {
-		vi.stubEnv(setting, "1")
-		expect(() =>
-			resolveMemoryBackendConfig({ cfg: buildCfg(), agentId: "boot-controls" }),
-		).toThrow(setting)
-	})
+	it.each(["MEMONGO_STRICT_SEARCH_INDEX_READY", "MEMONGO_REQUIRE_VECTOR"])(
+		"fails boot when the removed %s is set",
+		(setting) => {
+			vi.stubEnv(setting, "1")
+			expect(() =>
+				resolveMemoryBackendConfig({
+					cfg: buildCfg(),
+					agentId: "boot-controls",
+				}),
+			).toThrow(setting)
+		},
+	)
 })

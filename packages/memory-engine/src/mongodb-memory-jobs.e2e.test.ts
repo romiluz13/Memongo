@@ -608,211 +608,219 @@ describe("durable memory job leases (live MongoDB)", () => {
 		["no correction", "none"],
 		["source correction", "source"],
 		["target correction", "target"],
-	] as const)("revalidates contradiction revisions after %s during inference", async (_label, correction) => {
-		const db = client.db(TEST_DB)
-		const agentId = `${AGENT}-contradiction-${correction}-${randomUUID()}`
-		const scopeRef = `agent:${agentId}`
-		const eventId = `event-contradiction-${randomUUID()}`
-		const jobId = `extraction-${eventId}`
-		const sourceValue = "The user lives in London."
-		const correctedSourceValue = "The user lives in Lisbon."
-		const targetKey = `fact-berlin-${randomUUID()}`
-		const targetValue = "The user lives in Berlin."
-		const correctedTargetValue = "The user lives in Madrid."
-		const admission = await captureAdmissionToken({
-			db,
-			prefix: PREFIX,
-			agentId,
-		})
-		await writeStructuredMemory({
-			db,
-			prefix: PREFIX,
-			embeddingMode: "automated",
-			entry: {
-				type: "fact",
-				key: targetKey,
-				value: targetValue,
+	] as const)(
+		"revalidates contradiction revisions after %s during inference",
+		async (_label, correction) => {
+			const db = client.db(TEST_DB)
+			const agentId = `${AGENT}-contradiction-${correction}-${randomUUID()}`
+			const scopeRef = `agent:${agentId}`
+			const eventId = `event-contradiction-${randomUUID()}`
+			const jobId = `extraction-${eventId}`
+			const sourceValue = "The user lives in London."
+			const correctedSourceValue = "The user lives in Lisbon."
+			const targetKey = `fact-berlin-${randomUUID()}`
+			const targetValue = "The user lives in Berlin."
+			const correctedTargetValue = "The user lives in Madrid."
+			const admission = await captureAdmissionToken({
+				db,
+				prefix: PREFIX,
 				agentId,
-				scope: "agent",
-				scopeRef,
-			},
-		})
-		await writeEvent({
-			db,
-			prefix: PREFIX,
-			event: {
-				eventId,
+			})
+			await writeStructuredMemory({
+				db,
+				prefix: PREFIX,
+				embeddingMode: "automated",
+				entry: {
+					type: "fact",
+					key: targetKey,
+					value: targetValue,
+					agentId,
+					scope: "agent",
+					scopeRef,
+				},
+			})
+			await writeEvent({
+				db,
+				prefix: PREFIX,
+				event: {
+					eventId,
+					agentId,
+					role: "user",
+					body: `Remember: ${sourceValue}`,
+					scope: "agent",
+					scopeRef,
+				},
+			})
+			await createMemoryJob({
+				db,
+				prefix: PREFIX,
+				job: {
+					jobId,
+					jobType: "extraction",
+					agentId,
+					status: "pending",
+					admissionEpoch: admission.epoch,
+					payload: { eventId, scope: "agent", scopeRef },
+				},
+			})
+			const claimed = await claimMemoryJob({
+				db,
+				prefix: PREFIX,
 				agentId,
-				role: "user",
-				body: `Remember: ${sourceValue}`,
-				scope: "agent",
-				scopeRef,
-			},
-		})
-		await createMemoryJob({
-			db,
-			prefix: PREFIX,
-			job: {
-				jobId,
 				jobType: "extraction",
-				agentId,
-				status: "pending",
+				workerId: `worker-contradiction-${correction}`,
+				leaseMs: 60_000,
 				admissionEpoch: admission.epoch,
-				payload: { eventId, scope: "agent", scopeRef },
-			},
-		})
-		const claimed = await claimMemoryJob({
-			db,
-			prefix: PREFIX,
-			agentId,
-			jobType: "extraction",
-			workerId: `worker-contradiction-${correction}`,
-			leaseMs: 60_000,
-			admissionEpoch: admission.epoch,
-		})
-		expect(claimed).not.toBeNull()
-		if (!claimed) throw new Error("expected the contradiction extraction claim")
+			})
+			expect(claimed).not.toBeNull()
+			if (!claimed)
+				throw new Error("expected the contradiction extraction claim")
 
-		let contradictionCalls = 0
-		const provider = {
-			name: "worker-effects-contradiction-e2e",
-			chatCompletion: vi.fn(async ({ messages }) => {
-				const systemPrompt =
-					messages.find((message) => message.role === "system")?.content ?? ""
-				if (systemPrompt.startsWith("You detect direct contradictions")) {
-					contradictionCalls += 1
-					if (correction !== "none") {
-						const source = await structuredMemCollection(db, PREFIX).findOne({
-							agentId,
-							scope: "agent",
-							scopeRef,
-							type: "fact",
-							value: sourceValue,
-							state: "active",
-						})
-						expect(source).not.toBeNull()
-						if (!source) throw new Error("expected the promoted source fact")
-						const key = correction === "source" ? String(source.key) : targetKey
-						await writeStructuredMemory({
-							db,
-							prefix: PREFIX,
-							embeddingMode: "automated",
-							entry: {
-								type: "fact",
-								key,
-								value:
-									correction === "source"
-										? correctedSourceValue
-										: correctedTargetValue,
+			let contradictionCalls = 0
+			const provider = {
+				name: "worker-effects-contradiction-e2e",
+				chatCompletion: vi.fn(async ({ messages }) => {
+					const systemPrompt =
+						messages.find((message) => message.role === "system")?.content ?? ""
+					if (systemPrompt.startsWith("You detect direct contradictions")) {
+						contradictionCalls += 1
+						if (correction !== "none") {
+							const source = await structuredMemCollection(db, PREFIX).findOne({
 								agentId,
 								scope: "agent",
 								scopeRef,
-							},
-						})
+								type: "fact",
+								value: sourceValue,
+								state: "active",
+							})
+							expect(source).not.toBeNull()
+							if (!source) throw new Error("expected the promoted source fact")
+							const key =
+								correction === "source" ? String(source.key) : targetKey
+							await writeStructuredMemory({
+								db,
+								prefix: PREFIX,
+								embeddingMode: "automated",
+								entry: {
+									type: "fact",
+									key,
+									value:
+										correction === "source"
+											? correctedSourceValue
+											: correctedTargetValue,
+									agentId,
+									scope: "agent",
+									scopeRef,
+								},
+							})
+						}
+						return {
+							content: JSON.stringify({
+								contradictions: [
+									{ key: targetKey, rationale: "exclusive locations" },
+								],
+							}),
+						}
+					}
+					if (systemPrompt.startsWith("You extract the validity time window")) {
+						return {
+							content: JSON.stringify({ validFrom: null, validTo: null }),
+						}
 					}
 					return {
 						content: JSON.stringify({
-							contradictions: [
-								{ key: targetKey, rationale: "exclusive locations" },
-							],
+							facts: [],
+							qa_pairs: [],
+							has_personal_content: false,
 						}),
 					}
-				}
-				if (systemPrompt.startsWith("You extract the validity time window")) {
-					return {
-						content: JSON.stringify({ validFrom: null, validTo: null }),
-					}
-				}
-				return {
-					content: JSON.stringify({
-						facts: [],
-						qa_pairs: [],
-						has_personal_content: false,
-					}),
-				}
-			}),
-		}
-		const enrichment = await import("./mongodb-llm-enrichment.js")
-		const providerSpy = vi
-			.spyOn(enrichment, "resolveEnrichmentProvider")
-			.mockReturnValue(provider)
-		try {
-			await runClaimedExtraction(extractionRunnerManager(db, agentId), claimed)
-		} finally {
-			providerSpy.mockRestore()
-		}
+				}),
+			}
+			const enrichment = await import("./mongodb-llm-enrichment.js")
+			const providerSpy = vi
+				.spyOn(enrichment, "resolveEnrichmentProvider")
+				.mockReturnValue(provider)
+			try {
+				await runClaimedExtraction(
+					extractionRunnerManager(db, agentId),
+					claimed,
+				)
+			} finally {
+				providerSpy.mockRestore()
+			}
 
-		const source = await structuredMemCollection(db, PREFIX).findOne({
-			agentId,
-			scope: "agent",
-			scopeRef,
-			type: "fact",
-			key: { $ne: targetKey },
-		})
-		const target = await structuredMemCollection(db, PREFIX).findOne({
-			agentId,
-			scope: "agent",
-			scopeRef,
-			type: "fact",
-			key: targetKey,
-		})
-		const targetRevisions = await structuredMemRevisionsCollection(
-			db,
-			PREFIX,
-		).countDocuments({
-			agentId,
-			scope: "agent",
-			scopeRef,
-			type: "fact",
-			key: targetKey,
-		})
-		const contradictionAudits = await mutationsCollection(
-			db,
-			PREFIX,
-		).countDocuments({
-			agentId,
-			collectionName: "structured_mem",
-			operation: "invalidate",
-			"newValue.invalidatedBy.reason": "contradiction",
-		})
+			const source = await structuredMemCollection(db, PREFIX).findOne({
+				agentId,
+				scope: "agent",
+				scopeRef,
+				type: "fact",
+				key: { $ne: targetKey },
+			})
+			const target = await structuredMemCollection(db, PREFIX).findOne({
+				agentId,
+				scope: "agent",
+				scopeRef,
+				type: "fact",
+				key: targetKey,
+			})
+			const targetRevisions = await structuredMemRevisionsCollection(
+				db,
+				PREFIX,
+			).countDocuments({
+				agentId,
+				scope: "agent",
+				scopeRef,
+				type: "fact",
+				key: targetKey,
+			})
+			const contradictionAudits = await mutationsCollection(
+				db,
+				PREFIX,
+			).countDocuments({
+				agentId,
+				collectionName: "structured_mem",
+				operation: "invalidate",
+				"newValue.invalidatedBy.reason": "contradiction",
+			})
 
-		expect(contradictionCalls).toBe(1)
-		await expect(
-			memoryJobsCollection(db, PREFIX).findOne({ jobId, agentId }),
-		).resolves.toMatchObject({ status: "completed" })
-		if (correction === "none") {
-			expect(source).toMatchObject({
-				value: sourceValue,
-				revision: 1,
-				state: "active",
-			})
-			expect(target).toMatchObject({
-				value: targetValue,
-				revision: 2,
-				state: "invalidated",
-				invalidatedBy: {
-					reason: "contradiction",
-					byValue: sourceValue,
-				},
-			})
-			expect(targetRevisions).toBe(1)
-			expect(contradictionAudits).toBe(1)
-		} else {
-			expect(source).toMatchObject({
-				value: correction === "source" ? correctedSourceValue : sourceValue,
-				revision: correction === "source" ? 2 : 1,
-				state: "active",
-			})
-			expect(target).toMatchObject({
-				value: correction === "target" ? correctedTargetValue : targetValue,
-				revision: correction === "target" ? 2 : 1,
-				state: "active",
-			})
-			expect(target?.invalidatedBy).toBeUndefined()
-			expect(targetRevisions).toBe(correction === "target" ? 1 : 0)
-			expect(contradictionAudits).toBe(0)
-		}
-	})
+			expect(contradictionCalls).toBe(1)
+			await expect(
+				memoryJobsCollection(db, PREFIX).findOne({ jobId, agentId }),
+			).resolves.toMatchObject({ status: "completed" })
+			if (correction === "none") {
+				expect(source).toMatchObject({
+					value: sourceValue,
+					revision: 1,
+					state: "active",
+				})
+				expect(target).toMatchObject({
+					value: targetValue,
+					revision: 2,
+					state: "invalidated",
+					invalidatedBy: {
+						reason: "contradiction",
+						byValue: sourceValue,
+					},
+				})
+				expect(targetRevisions).toBe(1)
+				expect(contradictionAudits).toBe(1)
+			} else {
+				expect(source).toMatchObject({
+					value: correction === "source" ? correctedSourceValue : sourceValue,
+					revision: correction === "source" ? 2 : 1,
+					state: "active",
+				})
+				expect(target).toMatchObject({
+					value: correction === "target" ? correctedTargetValue : targetValue,
+					revision: correction === "target" ? 2 : 1,
+					state: "active",
+				})
+				expect(target?.invalidatedBy).toBeUndefined()
+				expect(targetRevisions).toBe(correction === "target" ? 1 : 0)
+				expect(contradictionAudits).toBe(0)
+			}
+		},
+	)
 
 	it("retries an aborted effect batch without repeating provider work", async () => {
 		const db = client.db(TEST_DB)

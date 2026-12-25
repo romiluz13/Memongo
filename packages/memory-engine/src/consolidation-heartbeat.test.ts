@@ -95,20 +95,16 @@ describe("consolidation heartbeat lifetime", () => {
 		await heartbeat.stop()
 		expect(vi.getTimerCount()).toBe(0)
 	})
-	it.each([
-		0,
-		-1,
-		2.5,
-		2999,
-		Number.NaN,
-		Number.POSITIVE_INFINITY,
-	])("does not create a fast timer for duration %s", async (leaseMs) => {
-		const renew = vi.fn(async () => {})
-		const heartbeat = startConsolidationHeartbeat({ leaseMs, renew })
-		expect(vi.getTimerCount()).toBe(0)
-		await heartbeat.stop()
-		expect(renew).not.toHaveBeenCalled()
-	})
+	it.each([0, -1, 2.5, 2999, Number.NaN, Number.POSITIVE_INFINITY])(
+		"does not create a fast timer for duration %s",
+		async (leaseMs) => {
+			const renew = vi.fn(async () => {})
+			const heartbeat = startConsolidationHeartbeat({ leaseMs, renew })
+			expect(vi.getTimerCount()).toBe(0)
+			await heartbeat.stop()
+			expect(renew).not.toHaveBeenCalled()
+		},
+	)
 	it("caps huge timer delays instead of letting Node reset them to one millisecond", async () => {
 		const renew = vi.fn(async () => {})
 		const heartbeat = startConsolidationHeartbeat({

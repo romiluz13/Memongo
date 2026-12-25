@@ -95,104 +95,96 @@ function request(path: string, body: unknown, token = "fixture-admin") {
 		}),
 	})
 }
-it.each(
-	cases,
-)("$path classifies a real structured revision conflict without raw detail or a delay", async ({
-	path,
-	body,
-	mock,
-}) => {
-	const error = new StructuredMemoryRevisionConflictError(
-		"private key canary 98765",
-	)
-	expect(error.hasErrorLabel("TransientTransactionError")).toBe(true)
-	mock.mockRejectedValue(error)
-	const res = await request(path, body)
-	expect(res.status).toBe(409)
-	expect(await res.json()).toEqual({
-		error: { code: "STRUCTURED_MEMORY_REVISION_CONFLICT", message },
-	})
-	expect(res.headers.get("Retry-After")).toBeNull()
-	expect(mock).toHaveBeenCalledTimes(1)
-	expect(console.error).not.toHaveBeenCalled()
-})
-it.each(
-	cases,
-)("$path preserves generic transient, unknown commit, timeout and non-Error handling", async ({
-	path,
-	body,
-	mock,
-}) => {
-	const transient = new MongoServerError({
-		message: "native WriteConflict",
-		code: 112,
-	})
-	transient.addErrorLabel("TransientTransactionError")
-	const commit = new MongoServerError({ message: "unknown commit" })
-	commit.addErrorLabel("UnknownTransactionCommitResult")
-	const timeout = new MongoOperationTimeoutError("timeout", {
-		cause: new StructuredMemoryRevisionConflictError("cause only"),
-	})
-	timeout.addErrorLabel("TransientTransactionError")
-	for (const reason of [
-		transient,
-		commit,
-		timeout,
-		new Error("ordinary"),
-		{ name: "StructuredMemoryRevisionConflictError" },
-		Object.assign(new Error("near miss"), {
-			name: "StructuredMemoryRevisionConflictError ",
-		}),
-	]) {
-		mock.mockRejectedValueOnce(reason)
-		expect((await request(path, body)).status).toBe(500)
-	}
-	expect(mock).toHaveBeenCalledTimes(6)
-})
-it.each(
-	cases,
-)("$path preserves authentication, validation and success", async ({
-	path,
-	body,
-	mock,
-}) => {
-	expect((await request(path, body, "wrong")).status).toBe(401)
-	expect((await request(path, {})).status).toBe(400)
-	expect(mock).not.toHaveBeenCalled()
-	mock.mockResolvedValueOnce({ id: "memory", upserted: true })
-	expect((await request(path, body)).status).toBe(200)
-	expect(mock).toHaveBeenCalledTimes(1)
-})
-it.each(
-	cases,
-)("$path documents the structured conflict in the generated specification", ({
-	path,
-}) => {
-	const operation = (
-		openApiSpec.paths as unknown as Record<
-			string,
-			{
-				post: {
-					responses: Record<
-						string,
-						{
-							description?: string
-							content?: { "application/json"?: { schema?: { $ref?: string } } }
-							headers?: unknown
-						}
-					>
+it.each(cases)(
+	"$path classifies a real structured revision conflict without raw detail or a delay",
+	async ({ path, body, mock }) => {
+		const error = new StructuredMemoryRevisionConflictError(
+			"private key canary 98765",
+		)
+		expect(error.hasErrorLabel("TransientTransactionError")).toBe(true)
+		mock.mockRejectedValue(error)
+		const res = await request(path, body)
+		expect(res.status).toBe(409)
+		expect(await res.json()).toEqual({
+			error: { code: "STRUCTURED_MEMORY_REVISION_CONFLICT", message },
+		})
+		expect(res.headers.get("Retry-After")).toBeNull()
+		expect(mock).toHaveBeenCalledTimes(1)
+		expect(console.error).not.toHaveBeenCalled()
+	},
+)
+it.each(cases)(
+	"$path preserves generic transient, unknown commit, timeout and non-Error handling",
+	async ({ path, body, mock }) => {
+		const transient = new MongoServerError({
+			message: "native WriteConflict",
+			code: 112,
+		})
+		transient.addErrorLabel("TransientTransactionError")
+		const commit = new MongoServerError({ message: "unknown commit" })
+		commit.addErrorLabel("UnknownTransactionCommitResult")
+		const timeout = new MongoOperationTimeoutError("timeout", {
+			cause: new StructuredMemoryRevisionConflictError("cause only"),
+		})
+		timeout.addErrorLabel("TransientTransactionError")
+		for (const reason of [
+			transient,
+			commit,
+			timeout,
+			new Error("ordinary"),
+			{ name: "StructuredMemoryRevisionConflictError" },
+			Object.assign(new Error("near miss"), {
+				name: "StructuredMemoryRevisionConflictError ",
+			}),
+		]) {
+			mock.mockRejectedValueOnce(reason)
+			expect((await request(path, body)).status).toBe(500)
+		}
+		expect(mock).toHaveBeenCalledTimes(6)
+	},
+)
+it.each(cases)(
+	"$path preserves authentication, validation and success",
+	async ({ path, body, mock }) => {
+		expect((await request(path, body, "wrong")).status).toBe(401)
+		expect((await request(path, {})).status).toBe(400)
+		expect(mock).not.toHaveBeenCalled()
+		mock.mockResolvedValueOnce({ id: "memory", upserted: true })
+		expect((await request(path, body)).status).toBe(200)
+		expect(mock).toHaveBeenCalledTimes(1)
+	},
+)
+it.each(cases)(
+	"$path documents the structured conflict in the generated specification",
+	({ path }) => {
+		const operation = (
+			openApiSpec.paths as unknown as Record<
+				string,
+				{
+					post: {
+						responses: Record<
+							string,
+							{
+								description?: string
+								content?: {
+									"application/json"?: { schema?: { $ref?: string } }
+								}
+								headers?: unknown
+							}
+						>
+					}
 				}
-			}
-		>
-	)[path].post
-	expect(operation.responses["409"]?.description).toContain(
-		"STRUCTURED_MEMORY_REVISION_CONFLICT",
-	)
-	expect(
-		operation.responses["409"]?.content?.["application/json"]?.schema?.$ref,
-	).toBe(API_ERROR_OPENAPI_REF)
-	expect(operation.responses["409"]?.headers).toBeUndefined()
-})
+			>
+		)[path].post
+		expect(operation.responses["409"]?.description).toContain(
+			"STRUCTURED_MEMORY_REVISION_CONFLICT",
+		)
+		expect(
+			operation.responses["409"]?.content?.["application/json"]?.schema?.$ref,
+		).toBe(API_ERROR_OPENAPI_REF)
+		expect(operation.responses["409"]?.headers).toBeUndefined()
+	},
+)
 it("keeps the permanent lifecycle conflict code and quarantine disposition", async () => {
 	for (const { path, body, mock } of cases.slice(1)) {
 		mock.mockRejectedValueOnce(

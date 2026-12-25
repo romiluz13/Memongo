@@ -201,14 +201,17 @@ describe("configured MongoDB connection inputs bind run identity", () => {
 		["heartbeatFrequencyMs", 5_000],
 		["serverMonitoringMode", "stream"],
 		["waitQueueTimeoutMs", 2_000],
-	])("refuses to resume across a configured %s change", async (option, value) => {
-		const run = produce()
-		const next = produce({ [option]: value })
-		expect(next.configurationHash).not.toBe(run.configurationHash)
-		await expect(
-			resume(checkpoint(run), next.configurationHash),
-		).rejects.toThrow("configuration hash does not match")
-	})
+	])(
+		"refuses to resume across a configured %s change",
+		async (option, value) => {
+			const run = produce()
+			const next = produce({ [option]: value })
+			expect(next.configurationHash).not.toBe(run.configurationHash)
+			await expect(
+				resume(checkpoint(run), next.configurationHash),
+			).rejects.toThrow("configuration hash does not match")
+		},
+	)
 
 	it("keeps a b02-keyed-v1 manifest without connection inputs historical", async () => {
 		const stored = checkpoint(produce())

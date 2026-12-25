@@ -153,22 +153,25 @@ describe("derived memory from a message past the 1,024-clause limit", () => {
 	it.each([
 		["fact", "assistant", words, body],
 		["whole-message claim", "user", `My ${words}`, `My ${words}`],
-	] as const)("completes for a provider %s of that size", async (_, role, fact, text) => {
-		const provider: EnrichmentProvider = {
-			name: "stub",
-			chatCompletion: async (params) =>
-				JSON.stringify(params.messages).includes("validFrom")
-					? { content: JSON.stringify({ validFrom: null, validTo: null }) }
-					: { content: JSON.stringify({ facts: [fact] }) },
-		}
-		await expect(
-			prepareDerivedMemoryPromotion({
-				db,
-				prefix,
-				event: { ...event(role), body: text },
-				provider,
-				model: "stub",
-			}),
-		).resolves.toBeTruthy()
-	})
+	] as const)(
+		"completes for a provider %s of that size",
+		async (_, role, fact, text) => {
+			const provider: EnrichmentProvider = {
+				name: "stub",
+				chatCompletion: async (params) =>
+					JSON.stringify(params.messages).includes("validFrom")
+						? { content: JSON.stringify({ validFrom: null, validTo: null }) }
+						: { content: JSON.stringify({ facts: [fact] }) },
+			}
+			await expect(
+				prepareDerivedMemoryPromotion({
+					db,
+					prefix,
+					event: { ...event(role), body: text },
+					provider,
+					model: "stub",
+				}),
+			).resolves.toBeTruthy()
+		},
+	)
 })

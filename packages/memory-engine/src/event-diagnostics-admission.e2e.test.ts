@@ -171,25 +171,25 @@ afterAll(async () => {
 		await client.close()
 	}
 })
-it.each([
-	false,
-	true,
-])("fresh event run rows commit same counts batch=%s", async (batch) => {
-	const e = entry()
-	await write(e, batch)
-	const actual = await rows(e.agentId),
-		gate = await readErasureGate({ db, prefix, agentId: e.agentId })
-	expect(actual.coverage).toHaveLength(1)
-	expect(actual.ingest).toHaveLength(1)
-	expect(actual.coverage[0]?.lanes["raw-window"].count).toBe(batch ? 2 : 1)
-	expect(actual.ingest[0]).toMatchObject({
-		source: "event-write",
-		status: "ok",
-		itemsProcessed: batch ? 2 : 1,
-		itemsFailed: 0,
-	})
-	expect(gate?.serial).toBe(batch ? 2 : 1)
-})
+it.each([false, true])(
+	"fresh event run rows commit same counts batch=%s",
+	async (batch) => {
+		const e = entry()
+		await write(e, batch)
+		const actual = await rows(e.agentId),
+			gate = await readErasureGate({ db, prefix, agentId: e.agentId })
+		expect(actual.coverage).toHaveLength(1)
+		expect(actual.ingest).toHaveLength(1)
+		expect(actual.coverage[0]?.lanes["raw-window"].count).toBe(batch ? 2 : 1)
+		expect(actual.ingest[0]).toMatchObject({
+			source: "event-write",
+			status: "ok",
+			itemsProcessed: batch ? 2 : 1,
+			itemsFailed: 0,
+		})
+		expect(gate?.serial).toBe(batch ? 2 : 1)
+	},
+)
 it("erasure before the batch ingest run prevents resurrection and preserves receipts", async () => {
 	const e = entry(),
 		barrier = eraseBeforeBatchIngestRun(e.agentId)
@@ -201,25 +201,25 @@ it("erasure before the batch ingest run prevents resurrection and preserves rece
 	)
 	expect(await eventCount(e.agentId)).toBe(0)
 })
-it.each([
-	"coverage",
-	"ingest",
-] as const)("a failed %s row fails the single write and stores nothing", async (tail) => {
-	const e = entry()
-	failRunRow(tail)
-	await expect(
-		e.ops.writeConversationEvent({
-			role: "user",
-			body: "Original durable event",
-			scope: "agent",
-		}),
-	).rejects.toThrow("E125 diagnostic failed")
-	expect(await rows(e.agentId)).toEqual({ coverage: [], ingest: [] })
-	expect(await eventCount(e.agentId)).toBe(0)
-	expect(
-		(await readErasureGate({ db, prefix, agentId: e.agentId }))?.serial,
-	).toBe(0)
-})
+it.each(["coverage", "ingest"] as const)(
+	"a failed %s row fails the single write and stores nothing",
+	async (tail) => {
+		const e = entry()
+		failRunRow(tail)
+		await expect(
+			e.ops.writeConversationEvent({
+				role: "user",
+				body: "Original durable event",
+				scope: "agent",
+			}),
+		).rejects.toThrow("E125 diagnostic failed")
+		expect(await rows(e.agentId)).toEqual({ coverage: [], ingest: [] })
+		expect(await eventCount(e.agentId)).toBe(0)
+		expect(
+			(await readErasureGate({ db, prefix, agentId: e.agentId }))?.serial,
+		).toBe(0)
+	},
+)
 it("a failed coverage row fails the batch, which records a failed ingest run", async () => {
 	const e = entry()
 	failRunRow("coverage")
@@ -247,48 +247,48 @@ it("a failed batch ingest run rolls back its serial and preserves receipts", asy
 	).toBe(1)
 	expect(await eventCount(e.agentId)).toBe(2)
 })
-it.each([
-	false,
-	true,
-])("write replay does not double counters or runs erased=%s", async (erased) => {
-	const e = entry(),
-		start = client.startSession.bind(client)
-	let explicit = 0,
-		attempts = 0
-	vi.spyOn(client, "startSession").mockImplementation((...args) => {
-		const session = start(...args)
-		if (session.explicit && ++explicit === 1) {
-			const commit = session.commitTransaction.bind(session)
-			vi.spyOn(session, "commitTransaction").mockImplementation(
-				async (...args) => {
-					if (++attempts === 1) {
-						await session.abortTransaction()
-						if (erased) await erase(e.agentId)
-						throw new MongoServerError({
-							message: "E125 replay",
-							code: 112,
-							errorLabels: ["TransientTransactionError"],
-						})
-					}
-					return commit(...args)
-				},
-			)
+it.each([false, true])(
+	"write replay does not double counters or runs erased=%s",
+	async (erased) => {
+		const e = entry(),
+			start = client.startSession.bind(client)
+		let explicit = 0,
+			attempts = 0
+		vi.spyOn(client, "startSession").mockImplementation((...args) => {
+			const session = start(...args)
+			if (session.explicit && ++explicit === 1) {
+				const commit = session.commitTransaction.bind(session)
+				vi.spyOn(session, "commitTransaction").mockImplementation(
+					async (...args) => {
+						if (++attempts === 1) {
+							await session.abortTransaction()
+							if (erased) await erase(e.agentId)
+							throw new MongoServerError({
+								message: "E125 replay",
+								code: 112,
+								errorLabels: ["TransientTransactionError"],
+							})
+						}
+						return commit(...args)
+					},
+				)
+			}
+			return session
+		})
+		if (erased) await expect(write(e, false)).rejects.toThrow()
+		else await write(e, false)
+		const actual = await rows(e.agentId),
+			gate = await readErasureGate({ db, prefix, agentId: e.agentId })
+		if (erased) {
+			expect(actual).toEqual({ coverage: [], ingest: [] })
+			expect(await eventCount(e.agentId)).toBe(0)
+			expect(gate?.epoch).toBe(1)
+			expect(attempts).toBe(1)
+		} else {
+			expect(actual.coverage[0]?.lanes["raw-window"].count).toBe(1)
+			expect(actual.ingest).toHaveLength(1)
+			expect(gate?.serial).toBe(1)
+			expect(attempts).toBe(2)
 		}
-		return session
-	})
-	if (erased) await expect(write(e, false)).rejects.toThrow()
-	else await write(e, false)
-	const actual = await rows(e.agentId),
-		gate = await readErasureGate({ db, prefix, agentId: e.agentId })
-	if (erased) {
-		expect(actual).toEqual({ coverage: [], ingest: [] })
-		expect(await eventCount(e.agentId)).toBe(0)
-		expect(gate?.epoch).toBe(1)
-		expect(attempts).toBe(1)
-	} else {
-		expect(actual.coverage[0]?.lanes["raw-window"].count).toBe(1)
-		expect(actual.ingest).toHaveLength(1)
-		expect(gate?.serial).toBe(1)
-		expect(attempts).toBe(2)
-	}
-})
+	},
+)

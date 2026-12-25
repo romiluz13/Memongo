@@ -63,10 +63,7 @@ function clampListLimit(limit?: number): number {
 }
 
 export type QuarantineStatus =
-	| "pending-review"
-	| "promoting"
-	| "promoted"
-	| "rejected"
+	"pending-review" | "promoting" | "promoted" | "rejected"
 
 /**
  * W12: a promote claim holds the row in the intermediate "promoting" state

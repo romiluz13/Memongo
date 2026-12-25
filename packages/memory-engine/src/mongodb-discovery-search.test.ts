@@ -152,14 +152,17 @@ describe("no content RegExp in discovery", () => {
 		["contradiction-report", "redis"],
 		["what-changed", undefined],
 		["contradiction-report", undefined],
-	] as const)("%s with query %s issues no regex, wildcard, text or lookup", async (kind, query) => {
-		await run(kind, query)
-		const issued = model.calls.filter((call) =>
-			["find", "aggregate", "findOne"].includes(call.method),
-		)
-		expect(issued.length).toBeGreaterThan(0)
-		expect(findContentMatchers(issued.map((call) => call.args))).toEqual([])
-	})
+	] as const)(
+		"%s with query %s issues no regex, wildcard, text or lookup",
+		async (kind, query) => {
+			await run(kind, query)
+			const issued = model.calls.filter((call) =>
+				["find", "aggregate", "findOne"].includes(call.method),
+			)
+			expect(issued.length).toBeGreaterThan(0)
+			expect(findContentMatchers(issued.map((call) => call.args))).toEqual([])
+		},
+	)
 
 	it("searches for every query-driven kind and lists canonically without a query", async () => {
 		await run("what-changed")

@@ -186,58 +186,57 @@ it("selected old summary cannot recreate canonical episode after erasure", async
 		erased,
 	)
 })
-it.each([
-	"few-events",
-	"few-conversational",
-	"failed",
-])("old %s diagnostic cannot reappear", async (mode) => {
-	const e = await entry()
-	let erased: Awaited<ReturnType<typeof erase>> | undefined
-	if (mode === "failed") {
-		await expect(
-			material(e, async () => {
-				erased = await erase(e.agentId)
-				throw new Error("E127a summary failure")
-			}),
-		).rejects.toThrow("E127a summary failure")
-	} else {
-		const insert = Collection.prototype.insertOne
-		beforeFence(1, async () => {
-			erased = await erase(e.agentId)
-		})
-		vi.spyOn(Collection.prototype, "insertOne").mockImplementation(
-			async function (this: Collection, doc, options) {
-				if (
-					this.collectionName === `${prefix}projection_runs` &&
-					!options?.session
-				)
+it.each(["few-events", "few-conversational", "failed"])(
+	"old %s diagnostic cannot reappear",
+	async (mode) => {
+		const e = await entry()
+		let erased: Awaited<ReturnType<typeof erase>> | undefined
+		if (mode === "failed") {
+			await expect(
+				material(e, async () => {
 					erased = await erase(e.agentId)
-				return insert.call(this, doc, options)
-			},
-		)
-		const params = {
-			db,
-			prefix,
-			agentId: e.agentId,
-			scope: "agent" as const,
-			scopeRef: `agent:${e.agentId}`,
-			admission: e.admission,
-			type: "thread" as const,
-			timeRange: { start: e.events[0].timestamp, end: e.events[1].timestamp },
-			events:
-				mode === "few-events"
-					? [e.events[0]]
-					: e.events.map((x) => ({ ...x, role: "system" })),
-			summarizer: heuristicEpisodeSummarizer,
+					throw new Error("E127a summary failure")
+				}),
+			).rejects.toThrow("E127a summary failure")
+		} else {
+			const insert = Collection.prototype.insertOne
+			beforeFence(1, async () => {
+				erased = await erase(e.agentId)
+			})
+			vi.spyOn(Collection.prototype, "insertOne").mockImplementation(
+				async function (this: Collection, doc, options) {
+					if (
+						this.collectionName === `${prefix}projection_runs` &&
+						!options?.session
+					)
+						erased = await erase(e.agentId)
+					return insert.call(this, doc, options)
+				},
+			)
+			const params = {
+				db,
+				prefix,
+				agentId: e.agentId,
+				scope: "agent" as const,
+				scopeRef: `agent:${e.agentId}`,
+				admission: e.admission,
+				type: "thread" as const,
+				timeRange: { start: e.events[0].timestamp, end: e.events[1].timestamp },
+				events:
+					mode === "few-events"
+						? [e.events[0]]
+						: e.events.map((x) => ({ ...x, role: "system" })),
+				summarizer: heuristicEpisodeSummarizer,
+			}
+			expect(await materializeEpisode(params)).toBeNull()
 		}
-		expect(await materializeEpisode(params)).toBeNull()
-	}
-	expect(await counts(e.agentId)).toEqual({ episodes: 0, runs: 0 })
-	expect(erased).toBeDefined()
-	expect(await readErasureGate({ db, prefix, agentId: e.agentId })).toEqual(
-		erased,
-	)
-})
+		expect(await counts(e.agentId)).toEqual({ episodes: 0, runs: 0 })
+		expect(erased).toBeDefined()
+		expect(await readErasureGate({ db, prefix, agentId: e.agentId })).toEqual(
+			erased,
+		)
+	},
+)
 it("old successful diagnostic cannot reappear after canonical commit", async () => {
 	const e = await entry()
 	let erased: Awaited<ReturnType<typeof erase>> | undefined
@@ -309,88 +308,93 @@ it("old cap cannot prune fresh post-erasure episodes", async () => {
 		erased,
 	)
 })
-it.each([
-	false,
-	true,
-])("old marker cannot stamp reimported same-ID event foreign=%s", async (foreign) => {
-	const e = await entry()
-	let erased: Awaited<ReturnType<typeof erase>> | undefined,
-		done = false
-	const action = async () => {
-		if (done) return
-		done = true
-		erased = await erase(e.agentId)
-		await writeEvent({
-			db: otherDb,
-			prefix,
-			event: {
-				...e.events[0],
-				agentId: foreign ? `other-${randomUUID()}` : e.agentId,
-				body: "Fresh reimport",
+it.each([false, true])(
+	"old marker cannot stamp reimported same-ID event foreign=%s",
+	async (foreign) => {
+		const e = await entry()
+		let erased: Awaited<ReturnType<typeof erase>> | undefined,
+			done = false
+		const action = async () => {
+			if (done) return
+			done = true
+			erased = await erase(e.agentId)
+			await writeEvent({
+				db: otherDb,
+				prefix,
+				event: {
+					...e.events[0],
+					agentId: foreign ? `other-${randomUUID()}` : e.agentId,
+					body: "Fresh reimport",
+				},
+			})
+		}
+		beforeFence(4, action)
+		const update = Collection.prototype.updateMany
+		vi.spyOn(Collection.prototype, "updateMany").mockImplementation(
+			async function (this: Collection, filter, changes, options) {
+				if (
+					this.collectionName === `${prefix}events` &&
+					!Array.isArray(changes) &&
+					Reflect.has(changes.$set ?? {}, "consolidatedAt") &&
+					!options?.session
+				)
+					await action()
+				return update.call(this, filter, changes, options)
 			},
+		)
+		await expect(auto(e)).rejects.toMatchObject({
+			code: "ERASURE_GATE_CONFLICT",
 		})
-	}
-	beforeFence(4, action)
-	const update = Collection.prototype.updateMany
-	vi.spyOn(Collection.prototype, "updateMany").mockImplementation(
-		async function (this: Collection, filter, changes, options) {
-			if (
-				this.collectionName === `${prefix}events` &&
-				!Array.isArray(changes) &&
-				Reflect.has(changes.$set ?? {}, "consolidatedAt") &&
-				!options?.session
-			)
-				await action()
-			return update.call(this, filter, changes, options)
-		},
-	)
-	await expect(auto(e)).rejects.toMatchObject({ code: "ERASURE_GATE_CONFLICT" })
-	expect(done).toBe(true)
-	const row = await db
-		.collection(`${prefix}events`)
-		.findOne({ eventId: e.events[0].eventId })
-	expect(row?.body).toBe("Fresh reimport")
-	expect(row?.consolidatedAt).toBeUndefined()
-	expect(erased).toBeDefined()
-	expect(await readErasureGate({ db, prefix, agentId: e.agentId })).toEqual(
-		erased,
-	)
-})
+		expect(done).toBe(true)
+		const row = await db
+			.collection(`${prefix}events`)
+			.findOne({ eventId: e.events[0].eventId })
+		expect(row?.body).toBe("Fresh reimport")
+		expect(row?.consolidatedAt).toBeUndefined()
+		expect(erased).toBeDefined()
+		expect(await readErasureGate({ db, prefix, agentId: e.agentId })).toEqual(
+			erased,
+		)
+	},
+)
 it.each([
 	["material", "owner"],
 	["auto", "owner"],
 	["material", "kind"],
 	["auto", "kind"],
-])("%s rejects wrong-%s carrier before any source read", async (mode, mismatch) => {
-	const e = await entry(),
-		find = vi.spyOn(Collection.prototype, "find")
-	const params = {
-		db,
-		prefix,
-		agentId: e.agentId,
-		scope: "agent" as const,
-		scopeRef: `agent:${e.agentId}`,
-		admission: {
-			...e.admission,
-			...(mismatch === "owner"
-				? { agentId: "foreign" }
-				: { kind: "erasure" as unknown as "admission" }),
-		},
-		type: "thread" as const,
-		timeRange: { start: e.events[0].timestamp, end: e.events[1].timestamp },
-		summarizer: heuristicEpisodeSummarizer,
-		force: true,
-	}
-	await expect(
-		mode === "material"
-			? materializeEpisode(params)
-			: checkAutoEpisodeTriggers(params),
-	).rejects.toMatchObject({ code: "ERASURE_GATE_CONFLICT" })
-	expect(find).not.toHaveBeenCalled()
-	expect(
-		(await readErasureGate({ db, prefix, agentId: e.agentId }))?.serial,
-	).toBe(0)
-})
+])(
+	"%s rejects wrong-%s carrier before any source read",
+	async (mode, mismatch) => {
+		const e = await entry(),
+			find = vi.spyOn(Collection.prototype, "find")
+		const params = {
+			db,
+			prefix,
+			agentId: e.agentId,
+			scope: "agent" as const,
+			scopeRef: `agent:${e.agentId}`,
+			admission: {
+				...e.admission,
+				...(mismatch === "owner"
+					? { agentId: "foreign" }
+					: { kind: "erasure" as unknown as "admission" }),
+			},
+			type: "thread" as const,
+			timeRange: { start: e.events[0].timestamp, end: e.events[1].timestamp },
+			summarizer: heuristicEpisodeSummarizer,
+			force: true,
+		}
+		await expect(
+			mode === "material"
+				? materializeEpisode(params)
+				: checkAutoEpisodeTriggers(params),
+		).rejects.toMatchObject({ code: "ERASURE_GATE_CONFLICT" })
+		expect(find).not.toHaveBeenCalled()
+		expect(
+			(await readErasureGate({ db, prefix, agentId: e.agentId }))?.serial,
+		).toBe(0)
+	},
+)
 it("admitted marker excludes a foreign owner without an epoch change", async () => {
 	const e = await entry()
 	beforeFence(4, async () => {
@@ -475,89 +479,91 @@ it("known-aborted canonical replay does not re-summarize or duplicate", async ()
 		(await readErasureGate({ db, prefix, agentId: e.agentId }))?.serial,
 	).toBe(3)
 })
-it.each([
-	false,
-	true,
-])("public write keeps original carrier into episode queue batch=%s", async (batch) => {
-	const agentId = `agent-${randomUUID()}`,
-		tasks: Array<() => Promise<void>> = []
-	const host = {
-		db,
-		prefix,
-		client,
-		agentId,
-		closed: false,
-		config: {
-			mongodb: {
-				embeddingMode: "manual",
-				episodes: { enabled: true, minEventsForEpisode: 2 },
+it.each([false, true])(
+	"public write keeps original carrier into episode queue batch=%s",
+	async (batch) => {
+		const agentId = `agent-${randomUUID()}`,
+			tasks: Array<() => Promise<void>> = []
+		const host = {
+			db,
+			prefix,
+			client,
+			agentId,
+			closed: false,
+			config: {
+				mongodb: {
+					embeddingMode: "manual",
+					episodes: { enabled: true, minEventsForEpisode: 2 },
+				},
 			},
-		},
-		workspaceDir: "/tmp/e127a-no-files",
-		writeQueue: Promise.resolve(),
-		writeQueueDepth: 0,
-		chunkCount: 0,
-		dirty: true,
-		memoryJobWorkerStopped: true,
-		memoryJobOperationContexts: new Map(),
-		shouldRunPostWriteDerivedWork: () => false,
-		enqueueDerivedWork: (fn: () => Promise<void>) => tasks.push(fn),
-		scheduleQueryCacheInvalidation: () => {},
-		startMemoryJobWorker: () => {},
-		wakeMemoryJobWorker: () => {},
-	}
-	const jobs = new MongoDBManagerJobsOps(host as unknown as MongoDBManagerHost)
-	Object.assign(host, {
-		schedulePostWriteDerivations: async (
-			params: Parameters<
-				MongoDBManagerJobsOps["schedulePostWriteDerivations"]
-			>[0],
-		) => {
-			host.shouldRunPostWriteDerivedWork = () => true
-			try {
-				await jobs.schedulePostWriteDerivations(params)
-			} finally {
-				host.shouldRunPostWriteDerivedWork = () => false
-			}
-		},
-	})
-	const writer = new MongoDBManagerWriteOps(
-			host as unknown as MongoDBManagerHost,
-		),
-		input = {
-			role: "user" as const,
-			body: "Queued source",
-			scope: "agent" as const,
+			workspaceDir: "/tmp/e127a-no-files",
+			writeQueue: Promise.resolve(),
+			writeQueueDepth: 0,
+			chunkCount: 0,
+			dirty: true,
+			memoryJobWorkerStopped: true,
+			memoryJobOperationContexts: new Map(),
+			shouldRunPostWriteDerivedWork: () => false,
+			enqueueDerivedWork: (fn: () => Promise<void>) => tasks.push(fn),
+			scheduleQueryCacheInvalidation: () => {},
+			startMemoryJobWorker: () => {},
+			wakeMemoryJobWorker: () => {},
 		}
-	if (batch)
-		await writer.writeConversationEventsBatch([
-			input,
-			{ ...input, body: "Queued second" },
-		])
-	else {
-		await writer.writeConversationEvent(input)
-		await writer.writeConversationEvent({ ...input, body: "Queued second" })
-	}
-	expect(tasks.length).toBeGreaterThan(0)
-	const original = await captureAdmissionToken({ db, prefix, agentId }),
-		erased = await erase(agentId)
-	for (const event of [0, 1].map((i) => ({
-		eventId: randomUUID(),
-		agentId,
-		role: "user" as const,
-		body: `Fresh event ${i}`,
-		timestamp: new Date(1780000000000 + i * 1000),
-		scope: "agent" as const,
-		scopeRef: `agent:${agentId}`,
-	})))
-		await writeEvent({ db: otherDb, prefix, event })
-	expect(original.epoch).toBe(0)
-	// The stale trigger surfaces the erasure conflict (#118); the manager's
-	// derived-work queue is what logs and drops it.
-	for (const task of tasks)
-		await expect(task()).rejects.toMatchObject({
-			code: "ERASURE_GATE_CONFLICT",
+		const jobs = new MongoDBManagerJobsOps(
+			host as unknown as MongoDBManagerHost,
+		)
+		Object.assign(host, {
+			schedulePostWriteDerivations: async (
+				params: Parameters<
+					MongoDBManagerJobsOps["schedulePostWriteDerivations"]
+				>[0],
+			) => {
+				host.shouldRunPostWriteDerivedWork = () => true
+				try {
+					await jobs.schedulePostWriteDerivations(params)
+				} finally {
+					host.shouldRunPostWriteDerivedWork = () => false
+				}
+			},
 		})
-	expect(await counts(agentId)).toEqual({ episodes: 0, runs: 0 })
-	expect(await readErasureGate({ db, prefix, agentId })).toEqual(erased)
-})
+		const writer = new MongoDBManagerWriteOps(
+				host as unknown as MongoDBManagerHost,
+			),
+			input = {
+				role: "user" as const,
+				body: "Queued source",
+				scope: "agent" as const,
+			}
+		if (batch)
+			await writer.writeConversationEventsBatch([
+				input,
+				{ ...input, body: "Queued second" },
+			])
+		else {
+			await writer.writeConversationEvent(input)
+			await writer.writeConversationEvent({ ...input, body: "Queued second" })
+		}
+		expect(tasks.length).toBeGreaterThan(0)
+		const original = await captureAdmissionToken({ db, prefix, agentId }),
+			erased = await erase(agentId)
+		for (const event of [0, 1].map((i) => ({
+			eventId: randomUUID(),
+			agentId,
+			role: "user" as const,
+			body: `Fresh event ${i}`,
+			timestamp: new Date(1780000000000 + i * 1000),
+			scope: "agent" as const,
+			scopeRef: `agent:${agentId}`,
+		})))
+			await writeEvent({ db: otherDb, prefix, event })
+		expect(original.epoch).toBe(0)
+		// The stale trigger surfaces the erasure conflict (#118); the manager's
+		// derived-work queue is what logs and drops it.
+		for (const task of tasks)
+			await expect(task()).rejects.toMatchObject({
+				code: "ERASURE_GATE_CONFLICT",
+			})
+		expect(await counts(agentId)).toEqual({ episodes: 0, runs: 0 })
+		expect(await readErasureGate({ db, prefix, agentId })).toEqual(erased)
+	},
+)

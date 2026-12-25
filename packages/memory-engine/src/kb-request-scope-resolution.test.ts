@@ -61,14 +61,17 @@ it.each([
 	[{ sessionKey: "run" }, "agent:owner"],
 	[{ scope: "global", scopeRef: "explicit" }, "explicit"],
 	[{ scope: "user", scopeRef: "user:one" }, "user:one"],
-] as const)("uses the requested KB partition for %j", async (options, reference) => {
-	const { manager, aggregate } = fixture()
-	await manager.searchKB("architecture", options as KBOptions)
-	expect(aggregate).toHaveBeenCalledOnce()
-	expect(vectorFilterOf(aggregate.mock.calls[0][0] as Document[])).toEqual({
-		scopeRef: reference,
-	})
-})
+] as const)(
+	"uses the requested KB partition for %j",
+	async (options, reference) => {
+		const { manager, aggregate } = fixture()
+		await manager.searchKB("architecture", options as KBOptions)
+		expect(aggregate).toHaveBeenCalledOnce()
+		expect(vectorFilterOf(aggregate.mock.calls[0][0] as Document[])).toEqual({
+			scopeRef: reference,
+		})
+	},
+)
 it("keeps omitted KB scope in the legacy agent partition under a user default", async () => {
 	vi.stubEnv("MEMONGO_DEFAULT_SCOPE", "user")
 	const { manager, aggregate } = fixture()
@@ -95,14 +98,17 @@ it.each([
 	{ scope: "session" },
 	{ scope: "user" },
 	{ scope: "tenant" },
-] as const)("rejects incomplete %j before any database access", async (options) => {
-	const { manager, collection, aggregate } = fixture()
-	await expect(
-		manager.searchKB("architecture", options as KBOptions),
-	).rejects.toThrow("scope requires")
-	expect(collection).not.toHaveBeenCalled()
-	expect(aggregate).not.toHaveBeenCalled()
-})
+] as const)(
+	"rejects incomplete %j before any database access",
+	async (options) => {
+		const { manager, collection, aggregate } = fixture()
+		await expect(
+			manager.searchKB("architecture", options as KBOptions),
+		).rejects.toThrow("scope requires")
+		expect(collection).not.toHaveBeenCalled()
+		expect(aggregate).not.toHaveBeenCalled()
+	},
+)
 it("keeps empty queries free of resolution and database access", async () => {
 	const { manager, collection } = fixture()
 	expect(

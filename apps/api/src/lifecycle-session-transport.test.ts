@@ -49,24 +49,24 @@ async function request(path: string, body: Record<string, unknown>) {
 	})
 }
 describe.each(routes)("$path session transport", ({ path, mock }) => {
-	it.each([
-		"body",
-		"entry",
-	])("maps %s sessionKey to sessionId", async (location) => {
-		expect(
-			(
-				await request(
-					path,
-					location === "body"
-						? { sessionKey: "session-one" }
-						: { entry: { sessionKey: "session-one" } },
-				)
-			).status,
-		).toBe(200)
-		expect(mock).toHaveBeenCalledWith(
-			expect.objectContaining({ sessionId: "session-one" }),
-		)
-	})
+	it.each(["body", "entry"])(
+		"maps %s sessionKey to sessionId",
+		async (location) => {
+			expect(
+				(
+					await request(
+						path,
+						location === "body"
+							? { sessionKey: "session-one" }
+							: { entry: { sessionKey: "session-one" } },
+					)
+				).status,
+			).toBe(200)
+			expect(mock).toHaveBeenCalledWith(
+				expect.objectContaining({ sessionId: "session-one" }),
+			)
+		},
+	)
 	it("keeps containerTag as an explicit reference", async () => {
 		expect((await request(path, { containerTag: "session:one" })).status).toBe(
 			200,
@@ -110,38 +110,34 @@ describe.each(routes)("$path session transport", ({ path, mock }) => {
 		).toBe(400)
 		expect(mock).not.toHaveBeenCalled()
 	})
-	it.each([
-		"body",
-		"entry",
-		"params",
-		"memory",
-		"handle",
-		"query",
-	])("forwards %s sessionId", async (location) => {
-		const coordinate = { sessionId: "session-one" }
-		const body = {
-			agentId: "agent1",
-			scope: "session",
-			kind: "what-changed",
-			...(location === "body"
-				? coordinate
-				: location === "query"
-					? {}
-					: { [location]: coordinate }),
-		}
-		const response = await new Hono()
-			.route("/v1", createV1Router())
-			.request(
-				`/v1/${path}${location === "query" ? "?sessionId=session-one" : ""}`,
-				{
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify(body),
-				},
+	it.each(["body", "entry", "params", "memory", "handle", "query"])(
+		"forwards %s sessionId",
+		async (location) => {
+			const coordinate = { sessionId: "session-one" }
+			const body = {
+				agentId: "agent1",
+				scope: "session",
+				kind: "what-changed",
+				...(location === "body"
+					? coordinate
+					: location === "query"
+						? {}
+						: { [location]: coordinate }),
+			}
+			const response = await new Hono()
+				.route("/v1", createV1Router())
+				.request(
+					`/v1/${path}${location === "query" ? "?sessionId=session-one" : ""}`,
+					{
+						method: "POST",
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify(body),
+					},
+				)
+			expect(response.status).toBe(200)
+			expect(mock).toHaveBeenCalledWith(
+				expect.objectContaining({ scope: "session", sessionId: "session-one" }),
 			)
-		expect(response.status).toBe(200)
-		expect(mock).toHaveBeenCalledWith(
-			expect.objectContaining({ scope: "session", sessionId: "session-one" }),
-		)
-	})
+		},
+	)
 })

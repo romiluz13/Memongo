@@ -81,37 +81,37 @@ afterAll(async () => {
 		await client.close()
 	}
 })
-it.each([
-	"embedding",
-	"llm",
-] as const)("rejects stale %s spend after completed erasure", async (kind) => {
-	const agentId = `stale-${randomUUID()}`,
-		admission = await captureAdmissionToken({ db, prefix, agentId })
-	expect((await deleteAllForAgent({ db, prefix, agentId })).status).toBe(
-		"complete",
-	)
-	const gate = await readErasureGate({ db, prefix, agentId })
-	let error: unknown
-	try {
-		await (kind === "embedding"
-			? embedding(agentId, 2, admission)
-			: llm(agentId, admission))
-	} catch (caught) {
-		error = caught
-	}
-	const rows = await ledger.find({ agentId }).toArray(),
-		afterGate = await readErasureGate({ db, prefix, agentId })
-	evidence(`stale-${kind}`, {
-		admission,
-		gate,
-		afterGate,
-		rows,
-		code: error instanceof Error ? Reflect.get(error, "code") : null,
-	})
-	expect(rows).toEqual([])
-	expect(error).toMatchObject({ code: "ERASURE_GATE_CONFLICT" })
-	expect(afterGate).toEqual(gate)
-})
+it.each(["embedding", "llm"] as const)(
+	"rejects stale %s spend after completed erasure",
+	async (kind) => {
+		const agentId = `stale-${randomUUID()}`,
+			admission = await captureAdmissionToken({ db, prefix, agentId })
+		expect((await deleteAllForAgent({ db, prefix, agentId })).status).toBe(
+			"complete",
+		)
+		const gate = await readErasureGate({ db, prefix, agentId })
+		let error: unknown
+		try {
+			await (kind === "embedding"
+				? embedding(agentId, 2, admission)
+				: llm(agentId, admission))
+		} catch (caught) {
+			error = caught
+		}
+		const rows = await ledger.find({ agentId }).toArray(),
+			afterGate = await readErasureGate({ db, prefix, agentId })
+		evidence(`stale-${kind}`, {
+			admission,
+			gate,
+			afterGate,
+			rows,
+			code: error instanceof Error ? Reflect.get(error, "code") : null,
+		})
+		expect(rows).toEqual([])
+		expect(error).toMatchObject({ code: "ERASURE_GATE_CONFLICT" })
+		expect(afterGate).toEqual(gate)
+	},
+)
 it("commits both fresh ledger counters with their gate serials", async () => {
 	const agentId = `fresh-${randomUUID()}`,
 		admission = await captureAdmissionToken({ db, prefix, agentId })

@@ -43,37 +43,34 @@ async function request(
 		})
 }
 describe("conversation recall merged session transport", () => {
-	it.each([
-		"entry",
-		"params",
-		"memory",
-		"handle",
-	])("forwards nested %s sessionId", async (key) => {
-		expect(
-			(await request({ [key]: { sessionId: "session-one" } })).status,
-		).toBe(200)
-		expect(bridge.memongoBridgeRecallConversation).toHaveBeenCalledWith(
-			expect.objectContaining({ scope: "session", sessionId: "session-one" }),
-		)
-	})
-	it.each([
-		"body",
-		"entry",
-		"query",
-	])("maps %s sessionKey to sessionId", async (location) => {
-		const response = await request(
-			location === "body"
-				? { sessionKey: "session-one" }
-				: location === "entry"
-					? { entry: { sessionKey: "session-one" } }
-					: {},
-			location === "query" ? "?sessionKey=session-one" : "",
-		)
-		expect(response.status).toBe(200)
-		expect(bridge.memongoBridgeRecallConversation).toHaveBeenCalledWith(
-			expect.objectContaining({ sessionId: "session-one" }),
-		)
-	})
+	it.each(["entry", "params", "memory", "handle"])(
+		"forwards nested %s sessionId",
+		async (key) => {
+			expect(
+				(await request({ [key]: { sessionId: "session-one" } })).status,
+			).toBe(200)
+			expect(bridge.memongoBridgeRecallConversation).toHaveBeenCalledWith(
+				expect.objectContaining({ scope: "session", sessionId: "session-one" }),
+			)
+		},
+	)
+	it.each(["body", "entry", "query"])(
+		"maps %s sessionKey to sessionId",
+		async (location) => {
+			const response = await request(
+				location === "body"
+					? { sessionKey: "session-one" }
+					: location === "entry"
+						? { entry: { sessionKey: "session-one" } }
+						: {},
+				location === "query" ? "?sessionKey=session-one" : "",
+			)
+			expect(response.status).toBe(200)
+			expect(bridge.memongoBridgeRecallConversation).toHaveBeenCalledWith(
+				expect.objectContaining({ sessionId: "session-one" }),
+			)
+		},
+	)
 	it("keeps sessionId precedence over sessionKey", async () => {
 		expect(
 			(await request({ sessionId: "id-one", sessionKey: "key-two" })).status,

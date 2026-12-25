@@ -130,15 +130,18 @@ describe("active slate salience on real MongoDB", () => {
 		expect(bundle.metadata.estimatedTokensUsed).toBeLessThanOrEqual(250)
 	})
 
-	it.each([
-		"critical",
-		"high",
-	])("keeps bounded newest-first selection within %s salience", async (salience) => {
-		const slate = await hydrateActiveSlate({ ...params(salience), maxItems: 6 })
-		expect(slate.items.map((item) => item.title)).toEqual(
-			[0, 1, 2, 3, 4, 5].map((index) => `${salience}-${index}`),
-		)
-	})
+	it.each(["critical", "high"])(
+		"keeps bounded newest-first selection within %s salience",
+		async (salience) => {
+			const slate = await hydrateActiveSlate({
+				...params(salience),
+				maxItems: 6,
+			})
+			expect(slate.items.map((item) => item.title)).toEqual(
+				[0, 1, 2, 3, 4, 5].map((index) => `${salience}-${index}`),
+			)
+		},
+	)
 
 	it("preserves owning scope, current validity, expiry and active-state filters", async () => {
 		expect(

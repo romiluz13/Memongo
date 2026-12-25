@@ -124,33 +124,33 @@ describe("OpenAI multipart user memory text", () => {
 		vi.restoreAllMocks()
 		vi.unstubAllGlobals()
 	})
-	it.each(cases)("extracts $name without changing provider messages", async ({
-		content,
-		text,
-	}) => {
-		const { client, create, context, write } = prepare()
-		const params: ChatCompletionCreateParamsNonStreaming = {
-			model: "fixture",
-			messages: [{ role: "user", content }],
-			temperature: 0.2,
-		}
-		const extra = { signal: new AbortController().signal }
-		const output = await client.chat.completions.create(params, extra)
-		expect(output).toBe(result)
-		expect(create.mock.calls[0]?.[0]).toEqual(params)
-		expect(create.mock.calls[0]?.[0]?.messages).toBe(params.messages)
-		expect(create.mock.calls[0]?.[1]).toBe(extra)
-		expect(context.mock.calls[0]?.[0]?.query).toBe(text)
-		expect(context.mock.calls[0]?.[0]?.mode).toBe(text ? "full" : "wake-up")
-		const user = write.mock.calls.filter(([input]) => input.role === "user")
-		expect(user.map(([input]) => input.body)).toEqual(text ? [text] : [])
-		expect(
-			write.mock.calls
-				.filter(([input]) => input.role === "assistant")
-				.map(([input]) => input.body),
-		).toEqual(["answer"])
-		expect(globalThis.fetch).not.toHaveBeenCalled()
-	})
+	it.each(cases)(
+		"extracts $name without changing provider messages",
+		async ({ content, text }) => {
+			const { client, create, context, write } = prepare()
+			const params: ChatCompletionCreateParamsNonStreaming = {
+				model: "fixture",
+				messages: [{ role: "user", content }],
+				temperature: 0.2,
+			}
+			const extra = { signal: new AbortController().signal }
+			const output = await client.chat.completions.create(params, extra)
+			expect(output).toBe(result)
+			expect(create.mock.calls[0]?.[0]).toEqual(params)
+			expect(create.mock.calls[0]?.[0]?.messages).toBe(params.messages)
+			expect(create.mock.calls[0]?.[1]).toBe(extra)
+			expect(context.mock.calls[0]?.[0]?.query).toBe(text)
+			expect(context.mock.calls[0]?.[0]?.mode).toBe(text ? "full" : "wake-up")
+			const user = write.mock.calls.filter(([input]) => input.role === "user")
+			expect(user.map(([input]) => input.body)).toEqual(text ? [text] : [])
+			expect(
+				write.mock.calls
+					.filter(([input]) => input.role === "assistant")
+					.map(([input]) => input.body),
+			).toEqual(["answer"])
+			expect(globalThis.fetch).not.toHaveBeenCalled()
+		},
+	)
 	it("keeps image-only latest user content from borrowing an older query", async () => {
 		const { client, context, write } = prepare()
 		await client.chat.completions.create({

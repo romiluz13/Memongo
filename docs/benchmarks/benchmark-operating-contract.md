@@ -6,13 +6,13 @@ but they must not be presented as official benchmark wins.
 
 ## Benchmark lanes
 
-| Lane | Purpose | Required trigger | Publishable? |
-| --- | --- | --- | --- |
-| Official retrieval | LongMemEval / LoCoMo retrieval quality | release candidate, retrieval algorithm changes, benchmark corpus changes | Yes, when dataset, build, MongoDB topology, embeddings, and command are recorded |
-| Diagnostic retrieval | Fast regression signal over legacy or custom query sets | every retrieval/search/scoring change | No, unless labeled as non-comparable diagnostics |
-| Conversation recall regression | Protect user-visible recall behavior | conversation recall, event schema, session/time filter, citation, or recall-plane changes | No, regression gate only |
-| Query governance | Surface candidate MongoDB query-shape settings | benchmark or operator-trace review | Advisory only |
-| Proof pack | Confirm build, tests, and live smoke readiness | release candidate | Yes, as release evidence |
+| Lane                           | Purpose                                                 | Required trigger                                                                          | Publishable?                                                                     |
+| ------------------------------ | ------------------------------------------------------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Official retrieval             | LongMemEval / LoCoMo retrieval quality                  | release candidate, retrieval algorithm changes, benchmark corpus changes                  | Yes, when dataset, build, MongoDB topology, embeddings, and command are recorded |
+| Diagnostic retrieval           | Fast regression signal over legacy or custom query sets | every retrieval/search/scoring change                                                     | No, unless labeled as non-comparable diagnostics                                 |
+| Conversation recall regression | Protect user-visible recall behavior                    | conversation recall, event schema, session/time filter, citation, or recall-plane changes | No, regression gate only                                                         |
+| Query governance               | Surface candidate MongoDB query-shape settings          | benchmark or operator-trace review                                                        | Advisory only                                                                    |
+| Proof pack                     | Confirm build, tests, and live smoke readiness          | release candidate                                                                         | Yes, as release evidence                                                         |
 
 ## Required commands
 
@@ -204,15 +204,15 @@ fallbacks.
 Only these exact values are accepted; any other value fails before scenario or
 provider work.
 
-| Value | Path | Answer request | Envelope |
-|---|---|---|---|
-| unset or `custom-v1` | Legacy harness | `QUESTION:` line, up to 20 passages as `[n] text` in rank order | `judgeVersion: "v1"` |
-| `custom-v2` | Legacy harness | custom-v1 plus the question date and each passage's date(s) and role | `judgeVersion: "v2"` |
-| `custom-v3` | Legacy harness | Reader units admitted under a 16,000 estimated-token budget, rendered as official dated sessions | `judgeVersion: "v3"`, `readerBudget` per case, `readerBudgetCalibration` |
-| `custom-v4` | Legacy harness | custom-v3's reader content under the v4 reader contract (system prompt and return line) | `judgeVersion: "v4"` (judge request identical to custom-v1 to v3), `readerBudget` per case, `readerBudgetCalibration` |
-| `custom-v5` | Legacy harness | custom-v4's answer requests; a chosen abstention (`empty-answer` attempt, no failure) is rendered as `I don't know` after the answer call | `judgeVersion: "v5"`, `readerBudget` per case, `readerBudgetCalibration` |
-| `official` | Durable sidecar path | Dated, chronological chain-of-note prompt; pinned judge | `official` block |
-| `custom-judge` | Durable sidecar path | As `official`, with a non-pinned judge | `customJudge` block |
+| Value                | Path                 | Answer request                                                                                                                            | Envelope                                                                                                              |
+| -------------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| unset or `custom-v1` | Legacy harness       | `QUESTION:` line, up to 20 passages as `[n] text` in rank order                                                                           | `judgeVersion: "v1"`                                                                                                  |
+| `custom-v2`          | Legacy harness       | custom-v1 plus the question date and each passage's date(s) and role                                                                      | `judgeVersion: "v2"`                                                                                                  |
+| `custom-v3`          | Legacy harness       | Reader units admitted under a 16,000 estimated-token budget, rendered as official dated sessions                                          | `judgeVersion: "v3"`, `readerBudget` per case, `readerBudgetCalibration`                                              |
+| `custom-v4`          | Legacy harness       | custom-v3's reader content under the v4 reader contract (system prompt and return line)                                                   | `judgeVersion: "v4"` (judge request identical to custom-v1 to v3), `readerBudget` per case, `readerBudgetCalibration` |
+| `custom-v5`          | Legacy harness       | custom-v4's answer requests; a chosen abstention (`empty-answer` attempt, no failure) is rendered as `I don't know` after the answer call | `judgeVersion: "v5"`, `readerBudget` per case, `readerBudgetCalibration`                                              |
+| `official`           | Durable sidecar path | Dated, chronological chain-of-note prompt; pinned judge                                                                                   | `official` block                                                                                                      |
+| `custom-judge`       | Durable sidecar path | As `official`, with a non-pinned judge                                                                                                    | `customJudge` block                                                                                                   |
 
 `custom-v2` changes one thing: the answer user content uses the official
 renderer's line format, in rank order. The system prompt, judge prompt and
@@ -925,7 +925,6 @@ For every benchmark-affecting PR or release candidate, record:
 
 Do not compare numbers from different corpora, embedding models, or MongoDB
 topologies without labeling the comparison as non-equivalent.
-
 
 ## Benchmark timestamp treatment and resume
 

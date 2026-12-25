@@ -331,25 +331,28 @@ describe("possessive fact grounding through actual promotion and persistence", (
 		["expired", { expiresAt: new Date(0) }],
 		["invalidated", { invalidAt: new Date(0) }],
 		["future-valid", { validAt: new Date("2099-01-01") }],
-	])("refuses persistence when prepared evidence is %s", async (_name, patch) => {
-		const f = fixture()
-		const args = {
-			db: f.db,
-			prefix: "test_",
-			event,
-			prefetchedLlmFacts: [FACT],
-		}
-		const prepared = await prepareDerivedMemoryPromotion(args)
-		expect(prepared.structuredCandidates).toHaveLength(1)
-		Object.assign(f.table("test_events")[1], patch)
-		const result = await persistPreparedDerivedMemoryPromotion({
-			...args,
-			prepared,
-			embeddingMode: "automated",
-		})
-		expect(result.structuredCreated).toBe(0)
-		expect(f.table("test_structured_mem")).toEqual([])
-	})
+	])(
+		"refuses persistence when prepared evidence is %s",
+		async (_name, patch) => {
+			const f = fixture()
+			const args = {
+				db: f.db,
+				prefix: "test_",
+				event,
+				prefetchedLlmFacts: [FACT],
+			}
+			const prepared = await prepareDerivedMemoryPromotion(args)
+			expect(prepared.structuredCandidates).toHaveLength(1)
+			Object.assign(f.table("test_events")[1], patch)
+			const result = await persistPreparedDerivedMemoryPromotion({
+				...args,
+				prepared,
+				embeddingMode: "automated",
+			})
+			expect(result.structuredCreated).toBe(0)
+			expect(f.table("test_structured_mem")).toEqual([])
+		},
+	)
 
 	it("refuses persistence when prepared evidence was removed", async () => {
 		const f = fixture()

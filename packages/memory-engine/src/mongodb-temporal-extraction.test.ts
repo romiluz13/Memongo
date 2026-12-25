@@ -114,17 +114,20 @@ describe("extractValidityFromText", () => {
 			"a validTo before its validFrom",
 			JSON.stringify({ validFrom: "2023-01-01", validTo: "2022-01-01" }),
 		],
-	])("rejects a response that is %s with a typed parse error", async (_label, content) => {
-		const { provider } = providerReturning(content)
-		await expect(
-			extractValidityFromText({
-				provider,
-				model: "m",
-				text: "The user moved recently.",
-				referenceTime: REFERENCE,
-			}),
-		).rejects.toBeInstanceOf(EnrichmentParseError)
-	})
+	])(
+		"rejects a response that is %s with a typed parse error",
+		async (_label, content) => {
+			const { provider } = providerReturning(content)
+			await expect(
+				extractValidityFromText({
+					provider,
+					model: "m",
+					text: "The user moved recently.",
+					referenceTime: REFERENCE,
+				}),
+			).rejects.toBeInstanceOf(EnrichmentParseError)
+		},
+	)
 
 	it("passes the reference date to the model so it can resolve relative expressions", async () => {
 		const { provider, calls } = providerReturning(

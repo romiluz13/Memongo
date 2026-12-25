@@ -60,8 +60,7 @@ export type ConversationReplayBatchTurn = ConversationReplayTurn & {
  * WriteConversationEventReceipt; a failed item never fails its siblings.
  */
 export type ConversationReplayReceipt =
-	| { ok: true }
-	| { ok: false; code?: string; message?: string }
+	{ ok: true } | { ok: false; code?: string; message?: string }
 
 function parseTimestamp(value?: string): Date | undefined {
 	if (!value) {

@@ -42,11 +42,7 @@ export type SearchStage =
 	| "explain"
 
 export type SearchLaneOutcomeStatus =
-	| "ok"
-	| "ok-empty"
-	| "not-applicable"
-	| "failed"
-	| "budget-denied"
+	"ok" | "ok-empty" | "not-applicable" | "failed" | "budget-denied"
 
 export type SearchFailureReason =
 	| "lane-unavailable"

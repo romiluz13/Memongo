@@ -56,26 +56,29 @@ describe.each(seams)("$name failure warning", (seam) => {
 		"message",
 		"numeric-code",
 		"string-code",
-	])("rejects with the original %s error and logs no memory content", async (kind) => {
-		const poison = vi.fn(() => {
-			throw new Error("conversion must not run")
-		})
-		let error: unknown = new Error(privateText)
-		if (kind === "symbol") error = Symbol(privateText)
-		if (kind === "toString") error = { toString: poison }
-		if (kind === "message")
-			Object.defineProperty(error, "message", { get: poison })
-		if (kind === "numeric-code") error = { message: privateText, code: 503 }
-		if (kind === "string-code")
-			error = { message: privateText, code: privateText }
-		const lines: string[] = []
-		vi.spyOn(console, "warn").mockImplementation((...args) => {
-			lines.push(args.join(" "))
-		})
-		await expect(seam.call(error)).rejects.toBe(error)
-		for (const line of lines) {
-			expect(line).not.toContain(privateText)
-		}
-		expect(poison).not.toHaveBeenCalled()
-	})
+	])(
+		"rejects with the original %s error and logs no memory content",
+		async (kind) => {
+			const poison = vi.fn(() => {
+				throw new Error("conversion must not run")
+			})
+			let error: unknown = new Error(privateText)
+			if (kind === "symbol") error = Symbol(privateText)
+			if (kind === "toString") error = { toString: poison }
+			if (kind === "message")
+				Object.defineProperty(error, "message", { get: poison })
+			if (kind === "numeric-code") error = { message: privateText, code: 503 }
+			if (kind === "string-code")
+				error = { message: privateText, code: privateText }
+			const lines: string[] = []
+			vi.spyOn(console, "warn").mockImplementation((...args) => {
+				lines.push(args.join(" "))
+			})
+			await expect(seam.call(error)).rejects.toBe(error)
+			for (const line of lines) {
+				expect(line).not.toContain(privateText)
+			}
+			expect(poison).not.toHaveBeenCalled()
+		},
+	)
 })

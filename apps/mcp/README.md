@@ -20,20 +20,20 @@ memongo-mcp
 
 ## Configuration
 
-| Variable                | Default                 | Description                                                            |
-| ----------------------- | ----------------------- | ---------------------------------------------------------------------- |
-| `MEMONGO_API_URL`       | `http://127.0.0.1:3847` | Base URL of the Memongo HTTP API.                                    |
-| `MEMONGO_API_KEY`       | —                       | API key sent as `Authorization: Bearer`.                               |
-| `MEMONGO_USER_ID`       | —                       | Pins the server to one user's memory. See [One user per server](#one-user-per-server). |
-| `MEMONGO_MCP_TRANSPORT` | `stdio`                 | `stdio` (default) or `http`.                                           |
-| `MEMONGO_MCP_HTTP_PORT` | `3110`                  | Port for the HTTP transport.                                           |
-| `MEMONGO_MCP_HTTP_HOST` | `127.0.0.1`             | Bind address for the HTTP transport.                                   |
-| `MEMONGO_MCP_AUTH_TOKEN` | —                     | Client credential for the HTTP transport (`Authorization: Bearer`). Required for non-loopback binds. |
-| `MEMONGO_MCP_ADMIN_TOKEN` | —                    | Optional admin credential; requests bearing it unlock admin tools (with `MEMONGO_MCP_ADMIN=1`). |
-| `MEMONGO_MCP_ALLOWED_HOSTS` | —                  | Comma-separated extra hostnames the `Host` header (and browser `Origin`) may carry; needed behind reverse proxies. |
-| `MEMONGO_MCP_ADMIN`     | off                     | `1`/`true` also registers admin/benchmark tools (status, jobs, traces, relevance/benchmark suites). |
-| `MEMONGO_MCP_ALIASES`   | off                     | `1`/`true` registers `memongo_recall_messages`. The `memongo_memory_*` and `memongo_import_conversation_history` aliases also require `MEMONGO_MCP_ADMIN=1` and the admin credential over authenticated HTTP. |
-| `MEMONGO_MCP_ALLOW_FORGET` | off                 | `1`/`true` also registers `memongo_forget`, which deletes memories for good. See [Forget and retract](#forget-and-retract). |
+| Variable                    | Default                 | Description                                                                                                                                                                                                   |
+| --------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MEMONGO_API_URL`           | `http://127.0.0.1:3847` | Base URL of the Memongo HTTP API.                                                                                                                                                                             |
+| `MEMONGO_API_KEY`           | —                       | API key sent as `Authorization: Bearer`.                                                                                                                                                                      |
+| `MEMONGO_USER_ID`           | —                       | Pins the server to one user's memory. See [One user per server](#one-user-per-server).                                                                                                                        |
+| `MEMONGO_MCP_TRANSPORT`     | `stdio`                 | `stdio` (default) or `http`.                                                                                                                                                                                  |
+| `MEMONGO_MCP_HTTP_PORT`     | `3110`                  | Port for the HTTP transport.                                                                                                                                                                                  |
+| `MEMONGO_MCP_HTTP_HOST`     | `127.0.0.1`             | Bind address for the HTTP transport.                                                                                                                                                                          |
+| `MEMONGO_MCP_AUTH_TOKEN`    | —                       | Client credential for the HTTP transport (`Authorization: Bearer`). Required for non-loopback binds.                                                                                                          |
+| `MEMONGO_MCP_ADMIN_TOKEN`   | —                       | Optional admin credential; requests bearing it unlock admin tools (with `MEMONGO_MCP_ADMIN=1`).                                                                                                               |
+| `MEMONGO_MCP_ALLOWED_HOSTS` | —                       | Comma-separated extra hostnames the `Host` header (and browser `Origin`) may carry; needed behind reverse proxies.                                                                                            |
+| `MEMONGO_MCP_ADMIN`         | off                     | `1`/`true` also registers admin/benchmark tools (status, jobs, traces, relevance/benchmark suites).                                                                                                           |
+| `MEMONGO_MCP_ALIASES`       | off                     | `1`/`true` registers `memongo_recall_messages`. The `memongo_memory_*` and `memongo_import_conversation_history` aliases also require `MEMONGO_MCP_ADMIN=1` and the admin credential over authenticated HTTP. |
+| `MEMONGO_MCP_ALLOW_FORGET`  | off                     | `1`/`true` also registers `memongo_forget`, which deletes memories for good. See [Forget and retract](#forget-and-retract).                                                                                   |
 
 By default only the 13 core tools are advertised (`memongo_search`,
 `memongo_search_detailed`, `memongo_add`, `memongo_write_event`,

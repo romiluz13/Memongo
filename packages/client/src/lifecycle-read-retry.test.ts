@@ -37,36 +37,38 @@ describe("lifecycle read retries", () => {
 		}
 	}
 
-	it.each(
-		methods,
-	)("retries %s on 503 with the identical unkeyed request", async (method) => {
-		const { client, fetchMock } = prepare([503, 200], 1)
-		const result = await client[method]({ handle })
-		expect(result).toEqual({ marker: "returned" })
-		expect(fetchMock).toHaveBeenCalledTimes(2)
-		const first = fetchMock.mock.calls[0]
-		const second = fetchMock.mock.calls[1]
-		expect(first?.[0]).toBe(
-			"http://127.0.0.1:3100/v1/lifecycle/" +
-				(method === "getLifecycleItem" ? "get" : "history"),
-		)
-		expect(second?.[0]).toBe(first?.[0])
-		expect(second?.[1]?.body).toBe(first?.[1]?.body)
-		expect(JSON.parse(String(first?.[1]?.body))).toEqual({ handle })
-		expect(
-			(first?.[1]?.headers as Record<string, string>)["Idempotency-Key"],
-		).toBeUndefined()
-	})
+	it.each(methods)(
+		"retries %s on 503 with the identical unkeyed request",
+		async (method) => {
+			const { client, fetchMock } = prepare([503, 200], 1)
+			const result = await client[method]({ handle })
+			expect(result).toEqual({ marker: "returned" })
+			expect(fetchMock).toHaveBeenCalledTimes(2)
+			const first = fetchMock.mock.calls[0]
+			const second = fetchMock.mock.calls[1]
+			expect(first?.[0]).toBe(
+				"http://127.0.0.1:3100/v1/lifecycle/" +
+					(method === "getLifecycleItem" ? "get" : "history"),
+			)
+			expect(second?.[0]).toBe(first?.[0])
+			expect(second?.[1]?.body).toBe(first?.[1]?.body)
+			expect(JSON.parse(String(first?.[1]?.body))).toEqual({ handle })
+			expect(
+				(first?.[1]?.headers as Record<string, string>)["Idempotency-Key"],
+			).toBeUndefined()
+		},
+	)
 
-	it.each(
-		methods,
-	)("caps %s repeated 429 responses at maxRetries", async (method) => {
-		const { client, fetchMock } = prepare([429], 2)
-		await expect(client[method]({ handle })).rejects.toMatchObject({
-			status: 429,
-		})
-		expect(fetchMock).toHaveBeenCalledTimes(3)
-	})
+	it.each(methods)(
+		"caps %s repeated 429 responses at maxRetries",
+		async (method) => {
+			const { client, fetchMock } = prepare([429], 2)
+			await expect(client[method]({ handle })).rejects.toMatchObject({
+				status: 429,
+			})
+			expect(fetchMock).toHaveBeenCalledTimes(3)
+		},
+	)
 
 	it.each(methods)("honors zero retries for %s", async (method) => {
 		const { client, fetchMock } = prepare([503, 200], 0)
@@ -76,15 +78,18 @@ describe("lifecycle read retries", () => {
 		expect(fetchMock).toHaveBeenCalledTimes(1)
 	})
 
-	it.each([
-		400, 403, 404, 409, 500,
-	])("does not retry unrelated HTTP %s failures", async (status) => {
-		for (const method of methods) {
-			const { client, fetchMock } = prepare([status, 200])
-			await expect(client[method]({ handle })).rejects.toMatchObject({ status })
-			expect(fetchMock).toHaveBeenCalledTimes(1)
-		}
-	})
+	it.each([400, 403, 404, 409, 500])(
+		"does not retry unrelated HTTP %s failures",
+		async (status) => {
+			for (const method of methods) {
+				const { client, fetchMock } = prepare([status, 200])
+				await expect(client[method]({ handle })).rejects.toMatchObject({
+					status,
+				})
+				expect(fetchMock).toHaveBeenCalledTimes(1)
+			}
+		},
+	)
 
 	it("keeps lifecycle mutation and search POST failures unretried", async () => {
 		const mutation = prepare([503, 200])

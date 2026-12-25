@@ -65,50 +65,58 @@ describe("an erasure in progress refuses a search read", () => {
 		["/v1/search-kb", "memongoBridgeSearchKBWithDegradation"],
 		["/v1/search", "memongoBridgeSearchWithDegradation"],
 		["/v1/search-detailed", "memongoBridgeSearchDetailed"],
-	] as const)("%s answers 409 ERASURE_IN_PROGRESS", async (path, bridgeCall) => {
-		bridge[bridgeCall].mockRejectedValue(erasureConflict())
+	] as const)(
+		"%s answers 409 ERASURE_IN_PROGRESS",
+		async (path, bridgeCall) => {
+			bridge[bridgeCall].mockRejectedValue(erasureConflict())
 
-		const res = await post(path)
+			const res = await post(path)
 
-		expect(res.status).toBe(409)
-		const json = (await res.json()) as {
-			error: { code: string; message: string }
-			results?: unknown
-		}
-		expect(json.error.code).toBe("ERASURE_IN_PROGRESS")
-		expect(json.results).toBeUndefined()
-		expect(JSON.stringify(json)).not.toContain("CANARY-QUERY-TEXT")
-	})
+			expect(res.status).toBe(409)
+			const json = (await res.json()) as {
+				error: { code: string; message: string }
+				results?: unknown
+			}
+			expect(json.error.code).toBe("ERASURE_IN_PROGRESS")
+			expect(json.results).toBeUndefined()
+			expect(JSON.stringify(json)).not.toContain("CANARY-QUERY-TEXT")
+		},
+	)
 
 	it.each([
 		["a query recall", { query: QUERY }],
 		["a chronological recall", {}],
-	] as const)("/v1/recall-conversation (%s) answers 409 ERASURE_IN_PROGRESS", async (_label, extra) => {
-		bridge.memongoBridgeRecallConversation.mockRejectedValue(erasureConflict())
+	] as const)(
+		"/v1/recall-conversation (%s) answers 409 ERASURE_IN_PROGRESS",
+		async (_label, extra) => {
+			bridge.memongoBridgeRecallConversation.mockRejectedValue(
+				erasureConflict(),
+			)
 
-		const res = await createApp().request("/v1/recall-conversation", {
-			method: "POST",
-			headers: {
-				"Content-Type": "application/json",
-				Authorization: "Bearer fixture-admin",
-			},
-			body: JSON.stringify({
-				agentId: "owner",
-				scope: "agent",
-				scopeRef: "agent:owner",
-				...extra,
-			}),
-		})
+			const res = await createApp().request("/v1/recall-conversation", {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					Authorization: "Bearer fixture-admin",
+				},
+				body: JSON.stringify({
+					agentId: "owner",
+					scope: "agent",
+					scopeRef: "agent:owner",
+					...extra,
+				}),
+			})
 
-		expect(res.status).toBe(409)
-		const json = (await res.json()) as {
-			error: { code: string }
-			results?: unknown
-		}
-		expect(json.error.code).toBe("ERASURE_IN_PROGRESS")
-		expect(json.results).toBeUndefined()
-		expect(JSON.stringify(json)).not.toContain("CANARY-QUERY-TEXT")
-	})
+			expect(res.status).toBe(409)
+			const json = (await res.json()) as {
+				error: { code: string }
+				results?: unknown
+			}
+			expect(json.error.code).toBe("ERASURE_IN_PROGRESS")
+			expect(json.results).toBeUndefined()
+			expect(JSON.stringify(json)).not.toContain("CANARY-QUERY-TEXT")
+		},
+	)
 
 	it("keeps an unrelated failure on the route's internal error", async () => {
 		bridge.memongoBridgeSearchKBWithDegradation.mockRejectedValue(

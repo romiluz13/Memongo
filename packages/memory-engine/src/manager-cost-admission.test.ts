@@ -48,48 +48,50 @@ const payload = {
 	scope: "agent" as const,
 }
 
-it.each([
-	false,
-	true,
-])("bills indexing inside the admitted write transaction batch=%s", async (batch) => {
-	const admission = {
-		kind: "admission" as const,
-		agentId: "agent-1",
-		epoch: 12,
-	}
-	vi.mocked(captureAdmissionToken).mockResolvedValueOnce(admission)
-	vi.mocked(writeEvent).mockResolvedValue({
-		eventId: "single",
-		timestamp: new Date(),
-		scopeRef: "agent:agent-1",
-	})
-	vi.mocked(projectEventChunk).mockResolvedValue({ chunkCreated: true })
-	vi.mocked(projectEventChunksBatch).mockResolvedValue([{ chunkCreated: true }])
-	const manager = buildMockManager({
-		closed: false,
-		chunkCount: 0,
-		shouldRunPostWriteDerivedWork: () => false,
-		bumpSourceHintVersion: () => {},
-		appendLedgerEntry: () => {},
-	})
-	if (batch)
-		await expect(
-			manager.writeConversationEventsBatch([payload]),
-		).resolves.toMatchObject([
-			{ ok: true, eventId: expect.any(String), chunkCreated: true },
-		])
-	else
-		await expect(manager.writeConversationEvent(payload)).resolves.toEqual({
+it.each([false, true])(
+	"bills indexing inside the admitted write transaction batch=%s",
+	async (batch) => {
+		const admission = {
+			kind: "admission" as const,
+			agentId: "agent-1",
+			epoch: 12,
+		}
+		vi.mocked(captureAdmissionToken).mockResolvedValueOnce(admission)
+		vi.mocked(writeEvent).mockResolvedValue({
 			eventId: "single",
-			chunkCreated: true,
+			timestamp: new Date(),
+			scopeRef: "agent:agent-1",
 		})
-	expect(recordEmbeddingSpendInSession).toHaveBeenCalledWith({
-		db: fakeDb,
-		prefix: fakePrefix,
-		agentId: "agent-1",
-		kind: "indexing",
-		units: 1,
-		session: expect.anything(),
-	})
-	expect(vi.mocked(withFencedWrite).mock.calls[0]?.[0].token).toBe(admission)
-})
+		vi.mocked(projectEventChunk).mockResolvedValue({ chunkCreated: true })
+		vi.mocked(projectEventChunksBatch).mockResolvedValue([
+			{ chunkCreated: true },
+		])
+		const manager = buildMockManager({
+			closed: false,
+			chunkCount: 0,
+			shouldRunPostWriteDerivedWork: () => false,
+			bumpSourceHintVersion: () => {},
+			appendLedgerEntry: () => {},
+		})
+		if (batch)
+			await expect(
+				manager.writeConversationEventsBatch([payload]),
+			).resolves.toMatchObject([
+				{ ok: true, eventId: expect.any(String), chunkCreated: true },
+			])
+		else
+			await expect(manager.writeConversationEvent(payload)).resolves.toEqual({
+				eventId: "single",
+				chunkCreated: true,
+			})
+		expect(recordEmbeddingSpendInSession).toHaveBeenCalledWith({
+			db: fakeDb,
+			prefix: fakePrefix,
+			agentId: "agent-1",
+			kind: "indexing",
+			units: 1,
+			session: expect.anything(),
+		})
+		expect(vi.mocked(withFencedWrite).mock.calls[0]?.[0].token).toBe(admission)
+	},
+)

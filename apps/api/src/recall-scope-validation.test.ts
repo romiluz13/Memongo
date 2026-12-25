@@ -63,17 +63,20 @@ describe("recall scope validation", () => {
 		{ scope: "agent" },
 		{ scopeRef: "agent:agent1" },
 		{ scope: "session", sessionId: "session1" },
-	])("refuses a recall without its full tenant %j instead of widening it", async (body) => {
-		const response = await request(body)
-		expect(response.status).toBe(400)
-		expect(await response.json()).toEqual({
-			error: {
-				code: "VALIDATION_ERROR",
-				message: "scope and scopeRef are required",
-			},
-		})
-		expect(bridge.memongoBridgeRecallConversation).not.toHaveBeenCalled()
-	})
+	])(
+		"refuses a recall without its full tenant %j instead of widening it",
+		async (body) => {
+			const response = await request(body)
+			expect(response.status).toBe(400)
+			expect(await response.json()).toEqual({
+				error: {
+					code: "VALIDATION_ERROR",
+					message: "scope and scopeRef are required",
+				},
+			})
+			expect(bridge.memongoBridgeRecallConversation).not.toHaveBeenCalled()
+		},
+	)
 	it.each([
 		[
 			{ roles: ["invalid"], scope: "invalid" },

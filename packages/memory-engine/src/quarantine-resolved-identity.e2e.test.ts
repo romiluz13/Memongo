@@ -125,39 +125,37 @@ describe("resolved quarantine identity under real MongoDB validation", () => {
 			structuredCandidate: { confidence: 0.7 },
 		})
 	})
-	it.each([
-		"user",
-		"tenant",
-		"session",
-		"workspace",
-	] as const)("holds ambiguous %s rows without changing MongoDB", async (scope) => {
-		const agentId = `legacy-${scope}`
-		const { quarantineId } = await insertQuarantinedForReview({
-			db,
-			prefix,
-			agentId,
-			content: "I prefer tabs over spaces",
-			scope,
-		})
-		const before = await quarantine.findOne({ quarantineId })
-		await expect(
-			promoteQuarantined({
+	it.each(["user", "tenant", "session", "workspace"] as const)(
+		"holds ambiguous %s rows without changing MongoDB",
+		async (scope) => {
+			const agentId = `legacy-${scope}`
+			const { quarantineId } = await insertQuarantinedForReview({
 				db,
 				prefix,
 				agentId,
-				quarantineId,
-				embeddingMode: "automated",
-			}),
-		).rejects.toMatchObject({
-			name: "QuarantineReviewError",
-			reason: "conflict",
-		})
-		expect(await quarantine.findOne({ quarantineId })).toEqual(before)
-		expect(await canonical.countDocuments({ agentId })).toBe(0)
-		expect(
-			await db
-				.collection(`${prefix}memory_mutations`)
-				.countDocuments({ agentId }),
-		).toBe(0)
-	})
+				content: "I prefer tabs over spaces",
+				scope,
+			})
+			const before = await quarantine.findOne({ quarantineId })
+			await expect(
+				promoteQuarantined({
+					db,
+					prefix,
+					agentId,
+					quarantineId,
+					embeddingMode: "automated",
+				}),
+			).rejects.toMatchObject({
+				name: "QuarantineReviewError",
+				reason: "conflict",
+			})
+			expect(await quarantine.findOne({ quarantineId })).toEqual(before)
+			expect(await canonical.countDocuments({ agentId })).toBe(0)
+			expect(
+				await db
+					.collection(`${prefix}memory_mutations`)
+					.countDocuments({ agentId }),
+			).toBe(0)
+		},
+	)
 })

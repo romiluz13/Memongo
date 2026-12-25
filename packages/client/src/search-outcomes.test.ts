@@ -84,22 +84,22 @@ describe("silent mode keeps degradation and adds code and outcomes", () => {
 		{ status: 503, code: "SEARCH_LANES_UNAVAILABLE" },
 		{ status: 503, code: "SEARCH_BUDGET_EXHAUSTED" },
 		{ status: 500, code: "SEARCH_LANES_FAILED" },
-	])("search swallows a $status $code with its marker", async ({
-		status,
-		code,
-	}) => {
-		stubResponse(status, failureBody(code))
+	])(
+		"search swallows a $status $code with its marker",
+		async ({ status, code }) => {
+			stubResponse(status, failureBody(code))
 
-		await expect(silentClient().search({ query: "q" })).resolves.toEqual({
-			results: [],
-			degradation: {
-				kind: "unavailable",
-				status,
-				code,
-				outcomes: FAILED_OUTCOMES,
-			},
-		})
-	})
+			await expect(silentClient().search({ query: "q" })).resolves.toEqual({
+				results: [],
+				degradation: {
+					kind: "unavailable",
+					status,
+					code,
+					outcomes: FAILED_OUTCOMES,
+				},
+			})
+		},
+	)
 
 	it("searchKB and searchDetailed carry the same marker", async () => {
 		stubResponse(503, failureBody("SEARCH_LANES_UNAVAILABLE"))

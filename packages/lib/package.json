@@ -1,10 +1,10 @@
 {
 	"name": "@memongo/lib",
-	"version": "4.0.0",
+	"version": "4.1.0",
 	"description": "Shared types and utilities for Memongo packages",
 	"type": "module",
 	"engines": {
-		"node": ">=20.19.0"
+		"node": ">=22.24.0"
 	},
 	"license": "Apache-2.0",
 	"repository": {
@@ -52,8 +52,9 @@
 		"prepublishOnly": "bun run build"
 	},
 	"devDependencies": {
-		"typescript": "^5.8.0",
-		"vitest": "^4.1.12"
+		"@typescript/typescript6": "^6.0.2",
+		"typescript": "^7.1.2",
+		"vitest": "^5.1.2"
 	},
 	"homepage": "https://github.com/romiluz13/memongo#readme",
 	"bugs": {

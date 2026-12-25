@@ -290,22 +290,25 @@ describe("LoCoMo sample-level rejections (table 3.1, OPEN-14 A)", () => {
 			sample("x", { conversation: { speaker_b: " Alice " } }),
 			"sample-invalid-speakers",
 		],
-	])("rejects a sample with %s and keeps its siblings at every position", async (_label, broken, reason) => {
-		for (const position of [0, 1, 2]) {
-			const document: unknown[] = [sample("a"), sample("b")]
-			document.splice(position, 0, broken)
-			const dataset = await load(document)
-			expect(dataset.datasetKind).toBe("locomo")
-			expect(dataset.adapterDiagnostics?.entries).toEqual([
-				reject(position, reason),
-			])
-			expect(dataset.adapterDiagnostics?.totals).toEqual({
-				...ZERO_TOTALS,
-				rejectedQuestions: 1,
-			})
-			expect(dataset.scenarios?.map((s) => s.scenarioId)).toEqual(["a", "b"])
-		}
-	})
+	])(
+		"rejects a sample with %s and keeps its siblings at every position",
+		async (_label, broken, reason) => {
+			for (const position of [0, 1, 2]) {
+				const document: unknown[] = [sample("a"), sample("b")]
+				document.splice(position, 0, broken)
+				const dataset = await load(document)
+				expect(dataset.datasetKind).toBe("locomo")
+				expect(dataset.adapterDiagnostics?.entries).toEqual([
+					reject(position, reason),
+				])
+				expect(dataset.adapterDiagnostics?.totals).toEqual({
+					...ZERO_TOTALS,
+					rejectedQuestions: 1,
+				})
+				expect(dataset.scenarios?.map((s) => s.scenarioId)).toEqual(["a", "b"])
+			}
+		},
+	)
 
 	it("records only the first failure in table row order", async () => {
 		const dataset = await load([

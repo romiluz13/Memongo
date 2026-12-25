@@ -127,22 +127,25 @@ describe("traceReasoningChain tenant confinement", () => {
 			{ agentId: AGENT_ID, scope: "galaxy", scopeRef: "x" },
 			["scope"],
 		],
-	])("fails typed before any read with %s", async (_label, identity, missing) => {
-		const failure = await traceReasoningChain({
-			db: untouched,
-			prefix: PREFIX,
-			factId: "fact-1",
-			collection: "structured_mem",
-			...identity,
-		} as never).then(
-			() => undefined,
-			(error: unknown) => error,
-		)
+	])(
+		"fails typed before any read with %s",
+		async (_label, identity, missing) => {
+			const failure = await traceReasoningChain({
+				db: untouched,
+				prefix: PREFIX,
+				factId: "fact-1",
+				collection: "structured_mem",
+				...identity,
+			} as never).then(
+				() => undefined,
+				(error: unknown) => error,
+			)
 
-		expect(failure).toBeInstanceOf(TenantIdentityRequiredError)
-		expect(failure).toMatchObject({
-			operation: "traceReasoningChain",
-			missing,
-		})
-	})
+			expect(failure).toBeInstanceOf(TenantIdentityRequiredError)
+			expect(failure).toMatchObject({
+				operation: "traceReasoningChain",
+				missing,
+			})
+		},
+	)
 })

@@ -820,18 +820,21 @@ describe("turns sent in one batch at one time", () => {
 	it.each([
 		["one shared time", talk.map((turn) => ({ ...turn, at: 0 }))],
 		["no times", talk],
-	])("are shown as sent, each reply under its question: %s", async (_, turns) => {
-		vi.useFakeTimers({ toFake: ["Date"], now: START })
-		await send("s1", turns)
-		vi.useRealTimers()
+	])(
+		"are shown as sent, each reply under its question: %s",
+		async (_, turns) => {
+			vi.useFakeTimers({ toFake: ["Date"], now: START })
+			await send("s1", turns)
+			vi.useRealTimers()
 
-		hits("b-q2", "d-q1")
-		expect(evidencePaths(await bundle())).toEqual(sent)
-		hits("a-a2")
-		expect(evidencePaths(await bundle())).toEqual(paths("b-q2", "a-a2"))
-		hits("c-a1")
-		expect(evidencePaths(await bundle())).toEqual(paths("d-q1", "c-a1"))
-	})
+			hits("b-q2", "d-q1")
+			expect(evidencePaths(await bundle())).toEqual(sent)
+			hits("a-a2")
+			expect(evidencePaths(await bundle())).toEqual(paths("b-q2", "a-a2"))
+			hits("c-a1")
+			expect(evidencePaths(await bundle())).toEqual(paths("d-q1", "c-a1"))
+		},
+	)
 
 	it("keep their pairs when they are sent newest first with their own times", async () => {
 		await send("s1", talk.map((turn, n) => ({ ...turn, at: n })).toReversed())
@@ -888,18 +891,21 @@ describe("turns sent in one batch at one time", () => {
 	it.each([
 		["one shared time", () => 0],
 		["their own times", (n: number) => n],
-	])("never moves the reply of a deleted question to the one before: %s", async (_, at) => {
-		await send(
-			"s1",
-			talk.map((turn, n) => ({ ...turn, at: at(n) })),
-		)
-		forget("b-q2")
+	])(
+		"never moves the reply of a deleted question to the one before: %s",
+		async (_, at) => {
+			await send(
+				"s1",
+				talk.map((turn, n) => ({ ...turn, at: at(n) })),
+			)
+			forget("b-q2")
 
-		hits("a-a2")
-		expect(evidencePaths(await bundle())).toEqual(paths("a-a2"))
-		hits("d-q1")
-		expect(evidencePaths(await bundle())).toEqual(paths("d-q1", "c-a1"))
-	})
+			hits("a-a2")
+			expect(evidencePaths(await bundle())).toEqual(paths("a-a2"))
+			hits("d-q1")
+			expect(evidencePaths(await bundle())).toEqual(paths("d-q1", "c-a1"))
+		},
+	)
 
 	it("never gives a question the reply that a later write left without its own", async () => {
 		await send("s1", [{ id: "a-q1", role: "user", at: 0 }])
@@ -1106,24 +1112,25 @@ describe("turns sent in one batch at one time", () => {
 describe("room the order leaves", () => {
 	const answers = [2300, 1700, 1500, 1300, 900, 800]
 
-	it.each([
-		500, 1000,
-	])("is filled with the other hits cut, at %i tokens", async (tokenBudget) => {
-		for (const [n, chars] of answers.entries()) {
-			await session(
-				`s${n}`,
-				[{ id: `u${n}`, role: "user", body: words(`answer${n}`, chars) }],
-				{ minute: n * 10 },
-			)
-		}
-		hits(...answers.map((_, n) => `u${n}`))
+	it.each([500, 1000])(
+		"is filled with the other hits cut, at %i tokens",
+		async (tokenBudget) => {
+			for (const [n, chars] of answers.entries()) {
+				await session(
+					`s${n}`,
+					[{ id: `u${n}`, role: "user", body: words(`answer${n}`, chars) }],
+					{ minute: n * 10 },
+				)
+			}
+			hits(...answers.map((_, n) => `u${n}`))
 
-		const result = await bundle({ tokenBudget })
+			const result = await bundle({ tokenBudget })
 
-		expect(tokensOf(result.rendered)).toBeGreaterThan(tokenBudget * 0.7)
-		expect(tokensOf(result.rendered)).toBeLessThanOrEqual(tokenBudget)
-		expect(result.rendered).toContain("{cut}")
-	})
+			expect(tokensOf(result.rendered)).toBeGreaterThan(tokenBudget * 0.7)
+			expect(tokensOf(result.rendered)).toBeLessThanOrEqual(tokenBudget)
+			expect(result.rendered).toContain("{cut}")
+		},
+	)
 
 	it("does not mark a short turn cut, though a larger budget may not show it", async () => {
 		const lengths = [800, 1200, 1200, 1200, 1200, 1200, 1200, 300]

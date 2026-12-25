@@ -43,15 +43,16 @@ describe("searchKB: hybrid scoring", () => {
 		chunk("expiry.md", { vectorScore: 0.69, textScore: 0.7 }),
 	]
 
-	it.each([
-		1, 2, 3,
-	])("returns every chunk of a knowledge base with %i matching chunks", async (count) => {
-		const results = await search(matches.slice(0, count))
+	it.each([1, 2, 3])(
+		"returns every chunk of a knowledge base with %i matching chunks",
+		async (count) => {
+			const results = await search(matches.slice(0, count))
 
-		expect(results.map((result) => result.path)).toEqual(
-			matches.slice(0, count).map((match) => match.path),
-		)
-	})
+			expect(results.map((result) => result.path)).toEqual(
+				matches.slice(0, count).map((match) => match.path),
+			)
+		},
+	)
 
 	it("ranks a strong semantic-only hit above a weak double hit", async () => {
 		const results = await search([

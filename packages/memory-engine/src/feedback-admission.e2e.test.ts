@@ -207,56 +207,61 @@ it("rejects foreign feedback token before DB", async () => {
 	).rejects.toMatchObject({ code: "ERASURE_GATE_CONFLICT" })
 	expect(reads).not.toHaveBeenCalled()
 })
-it.each([
-	"confirm",
-	"correct",
-	"irrelevant",
-] as const)("rejects old admission for %s over recreated identity", async (signal) => {
-	const handle = await seed("structured"),
-		token = await captureAdmissionToken({ db, prefix, agentId: handle.agentId })
-	await erase(handle.agentId)
-	await seed("structured", handle.agentId)
-	const before = await rows(handle.agentId),
-		gate = await readErasureGate({ db, prefix, agentId: handle.agentId })
-	await expect(
-		leaf(handle as MemoryStructuredStableHandle, token, signal),
-	).rejects.toMatchObject({ code: "ERASURE_GATE_CONFLICT" })
-	expect(await rows(handle.agentId)).toEqual(before)
-	expect(
-		await readErasureGate({ db, prefix, agentId: handle.agentId }),
-	).toEqual(gate)
-})
-it.each([
-	"confirm",
-	"correct",
-	"irrelevant",
-] as const)("commits fresh %s feedback with one gate serial", async (signal) => {
-	const handle = await seed("structured"),
-		gate = await readErasureGate({ db, prefix, agentId: handle.agentId }),
-		before = await rows(handle.agentId)
-	expect(before.query_cache).toHaveLength(1)
-	const result = await feedback(handle as MemoryStructuredStableHandle, signal)
-	expect(result).not.toBeNull()
-	const actual = await rows(handle.agentId)
-	expect(actual.query_cache).toEqual([])
-	expect(actual.memory_mutations).toHaveLength(
-		before.memory_mutations.length + 1,
-	)
-	expect(
-		(await readErasureGate({ db, prefix, agentId: handle.agentId }))?.serial,
-	).toBe((gate?.serial ?? 0) + 1)
-	if (signal === "confirm") {
-		expect(actual.structured_mem[0]).toMatchObject({
-			revision: 1,
-			reinforcementCount: 2,
-		})
-		expect(actual.structured_mem_revisions).toEqual([])
-	} else
-		expect(result?.handle).toMatchObject({
-			revision: 2,
-			state: signal === "irrelevant" ? "invalidated" : "active",
-		})
-})
+it.each(["confirm", "correct", "irrelevant"] as const)(
+	"rejects old admission for %s over recreated identity",
+	async (signal) => {
+		const handle = await seed("structured"),
+			token = await captureAdmissionToken({
+				db,
+				prefix,
+				agentId: handle.agentId,
+			})
+		await erase(handle.agentId)
+		await seed("structured", handle.agentId)
+		const before = await rows(handle.agentId),
+			gate = await readErasureGate({ db, prefix, agentId: handle.agentId })
+		await expect(
+			leaf(handle as MemoryStructuredStableHandle, token, signal),
+		).rejects.toMatchObject({ code: "ERASURE_GATE_CONFLICT" })
+		expect(await rows(handle.agentId)).toEqual(before)
+		expect(
+			await readErasureGate({ db, prefix, agentId: handle.agentId }),
+		).toEqual(gate)
+	},
+)
+it.each(["confirm", "correct", "irrelevant"] as const)(
+	"commits fresh %s feedback with one gate serial",
+	async (signal) => {
+		const handle = await seed("structured"),
+			gate = await readErasureGate({ db, prefix, agentId: handle.agentId }),
+			before = await rows(handle.agentId)
+		expect(before.query_cache).toHaveLength(1)
+		const result = await feedback(
+			handle as MemoryStructuredStableHandle,
+			signal,
+		)
+		expect(result).not.toBeNull()
+		const actual = await rows(handle.agentId)
+		expect(actual.query_cache).toEqual([])
+		expect(actual.memory_mutations).toHaveLength(
+			before.memory_mutations.length + 1,
+		)
+		expect(
+			(await readErasureGate({ db, prefix, agentId: handle.agentId }))?.serial,
+		).toBe((gate?.serial ?? 0) + 1)
+		if (signal === "confirm") {
+			expect(actual.structured_mem[0]).toMatchObject({
+				revision: 1,
+				reinforcementCount: 2,
+			})
+			expect(actual.structured_mem_revisions).toEqual([])
+		} else
+			expect(result?.handle).toMatchObject({
+				revision: 2,
+				state: signal === "irrelevant" ? "invalidated" : "active",
+			})
+	},
+)
 it("keeps quarantine committed when correction reports held patch", async () => {
 	const handle = await seed("structured"),
 		gate = await readErasureGate({ db, prefix, agentId: handle.agentId })

@@ -139,35 +139,34 @@ it("startup keeps the existing full-drain behavior", async () => {
 	expect(captureAdmissionToken).toHaveBeenCalledTimes(1)
 	expect(getUnprojectedEvents).toHaveBeenCalledTimes(2)
 })
-it.each([
-	"kind",
-	"owner",
-	"stale",
-	"missing",
-])("supplied %s admission refuses before event reads", async (mode) => {
-	const e = entry()
-	const supplied =
-		mode === "kind"
-			? { ...token, kind: "erasure" }
-			: mode === "owner"
-				? { ...token, agentId: "foreign" }
-				: token
-	if (mode === "stale")
-		vi.mocked(readErasureGate).mockResolvedValueOnce({
-			_id: "gate-test",
-			agentId: token.agentId,
-			epoch: 8,
-			state: "open",
-			serial: 0,
-		})
-	if (mode === "missing") vi.mocked(readErasureGate).mockResolvedValueOnce(null)
-	await expect(
-		e.repair({ admission: supplied as AdmissionToken, singleBatch: true }),
-	).rejects.toMatchObject({ code: "ERASURE_GATE_CONFLICT" })
-	expect(getUnprojectedEvents).not.toHaveBeenCalled()
-	expect(captureAdmissionToken).not.toHaveBeenCalled()
-	expect(e.host.chunkCount).toBe(0)
-})
+it.each(["kind", "owner", "stale", "missing"])(
+	"supplied %s admission refuses before event reads",
+	async (mode) => {
+		const e = entry()
+		const supplied =
+			mode === "kind"
+				? { ...token, kind: "erasure" }
+				: mode === "owner"
+					? { ...token, agentId: "foreign" }
+					: token
+		if (mode === "stale")
+			vi.mocked(readErasureGate).mockResolvedValueOnce({
+				_id: "gate-test",
+				agentId: token.agentId,
+				epoch: 8,
+				state: "open",
+				serial: 0,
+			})
+		if (mode === "missing")
+			vi.mocked(readErasureGate).mockResolvedValueOnce(null)
+		await expect(
+			e.repair({ admission: supplied as AdmissionToken, singleBatch: true }),
+		).rejects.toMatchObject({ code: "ERASURE_GATE_CONFLICT" })
+		expect(getUnprojectedEvents).not.toHaveBeenCalled()
+		expect(captureAdmissionToken).not.toHaveBeenCalled()
+		expect(e.host.chunkCount).toBe(0)
+	},
+)
 it("drain passes its original admission after outbox and continues on ordinary failure", async () => {
 	const e = entry(),
 		repair = vi.fn(async () => {

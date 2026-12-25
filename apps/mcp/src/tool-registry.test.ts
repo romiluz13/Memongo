@@ -202,19 +202,18 @@ describe("alias authority bindings", () => {
 			expect(requiresAdmin(tool)).toBe(tool.name !== "memongo_recall_messages")
 		}
 	})
-	it.each([
-		undefined,
-		"missing-tool",
-		"memongo_memory_get",
-	])("fails closed for unresolved or chained canonical %s", (canonical) => {
-		expect(
-			requiresAdmin({
-				name: "synthetic",
-				description: "",
-				category: "alias",
-				canonical,
-				inputSchema: { type: "object" },
-			}),
-		).toBe(true)
-	})
+	it.each([undefined, "missing-tool", "memongo_memory_get"])(
+		"fails closed for unresolved or chained canonical %s",
+		(canonical) => {
+			expect(
+				requiresAdmin({
+					name: "synthetic",
+					description: "",
+					category: "alias",
+					canonical,
+					inputSchema: { type: "object" },
+				}),
+			).toBe(true)
+		},
+	)
 })

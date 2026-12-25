@@ -64,33 +64,31 @@ describe("quarantine review HTTP errors", () => {
 			status: "promoted",
 			fields: { memoryId: "memory", finalizeError: "fixture finalize failed" },
 		},
-	])("$path preserves recovery fields on the wire", async ({
-		path,
-		mock,
-		status,
-		fields,
-	}) => {
-		const receipt = {
-			quarantineId: "quarantine",
-			agentId: "agent",
-			status,
-			reviewedAt: new Date("2026-10-02T00:00:00.000Z"),
-			...fields,
-		}
-		mock.mockResolvedValueOnce(receipt)
-		const response = await request(path)
-		expect(response.status).toBe(200)
-		expect(await response.json()).toEqual({
-			...receipt,
-			reviewedAt: receipt.reviewedAt.toISOString(),
-		})
-		expect(mock).toHaveBeenCalledExactlyOnceWith({
-			agentId: "agent",
-			quarantineId: "quarantine",
-			reviewerId: undefined,
-			reviewNotes: undefined,
-		})
-	})
+	])(
+		"$path preserves recovery fields on the wire",
+		async ({ path, mock, status, fields }) => {
+			const receipt = {
+				quarantineId: "quarantine",
+				agentId: "agent",
+				status,
+				reviewedAt: new Date("2026-10-02T00:00:00.000Z"),
+				...fields,
+			}
+			mock.mockResolvedValueOnce(receipt)
+			const response = await request(path)
+			expect(response.status).toBe(200)
+			expect(await response.json()).toEqual({
+				...receipt,
+				reviewedAt: receipt.reviewedAt.toISOString(),
+			})
+			expect(mock).toHaveBeenCalledExactlyOnceWith({
+				agentId: "agent",
+				quarantineId: "quarantine",
+				reviewerId: undefined,
+				reviewNotes: undefined,
+			})
+		},
+	)
 	for (const { path, mock } of operations) {
 		it.each([
 			{
@@ -106,23 +104,21 @@ describe("quarantine review HTTP errors", () => {
 				message:
 					"quarantine entry was reviewed or is being reviewed; refresh its state before deciding again",
 			},
-		])(`${path} maps $reason without exposing upstream text`, async ({
-			reason,
-			status,
-			code,
-			message,
-		}) => {
-			mock.mockRejectedValue(
-				Object.assign(new Error("upstream sensitive fixture quarantine-id"), {
-					name: "QuarantineReviewError",
-					reason,
-				}),
-			)
-			const response = await request(path)
-			expect(response.status).toBe(status)
-			expect(await response.json()).toEqual({ error: { code, message } })
-			expect(mock).toHaveBeenCalledTimes(1)
-		})
+		])(
+			`${path} maps $reason without exposing upstream text`,
+			async ({ reason, status, code, message }) => {
+				mock.mockRejectedValue(
+					Object.assign(new Error("upstream sensitive fixture quarantine-id"), {
+						name: "QuarantineReviewError",
+						reason,
+					}),
+				)
+				const response = await request(path)
+				expect(response.status).toBe(status)
+				expect(await response.json()).toEqual({ error: { code, message } })
+				expect(mock).toHaveBeenCalledTimes(1)
+			},
+		)
 		it(`${path} preserves generic and dependency classification`, async () => {
 			for (const error of [
 				new Error("not found"),

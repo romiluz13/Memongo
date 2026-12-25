@@ -370,23 +370,26 @@ describe("searchV2 outcome rows (#101 section 1b)", () => {
 		["parallel", "capability-absent"],
 		["serial", "capability-absent"],
 		["disabled", "mode-disabled"],
-	] as const)("V15: conversation-evidence in %s mode without a conversation lane is %s", async (mode, reason) => {
-		plan(["structured"])
-		const result = await run("what did we decide", ["structured"], {
-			conversationEvidenceMode: mode,
-		})
-		expect(
-			rowsFor(result.metadata.laneOutcomes, "conversation-evidence"),
-		).toEqual([
-			{
-				lane: "conversation-evidence",
-				stage: "plan",
-				outcome: "not-applicable",
-				reason,
-			},
-		])
-		expect(searchConversationEvidenceEvents).not.toHaveBeenCalled()
-	})
+	] as const)(
+		"V15: conversation-evidence in %s mode without a conversation lane is %s",
+		async (mode, reason) => {
+			plan(["structured"])
+			const result = await run("what did we decide", ["structured"], {
+				conversationEvidenceMode: mode,
+			})
+			expect(
+				rowsFor(result.metadata.laneOutcomes, "conversation-evidence"),
+			).toEqual([
+				{
+					lane: "conversation-evidence",
+					stage: "plan",
+					outcome: "not-applicable",
+					reason,
+				},
+			])
+			expect(searchConversationEvidenceEvents).not.toHaveBeenCalled()
+		},
+	)
 
 	it("V17: the exact procedural backstop records ok-empty after a healthy zero", async () => {
 		plan(["structured"])

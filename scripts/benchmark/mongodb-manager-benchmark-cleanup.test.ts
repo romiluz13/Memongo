@@ -385,23 +385,23 @@ describe("scenario cleanup evidence reaches the run result and checkpoint", () =
 		})
 	})
 
-	it.each([
-		"late",
-		"close",
-	] as const)("keeps the %s error primary and adds the sanitized cleanup failure", async (failure) => {
-		const h = await harness({ failure, rejectedSuffixes: ["memory_jobs"] })
-		const error = await h.run().then(
-			() => undefined,
-			(caught: unknown) => caught,
-		)
-		expect(error).toBe(h.primary)
-		const message = (error as Error).message
-		expect(message).toContain(`${failure} failure`)
-		expect(message).toContain(
-			"benchmark scenario cleanup failed: scenario=scenario-1 collections=memory_jobs=MongoServerError(11600)",
-		)
-		expect(message).not.toContain("cnry")
-	})
+	it.each(["late", "close"] as const)(
+		"keeps the %s error primary and adds the sanitized cleanup failure",
+		async (failure) => {
+			const h = await harness({ failure, rejectedSuffixes: ["memory_jobs"] })
+			const error = await h.run().then(
+				() => undefined,
+				(caught: unknown) => caught,
+			)
+			expect(error).toBe(h.primary)
+			const message = (error as Error).message
+			expect(message).toContain(`${failure} failure`)
+			expect(message).toContain(
+				"benchmark scenario cleanup failed: scenario=scenario-1 collections=memory_jobs=MongoServerError(11600)",
+			)
+			expect(message).not.toContain("cnry")
+		},
+	)
 
 	it("keeps the primary error when the cleanup call itself throws", async () => {
 		const h = await harness({ failure: "late", cleanupThrows: true })
@@ -628,32 +628,35 @@ describe("#94 adapter rejections keep a run incomplete through checkpoints and r
 			},
 			"1 dataset turns were rejected",
 		],
-	])("reports %s as incomplete evidence, also after resume", async (_label, broken, evidence) => {
-		const adapterDiagnostics = await diagnosticsFor(broken)
-		const h = await harness({ adapterDiagnostics })
-		const { result } = await h.run()
-		expect(completeness(result)).toMatchObject({
-			status: "failed",
-			evidence: expect.stringContaining(evidence),
-		})
-		expect(describeIngestFailures(qaIngest())).toContain(evidence)
-		const stored = await h.checkpoint()
-		expect(stored.adapterDiagnosticsTotals).toEqual(adapterDiagnostics.totals)
-		expect(
-			(stored.rejectedTurns ?? 0) + (stored.rejectedConversations ?? 0),
-		).toBe(1)
-		expect(
-			(await readB2RunIdentity(h.checkpointPath)).checkpointInvalid,
-		).toContain("ingest completeness")
+	])(
+		"reports %s as incomplete evidence, also after resume",
+		async (_label, broken, evidence) => {
+			const adapterDiagnostics = await diagnosticsFor(broken)
+			const h = await harness({ adapterDiagnostics })
+			const { result } = await h.run()
+			expect(completeness(result)).toMatchObject({
+				status: "failed",
+				evidence: expect.stringContaining(evidence),
+			})
+			expect(describeIngestFailures(qaIngest())).toContain(evidence)
+			const stored = await h.checkpoint()
+			expect(stored.adapterDiagnosticsTotals).toEqual(adapterDiagnostics.totals)
+			expect(
+				(stored.rejectedTurns ?? 0) + (stored.rejectedConversations ?? 0),
+			).toBe(1)
+			expect(
+				(await readB2RunIdentity(h.checkpointPath)).checkpointInvalid,
+			).toContain("ingest completeness")
 
-		const resumed = await harness({ adapterDiagnostics })
-		const replay = await resumed.run(stored)
-		expect(completeness(replay.result)).toMatchObject({
-			status: "failed",
-			evidence: expect.stringContaining(evidence),
-		})
-		expect(describeIngestFailures(qaIngest())).toContain(evidence)
-	})
+			const resumed = await harness({ adapterDiagnostics })
+			const replay = await resumed.run(stored)
+			expect(completeness(replay.result)).toMatchObject({
+				status: "failed",
+				evidence: expect.stringContaining(evidence),
+			})
+			expect(describeIngestFailures(qaIngest())).toContain(evidence)
+		},
+	)
 
 	it("keeps informational skips complete and records their totals", async () => {
 		const adapterDiagnostics: BenchmarkAdapterDiagnostics = {

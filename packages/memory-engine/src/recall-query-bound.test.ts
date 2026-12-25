@@ -64,22 +64,19 @@ describe("recall query execution bounds", () => {
 			head,
 		)
 	})
-	it.each([
-		undefined,
-		"",
-		"   ",
-		" today ",
-		head,
-	])("preserves optional and bounded query handling (case %#)", async (query) => {
-		const response = await recallConversation({
-			db: {} as Db,
-			prefix: "test_",
-			request: { agentId: "a1", ...TENANT, query },
-		})
-		expect(response.metadata.queryUsed).toBe(query?.trim() || undefined)
-		if (!query?.trim()) expect(filters[0]).not.toHaveProperty("body")
-		expect(emitTelemetry).not.toHaveBeenCalled()
-	})
+	it.each([undefined, "", "   ", " today ", head])(
+		"preserves optional and bounded query handling (case %#)",
+		async (query) => {
+			const response = await recallConversation({
+				db: {} as Db,
+				prefix: "test_",
+				request: { agentId: "a1", ...TENANT, query },
+			})
+			expect(response.metadata.queryUsed).toBe(query?.trim() || undefined)
+			if (!query?.trim()) expect(filters[0]).not.toHaveProperty("body")
+			expect(emitTelemetry).not.toHaveBeenCalled()
+		},
+	)
 	it("bounds the query echo before an inverted date range returns without reads", async () => {
 		const response = await recallConversation({
 			db: {} as Db,

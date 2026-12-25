@@ -335,24 +335,26 @@ describe("b2-join CLI comparison eligibility", () => {
 		expect(result.report.inference.independence).toBe("not-declared")
 	})
 
-	it.each(
-		Object.keys(IDENTITY).filter((key) => key !== "datasetSha256"),
-	)("refuses an undeclared %s difference", async (field) => {
-		const [a, b] = pair()
-		b.sidecar.identity[field] = "other"
-		if (field === "configurationHash") b.checkpoint.configurationHash = "other"
-		expectIneligible(await cli(a, b), field)
-	})
+	it.each(Object.keys(IDENTITY).filter((key) => key !== "datasetSha256"))(
+		"refuses an undeclared %s difference",
+		async (field) => {
+			const [a, b] = pair()
+			b.sidecar.identity[field] = "other"
+			if (field === "configurationHash")
+				b.checkpoint.configurationHash = "other"
+			expectIneligible(await cli(a, b), field)
+		},
+	)
 
-	it.each([
-		"datasetSha256",
-		"executableDigest",
-	])("refuses a %s difference between runs", async (field) => {
-		const [a, b] = pair()
-		b.checkpoint[field] = "f".repeat(64)
-		if (field === "datasetSha256") b.sidecar.identity[field] = "f".repeat(64)
-		expectIneligible(await cli(a, b), field)
-	})
+	it.each(["datasetSha256", "executableDigest"])(
+		"refuses a %s difference between runs",
+		async (field) => {
+			const [a, b] = pair()
+			b.checkpoint[field] = "f".repeat(64)
+			if (field === "datasetSha256") b.sidecar.identity[field] = "f".repeat(64)
+			expectIneligible(await cli(a, b), field)
+		},
+	)
 
 	// Superseded 1114.2: a sidecar label the manifest does not carry is a
 	// contradiction, not a treatment (real treatments: b2-join-configuration).
@@ -387,32 +389,33 @@ describe("b2-join CLI comparison eligibility", () => {
 		expectIneligible(await cli(c, d, flags), "answerModel")
 	})
 
-	it.each([
-		"configurationHash",
-		"executableDigest",
-		"runId",
-		"bogus",
-	])("rejects --treatment %s before reading artifacts", async (treatment) => {
-		const [a, b] = pair()
-		const result = await cli(a, b, [
-			"--assume-independent-questions",
-			"--treatment",
-			treatment,
-		])
-		expect(result.code).toBe(1)
-		expect(result.stdout).toBe("")
-		expect(result.stderr).toContain("--treatment")
-	})
+	it.each(["configurationHash", "executableDigest", "runId", "bogus"])(
+		"rejects --treatment %s before reading artifacts",
+		async (treatment) => {
+			const [a, b] = pair()
+			const result = await cli(a, b, [
+				"--assume-independent-questions",
+				"--treatment",
+				treatment,
+			])
+			expect(result.code).toBe(1)
+			expect(result.stdout).toBe("")
+			expect(result.stderr).toContain("--treatment")
+		},
+	)
 
 	it.each([
 		["runId", "run-other"],
 		["datasetSha256", "f".repeat(64)],
 		["configurationHash", "f".repeat(64)],
-	])("refuses a sidecar whose %s disagrees with its own checkpoint", async (field, value) => {
-		const [a, b] = pair()
-		b.sidecar.identity[field] = value
-		expectIneligible(await cli(a, b), field)
-	})
+	])(
+		"refuses a sidecar whose %s disagrees with its own checkpoint",
+		async (field, value) => {
+			const [a, b] = pair()
+			b.sidecar.identity[field] = value
+			expectIneligible(await cli(a, b), field)
+		},
+	)
 
 	it("refuses comparing a run with itself", async () => {
 		const [a, b] = pair()
@@ -532,30 +535,31 @@ describe("b2-join CLI coverage and identity values (1111.3)", () => {
 	it.each([
 		["missing", undefined, undefined],
 		["blank", " ", "   "],
-	])("refuses declared scenarios whose final-pass case ID is %s", async (_name, first, second) => {
-		const [a, b] = pair(6, 0, 8)
-		for (const f of [a, b])
-			generic(f, [
-				...Array.from({ length: 6 }, (_, i) => `q${i}`),
-				first,
-				second,
-			])
-		const result = await cli(a, b)
-		expectIneligible(result, "case ID")
-		expect(result.stderr).not.toContain('"   "')
-	})
+	])(
+		"refuses declared scenarios whose final-pass case ID is %s",
+		async (_name, first, second) => {
+			const [a, b] = pair(6, 0, 8)
+			for (const f of [a, b])
+				generic(f, [
+					...Array.from({ length: 6 }, (_, i) => `q${i}`),
+					first,
+					second,
+				])
+			const result = await cli(a, b)
+			expectIneligible(result, "case ID")
+			expect(result.stderr).not.toContain('"   "')
+		},
+	)
 
-	it.each([
-		"runId",
-		"datasetSha256",
-		"configurationHash",
-		"executableDigest",
-	])("refuses a blank checkpoint %s", async (field) => {
-		const [a, b] = pair()
-		b.checkpoint[field] = "   "
-		if (field !== "executableDigest") b.sidecar.identity[field] = "   "
-		expectIneligible(await cli(a, b), field)
-	})
+	it.each(["runId", "datasetSha256", "configurationHash", "executableDigest"])(
+		"refuses a blank checkpoint %s",
+		async (field) => {
+			const [a, b] = pair()
+			b.checkpoint[field] = "   "
+			if (field !== "executableDigest") b.sidecar.identity[field] = "   "
+			expectIneligible(await cli(a, b), field)
+		},
+	)
 
 	it.each(
 		Object.keys(IDENTITY).filter(

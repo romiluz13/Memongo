@@ -253,131 +253,133 @@ import { MongoDBManagerBenchmarkOps } from "./mongodb-manager-benchmark.js"
 import type { MongoDBManagerHost } from "../../packages/memory-engine/src/mongodb-manager-host.js"
 import * as internal from "../../packages/memory-engine/src/internal.js"
 
-it.each([
-	"success",
-	"schema",
-	"tracker",
-])("actual factory isolates workspace and preserves host ownership: %s", async (failure) => {
-	const root = await mkdtemp(path.join(os.tmpdir(), "memongo-factory-proof-"))
-	const hostDir = path.join(root, "host")
-	const defaultDir = path.join(root, "default")
-	const scenarioDir = path.join(root, "scenario")
-	for (const dir of [hostDir, defaultDir, scenarioDir])
-		await mkdir(path.join(dir, "memory"), { recursive: true })
-	for (const dir of [hostDir, defaultDir])
-		await writeFile(
-			path.join(dir, "memory", "sentinel.md"),
-			"HOST_SENTINEL_MUST_NOT_ENTER_SCENARIO",
-		)
-	const writes: unknown[] = []
-	const cursor = () => ({
-		toArray: async () => [],
-		sort() {
-			return this
-		},
-		limit() {
-			return this
-		},
-	})
-	const col = {
-		collectionName: "memongo_chunks",
-		find: vi.fn(cursor),
-		findOne: vi.fn(async (filter: { _id?: string }) =>
-			filter._id?.startsWith("tenant-erasure-epoch:")
-				? {
-						_id: filter._id,
-						agentId: "scenario-agent",
-						epoch: 0,
-						state: "open",
-						serial: 0,
-					}
-				: null,
-		),
-		countDocuments: vi.fn(async () => 0),
-		findOneAndUpdate: vi.fn(async (filter: { _id: string }) => ({
-			_id: filter._id,
-			agentId: "scenario-agent",
-			epoch: 0,
-			state: "open",
-			serial: 0,
-		})),
-		updateOne: vi.fn(async (...args: unknown[]) => {
-			writes.push(args)
-			return { acknowledged: true, matchedCount: 1 }
-		}),
-		distinct: vi.fn(async () => []),
-		deleteMany: vi.fn(async () => ({ deletedCount: 0 })),
-		bulkWrite: vi.fn(async (...args: unknown[]) => {
-			writes.push(args)
-			return {}
-		}),
-	}
-	vi.mocked(schemaModule.chunksCollection).mockReturnValue(col as never)
-	vi.mocked(schemaModule.filesCollection).mockReturnValue(col as never)
-	vi.mocked(schemaModule.metaCollection).mockReturnValue(col as never)
-	const close = vi.fn(async () => {})
-	const session = {
-		withTransaction: async (body: () => Promise<unknown>) => body(),
-		endSession: async () => {},
-	}
-	const db = {
-		databaseName: "unit",
-		collection: () => col,
-		client: { startSession: () => session },
-	}
-	const client = { db: () => db, close } as unknown as MongoClient
-	const cfg = { ...buildCfg(), agents: { defaults: { workspace: defaultDir } } }
-	const config = resolveMemoryBackendConfig({ cfg, agentId: "host-agent" })
-	const host = {
-		client,
-		db,
-		prefix: "memongo_",
-		agentId: "host-agent",
-		workspaceDir: hostDir,
-		extraMemoryPaths: [defaultDir],
-		config,
-	} as unknown as MongoDBManagerHost
-	const ops = new MongoDBManagerBenchmarkOps(host) as unknown as {
-		createBenchmarkScenarioManager(
-			id: string,
-			workspace: string,
-		): Promise<MongoDBMemoryManager>
-	}
-	expect(await internal.listMemoryFiles(hostDir, [])).toHaveLength(1)
-	expect(await internal.listMemoryFiles(defaultDir, [])).toHaveLength(1)
-	const enumeration = vi.spyOn(internal, "listMemoryFiles")
-	let manager: MongoDBMemoryManager | undefined
-	if (failure === "schema")
-		vi.mocked(schemaModule.ensureCollections).mockRejectedValueOnce(
-			new Error("schema failure"),
-		)
-	if (failure === "tracker")
-		accessTrackerHarness.state.constructorError = new Error("tracker failure")
-	try {
-		if (failure !== "success") {
-			await expect(
-				ops.createBenchmarkScenarioManager("scenario-agent", scenarioDir),
-			).rejects.toThrow(`${failure} failure`)
-			expect(close).not.toHaveBeenCalled()
-			return
+it.each(["success", "schema", "tracker"])(
+	"actual factory isolates workspace and preserves host ownership: %s",
+	async (failure) => {
+		const root = await mkdtemp(path.join(os.tmpdir(), "memongo-factory-proof-"))
+		const hostDir = path.join(root, "host")
+		const defaultDir = path.join(root, "default")
+		const scenarioDir = path.join(root, "scenario")
+		for (const dir of [hostDir, defaultDir, scenarioDir])
+			await mkdir(path.join(dir, "memory"), { recursive: true })
+		for (const dir of [hostDir, defaultDir])
+			await writeFile(
+				path.join(dir, "memory", "sentinel.md"),
+				"HOST_SENTINEL_MUST_NOT_ENTER_SCENARIO",
+			)
+		const writes: unknown[] = []
+		const cursor = () => ({
+			toArray: async () => [],
+			sort() {
+				return this
+			},
+			limit() {
+				return this
+			},
+		})
+		const col = {
+			collectionName: "memongo_chunks",
+			find: vi.fn(cursor),
+			findOne: vi.fn(async (filter: { _id?: string }) =>
+				filter._id?.startsWith("tenant-erasure-epoch:")
+					? {
+							_id: filter._id,
+							agentId: "scenario-agent",
+							epoch: 0,
+							state: "open",
+							serial: 0,
+						}
+					: null,
+			),
+			countDocuments: vi.fn(async () => 0),
+			findOneAndUpdate: vi.fn(async (filter: { _id: string }) => ({
+				_id: filter._id,
+				agentId: "scenario-agent",
+				epoch: 0,
+				state: "open",
+				serial: 0,
+			})),
+			updateOne: vi.fn(async (...args: unknown[]) => {
+				writes.push(args)
+				return { acknowledged: true, matchedCount: 1 }
+			}),
+			distinct: vi.fn(async () => []),
+			deleteMany: vi.fn(async () => ({ deletedCount: 0 })),
+			bulkWrite: vi.fn(async (...args: unknown[]) => {
+				writes.push(args)
+				return {}
+			}),
 		}
-		manager = await ops.createBenchmarkScenarioManager(
-			"scenario-agent",
-			scenarioDir,
-		)
-		expect(manager).toBeInstanceOf(MongoDBMemoryManager)
-		expect(enumeration.mock.calls).toEqual([[scenarioDir, []]])
-		expect(await enumeration.mock.results.at(-1)?.value).toEqual([])
-		expect(JSON.stringify(writes)).not.toContain("HOST_SENTINEL")
-		expect((manager as unknown as { dirty: boolean }).dirty).toBe(false)
-		expect(col.bulkWrite).not.toHaveBeenCalled()
-		await manager.close()
-		expect(close).not.toHaveBeenCalled()
-		expect((manager as unknown as { watcher: unknown }).watcher).toBeNull()
-		expect(accessTrackerHarness.state.instances.at(-1)?.closed).toBe(true)
-	} finally {
-		if (manager) await manager.close()
-		enumeration.mockRestore()
-		await rm(root, { recursive: true, force: true })
-	}
-})
+		vi.mocked(schemaModule.chunksCollection).mockReturnValue(col as never)
+		vi.mocked(schemaModule.filesCollection).mockReturnValue(col as never)
+		vi.mocked(schemaModule.metaCollection).mockReturnValue(col as never)
+		const close = vi.fn(async () => {})
+		const session = {
+			withTransaction: async (body: () => Promise<unknown>) => body(),
+			endSession: async () => {},
+		}
+		const db = {
+			databaseName: "unit",
+			collection: () => col,
+			client: { startSession: () => session },
+		}
+		const client = { db: () => db, close } as unknown as MongoClient
+		const cfg = {
+			...buildCfg(),
+			agents: { defaults: { workspace: defaultDir } },
+		}
+		const config = resolveMemoryBackendConfig({ cfg, agentId: "host-agent" })
+		const host = {
+			client,
+			db,
+			prefix: "memongo_",
+			agentId: "host-agent",
+			workspaceDir: hostDir,
+			extraMemoryPaths: [defaultDir],
+			config,
+		} as unknown as MongoDBManagerHost
+		const ops = new MongoDBManagerBenchmarkOps(host) as unknown as {
+			createBenchmarkScenarioManager(
+				id: string,
+				workspace: string,
+			): Promise<MongoDBMemoryManager>
+		}
+		expect(await internal.listMemoryFiles(hostDir, [])).toHaveLength(1)
+		expect(await internal.listMemoryFiles(defaultDir, [])).toHaveLength(1)
+		const enumeration = vi.spyOn(internal, "listMemoryFiles")
+		let manager: MongoDBMemoryManager | undefined
+		if (failure === "schema")
+			vi.mocked(schemaModule.ensureCollections).mockRejectedValueOnce(
+				new Error("schema failure"),
+			)
+		if (failure === "tracker")
+			accessTrackerHarness.state.constructorError = new Error("tracker failure")
+		try {
+			if (failure !== "success") {
+				await expect(
+					ops.createBenchmarkScenarioManager("scenario-agent", scenarioDir),
+				).rejects.toThrow(`${failure} failure`)
+				expect(close).not.toHaveBeenCalled()
+				return
+			}
+			manager = await ops.createBenchmarkScenarioManager(
+				"scenario-agent",
+				scenarioDir,
+			)
+			expect(manager).toBeInstanceOf(MongoDBMemoryManager)
+			expect(enumeration.mock.calls).toEqual([[scenarioDir, []]])
+			expect(await enumeration.mock.results.at(-1)?.value).toEqual([])
+			expect(JSON.stringify(writes)).not.toContain("HOST_SENTINEL")
+			expect((manager as unknown as { dirty: boolean }).dirty).toBe(false)
+			expect(col.bulkWrite).not.toHaveBeenCalled()
+			await manager.close()
+			expect(close).not.toHaveBeenCalled()
+			expect((manager as unknown as { watcher: unknown }).watcher).toBeNull()
+			expect(accessTrackerHarness.state.instances.at(-1)?.closed).toBe(true)
+		} finally {
+			if (manager) await manager.close()
+			enumeration.mockRestore()
+			await rm(root, { recursive: true, force: true })
+		}
+	},
+)

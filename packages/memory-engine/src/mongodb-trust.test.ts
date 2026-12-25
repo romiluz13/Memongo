@@ -1,4 +1,4 @@
-import fc from "fast-check"
+import * as fc from "fast-check"
 import { describe, expect, it } from "vitest"
 import type { MemorySearchResult } from "./types.js"
 import {
@@ -369,8 +369,8 @@ describe("shouldAbstainForLowTrust", () => {
 // ===========================================================================
 
 describe("computeImportanceDecay fast-check properties (importance-decay safety)", () => {
-	it("Property A: permanent/ongoing temporalScope never decays", () => {
-		fc.assert(
+	it("Property A: permanent/ongoing temporalScope never decays", async () => {
+		await fc.assert(
 			fc.property(
 				fc.double({ min: 0, max: 1, noNaN: true }),
 				fc.integer({ min: 0, max: 365 * 10 }),
@@ -395,8 +395,8 @@ describe("computeImportanceDecay fast-check properties (importance-decay safety)
 		)
 	})
 
-	it("Property B: non-permanent results are always in [0, 1]", () => {
-		fc.assert(
+	it("Property B: non-permanent results are always in [0, 1]", async () => {
+		await fc.assert(
 			fc.property(
 				fc.double({ min: -5, max: 5, noNaN: true }),
 				fc.integer({ min: 0, max: 365 * 10 }),
@@ -421,8 +421,8 @@ describe("computeImportanceDecay fast-check properties (importance-decay safety)
 		)
 	})
 
-	it("Property C: non-increasing as daysSinceCreate grows (no access)", () => {
-		fc.assert(
+	it("Property C: non-increasing as daysSinceCreate grows (no access)", async () => {
+		await fc.assert(
 			fc.property(
 				fc.double({ min: 0, max: 1, noNaN: true }),
 				fc.integer({ min: 0, max: 365 }),

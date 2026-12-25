@@ -13,35 +13,33 @@ import {
 } from "./mongodb-benchmark-harness.js"
 
 describe("benchmark explicit timestamp preflight", () => {
-	it.each([
-		null,
-		"",
-		"2024-02-30T00:00:00Z",
-		"2024-01-02T10:00:00",
-	])("rejects an invalid explicit value before any write (%s)", async (timestamp) => {
-		const dir = await mkdtemp(path.join(os.tmpdir(), "benchmark-date-"))
-		const datasetPath = path.join(dir, "dataset.json")
-		const writeTurn = vi.fn(async () => {})
-		try {
-			await writeFile(
-				datasetPath,
-				JSON.stringify([
-					{
-						turns: [
-							{ role: "user", body: "valid first", timestamp: "2024-01-01" },
-							{ role: "user", body: "invalid second", timestamp },
-						],
-					},
-				]),
-			)
-			await expect(
-				ingestBenchmarkDataset({ datasetPath, writeTurn }),
-			).rejects.toThrow("timestamp")
-			expect(writeTurn).not.toHaveBeenCalled()
-		} finally {
-			await rm(dir, { recursive: true, force: true })
-		}
-	})
+	it.each([null, "", "2024-02-30T00:00:00Z", "2024-01-02T10:00:00"])(
+		"rejects an invalid explicit value before any write (%s)",
+		async (timestamp) => {
+			const dir = await mkdtemp(path.join(os.tmpdir(), "benchmark-date-"))
+			const datasetPath = path.join(dir, "dataset.json")
+			const writeTurn = vi.fn(async () => {})
+			try {
+				await writeFile(
+					datasetPath,
+					JSON.stringify([
+						{
+							turns: [
+								{ role: "user", body: "valid first", timestamp: "2024-01-01" },
+								{ role: "user", body: "invalid second", timestamp },
+							],
+						},
+					]),
+				)
+				await expect(
+					ingestBenchmarkDataset({ datasetPath, writeTurn }),
+				).rejects.toThrow("timestamp")
+				expect(writeTurn).not.toHaveBeenCalled()
+			} finally {
+				await rm(dir, { recursive: true, force: true })
+			}
+		},
+	)
 	it("preflights direct replay before writing the first valid conversation", async () => {
 		const writeTurns = vi.fn(async () => [{ ok: true as const }])
 		await expect(

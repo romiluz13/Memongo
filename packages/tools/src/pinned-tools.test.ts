@@ -137,6 +137,25 @@ describe("createMemongoTools pinned to a user", () => {
 		expect(sent[0]).not.toHaveProperty("containerTag")
 	})
 
+	it("takes a time with or without seconds, and offers the model a plain format", async () => {
+		const schema = asSchema(
+			createMemongoTools(new MemongoClient()).memongo_write_event?.inputSchema,
+		)
+		const accepts = async (timestamp: string) =>
+			(await schema.validate?.({ role: "user", body: "x", timestamp }))?.success
+		expect(await accepts("2026-01-10T10:00Z")).toBe(true)
+		expect(await accepts("2026-01-10T10:00:00.5Z")).toBe(true)
+		expect(await accepts("2026-02-30T10:00Z")).toBe(false)
+		expect(await accepts("yesterday")).toBe(false)
+		const json = (await schema.jsonSchema) as {
+			properties?: Record<string, unknown>
+		}
+		expect(json.properties?.timestamp).toEqual({
+			type: "string",
+			format: "date-time",
+		})
+	})
+
 	it("keeps every field when nothing is pinned", () => {
 		const open = createMemongoTools(new MemongoClient())
 		const json = asSchema(open.memongo_search?.inputSchema).jsonSchema

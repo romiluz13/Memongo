@@ -693,11 +693,7 @@ export type MemongoActiveSlateResponse = {
 }
 
 export type MemongoMemoryBlockLabel =
-	| "working-memory"
-	| "decisions"
-	| "preferences"
-	| "todos"
-	| "procedures"
+	"working-memory" | "decisions" | "preferences" | "todos" | "procedures"
 
 export type MemongoMemoryBlock = {
 	label: MemongoMemoryBlockLabel

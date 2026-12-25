@@ -20,7 +20,7 @@
 services:
   # One-time setup: generates keyfile, password files, optional Voyage API key files
   setup-generator:
-    image: alpine:3.22
+    image: alpine:3.25
     container_name: memongo-setup
     volumes:
       - auth-files:/auth

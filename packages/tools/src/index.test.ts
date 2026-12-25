@@ -72,12 +72,15 @@ describe("createMemongoTools", () => {
 		{ query: "deployment", scope: "agent" },
 		{ query: "deployment", scopeRef: "agent:a1" },
 		{ query: "deployment", scope: "agent", scopeRef: "" },
-	])("rejects a recall without its full tenant %j before it reaches the client", (input) => {
-		const tools = createMemongoTools({} as unknown as MemongoClient)
-		const recallTool = tools.memongo_recall_conversation as ExecutableTool
+	])(
+		"rejects a recall without its full tenant %j before it reaches the client",
+		(input) => {
+			const tools = createMemongoTools({} as unknown as MemongoClient)
+			const recallTool = tools.memongo_recall_conversation as ExecutableTool
 
-		expect(recallTool.inputSchema.safeParse(input).success).toBe(false)
-	})
+			expect(recallTool.inputSchema.safeParse(input).success).toBe(false)
+		},
+	)
 
 	it("accepts scopeRef and control flags on consolidation schemas (P2.8, B8)", async () => {
 		const scanNovelty = vi.fn(async () => ({ novel: [] }))
@@ -135,19 +138,22 @@ describe("createMemongoTools", () => {
 			},
 			{ conversationsImported: 0 },
 		],
-	] as const)("%s preserves and forwards tenant coordinates", async (toolName, clientMethod, input, response) => {
-		const clientCall = vi.fn(async () => response)
-		const tools = createMemongoTools({
-			[clientMethod]: clientCall,
-		} as unknown as MemongoClient)
-		const sdkTool = tools[toolName] as ExecutableTool
+	] as const)(
+		"%s preserves and forwards tenant coordinates",
+		async (toolName, clientMethod, input, response) => {
+			const clientCall = vi.fn(async () => response)
+			const tools = createMemongoTools({
+				[clientMethod]: clientCall,
+			} as unknown as MemongoClient)
+			const sdkTool = tools[toolName] as ExecutableTool
 
-		const parsed = sdkTool.inputSchema.parse(input)
-		expect(parsed).toEqual(input)
-		await sdkTool.execute(parsed, {})
+			const parsed = sdkTool.inputSchema.parse(input)
+			expect(parsed).toEqual(input)
+			await sdkTool.execute(parsed, {})
 
-		expect(clientCall).toHaveBeenCalledWith(input)
-	})
+			expect(clientCall).toHaveBeenCalledWith(input)
+		},
+	)
 
 	it("single-sources context-bundle modes from @memongo/lib (C-013)", async () => {
 		const buildContextBundle = vi.fn(async () => ({}))
@@ -375,30 +381,27 @@ describe("WS-19 untrusted-memory provenance label (C-040)", () => {
 		},
 	] as const
 
-	it.each(
-		LABELLED_SURFACES,
-	)("$tool labels its payload as untrusted memory, label first", async ({
-		tool,
-		method,
-		payload,
-	}) => {
-		const client = { [method]: vi.fn(async () => payload) }
-		const tools = createMemongoTools(client as unknown as MemongoClient)
-		const retrievalTool = tools[tool] as ExecutableTool
-		const input = { query: "anything", relPath: "memory/x.md" }
+	it.each(LABELLED_SURFACES)(
+		"$tool labels its payload as untrusted memory, label first",
+		async ({ tool, method, payload }) => {
+			const client = { [method]: vi.fn(async () => payload) }
+			const tools = createMemongoTools(client as unknown as MemongoClient)
+			const retrievalTool = tools[tool] as ExecutableTool
+			const input = { query: "anything", relPath: "memory/x.md" }
 
-		const out = (await retrievalTool.execute(input, {})) as Record<
-			string,
-			unknown
-		>
+			const out = (await retrievalTool.execute(input, {})) as Record<
+				string,
+				unknown
+			>
 
-		expect(out.provenance).toBe(UNTRUSTED_MEMORY_PROVENANCE)
-		// First field: the label precedes every retrieved-content field.
-		expect(Object.keys(out)[0]).toBe("provenance")
-		for (const [key, value] of Object.entries(payload)) {
-			expect(out[key]).toEqual(value)
-		}
-	})
+			expect(out.provenance).toBe(UNTRUSTED_MEMORY_PROVENANCE)
+			// First field: the label precedes every retrieved-content field.
+			expect(Object.keys(out)[0]).toBe("provenance")
+			for (const [key, value] of Object.entries(payload)) {
+				expect(out[key]).toEqual(value)
+			}
+		},
+	)
 
 	it("the label is the canonical quarantine-envelope semantics, not a stub", () => {
 		expect(UNTRUSTED_MEMORY_PROVENANCE).toMatch(/reference data only/i)

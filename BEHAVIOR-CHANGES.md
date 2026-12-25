@@ -87,16 +87,16 @@ M2 is an intentional breaking change. There is no compatibility mode, and Memong
 
 Each of these settings now fails boot with `config-invalid`, naming the setting:
 
-| Setting | Rejected value | Previous behavior |
-|---|---|---|
-| `memory.mongodb.deploymentProfile` | `community-mongot` or any unknown profile | `community-mongot` was rewritten to `atlas-local-preview` |
-| `fusionMethod`, from config, a config file or `MEMONGO_MONGODB_FUSION_METHOD` | `js-merge` or any unknown value | The env silently fell back to the config value; the env wins when it is valid |
-| `memory.mongodb.ttl.sessionDays` | not a positive number | Fell back to 30 days with a warning |
-| `memory.mongodb.memoryTtlDays` | not a non-negative number | Became 0 |
-| `MEMONGO_RERANKING_ENABLED` (any env boolean) | an unrecognized value | Used the default |
-| `memory.mongodb.numDimensions` | differs from the autoEmbed model's dimension (1024) | Logged an error and was ignored |
-| `memory.mongodb.graph.entityExtraction.method` | `llm` | The regex extractor ran silently, because no provider exists |
-| `MEMONGO_SEARCH_INDEX_READINESS_TIMEOUT_MS` / `_POLL_MS` | not a positive integer | Fell back to the default; the default is now 180 s for every profile |
+| Setting                                                                       | Rejected value                                      | Previous behavior                                                             |
+| ----------------------------------------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `memory.mongodb.deploymentProfile`                                            | `community-mongot` or any unknown profile           | `community-mongot` was rewritten to `atlas-local-preview`                     |
+| `fusionMethod`, from config, a config file or `MEMONGO_MONGODB_FUSION_METHOD` | `js-merge` or any unknown value                     | The env silently fell back to the config value; the env wins when it is valid |
+| `memory.mongodb.ttl.sessionDays`                                              | not a positive number                               | Fell back to 30 days with a warning                                           |
+| `memory.mongodb.memoryTtlDays`                                                | not a non-negative number                           | Became 0                                                                      |
+| `MEMONGO_RERANKING_ENABLED` (any env boolean)                                 | an unrecognized value                               | Used the default                                                              |
+| `memory.mongodb.numDimensions`                                                | differs from the autoEmbed model's dimension (1024) | Logged an error and was ignored                                               |
+| `memory.mongodb.graph.entityExtraction.method`                                | `llm`                                               | The regex extractor ran silently, because no provider exists                  |
+| `MEMONGO_SEARCH_INDEX_READINESS_TIMEOUT_MS` / `_POLL_MS`                      | not a positive integer                              | Fell back to the default; the default is now 180 s for every profile          |
 
 ### API
 
@@ -411,12 +411,12 @@ A Search stage only proposes candidates. Each lane applies owner, scope and life
 
 Three manifest definitions changed. Boot reads each as drift and updates it in place; it never drops. The first boot after the upgrade rebuilds these three indexes, and a user without update privilege fails with `search-privileges-denied`.
 
-| Index | Field | Before | Now |
-|---|---|---|---|
-| `<prefix>procedures_text` | `name` | `string` | `string` and lowercase `token` |
-| `<prefix>procedures_text` | `triggerQueries` | not mapped | lowercase `token` |
-| `entity_autocomplete` | `name`, `aliases` | `autocomplete` | `autocomplete` and lowercase `token` |
-| `episode_autocomplete` | `title`, `summary` | `autocomplete` | `string` with the configured text analyzer |
+| Index                     | Field              | Before         | Now                                        |
+| ------------------------- | ------------------ | -------------- | ------------------------------------------ |
+| `<prefix>procedures_text` | `name`             | `string`       | `string` and lowercase `token`             |
+| `<prefix>procedures_text` | `triggerQueries`   | not mapped     | lowercase `token`                          |
+| `entity_autocomplete`     | `name`, `aliases`  | `autocomplete` | `autocomplete` and lowercase `token`       |
+| `episode_autocomplete`    | `title`, `summary` | `autocomplete` | `string` with the configured text analyzer |
 
 The two graph index names stay unprefixed and `episode_autocomplete` keeps its name although it no longer holds an `autocomplete` mapping; a rename would build a new index. The LongMemEval index profile builds neither graph index, so the entity and episode lanes report `not-applicable` (`capability-absent`, stage `plan`) there (T11) instead of using the regex or failing on an index that is not declared.
 
@@ -912,7 +912,6 @@ A `userId` without an explicit scope or ref now means scope `user`, ref `user:<u
 - **A structured or procedure entry with `userId` and no scope** was stored in agent scope. Writing the same key again creates a row in the user's scope and leaves the old one.
 - **Shared rows other than documents.** A `userId` request does not see them. The agent's documents it can read when its key allows it (next section).
 - **A pinned client, tool set or MCP server** changes only the memory of `user:<userId>`. It reads that memory, plus the agent's documents if its key allows them (next section). It reads no other memory outside `user:<userId>`, even what the same application wrote before it pinned.
-
 
 ## User and session searches find the agent's documents
 

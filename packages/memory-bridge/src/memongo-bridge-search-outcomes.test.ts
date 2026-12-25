@@ -228,24 +228,27 @@ describe("bridge carries the index-health reasons (M2)", () => {
 		expect(out).toEqual({ results: [], outcomes: partial })
 	})
 
-	it.each([
-		"index-stale",
-		"index-unavailable",
-	] as const)("rethrows the typed %s failure of a KB search, never an empty answer", async (reason) => {
-		const typed = Object.assign(new Error("search kb failed at index-health"), {
-			name: "SearchLaneError",
-			lane: "kb",
-			stage: "index-health",
-			reason,
-		})
-		searchKB.mockImplementation(async () => {
-			throw typed
-		})
+	it.each(["index-stale", "index-unavailable"] as const)(
+		"rethrows the typed %s failure of a KB search, never an empty answer",
+		async (reason) => {
+			const typed = Object.assign(
+				new Error("search kb failed at index-health"),
+				{
+					name: "SearchLaneError",
+					lane: "kb",
+					stage: "index-health",
+					reason,
+				},
+			)
+			searchKB.mockImplementation(async () => {
+				throw typed
+			})
 
-		await expect(
-			memongoBridgeSearchKBWithDegradation({ query: "q" }),
-		).rejects.toBe(typed)
-	})
+			await expect(
+				memongoBridgeSearchKBWithDegradation({ query: "q" }),
+			).rejects.toBe(typed)
+		},
+	)
 
 	it("rethrows the typed index-unavailable failure of a search", async () => {
 		const typed = Object.assign(new Error("search failed at index-health"), {

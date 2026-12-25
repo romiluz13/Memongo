@@ -393,57 +393,55 @@ describe("private official QA capture persistence", () => {
 		}
 	})
 
-	it.each([
-		"file",
-		"directory",
-		"symlink",
-	])("refuses a preexisting capture %s without altering it", async (kind) => {
-		const dir = await tempDir(`capture-existing-${kind}`)
-		try {
-			const sidecarPath = path.join(dir, "checkpoint.predictions.json")
-			const capture = `${sidecarPath}.capture`
-			const target = path.join(dir, "protected")
-			await writeFile(target, "protected bytes")
-			if (kind === "directory") await mkdir(capture)
-			else if (kind === "symlink") await symlink(target, capture)
-			else await writeFile(capture, "existing capture")
-			await expect(
-				createOfficialQaCaptureWriter(sidecarPath, identity()),
-			).rejects.toThrow(OfficialQaCaptureError)
-			expect(await readFile(target, "utf8")).toBe("protected bytes")
-			if (kind === "file")
-				expect(await readFile(capture, "utf8")).toBe("existing capture")
-			if (kind === "directory") expect(await readdir(capture)).toEqual([])
-		} finally {
-			await rm(dir, { recursive: true, force: true })
-		}
-	})
-
-	it.each([
-		"file",
-		"symlink",
-		"dangling-symlink",
-	])("refuses a preexisting prediction %s", async (kind) => {
-		const dir = await tempDir(`capture-prediction-${kind}`)
-		try {
-			const sidecarPath = path.join(dir, "checkpoint.predictions.json")
-			const target = path.join(dir, "protected")
-			if (kind !== "dangling-symlink")
+	it.each(["file", "directory", "symlink"])(
+		"refuses a preexisting capture %s without altering it",
+		async (kind) => {
+			const dir = await tempDir(`capture-existing-${kind}`)
+			try {
+				const sidecarPath = path.join(dir, "checkpoint.predictions.json")
+				const capture = `${sidecarPath}.capture`
+				const target = path.join(dir, "protected")
 				await writeFile(target, "protected bytes")
-			if (kind === "file") await writeFile(sidecarPath, "existing prediction")
-			else await symlink(target, sidecarPath)
-			await expect(
-				createOfficialQaCaptureWriter(sidecarPath, identity()),
-			).rejects.toThrow(OfficialQaCaptureError)
-			expect(await readdir(dir)).not.toContain(
-				"checkpoint.predictions.json.capture",
-			)
-			if (kind !== "dangling-symlink")
+				if (kind === "directory") await mkdir(capture)
+				else if (kind === "symlink") await symlink(target, capture)
+				else await writeFile(capture, "existing capture")
+				await expect(
+					createOfficialQaCaptureWriter(sidecarPath, identity()),
+				).rejects.toThrow(OfficialQaCaptureError)
 				expect(await readFile(target, "utf8")).toBe("protected bytes")
-		} finally {
-			await rm(dir, { recursive: true, force: true })
-		}
-	})
+				if (kind === "file")
+					expect(await readFile(capture, "utf8")).toBe("existing capture")
+				if (kind === "directory") expect(await readdir(capture)).toEqual([])
+			} finally {
+				await rm(dir, { recursive: true, force: true })
+			}
+		},
+	)
+
+	it.each(["file", "symlink", "dangling-symlink"])(
+		"refuses a preexisting prediction %s",
+		async (kind) => {
+			const dir = await tempDir(`capture-prediction-${kind}`)
+			try {
+				const sidecarPath = path.join(dir, "checkpoint.predictions.json")
+				const target = path.join(dir, "protected")
+				if (kind !== "dangling-symlink")
+					await writeFile(target, "protected bytes")
+				if (kind === "file") await writeFile(sidecarPath, "existing prediction")
+				else await symlink(target, sidecarPath)
+				await expect(
+					createOfficialQaCaptureWriter(sidecarPath, identity()),
+				).rejects.toThrow(OfficialQaCaptureError)
+				expect(await readdir(dir)).not.toContain(
+					"checkpoint.predictions.json.capture",
+				)
+				if (kind !== "dangling-symlink")
+					expect(await readFile(target, "utf8")).toBe("protected bytes")
+			} finally {
+				await rm(dir, { recursive: true, force: true })
+			}
+		},
+	)
 
 	it("refuses an individual receipt symlink without creating its target", async () => {
 		const dir = await tempDir("capture-receipt-symlink")
@@ -461,28 +459,30 @@ describe("private official QA capture persistence", () => {
 		}
 	})
 
-	it.each([
-		"directory",
-		"symlink",
-		"permissions",
-	])("stops after owned directory %s changes", async (kind) => {
-		const dir = await tempDir(`capture-owner-${kind}`)
-		try {
-			const sidecarPath = path.join(dir, "checkpoint.predictions.json")
-			const capture = `${sidecarPath}.capture`
-			const write = await createOfficialQaCaptureWriter(sidecarPath, identity())
-			if (kind === "permissions") await chmod(capture, 0o755)
-			else {
-				await rename(capture, `${capture}.original`)
-				if (kind === "symlink") await symlink(`${capture}.original`, capture)
-				else await mkdir(capture, { mode: 0o700 })
+	it.each(["directory", "symlink", "permissions"])(
+		"stops after owned directory %s changes",
+		async (kind) => {
+			const dir = await tempDir(`capture-owner-${kind}`)
+			try {
+				const sidecarPath = path.join(dir, "checkpoint.predictions.json")
+				const capture = `${sidecarPath}.capture`
+				const write = await createOfficialQaCaptureWriter(
+					sidecarPath,
+					identity(),
+				)
+				if (kind === "permissions") await chmod(capture, 0o755)
+				else {
+					await rename(capture, `${capture}.original`)
+					if (kind === "symlink") await symlink(`${capture}.original`, capture)
+					else await mkdir(capture, { mode: 0o700 })
+				}
+				await expect(
+					write(1, "request", { content: "private" }),
+				).rejects.toThrow(OfficialQaCaptureError)
+				expect(await readdir(capture)).toEqual([])
+			} finally {
+				await rm(dir, { recursive: true, force: true })
 			}
-			await expect(write(1, "request", { content: "private" })).rejects.toThrow(
-				OfficialQaCaptureError,
-			)
-			expect(await readdir(capture)).toEqual([])
-		} finally {
-			await rm(dir, { recursive: true, force: true })
-		}
-	})
+		},
+	)
 })

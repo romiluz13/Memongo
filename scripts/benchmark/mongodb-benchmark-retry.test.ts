@@ -61,30 +61,33 @@ describe("MongoDB benchmark retry boundary", () => {
 	it.each([
 		["vector convergence", "vector-convergence-timeout"],
 		["search convergence", "text-convergence-timeout"],
-	])("retains terminal %s metadata without private content", async (kind, reason) => {
-		const output = vi.spyOn(console, "error").mockImplementation(() => {})
-		const error = Object.freeze(
-			new Error(`benchmark events ${kind} timed out: agentId=PRIVATE`),
-		)
-		const operation = vi.fn<() => Promise<never>>().mockRejectedValue(error)
+	])(
+		"retains terminal %s metadata without private content",
+		async (kind, reason) => {
+			const output = vi.spyOn(console, "error").mockImplementation(() => {})
+			const error = Object.freeze(
+				new Error(`benchmark events ${kind} timed out: agentId=PRIVATE`),
+			)
+			const operation = vi.fn<() => Promise<never>>().mockRejectedValue(error)
 
-		await expect(
-			withMongoBenchmarkRetry("search convergence for PRIVATE", operation, {
-				maxAttempts: 3,
-			}),
-		).rejects.toBe(error)
-		expect(operation).toHaveBeenCalledOnce()
-		expect(output).toHaveBeenCalledExactlyOnceWith(
-			`[memory:mongodb:benchmark-failure] ${JSON.stringify({
-				operation: "search convergence",
-				attempt: 1,
-				maxAttempts: 3,
-				errorType: "Error",
-				reason,
-			})}`,
-		)
-		expect(JSON.stringify(output.mock.calls)).not.toContain("PRIVATE")
-	})
+			await expect(
+				withMongoBenchmarkRetry("search convergence for PRIVATE", operation, {
+					maxAttempts: 3,
+				}),
+			).rejects.toBe(error)
+			expect(operation).toHaveBeenCalledOnce()
+			expect(output).toHaveBeenCalledExactlyOnceWith(
+				`[memory:mongodb:benchmark-failure] ${JSON.stringify({
+					operation: "search convergence",
+					attempt: 1,
+					maxAttempts: 3,
+					errorType: "Error",
+					reason,
+				})}`,
+			)
+			expect(JSON.stringify(output.mock.calls)).not.toContain("PRIVATE")
+		},
+	)
 
 	it("reports exhausted retries once and preserves the original error", async () => {
 		const output = vi.spyOn(console, "error").mockImplementation(() => {})

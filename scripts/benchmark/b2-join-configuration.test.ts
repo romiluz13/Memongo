@@ -304,13 +304,16 @@ describe("b2-join configuration identity from the real producer", () => {
 		["MEMONGO_BENCHMARK_JUDGE_API_KEY", "sk-synthetic-other-judge"],
 		["MEMONGO_BENCHMARK_JUDGE_AUTH_STYLE", "x-api-key"],
 		["MEMONGO_BENCHMARK_JUDGE_TOKEN_PARAM", "max_completion_tokens"],
-	])("refuses an undeclared judge transport change in %s", async (key, value) => {
-		const result = await compare(DEDICATED, { ...DEDICATED, [key]: value })
-		expectRefused(
-			result,
-			`undeclared configuration difference: settings.env.${key}`,
-		)
-	})
+	])(
+		"refuses an undeclared judge transport change in %s",
+		async (key, value) => {
+			const result = await compare(DEDICATED, { ...DEDICATED, [key]: value })
+			expectRefused(
+				result,
+				`undeclared configuration difference: settings.env.${key}`,
+			)
+		},
+	)
 
 	it("tests a declared dedicated answer-model treatment", async () => {
 		const result = await compare(
@@ -578,21 +581,24 @@ describe("b2-join configuration identity from the real producer", () => {
 			{ MEMONGO_BENCHMARK_QA_PROTOCOL: "official" },
 			["--treatment", "judgeProtocol"],
 		],
-	])("refuses runs fingerprinted under different keys with %s", async (_name, change, flags) => {
-		const result = await compare(
-			DEDICATED,
-			{ ...DEDICATED, ...OTHER_KEY, ...change },
-			flags,
-		)
-		expectRefused(result, "credential fingerprint key differs between runs")
-		expect(result.reasons).toContain(
-			"undeclared configuration difference: settings.credentialFingerprintKeyId",
-		)
-		expect(result.output).not.toContain(
-			OTHER_KEY.MEMONGO_BENCHMARK_FINGERPRINT_KEY,
-		)
-		expect(result.output).not.toContain(SYNTHETIC_FINGERPRINT_KEY)
-	})
+	])(
+		"refuses runs fingerprinted under different keys with %s",
+		async (_name, change, flags) => {
+			const result = await compare(
+				DEDICATED,
+				{ ...DEDICATED, ...OTHER_KEY, ...change },
+				flags,
+			)
+			expectRefused(result, "credential fingerprint key differs between runs")
+			expect(result.reasons).toContain(
+				"undeclared configuration difference: settings.credentialFingerprintKeyId",
+			)
+			expect(result.output).not.toContain(
+				OTHER_KEY.MEMONGO_BENCHMARK_FINGERPRINT_KEY,
+			)
+			expect(result.output).not.toContain(SYNTHETIC_FINGERPRINT_KEY)
+		},
+	)
 
 	it("refuses a rehashed marker-only manifest under --r-only", async () => {
 		const result = await compare(
@@ -613,24 +619,21 @@ describe("b2-join configuration identity from the real producer", () => {
 })
 
 describe("b2-join ingestion completeness", () => {
-	it.each([
-		undefined,
-		null,
-		-1,
-		0.5,
-		1,
-	])("refuses unknown or failed line count %s", async (failedLines) => {
-		const result = await compare(
-			DEDICATED,
-			DEDICATED,
-			[],
-			(checkpoint, label) => {
-				if (label === "b") Object.assign(checkpoint, { failedLines })
-			},
-		)
-		expectRefused(result, "ingest completeness")
-		expect(result.report.questionCount).toBe(20)
-	})
+	it.each([undefined, null, -1, 0.5, 1])(
+		"refuses unknown or failed line count %s",
+		async (failedLines) => {
+			const result = await compare(
+				DEDICATED,
+				DEDICATED,
+				[],
+				(checkpoint, label) => {
+					if (label === "b") Object.assign(checkpoint, { failedLines })
+				},
+			)
+			expectRefused(result, "ingest completeness")
+			expect(result.report.questionCount).toBe(20)
+		},
+	)
 	it("refuses failed turns even when all question verdicts exist", async () => {
 		const result = await compare(
 			DEDICATED,

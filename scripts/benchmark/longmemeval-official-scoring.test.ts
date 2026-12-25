@@ -262,49 +262,48 @@ describe("explicit private provider capture", () => {
 		}
 	})
 
-	it.each([
-		"omitted",
-		"",
-		"0",
-	])("preserves the default providers, compact sidecar and no capture for %s", async (capture) => {
-		const dir = await tempDir("capture-off")
-		try {
-			const answer = answerProvider()
-			const judge = judgeProvider()
-			const context = await prepare(dir, answer, judge, capture)
-			expect(context.answerProvider).toBe(answer)
-			expect(context.judgeProvider).toBe(judge)
-			await score(context)
-			expect(await readdir(dir)).toEqual(["checkpoint.json.predictions.json"])
-			const raw = await readFile(context.sidecarPath, "utf8")
-			expect(raw).not.toContain("snippet one")
-			expect(raw).not.toContain(BASE_ENV.MEMONGO_ENRICHMENT_API_KEY)
-			expect(Object.keys(JSON.parse(raw))).toEqual([
-				"version",
-				"identity",
-				"rows",
-			])
-		} finally {
-			await rm(dir, { recursive: true, force: true })
-		}
-	})
+	it.each(["omitted", "", "0"])(
+		"preserves the default providers, compact sidecar and no capture for %s",
+		async (capture) => {
+			const dir = await tempDir("capture-off")
+			try {
+				const answer = answerProvider()
+				const judge = judgeProvider()
+				const context = await prepare(dir, answer, judge, capture)
+				expect(context.answerProvider).toBe(answer)
+				expect(context.judgeProvider).toBe(judge)
+				await score(context)
+				expect(await readdir(dir)).toEqual(["checkpoint.json.predictions.json"])
+				const raw = await readFile(context.sidecarPath, "utf8")
+				expect(raw).not.toContain("snippet one")
+				expect(raw).not.toContain(BASE_ENV.MEMONGO_ENRICHMENT_API_KEY)
+				expect(Object.keys(JSON.parse(raw))).toEqual([
+					"version",
+					"identity",
+					"rows",
+				])
+			} finally {
+				await rm(dir, { recursive: true, force: true })
+			}
+		},
+	)
 
-	it.each([
-		"yes",
-		"true",
-	])("rejects ambiguous capture %s before preflight", async (capture) => {
-		const dir = await tempDir("capture-flag")
-		try {
-			const answer = answerProvider()
-			await expect(
-				prepare(dir, answer, judgeProvider(), capture),
-			).rejects.toThrow("MEMONGO_BENCHMARK_QA_CAPTURE must be 0 or 1")
-			expect(answer.calls).toHaveLength(0)
-			expect(await readdir(dir)).toEqual([])
-		} finally {
-			await rm(dir, { recursive: true, force: true })
-		}
-	})
+	it.each(["yes", "true"])(
+		"rejects ambiguous capture %s before preflight",
+		async (capture) => {
+			const dir = await tempDir("capture-flag")
+			try {
+				const answer = answerProvider()
+				await expect(
+					prepare(dir, answer, judgeProvider(), capture),
+				).rejects.toThrow("MEMONGO_BENCHMARK_QA_CAPTURE must be 0 or 1")
+				expect(answer.calls).toHaveLength(0)
+				expect(await readdir(dir)).toEqual([])
+			} finally {
+				await rm(dir, { recursive: true, force: true })
+			}
+		},
+	)
 
 	it("captures preflight, physical retries and raw adapted judge content without changing logical stats", async () => {
 		const dir = await tempDir("capture-retries")
@@ -454,135 +453,144 @@ describe("explicit private provider capture", () => {
 		}
 	})
 
-	it.each([
-		"open",
-		"writeFile",
-		"sync",
-		"close",
-	])("makes initial %s failure terminal before paid preflight", async (method) => {
-		const dir = await tempDir(`capture-fail-${method}`)
-		let closeHandle: (() => Promise<void>) | undefined
-		try {
-			const answer = answerProvider()
-			const originalOpen = fs.open.bind(fs)
-			vi.spyOn(fs, "open").mockImplementationOnce(async (file, flags, mode) => {
-				if (method === "open")
-					throw new EnrichmentHttpError("untrusted-secret", 429)
-				const handle = await originalOpen(file, flags, mode)
-				closeHandle = handle.close.bind(handle)
-				if (method === "writeFile")
-					vi.spyOn(handle, "writeFile").mockRejectedValueOnce(
-						new Error("untrusted-secret"),
-					)
-				if (method === "sync")
-					vi.spyOn(handle, "sync").mockRejectedValueOnce(
-						new Error("untrusted-secret"),
-					)
-				if (method === "close")
-					vi.spyOn(handle, "close").mockRejectedValueOnce(
-						new Error("untrusted-secret"),
-					)
-				return handle
-			})
-			await expect(prepare(dir, answer, judgeProvider())).rejects.toThrow(
-				new OfficialQaCaptureError(),
-			)
-			expect(answer.calls).toHaveLength(0)
-		} finally {
-			vi.restoreAllMocks()
-			await closeHandle?.()
-			await rm(dir, { recursive: true, force: true })
-		}
-	})
-
-	it.each([
-		"succeeded",
-		"http429",
-	])("stops after a %s provider outcome cannot be persisted, without overwriting or retrying", async (kind) => {
-		const dir = await tempDir(`capture-outcome-${kind}`)
-		try {
-			let calls = 0
-			const answer: EnrichmentProvider = {
-				name: "fake",
-				async chatCompletion() {
-					calls += 1
-					if (calls === 1) return { content: "ok" }
-					await writeFile(
-						path.join(
-							dir,
-							"checkpoint.json.predictions.json.capture/2.outcome.json",
-						),
-						"protected bytes",
-						{ mode: 0o600 },
-					)
-					if (kind === "http429")
-						throw new EnrichmentHttpError("untrusted-secret", 429)
-					return { content: '{"answer":"violet"}' }
-				},
+	it.each(["open", "writeFile", "sync", "close"])(
+		"makes initial %s failure terminal before paid preflight",
+		async (method) => {
+			const dir = await tempDir(`capture-fail-${method}`)
+			let closeHandle: (() => Promise<void>) | undefined
+			try {
+				const answer = answerProvider()
+				const originalOpen = fs.open.bind(fs)
+				vi.spyOn(fs, "open").mockImplementationOnce(
+					async (file, flags, mode) => {
+						if (method === "open")
+							throw new EnrichmentHttpError("untrusted-secret", 429)
+						const handle = await originalOpen(file, flags, mode)
+						closeHandle = handle.close.bind(handle)
+						if (method === "writeFile")
+							vi.spyOn(handle, "writeFile").mockRejectedValueOnce(
+								new Error("untrusted-secret"),
+							)
+						if (method === "sync")
+							vi.spyOn(handle, "sync").mockRejectedValueOnce(
+								new Error("untrusted-secret"),
+							)
+						if (method === "close")
+							vi.spyOn(handle, "close").mockRejectedValueOnce(
+								new Error("untrusted-secret"),
+							)
+						return handle
+					},
+				)
+				await expect(prepare(dir, answer, judgeProvider())).rejects.toThrow(
+					new OfficialQaCaptureError(),
+				)
+				expect(answer.calls).toHaveLength(0)
+			} finally {
+				vi.restoreAllMocks()
+				await closeHandle?.()
+				await rm(dir, { recursive: true, force: true })
 			}
-			const judge = judgeProvider()
-			const context = await prepare(dir, answer, judge)
-			await expect(score(context)).rejects.toThrow(
-				"official answer generation failed for question q-1: Official QA capture failed; refusing further provider calls",
-			)
-			expect(calls).toBe(2)
-			expect(judge.calls).toHaveLength(0)
-			expect(
-				await readFile(`${context.sidecarPath}.capture/2.outcome.json`, "utf8"),
-			).toBe("protected bytes")
-			expect(context.sidecar.rows["q-1"]).toBeUndefined()
-		} finally {
-			await rm(dir, { recursive: true, force: true })
-		}
-	})
+		},
+	)
+
+	it.each(["succeeded", "http429"])(
+		"stops after a %s provider outcome cannot be persisted, without overwriting or retrying",
+		async (kind) => {
+			const dir = await tempDir(`capture-outcome-${kind}`)
+			try {
+				let calls = 0
+				const answer: EnrichmentProvider = {
+					name: "fake",
+					async chatCompletion() {
+						calls += 1
+						if (calls === 1) return { content: "ok" }
+						await writeFile(
+							path.join(
+								dir,
+								"checkpoint.json.predictions.json.capture/2.outcome.json",
+							),
+							"protected bytes",
+							{ mode: 0o600 },
+						)
+						if (kind === "http429")
+							throw new EnrichmentHttpError("untrusted-secret", 429)
+						return { content: '{"answer":"violet"}' }
+					},
+				}
+				const judge = judgeProvider()
+				const context = await prepare(dir, answer, judge)
+				await expect(score(context)).rejects.toThrow(
+					"official answer generation failed for question q-1: Official QA capture failed; refusing further provider calls",
+				)
+				expect(calls).toBe(2)
+				expect(judge.calls).toHaveLength(0)
+				expect(
+					await readFile(
+						`${context.sidecarPath}.capture/2.outcome.json`,
+						"utf8",
+					),
+				).toBe("protected bytes")
+				expect(context.sidecar.rows["q-1"]).toBeUndefined()
+			} finally {
+				await rm(dir, { recursive: true, force: true })
+			}
+		},
+	)
 
 	it.each([
 		["http", new EnrichmentHttpError("untrusted-body-secret", 400)],
 		["timeout", new DOMException("untrusted-abort-secret", "AbortError")],
 		["network", new TypeError("untrusted-network-secret")],
 		["provider", new Error("untrusted-provider-secret")],
-	] as const)("persists only fixed %s failure fields and rethrows the original provider error", async (failure, error) => {
-		const dir = await tempDir(`capture-error-${failure}`)
-		try {
-			let calls = 0
-			const answer: EnrichmentProvider = {
-				name: "fake",
-				async chatCompletion() {
-					if (++calls === 1) return { content: "ok" }
-					throw error
-				},
+	] as const)(
+		"persists only fixed %s failure fields and rethrows the original provider error",
+		async (failure, error) => {
+			const dir = await tempDir(`capture-error-${failure}`)
+			try {
+				let calls = 0
+				const answer: EnrichmentProvider = {
+					name: "fake",
+					async chatCompletion() {
+						if (++calls === 1) return { content: "ok" }
+						throw error
+					},
+				}
+				const context = await prepare(dir, answer, judgeProvider())
+				await expect(
+					context.answerProvider.chatCompletion({
+						model: ANSWER_MODEL,
+						messages: [{ role: "user", content: "synthetic" }],
+					}),
+				).rejects.toBe(error)
+				const outcome = JSON.parse(
+					await readFile(
+						`${context.sidecarPath}.capture/2.outcome.json`,
+						"utf8",
+					),
+				)
+				expect(outcome.failure).toBe(failure)
+				expect(Object.keys(outcome).sort()).toEqual(
+					[
+						"configurationHash",
+						"datasetSha256",
+						"failure",
+						"kind",
+						"level",
+						"phase",
+						"recordedAt",
+						"runId",
+						"sequence",
+						"status",
+						...(failure === "http" ? ["httpStatus"] : []),
+					].sort(),
+				)
+				expect(JSON.stringify(outcome)).not.toContain("untrusted")
+			} finally {
+				await rm(dir, { recursive: true, force: true })
 			}
-			const context = await prepare(dir, answer, judgeProvider())
-			await expect(
-				context.answerProvider.chatCompletion({
-					model: ANSWER_MODEL,
-					messages: [{ role: "user", content: "synthetic" }],
-				}),
-			).rejects.toBe(error)
-			const outcome = JSON.parse(
-				await readFile(`${context.sidecarPath}.capture/2.outcome.json`, "utf8"),
-			)
-			expect(outcome.failure).toBe(failure)
-			expect(Object.keys(outcome).sort()).toEqual(
-				[
-					"configurationHash",
-					"datasetSha256",
-					"failure",
-					"kind",
-					"level",
-					"phase",
-					"recordedAt",
-					"runId",
-					"sequence",
-					"status",
-					...(failure === "http" ? ["httpStatus"] : []),
-				].sort(),
-			)
-			expect(JSON.stringify(outcome)).not.toContain("untrusted")
-		} finally {
-			await rm(dir, { recursive: true, force: true })
-		}
-	})
+		},
+	)
 
 	it("returns the original adapted response and omits arbitrary provider properties", async () => {
 		const dir = await tempDir("capture-response-identity")
@@ -2118,63 +2126,66 @@ describe("summarizeOfficialBenchmarkQaRun", () => {
 		"duplicate declared ID",
 		"blank declared ID",
 		"answered row with verdict",
-	])("rejects %s before metrics or export without rewriting the sidecar", async (invalid) => {
-		const { context, dir } = await buildContext(
-			"summary-invalid",
-			(sidecar) => {
-				let seeded = recordOfficialAnswer(sidecar, "q-1", "violet")
-				seeded = recordOfficialVerdict(seeded, "q-1", "yes")
-				seeded = recordOfficialAnswer(seeded, "q-2", "emerald")
-				seeded = recordOfficialVerdict(seeded, "q-2", "no")
-				if (invalid === "unknown judged row") {
-					seeded = recordOfficialAnswer(seeded, "foreign", "synthetic")
-					seeded = recordOfficialVerdict(seeded, "foreign", "no")
-				}
-				if (invalid === "row key/question ID mismatch") {
-					seeded.rows["q-1"]!.questionId = "q-2"
-				}
-				if (invalid === "duplicate row question ID") {
-					seeded.rows.alias = { ...seeded.rows["q-1"]! }
-				}
-				if (invalid === "invalid judged verdict") {
-					seeded.rows["q-1"]!.verdict = "maybe"
-				}
-				if (invalid === "null judged verdict") {
-					seeded.rows["q-1"]!.verdict = null
-				}
-				if (invalid === "answered row with verdict") {
-					seeded.rows["q-1"]!.stage = "answered"
-				}
-				Object.assign(sidecar.rows, seeded.rows)
-			},
-		)
-		try {
-			const original = await readFile(context.sidecarPath, "utf8")
-			await expect(
-				summarizeOfficialBenchmarkQaRun({
-					context,
-					scenarios: [
-						scenarioFixture([
-							{
-								caseId: invalid === "blank declared ID" ? " " : "q-1",
-								query: "q1",
-							},
-							{
-								caseId: invalid === "duplicate declared ID" ? "q-1" : "q-2",
-								query: "q2",
-							},
-						]),
-					],
-					coveredCaseIds: new Set(["q-1", "q-2"]),
-					datasetSha256: "a".repeat(64),
-				}),
-			).rejects.toThrow(OfficialPredictionSidecarError)
-			expect(await readdir(dir)).toEqual(["checkpoint.json.predictions.json"])
-			expect(await readFile(context.sidecarPath, "utf8")).toBe(original)
-		} finally {
-			await rm(dir, { recursive: true, force: true })
-		}
-	})
+	])(
+		"rejects %s before metrics or export without rewriting the sidecar",
+		async (invalid) => {
+			const { context, dir } = await buildContext(
+				"summary-invalid",
+				(sidecar) => {
+					let seeded = recordOfficialAnswer(sidecar, "q-1", "violet")
+					seeded = recordOfficialVerdict(seeded, "q-1", "yes")
+					seeded = recordOfficialAnswer(seeded, "q-2", "emerald")
+					seeded = recordOfficialVerdict(seeded, "q-2", "no")
+					if (invalid === "unknown judged row") {
+						seeded = recordOfficialAnswer(seeded, "foreign", "synthetic")
+						seeded = recordOfficialVerdict(seeded, "foreign", "no")
+					}
+					if (invalid === "row key/question ID mismatch") {
+						seeded.rows["q-1"]!.questionId = "q-2"
+					}
+					if (invalid === "duplicate row question ID") {
+						seeded.rows.alias = { ...seeded.rows["q-1"]! }
+					}
+					if (invalid === "invalid judged verdict") {
+						seeded.rows["q-1"]!.verdict = "maybe"
+					}
+					if (invalid === "null judged verdict") {
+						seeded.rows["q-1"]!.verdict = null
+					}
+					if (invalid === "answered row with verdict") {
+						seeded.rows["q-1"]!.stage = "answered"
+					}
+					Object.assign(sidecar.rows, seeded.rows)
+				},
+			)
+			try {
+				const original = await readFile(context.sidecarPath, "utf8")
+				await expect(
+					summarizeOfficialBenchmarkQaRun({
+						context,
+						scenarios: [
+							scenarioFixture([
+								{
+									caseId: invalid === "blank declared ID" ? " " : "q-1",
+									query: "q1",
+								},
+								{
+									caseId: invalid === "duplicate declared ID" ? "q-1" : "q-2",
+									query: "q2",
+								},
+							]),
+						],
+						coveredCaseIds: new Set(["q-1", "q-2"]),
+						datasetSha256: "a".repeat(64),
+					}),
+				).rejects.toThrow(OfficialPredictionSidecarError)
+				expect(await readdir(dir)).toEqual(["checkpoint.json.predictions.json"])
+				expect(await readFile(context.sidecarPath, "utf8")).toBe(original)
+			} finally {
+				await rm(dir, { recursive: true, force: true })
+			}
+		},
+	)
 
 	it("keeps an empty declaration with no rows unavailable", async () => {
 		const { context, dir } = await buildContext("summary-empty")

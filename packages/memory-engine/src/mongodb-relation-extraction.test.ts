@@ -213,16 +213,19 @@ describe("extractTypedRelations", () => {
 		["null", "null"],
 		["an object without a relations list", JSON.stringify({ edges: [] })],
 		["a relations value that is not a list", JSON.stringify({ relations: {} })],
-	])("throws a typed parse error for %s, never an empty relation list", async (_label, content) => {
-		await expect(
-			extractTypedRelations({
-				provider: providerReturning(content),
-				model: "m",
-				text: "x",
-				entities: ENTITIES,
-			}),
-		).rejects.toBeInstanceOf(EnrichmentParseError)
-	})
+	])(
+		"throws a typed parse error for %s, never an empty relation list",
+		async (_label, content) => {
+			await expect(
+				extractTypedRelations({
+					provider: providerReturning(content),
+					model: "m",
+					text: "x",
+					entities: ENTITIES,
+				}),
+			).rejects.toBeInstanceOf(EnrichmentParseError)
+		},
+	)
 
 	it("accepts an explicit empty relations list as a real, empty answer", async () => {
 		const result = await extractTypedRelations({
@@ -537,37 +540,34 @@ describe("relation extraction completion limit (released repair 2026-09-21)", ()
 		)
 	})
 
-	it.each([
-		"0",
-		"-5",
-		"12.5",
-		"abc",
-		"9007199254740992",
-	])("refuses an invalid override (%s) BEFORE dispatch, sanitized", async (raw) => {
-		vi.stubEnv(RELATION_CAP_ENV, raw)
-		const provider = requestCapturingProvider({
-			content: '{"relations":[]}',
-			responseMeta: { shape: "ok", finishReason: "stop" },
-		})
-		let caught: Error | undefined
-		try {
-			await extractTypedRelations({
-				provider,
-				model: "m",
-				text: TEXT,
-				entities: ENTITIES,
+	it.each(["0", "-5", "12.5", "abc", "9007199254740992"])(
+		"refuses an invalid override (%s) BEFORE dispatch, sanitized",
+		async (raw) => {
+			vi.stubEnv(RELATION_CAP_ENV, raw)
+			const provider = requestCapturingProvider({
+				content: '{"relations":[]}',
+				responseMeta: { shape: "ok", finishReason: "stop" },
 			})
-		} catch (err) {
-			caught = err as Error
-		}
-		expect(caught).toBeInstanceOf(Error)
-		expect(caught?.message).toContain(
-			"MEMONGO_LLM_RELATION_EXTRACTION_MAX_TOKENS must be a positive integer",
-		)
-		// Sanitized refusal: the raw env value never enters the diagnostic.
-		expect(caught?.message).not.toContain(raw)
-		expect(provider.chatCompletion).not.toHaveBeenCalled()
-	})
+			let caught: Error | undefined
+			try {
+				await extractTypedRelations({
+					provider,
+					model: "m",
+					text: TEXT,
+					entities: ENTITIES,
+				})
+			} catch (err) {
+				caught = err as Error
+			}
+			expect(caught).toBeInstanceOf(Error)
+			expect(caught?.message).toContain(
+				"MEMONGO_LLM_RELATION_EXTRACTION_MAX_TOKENS must be a positive integer",
+			)
+			// Sanitized refusal: the raw env value never enters the diagnostic.
+			expect(caught?.message).not.toContain(raw)
+			expect(provider.chatCompletion).not.toHaveBeenCalled()
+		},
+	)
 
 	it("still propagates a typed length failure at an increased cap (no error hiding)", async () => {
 		vi.stubEnv(RELATION_CAP_ENV, "4096")

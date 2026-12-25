@@ -143,16 +143,19 @@ describe("readFile reopens only the tenant's document", () => {
 		["event", `event:evt-mine?${MINE_QUERY}`, "event of mine"],
 		["episode", `episode:ep-1?${MINE_QUERY}`, "episode of mine"],
 		["conversation chunk", `sessions/s-mine?${MINE_QUERY}`, "chunk of mine"],
-	])("%s locator returns the tenant's document", async (_family, locator, text) => {
-		const fake = createStatefulMongoFake({ prefix: PREFIX })
-		await seed(fake, BOTH)
-		ops = makeOps(fake.db as unknown as Db)
+	])(
+		"%s locator returns the tenant's document",
+		async (_family, locator, text) => {
+			const fake = createStatefulMongoFake({ prefix: PREFIX })
+			await seed(fake, BOTH)
+			ops = makeOps(fake.db as unknown as Db)
 
-		const result = await ops.readFile({ relPath: locator })
+			const result = await ops.readFile({ relPath: locator })
 
-		expect(result.text).toContain(text)
-		expect(result.path).toContain("?")
-	})
+			expect(result.text).toContain(text)
+			expect(result.path).toContain("?")
+		},
+	)
 
 	it.each([
 		["structured", "structured:fact:sky"],
@@ -161,15 +164,18 @@ describe("readFile reopens only the tenant's document", () => {
 		["event", "event:evt-theirs"],
 		["episode", "episode:ep-1"],
 		["conversation chunk", "sessions/s-theirs"],
-	])("%s locator of another scopeRef reads as a miss, never the other tenant's document", async (_family, base) => {
-		const fake = createStatefulMongoFake({ prefix: PREFIX })
-		await seed(fake, ONLY_THEIRS)
-		ops = makeOps(fake.db as unknown as Db)
+	])(
+		"%s locator of another scopeRef reads as a miss, never the other tenant's document",
+		async (_family, base) => {
+			const fake = createStatefulMongoFake({ prefix: PREFIX })
+			await seed(fake, ONLY_THEIRS)
+			ops = makeOps(fake.db as unknown as Db)
 
-		const result = await ops.readFile({ relPath: `${base}?${MINE_QUERY}` })
+			const result = await ops.readFile({ relPath: `${base}?${MINE_QUERY}` })
 
-		expect(result.text).toBe("")
-	})
+			expect(result.text).toBe("")
+		},
+	)
 })
 
 describe("readFile without the full tenant identity fails typed before any gate or read", () => {

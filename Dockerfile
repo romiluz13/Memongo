@@ -4,7 +4,7 @@
 # a devDependency) and build of the API slice plus its workspace closure.
 # Stage 2 (oven/bun, prune): reinstall only the API's production dependencies.
 # Stage 3 (node): run the API from source with tsx, matching the documented
-# Node 20+ runtime on the current LTS.
+# Node runtime on the current LTS.
 #
 # Runtime env (see .env.example): MEMONGO_MONGODB_URI and MEMONGO_API_KEY are
 # required and validated before the port binds. Set MEMONGO_API_HOST=0.0.0.0
@@ -13,7 +13,7 @@
 
 # Build and prune run on the builder's own platform; only the native packages of
 # the production install differ per target, so no stage needs emulation.
-FROM --platform=$BUILDPLATFORM oven/bun:1.4.2 AS build
+FROM --platform=$BUILDPLATFORM oven/bun:1.5.0 AS build
 WORKDIR /app
 
 # Manifests, install-time config, and workspaces first so dependency layers
@@ -35,7 +35,7 @@ RUN bunx turbo run build --filter '@memongo/api...'
 # the workspace directories and survive the reinstall. The full install's
 # node_modules is wiped first: bun does not reconcile extraneous packages
 # when re-running a filtered install over an existing tree.
-FROM --platform=$BUILDPLATFORM oven/bun:1.4.2 AS prune
+FROM --platform=$BUILDPLATFORM oven/bun:1.5.0 AS prune
 ARG TARGETARCH
 WORKDIR /app
 COPY --from=build /app /app
@@ -43,7 +43,7 @@ RUN rm -rf node_modules \
 	&& bun install --frozen-lockfile --production --filter '@memongo/api' \
 		--os linux --cpu "$(echo "$TARGETARCH" | sed 's/^amd64$/x64/')"
 
-FROM node:22-bookworm-slim AS runtime
+FROM node:26-trixie-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=prune /app /app

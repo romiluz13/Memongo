@@ -28,8 +28,7 @@ export type SectionFailure = {
 }
 
 export type SettledSection<T> =
-	| { ok: true; value: T }
-	| { ok: false; value: undefined }
+	{ ok: true; value: T } | { ok: false; value: undefined }
 
 type TypedSectionError = SearchLaneError | SearchBudgetDeniedError
 

@@ -2005,41 +2005,41 @@ describe("MongoDBMemoryManager background extraction", () => {
 		expect(claimMemoryJob).toHaveBeenCalled()
 	})
 
-	it.each([
-		"completed",
-		"cancelled",
-	] as const)("does not reschedule an extraction job that is already %s", async (status) => {
-		const { claimMemoryJob, createMemoryJob, getMemoryJob } = await import(
-			"./mongodb-memory-jobs.js"
-		)
+	it.each(["completed", "cancelled"] as const)(
+		"does not reschedule an extraction job that is already %s",
+		async (status) => {
+			const { claimMemoryJob, createMemoryJob, getMemoryJob } = await import(
+				"./mongodb-memory-jobs.js"
+			)
 
-		mocked(createMemoryJob).mockRejectedValue({ code: 11000 })
-		mocked(getMemoryJob).mockResolvedValue({
-			jobId: "extraction-evt-terminal",
-			jobType: "extraction",
-			agentId: "agent-1",
-			status,
-			createdAt: new Date("2026-04-09T12:00:00.000Z"),
-			payload: { eventId: "evt-terminal" },
-		})
-
-		const manager = Object.assign(
-			Object.create(MongoDBMemoryManager.prototype),
-			{
-				db: {} as import("mongodb").Db,
-				prefix: "test_",
+			mocked(createMemoryJob).mockRejectedValue({ code: 11000 })
+			mocked(getMemoryJob).mockResolvedValue({
+				jobId: "extraction-evt-terminal",
+				jobType: "extraction",
 				agentId: "agent-1",
-				client: undefined,
-				config: { mongodb: { embeddingMode: "automated" } },
-			},
-		) as MongoDBMemoryManager
+				status,
+				createdAt: new Date("2026-04-09T12:00:00.000Z"),
+				payload: { eventId: "evt-terminal" },
+			})
 
-		await expect(
-			manager.extractEvent({ eventId: "evt-terminal" }),
-		).resolves.toEqual({
-			jobId: "extraction-evt-terminal",
-			scheduled: false,
-		})
-		expect(claimMemoryJob).not.toHaveBeenCalled()
-	})
+			const manager = Object.assign(
+				Object.create(MongoDBMemoryManager.prototype),
+				{
+					db: {} as import("mongodb").Db,
+					prefix: "test_",
+					agentId: "agent-1",
+					client: undefined,
+					config: { mongodb: { embeddingMode: "automated" } },
+				},
+			) as MongoDBMemoryManager
+
+			await expect(
+				manager.extractEvent({ eventId: "evt-terminal" }),
+			).resolves.toEqual({
+				jobId: "extraction-evt-terminal",
+				scheduled: false,
+			})
+			expect(claimMemoryJob).not.toHaveBeenCalled()
+		},
+	)
 })

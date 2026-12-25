@@ -85,63 +85,63 @@ async function oldLifetime(transaction: boolean) {
 	expect(String(current?._id)).not.toBe(String(old?._id))
 	return { e, old, current }
 }
-it.each([
-	false,
-	true,
-])("keeps both lifetimes' revision one when transaction=%s", async (transaction) => {
-	const { e, old, current } = await oldLifetime(transaction)
-	await write({ ...e, value: "w2" }, transaction)
-	const snapshots = await revisions.find({ agentId: e.agentId }).toArray()
-	expect(snapshots).toHaveLength(2)
-	expect(snapshots.find((d) => d.value === "v1")?.structuredId).toEqual(
-		old?._id,
-	)
-	expect(snapshots.find((d) => d.value === "w1")?.structuredId).toEqual(
-		current?._id,
-	)
-	expect(new Set(snapshots.map((d) => String(d._id))).size).toBe(2)
-	expect(await col.findOne({ agentId: e.agentId })).toMatchObject({
-		value: "w2",
-		revision: 2,
-	})
-})
-it.each([
-	false,
-	true,
-])("invalidation keeps recreated snapshot when transaction=%s", async (transaction) => {
-	const { e, current } = await oldLifetime(transaction)
-	const handle = {
-		family: "structured" as const,
-		id: "structured:fixture",
-		agentId: e.agentId,
-		scope: "agent" as const,
-		scopeRef: `agent:${e.agentId}`,
-		structured: { type: e.type, key: e.key },
-		revision: 1,
-		state: "active" as const,
-	}
-	const params = { db, prefix, handle, invalidatedBy: { reason: "fixture" } }
-	if (transaction)
-		await client.withSession(async (session) => {
-			await session.withTransaction(async () => {
-				await invalidateStructuredMemoryByHandle({
-					...params,
-					session,
-					transactionalSideEffects: "inline",
+it.each([false, true])(
+	"keeps both lifetimes' revision one when transaction=%s",
+	async (transaction) => {
+		const { e, old, current } = await oldLifetime(transaction)
+		await write({ ...e, value: "w2" }, transaction)
+		const snapshots = await revisions.find({ agentId: e.agentId }).toArray()
+		expect(snapshots).toHaveLength(2)
+		expect(snapshots.find((d) => d.value === "v1")?.structuredId).toEqual(
+			old?._id,
+		)
+		expect(snapshots.find((d) => d.value === "w1")?.structuredId).toEqual(
+			current?._id,
+		)
+		expect(new Set(snapshots.map((d) => String(d._id))).size).toBe(2)
+		expect(await col.findOne({ agentId: e.agentId })).toMatchObject({
+			value: "w2",
+			revision: 2,
+		})
+	},
+)
+it.each([false, true])(
+	"invalidation keeps recreated snapshot when transaction=%s",
+	async (transaction) => {
+		const { e, current } = await oldLifetime(transaction)
+		const handle = {
+			family: "structured" as const,
+			id: "structured:fixture",
+			agentId: e.agentId,
+			scope: "agent" as const,
+			scopeRef: `agent:${e.agentId}`,
+			structured: { type: e.type, key: e.key },
+			revision: 1,
+			state: "active" as const,
+		}
+		const params = { db, prefix, handle, invalidatedBy: { reason: "fixture" } }
+		if (transaction)
+			await client.withSession(async (session) => {
+				await session.withTransaction(async () => {
+					await invalidateStructuredMemoryByHandle({
+						...params,
+						session,
+						transactionalSideEffects: "inline",
+					})
 				})
 			})
+		else await invalidateStructuredMemoryByHandle(params)
+		const snapshots = await revisions.find({ agentId: e.agentId }).toArray()
+		expect(snapshots).toHaveLength(2)
+		expect(snapshots.find((d) => d.value === "w1")?.structuredId).toEqual(
+			current?._id,
+		)
+		expect(await col.findOne({ agentId: e.agentId })).toMatchObject({
+			state: "invalidated",
+			revision: 2,
 		})
-	else await invalidateStructuredMemoryByHandle(params)
-	const snapshots = await revisions.find({ agentId: e.agentId }).toArray()
-	expect(snapshots).toHaveLength(2)
-	expect(snapshots.find((d) => d.value === "w1")?.structuredId).toEqual(
-		current?._id,
-	)
-	expect(await col.findOne({ agentId: e.agentId })).toMatchObject({
-		state: "invalidated",
-		revision: 2,
-	})
-})
+	},
+)
 it("distinguishes ObjectId, its string and a stored embedded id", async () => {
 	const e = entry(),
 		oid = new ObjectId()
@@ -165,27 +165,27 @@ it("distinguishes ObjectId, its string and a stored embedded id", async () => {
 	expect(new Set(snapshots.map((d) => String(d._id))).size).toBe(3)
 })
 
-it.each([
-	false,
-	true,
-])("preserves same-generation duplicate semantics when transaction=%s", async (transaction) => {
-	const e = entry()
-	await write(e, transaction)
-	const original = await col.findOne({ agentId: e.agentId })
-	await write({ ...e, value: "v2" }, transaction)
-	const snapshot = await revisions.findOne({ agentId: e.agentId })
-	await col.updateOne(
-		{ _id: original?._id },
-		{ $set: { value: "v1", revision: 1 } },
-	)
-	if (transaction)
-		await expect(write({ ...e, value: "v3" }, true)).rejects.toMatchObject({
-			code: 11000,
-		})
-	else await write({ ...e, value: "v3" }, false)
-	expect(await revisions.countDocuments({ agentId: e.agentId })).toBe(1)
-	expect(await revisions.findOne({ agentId: e.agentId })).toEqual(snapshot)
-	expect(await col.findOne({ agentId: e.agentId })).toMatchObject(
-		transaction ? { value: "v1", revision: 1 } : { value: "v3", revision: 2 },
-	)
-})
+it.each([false, true])(
+	"preserves same-generation duplicate semantics when transaction=%s",
+	async (transaction) => {
+		const e = entry()
+		await write(e, transaction)
+		const original = await col.findOne({ agentId: e.agentId })
+		await write({ ...e, value: "v2" }, transaction)
+		const snapshot = await revisions.findOne({ agentId: e.agentId })
+		await col.updateOne(
+			{ _id: original?._id },
+			{ $set: { value: "v1", revision: 1 } },
+		)
+		if (transaction)
+			await expect(write({ ...e, value: "v3" }, true)).rejects.toMatchObject({
+				code: 11000,
+			})
+		else await write({ ...e, value: "v3" }, false)
+		expect(await revisions.countDocuments({ agentId: e.agentId })).toBe(1)
+		expect(await revisions.findOne({ agentId: e.agentId })).toEqual(snapshot)
+		expect(await col.findOne({ agentId: e.agentId })).toMatchObject(
+			transaction ? { value: "v1", revision: 1 } : { value: "v3", revision: 2 },
+		)
+	},
+)

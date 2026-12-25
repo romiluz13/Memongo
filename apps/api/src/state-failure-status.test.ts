@@ -54,29 +54,28 @@ function selection() {
 }
 
 describe("state failure status", () => {
-	it.each([
-		network,
-		timeout,
-		selection,
-	])("maps homogeneous installed driver failures to 503 (%#)", async (makeError) => {
-		bridge.memongoBridgeGetState.mockRejectedValue(
-			new AggregateError(
-				[makeError(), makeError(), makeError()],
-				"private aggregate",
-			),
-		)
-		const response = await request()
-		expect(response.status).toBe(503)
-		expect(await response.json()).toEqual({
-			error: {
-				code: "SERVICE_UNAVAILABLE",
-				message: "dependency unavailable (request id: no-request-id)",
-			},
-		})
-		expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain(
-			"private",
-		)
-	})
+	it.each([network, timeout, selection])(
+		"maps homogeneous installed driver failures to 503 (%#)",
+		async (makeError) => {
+			bridge.memongoBridgeGetState.mockRejectedValue(
+				new AggregateError(
+					[makeError(), makeError(), makeError()],
+					"private aggregate",
+				),
+			)
+			const response = await request()
+			expect(response.status).toBe(503)
+			expect(await response.json()).toEqual({
+				error: {
+					code: "SERVICE_UNAVAILABLE",
+					message: "dependency unavailable (request id: no-request-id)",
+				},
+			})
+			expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain(
+				"private",
+			)
+		},
+	)
 	it("maps heterogeneous supported reasons and cause wrappers without logging raw reasons", async () => {
 		bridge.memongoBridgeGetState.mockRejectedValue(
 			new AggregateError(
@@ -121,48 +120,51 @@ describe("state failure status", () => {
 			),
 		() => new AggregateError([], "private aggregate"),
 		() => new Error("private bug"),
-	])("preserves unknown, mixed and empty failures as 500 (%#)", async (makeError) => {
-		bridge.memongoBridgeGetState.mockRejectedValue(makeError())
-		const response = await request()
-		expect(response.status).toBe(500)
-		expect(await response.json()).toEqual({
-			error: {
-				code: "STATE_FAILED",
-				message: "internal server error (request id: no-request-id)",
-			},
-		})
-		expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain(
-			"private",
-		)
-	})
+	])(
+		"preserves unknown, mixed and empty failures as 500 (%#)",
+		async (makeError) => {
+			bridge.memongoBridgeGetState.mockRejectedValue(makeError())
+			const response = await request()
+			expect(response.status).toBe(500)
+			expect(await response.json()).toEqual({
+				error: {
+					code: "STATE_FAILED",
+					message: "internal server error (request id: no-request-id)",
+				},
+			})
+			expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain(
+				"private",
+			)
+		},
+	)
 	it("retains direct supported error mapping", async () => {
 		bridge.memongoBridgeGetState.mockRejectedValue(network())
 		expect((await request()).status).toBe(503)
 	})
-	it.each([
-		false,
-		true,
-	])("preserves success response with partial=%s", async (partial) => {
-		const state = {
-			profile: {},
-			blocks: { blocks: [] },
-			bundle: {},
-			...(partial ? { partial: true } : {}),
-		}
-		bridge.memongoBridgeGetState.mockResolvedValue(state)
-		const response = await request(
-			"/v1/state?agentId=agent&scope=workspace&scopeRef=workspace%3Aone",
-		)
-		expect(response.status).toBe(200)
-		expect(await response.json()).toEqual(state)
-		expect(bridge.memongoBridgeGetState).toHaveBeenCalledWith({
-			agentId: "agent",
-			scope: "workspace",
-			scopeRef: "workspace:one",
-			kbRestricted: undefined,
-		})
-		expect(console.error).not.toHaveBeenCalled()
-	})
+	it.each([false, true])(
+		"preserves success response with partial=%s",
+		async (partial) => {
+			const state = {
+				profile: {},
+				blocks: { blocks: [] },
+				bundle: {},
+				...(partial ? { partial: true } : {}),
+			}
+			bridge.memongoBridgeGetState.mockResolvedValue(state)
+			const response = await request(
+				"/v1/state?agentId=agent&scope=workspace&scopeRef=workspace%3Aone",
+			)
+			expect(response.status).toBe(200)
+			expect(await response.json()).toEqual(state)
+			expect(bridge.memongoBridgeGetState).toHaveBeenCalledWith({
+				agentId: "agent",
+				scope: "workspace",
+				scopeRef: "workspace:one",
+				kbRestricted: undefined,
+			})
+			expect(console.error).not.toHaveBeenCalled()
+		},
+	)
 	it("rejects missing scope coordinate before invoking bridge", async () => {
 		expect((await request("/v1/state?scope=user")).status).toBe(400)
 		expect(bridge.memongoBridgeGetState).not.toHaveBeenCalled()

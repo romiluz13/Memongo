@@ -135,10 +135,13 @@ describe("a lifecycle call with a userId", () => {
 			"per call",
 			() => new MemongoClient().getLifecycleItem({ handle, userId: "dana" }),
 		],
-	])("sends it so the server can check the handle's agent (%s)", async (_name, call) => {
-		await call()
-		expect(sent[0]?.body).toMatchObject({ userId: "dana", handle })
-	})
+	])(
+		"sends it so the server can check the handle's agent (%s)",
+		async (_name, call) => {
+			await call()
+			expect(sent[0]?.body).toMatchObject({ userId: "dana", handle })
+		},
+	)
 
 	it("sends none without a userId", async () => {
 		await new MemongoClient().getLifecycleItem({ handle })
@@ -282,17 +285,14 @@ describe("a pinned client", () => {
 		expect(sent).toHaveLength(2)
 	})
 
-	it.each([
-		"",
-		" ",
-		null,
-		undefined,
-		2 ** 53,
-	])("is never built with %j", (userId) => {
-		expect(() => new MemongoClient({ userId: userId as string })).toThrow(
-			UserIdentityError,
-		)
-	})
+	it.each(["", " ", null, undefined, 2 ** 53])(
+		"is never built with %j",
+		(userId) => {
+			expect(() => new MemongoClient({ userId: userId as string })).toThrow(
+				UserIdentityError,
+			)
+		},
+	)
 
 	it("cannot be re-pinned to another user", () => {
 		expect(() => pinned().withUser("bob")).toThrow(UserIdentityError)

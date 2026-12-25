@@ -23,11 +23,7 @@ export type RelevanceSourceScope = "all" | "memory" | "kb" | "structured"
 export type RelevanceHealth = "ok" | "degraded" | "insufficient-data"
 
 export type ExplainArtifactType =
-	| "searchExplain"
-	| "vectorExplain"
-	| "fusionExplain"
-	| "scoreDetails"
-	| "trace"
+	"searchExplain" | "vectorExplain" | "fusionExplain" | "scoreDetails" | "trace"
 
 export type RelevanceArtifact = {
 	artifactType: ExplainArtifactType
@@ -218,7 +214,7 @@ export class MongoDBRelevanceRuntime {
 			return "degraded"
 		}
 		const topScore = results[0]?.score ?? 0
-		if (topScore < 0.2 || Boolean(fallbackPath)) {
+		if (topScore < 0.2 || fallbackPath) {
 			return "degraded"
 		}
 		return "ok"

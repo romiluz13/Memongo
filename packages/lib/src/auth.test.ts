@@ -1,4 +1,4 @@
-import fc from "fast-check"
+import * as fc from "fast-check"
 import { describe, expect, it } from "vitest"
 import {
 	ApiKeyRotation,
@@ -89,8 +89,8 @@ describe("auth: resolveApiKeyForProvider", () => {
 		expect(resolveApiKeyForProvider("__proto__", {})).toBeUndefined()
 	})
 
-	it("never returns a blank or untrimmed key (property)", () => {
-		fc.assert(
+	it("never returns a blank or untrimmed key (property)", async () => {
+		await fc.assert(
 			fc.property(fc.string(), fc.string(), (provider, value) => {
 				const resolved = resolveApiKeyForProvider(provider, {
 					ACME_API_KEY: value,
@@ -202,8 +202,8 @@ describe("auth: ApiKeyRotation", () => {
 		expect(() => new ApiKeyRotation(["", "   "])).toThrow(/at least one key/)
 	})
 
-	it("cycles in order for any key list (property)", () => {
-		fc.assert(
+	it("cycles in order for any key list (property)", async () => {
+		await fc.assert(
 			fc.property(
 				fc.array(
 					fc.string({ minLength: 1 }).filter((s) => s.trim().length > 0),

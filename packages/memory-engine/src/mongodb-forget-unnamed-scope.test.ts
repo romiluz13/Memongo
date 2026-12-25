@@ -45,27 +45,28 @@ describe("forget and retract that name no scope", () => {
 		})
 	})
 
-	it.each([
-		"user",
-		"session",
-		"tenant",
-	] as const)("ask for scopeRef when the %s scope has none", async (scope) => {
-		const ids = ["events/1"]
-		const refusal = {
-			name: "ScopeRefMissingError",
-			message: expect.stringContaining("scopeRef is required"),
-		}
-		for (const [env, named] of [
-			[scope, {}],
-			["", { scope }],
-		] as const) {
-			vi.stubEnv("MEMONGO_DEFAULT_SCOPE", env)
-			const ops = lifecycle(forgetFake())
+	it.each(["user", "session", "tenant"] as const)(
+		"ask for scopeRef when the %s scope has none",
+		async (scope) => {
+			const ids = ["events/1"]
+			const refusal = {
+				name: "ScopeRefMissingError",
+				message: expect.stringContaining("scopeRef is required"),
+			}
+			for (const [env, named] of [
+				[scope, {}],
+				["", { scope }],
+			] as const) {
+				vi.stubEnv("MEMONGO_DEFAULT_SCOPE", env)
+				const ops = lifecycle(forgetFake())
 
-			await expect(ops.forget({ ...named, ids })).rejects.toMatchObject(refusal)
-			await expect(ops.retract({ ...named, ids })).rejects.toMatchObject(
-				refusal,
-			)
-		}
-	})
+				await expect(ops.forget({ ...named, ids })).rejects.toMatchObject(
+					refusal,
+				)
+				await expect(ops.retract({ ...named, ids })).rejects.toMatchObject(
+					refusal,
+				)
+			}
+		},
+	)
 })

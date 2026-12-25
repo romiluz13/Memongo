@@ -159,46 +159,45 @@ it("prunes only old fingerprints in one original gate transaction", async () => 
 	})
 	expect((await readErasureGate({ db, prefix, agentId }))?.serial).toBe(1)
 })
-it.each([
-	"prune",
-	"stage",
-	"deadletter",
-] as const)("rejects erasure after entry and before %s", async (seam) => {
-	vi.stubEnv("MEMONGO_AUTO_CONSOLIDATION_MS", seam === "stage" ? "1" : "0")
-	const agentId = `barrier-${randomUUID()}`,
-		admission = await captureAdmissionToken({ db, prefix, agentId }),
-		{ host, ops, repair, prune } = worker(agentId)
-	let gate: Awaited<ReturnType<typeof readErasureGate>> = null
-	if (seam === "prune") {
-		const writes = new MongoDBManagerWriteOps(host)
-		repair.mockImplementationOnce(async () => {
-			gate = await erased(agentId)
-			return {
-				eventsProcessed: 0,
-				jobsCreated: 0,
-				jobsReleased: 0,
-				eventsFailed: 0,
-			}
-		})
-		prune.mockImplementation((params) =>
-			writes.pruneIdempotencyFingerprints({ ...params, force: true }),
-		)
-	} else
-		prune.mockImplementationOnce(async () => {
-			gate = await erased(agentId)
-			return { pruned: 0 }
-		})
-	const error = await drainError(ops, admission),
-		jobs = await db
-			.collection(`${prefix}memory_jobs`)
-			.find({ agentId })
-			.toArray(),
-		afterGate = await readErasureGate({ db, prefix, agentId })
-	evidence(`barrier-${seam}`, { gate, afterGate, jobs })
-	expect(error).toMatchObject({ code: "ERASURE_GATE_CONFLICT" })
-	expect(afterGate).toEqual(gate)
-	expect(jobs).toEqual([])
-})
+it.each(["prune", "stage", "deadletter"] as const)(
+	"rejects erasure after entry and before %s",
+	async (seam) => {
+		vi.stubEnv("MEMONGO_AUTO_CONSOLIDATION_MS", seam === "stage" ? "1" : "0")
+		const agentId = `barrier-${randomUUID()}`,
+			admission = await captureAdmissionToken({ db, prefix, agentId }),
+			{ host, ops, repair, prune } = worker(agentId)
+		let gate: Awaited<ReturnType<typeof readErasureGate>> = null
+		if (seam === "prune") {
+			const writes = new MongoDBManagerWriteOps(host)
+			repair.mockImplementationOnce(async () => {
+				gate = await erased(agentId)
+				return {
+					eventsProcessed: 0,
+					jobsCreated: 0,
+					jobsReleased: 0,
+					eventsFailed: 0,
+				}
+			})
+			prune.mockImplementation((params) =>
+				writes.pruneIdempotencyFingerprints({ ...params, force: true }),
+			)
+		} else
+			prune.mockImplementationOnce(async () => {
+				gate = await erased(agentId)
+				return { pruned: 0 }
+			})
+		const error = await drainError(ops, admission),
+			jobs = await db
+				.collection(`${prefix}memory_jobs`)
+				.find({ agentId })
+				.toArray(),
+			afterGate = await readErasureGate({ db, prefix, agentId })
+		evidence(`barrier-${seam}`, { gate, afterGate, jobs })
+		expect(error).toMatchObject({ code: "ERASURE_GATE_CONFLICT" })
+		expect(afterGate).toEqual(gate)
+		expect(jobs).toEqual([])
+	},
+)
 it("deadletters expired jobs on the original gate session", async () => {
 	vi.stubEnv("MEMONGO_AUTO_CONSOLIDATION_MS", "0")
 	const agentId = `fresh-${randomUUID()}`,
