@@ -72,6 +72,7 @@ const DEFAULT_MAX_RECENT_EVENTS = 4
 const MAX_RECENT_EVENTS = 8
 const DEFAULT_MAX_ACTIVE_ITEMS = 4
 const MAX_PROFILE_ITEMS = 6
+const CUT_QUESTION_CHARS = 400
 
 type SearchBundleResult = {
 	results: MemorySearchResult[]
@@ -312,6 +313,7 @@ function renderItem(item: MemoryContextBundleSectionItem): string {
 			`- ${authorshipMarker(item)}`,
 			time && `[${time}]`,
 			summary,
+			item.metadata?.cut === true && "{cut}",
 			trustLabel && trustLabel !== "high" && `{trust:${trustLabel}}`,
 			`(${frameUntrusted(turn)})`,
 		]
@@ -556,8 +558,18 @@ type EvidenceEntry = {
 	line: string
 }
 
-function toEvidenceEntry(result: MemorySearchResult): EvidenceEntry {
-	const item = toEvidenceItem(result)
+function toEvidenceEntry(
+	result: MemorySearchResult,
+	cut = false,
+): EvidenceEntry {
+	const full = toEvidenceItem(result)
+	const item = cut
+		? {
+				...full,
+				summary: full.summary.slice(0, CUT_QUESTION_CHARS),
+				metadata: { ...full.metadata, cut },
+			}
+		: full
 	return { result, item, line: renderItem(item) }
 }
 
@@ -636,6 +648,7 @@ function buildEvidenceSections(entries: EvidenceEntry[]) {
 /**
  * Hits are admitted in search order, an assistant turn only with the question it
  * answers. The replies to user hits come after all of them, in the room left.
+ * A long question is cut before it is let hide a reply.
  */
 function admitEvidence(params: {
 	results: MemorySearchResult[]
@@ -656,12 +669,17 @@ function admitEvidence(params: {
 		tokenBudget
 
 	const shownTurns = new Set<string>()
-	const admit = (unit: MemorySearchResult[]): boolean => {
+	const isShown = (result: MemorySearchResult) =>
+		shownTurns.has(turnPath(result) ?? "")
+	const admit = (
+		unit: MemorySearchResult[],
+		cut?: MemorySearchResult,
+	): boolean => {
 		const next = [
 			...admitted,
 			...unit
-				.filter((result) => !shownTurns.has(turnPath(result) ?? ""))
-				.map(toEvidenceEntry),
+				.filter((result) => !isShown(result))
+				.map((result) => toEvidenceEntry(result, result === cut)),
 		]
 		if (!fits(next)) {
 			truncated = true
@@ -674,19 +692,32 @@ function admitEvidence(params: {
 		}
 		return true
 	}
+	const admitAnswer = (
+		question: MemorySearchResult,
+		reply: MemorySearchResult,
+	): boolean =>
+		admit([question, reply]) ||
+		((question.text ?? question.snippet).length > CUT_QUESTION_CHARS &&
+			admit([question, reply], question))
 
 	let hits = 0
-	const replies: MemorySearchResult[] = []
+	const replies: Array<[MemorySearchResult, MemorySearchResult]> = []
 	for (const result of params.results) {
 		if (hits >= params.maxHits) break
 		const partner = params.partners?.get(result.path)
-		if (!admit(partner?.role === "user" ? [partner, result] : [result])) {
-			continue
+		if (partner?.role === "assistant") replies.push([result, partner])
+		if (
+			partner?.role === "user" ? admitAnswer(partner, result) : admit([result])
+		) {
+			hits++
 		}
-		hits++
-		if (partner?.role === "assistant") replies.push(partner)
 	}
-	for (const reply of replies) admit([reply])
+	for (const [question, reply] of replies) {
+		// A user hit too long to show in full comes in cut, with its reply.
+		const isNewHit = !isShown(question)
+		if (isNewHit && hits >= params.maxHits) continue
+		if (admitAnswer(question, reply) && isNewHit) hits++
+	}
 
 	const sections: AdmittedSections["sections"] = new Map()
 	const parts: string[] = []
@@ -1012,7 +1043,9 @@ export async function buildContextBundle(params: {
 					kind: item.kind,
 					...(item.state ? { state: item.state } : {}),
 					...(item.salience ? { salience: item.salience } : {}),
-					...(item.provenance?.role ? { role: item.provenance.role } : {}),
+					...(item.kind === "recent-anchor" && item.provenance?.role
+						? { role: item.provenance.role }
+						: {}),
 				},
 			})),
 			partial: activeSlateResult.value.metadata.partial,

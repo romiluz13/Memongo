@@ -80,33 +80,22 @@ async function readNeighbours(params: {
 	agentId: string
 	scope: MemoryScope
 	scopeRef: string
-	lookups: Array<{ hit: SessionTurn; direction: 1 | -1; role?: "user" }>
+	lookups: Array<{ hit: SessionTurn; direction: 1 | -1 }>
 	windowSize: number
 	operation: string
 }): Promise<{ found: Document[][]; failures: SectionFailure[] }> {
 	const { agentId, scope, scopeRef, lookups, windowSize } = params
 	if (lookups.length === 0) return { found: [], failures: [] }
-	const collector = new SectionFailureCollector({
-		log,
-		operation: params.operation,
-	})
 	const collection = eventsCollection(params.db, params.prefix)
 	const lifecycle = buildEventLifecycleClause()
 
 	const fetchSide = async (
 		{ result, sessionId, timestamp }: SessionTurn,
 		direction: 1 | -1,
-		role?: "user",
 	): Promise<Document[]> => {
 		const eventId = result.path.slice("events/".length)
 		const [from, past] = direction === 1 ? ["$gte", "$gt"] : ["$lte", "$lt"]
-		const namespace = {
-			agentId,
-			scope,
-			scopeRef,
-			sessionId,
-			...(role ? { role } : {}),
-		}
+		const namespace = { agentId, scope, scopeRef, sessionId }
 		// RET-10: neighbor candidates are events — apply the same lifecycle
 		// guard the events search lanes apply so an expired, invalidated, or
 		// not-yet-valid turn cannot re-enter context as an expanded neighbor.
@@ -125,8 +114,6 @@ async function readNeighbours(params: {
 			direction,
 			windowSize + 1,
 		)
-		// A role filter can exclude the hit itself; its place is still known.
-		if (role) return fromHit.slice(0, windowSize)
 		if (fromHit[0]?.eventId === eventId) return fromHit.slice(1)
 		if (
 			!fromHit.some((row) => row.timestamp.getTime() === timestamp.getTime())
@@ -143,16 +130,34 @@ async function readNeighbours(params: {
 		)
 	}
 
-	const found: Document[][] = lookups.map(() => [])
+	return runLookups(
+		lookups,
+		({ hit, direction }) => fetchSide(hit, direction),
+		[] as Document[],
+		params.operation,
+	)
+}
+
+/**
+ * Lookups run under the concurrency cap. One that fails finds `missing` and is
+ * reported, one row per distinct stage and reason.
+ */
+async function runLookups<Lookup, Found>(
+	lookups: Lookup[],
+	run: (lookup: Lookup) => Promise<Found>,
+	missing: Found,
+	operation: string,
+): Promise<{ found: Found[]; failures: SectionFailure[] }> {
+	const collector = new SectionFailureCollector({ log, operation })
+	const found: Found[] = lookups.map(() => missing)
 	let nextLookup = 0
 	const workers = Array.from(
 		{ length: Math.min(CONTEXT_EXPANSION_MAX_CONCURRENCY, lookups.length) },
 		async () => {
 			while (nextLookup < lookups.length) {
 				const index = nextLookup++
-				const { hit, direction, role } = lookups[index]
 				try {
-					found[index] = await fetchSide(hit, direction, role)
+					found[index] = await run(lookups[index])
 				} catch (err) {
 					collector.fail("context-expansion", "lane", err, {
 						lane: "raw-window",
@@ -302,10 +307,68 @@ export async function expandSearchContext(params: {
 	}
 }
 
+/** How far from a hit the other half of its exchange is looked for. */
+const ROUND_LOOKUP_TURNS = 8
+
+/**
+ * The other turn of a hit's exchange, or nothing when that is not certain. A
+ * reply answers the nearest user turn before it. A hidden turn or a shared
+ * timestamp still counts, so no reply moves to another question.
+ */
+async function readPartner(
+	collection: Collection,
+	namespace: Document,
+	{ result, timestamp }: SessionTurn,
+): Promise<Document | undefined> {
+	const eventId = result.path.slice("events/".length)
+	const seeksReply = result.role === "user"
+	const direction = seeksReply ? 1 : -1
+	// No lifecycle filter: a hidden question must end the walk, not be skipped.
+	const turns: Document[] = await collection
+		.find({
+			...namespace,
+			eventId: { $ne: eventId },
+			timestamp: { [seeksReply ? "$gte" : "$lte"]: timestamp },
+		})
+		.sort({ timestamp: direction })
+		.limit(ROUND_LOOKUP_TURNS + 1)
+		.project({ eventId: 1, role: 1, timestamp: 1 })
+		.toArray()
+	turns.sort((a, b) => direction * compareTurns(a, b))
+
+	const near = turns.slice(0, ROUND_LOOKUP_TURNS)
+	const userAt = near.findIndex((turn) => turn.role === "user")
+	// A reply comes before the next question; a question is that user turn.
+	let candidates = userAt < 0 ? near : near.slice(0, userAt)
+	if (!seeksReply) candidates = userAt < 0 ? [] : [near[userAt]]
+	const certain = candidates.filter((candidate) => {
+		const at = candidate.timestamp.getTime()
+		return (
+			at !== timestamp.getTime() &&
+			!turns.some(
+				(turn) =>
+					turn !== candidate &&
+					turn.role === "user" &&
+					turn.timestamp.getTime() === at,
+			)
+		)
+	})
+	if (certain.length === 0) return undefined
+
+	const visible: Document[] = await collection
+		.find({
+			...namespace,
+			eventId: { $in: certain.map((turn) => turn.eventId) },
+			...buildEventLifecycleClause(),
+		})
+		.toArray()
+	const byId = new Map(visible.map((event) => [event.eventId, event]))
+	return certain.map((turn) => byId.get(turn.eventId)).find(Boolean)
+}
+
 /**
  * The other turn of each conversation hit's exchange, keyed by the hit's path:
- * the reply that follows a user turn, or the user turn an assistant one answers,
- * which is the nearest one before it.
+ * the reply that follows a user turn, or the user turn an assistant one answers.
  * A partner that is a hit itself is returned as that hit.
  */
 export async function findRoundPartners(params: {
@@ -319,32 +382,33 @@ export async function findRoundPartners(params: {
 	partners: Map<string, MemorySearchResult>
 	failures: SectionFailure[]
 }> {
-	const lookups = sessionTurns(params.results)
-		.filter(
-			({ result }) => result.role === "user" || result.role === "assistant",
-		)
-		.map((hit) =>
-			hit.result.role === "user"
-				? { hit, direction: 1 as const }
-				: { hit, direction: -1 as const, role: "user" as const },
-		)
-	const { found, failures } = await readNeighbours({
-		...params,
-		lookups,
-		windowSize: 1,
-		operation: "findRoundPartners",
-	})
+	const { agentId, scope, scopeRef } = params
+	const hits = sessionTurns(params.results).filter(
+		({ result }) => result.role === "user" || result.role === "assistant",
+	)
+	const collection = eventsCollection(params.db, params.prefix)
+	const { found, failures } = await runLookups(
+		hits,
+		(hit) =>
+			readPartner(
+				collection,
+				{ agentId, scope, scopeRef, sessionId: hit.sessionId },
+				hit,
+			),
+		undefined,
+		"findRoundPartners",
+	)
 
 	const hitsByPath = new Map(params.results.map((r) => [r.path, r]))
 	const partners = new Map<string, MemorySearchResult>()
-	for (const [index, { hit }] of lookups.entries()) {
-		const event = found[index][0]
-		const counterpart = hit.result.role === "user" ? "assistant" : "user"
+	for (const [index, { result }] of hits.entries()) {
+		const event = found[index]
+		const counterpart = result.role === "user" ? "assistant" : "user"
 		if (event?.role !== counterpart) continue
 		partners.set(
-			hit.result.path,
+			result.path,
 			hitsByPath.get(`events/${event.eventId}`) ??
-				neighbourResult(event, hit.result.score),
+				neighbourResult(event, result.score),
 		)
 	}
 	return { partners, failures }

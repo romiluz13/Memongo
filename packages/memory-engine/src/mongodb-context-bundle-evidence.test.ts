@@ -368,10 +368,10 @@ describe("question-and-answer pairs", () => {
 		)
 	})
 
-	it("leaves a reply hit out, with its question, when the question does not fit", async () => {
+	it("leaves a reply hit out, with its question, when the two do not fit", async () => {
 		await session("s1", [
-			{ id: "u1", role: "user", body: words("long", 4000) },
-			{ id: "a1", role: "assistant", body: "yes, the second one" },
+			{ id: "u1", role: "user", body: words("short", 390) },
+			{ id: "a1", role: "assistant", body: words("reply", 900) },
 		])
 		hits("a1")
 
@@ -496,7 +496,150 @@ describe("question-and-answer pairs", () => {
 	})
 })
 
+describe("a reply is shown only under its own question", () => {
+	const car: Turn[] = [
+		{ id: "u0", role: "user", body: "Should I sell the car?" },
+		{ id: "a0", role: "assistant", body: "No, keep it." },
+	]
+	const hidden = { override: { expiresAt: new Date(START) } }
+
+	it("shows a reply alone when its question is hidden", async () => {
+		await session("s1", car)
+		await session("s1", [{ id: "u1", role: "user", body: "quit?" }], {
+			minute: 5,
+			...hidden,
+		})
+		await session("s1", [{ id: "a1", role: "assistant", body: "Yes." }], {
+			minute: 6,
+		})
+		hits("a1")
+
+		expect(evidencePaths(await bundle())).toEqual(paths("a1"))
+	})
+
+	it("shows a reply alone when it shares its time with the question", async () => {
+		await session("s1", car)
+		await session("s1", [{ id: "zz-u1", role: "user", body: "quit?" }], {
+			minute: 5,
+		})
+		await session("s1", [{ id: "b-a1", role: "assistant", body: "Yes." }], {
+			minute: 5,
+		})
+		hits("b-a1")
+
+		expect(evidencePaths(await bundle())).toEqual(paths("b-a1"))
+	})
+
+	it("gives a user hit no reply that follows a hidden question", async () => {
+		await session("s1", [{ id: "u0", role: "user", body: "sell?" }])
+		await session("s1", [{ id: "u1", role: "user", body: "quit?" }], {
+			minute: 5,
+			...hidden,
+		})
+		await session("s1", [{ id: "a1", role: "assistant", body: "Yes." }], {
+			minute: 6,
+		})
+		hits("u0")
+
+		expect(evidencePaths(await bundle())).toEqual(paths("u0"))
+	})
+
+	it("gives a user hit no reply that shares its time with another question", async () => {
+		await session("s1", [{ id: "u0", role: "user", body: "sell?" }])
+		await session("s1", [{ id: "zz-u1", role: "user", body: "quit?" }], {
+			minute: 5,
+		})
+		await session("s1", [{ id: "b-a1", role: "assistant", body: "Yes." }], {
+			minute: 5,
+		})
+		hits("u0")
+
+		expect(evidencePaths(await bundle())).toEqual(paths("u0"))
+	})
+
+	it.each([
+		[8, ["u1", "a8"]],
+		[9, ["a9"]],
+	])("looks 8 turns back for the question of reply %i", async (n, shown) => {
+		await session("s1", [
+			{ id: "u1", role: "user", body: "fix the build" },
+			...Array.from({ length: n }, (_, i) => ({
+				id: `a${i + 1}`,
+				role: "assistant" as const,
+				body: `step ${i + 1}`,
+			})),
+		])
+		hits(`a${n}`)
+
+		expect(evidencePaths(await bundle())).toEqual(paths(...shown))
+	})
+})
+
+describe("a question too long to show with its reply", () => {
+	const paste = `${words("start", 395)} ${words("tail", 17_000)}`
+	const talk: Turn[] = [
+		{ id: "u1", role: "user", body: paste },
+		{ id: "a1", role: "assistant", body: "the port is 8001" },
+		{ id: "a2", role: "assistant", body: "the port is 8002" },
+	]
+	const cutLine = `- [user] [2026-01-01 00:00] "${paste.slice(0, 400)}" {cut} ("events/u1")`
+
+	it("is cut to 400 characters so its replies are shown in full", async () => {
+		await session("s1", talk)
+		hits("a2", "a1")
+
+		const result = await bundle()
+		const items = result.sections
+			.filter((section) => section.kind === "query-evidence")
+			.flatMap((section) => section.items)
+
+		expect(evidencePaths(result)).toEqual(paths("u1", "a1", "a2"))
+		// A question read as a partner carries its role label and its own trust.
+		expect(result.rendered).toContain(
+			`- [user] [2026-01-01 00:00] "${`User: ${paste}`.slice(0, 400)}" {cut} {trust:medium} ("events/u1")\n`,
+		)
+		expect(result.rendered).toContain("the port is 8001")
+		expect(items.map((item) => item.metadata?.cut)).toEqual([
+			true,
+			undefined,
+			undefined,
+		])
+		expect(result.metadata.truncated).toBe(true)
+	})
+
+	it("is cut the same way when the question is the hit", async () => {
+		await session("s1", talk.slice(0, 2))
+		hits("u1")
+
+		const result = await bundle()
+
+		expect(evidencePaths(result)).toEqual(paths("u1", "a1"))
+		expect(result.rendered).toContain(`${cutLine}\n`)
+	})
+})
+
 describe("bundles without a query", () => {
+	it("takes no author for a fact from its provenance", async () => {
+		await model.seed("structured_mem", [
+			{
+				agentId: AGENT,
+				scope: "agent",
+				scopeRef: `agent:${AGENT}`,
+				type: "fact",
+				key: "diet",
+				value: "Dana is vegan",
+				salience: "critical",
+				state: "active",
+				updatedAt: new Date(START),
+				provenance: { role: "user" },
+			},
+		])
+
+		const result = await ops().buildContextBundle({})
+
+		expect(result.rendered).toContain('- [unattributed] "diet"')
+	})
+
 	it("writes turns of the other sections compactly, keeping who spoke", async () => {
 		await session("s1", [
 			{ id: "u1", role: "user", body: "the question" },
