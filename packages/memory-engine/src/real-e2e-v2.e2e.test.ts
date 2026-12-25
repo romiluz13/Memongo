@@ -10,7 +10,7 @@
 
 import { randomUUID } from "node:crypto"
 import { MongoClient, type Db } from "mongodb"
-import { describe, it, expect, beforeAll, afterAll } from "vitest"
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest"
 import { RegexEntityExtractor } from "./mongodb-entity-extractor.js"
 // v2 episodes
 import {
@@ -41,7 +41,10 @@ import {
 	deleteEntity,
 } from "./mongodb-graph.js"
 // v2 manager functions
-import { searchV2, getV2Status } from "./mongodb-manager.js"
+import { searchV2 as engineSearchV2, getV2Status } from "./mongodb-manager.js"
+import { detectCapabilities } from "./mongodb-schema-capabilities.js"
+import type { DetectedCapabilities } from "./mongodb-schema-types.js"
+import { waitForSearchIndexesQueryable } from "./test-helpers/search-index-wait.js"
 // Legacy inline write+project primitive (e2e-only, WS-13 moved it off the
 // production surface)
 import { writeEventAndProject } from "./test-helpers/legacy-write-event.js"
@@ -281,6 +284,43 @@ const CONVERSATION_DAY3_SESSION1 = [
 
 // ─── Test Suite ────────────────────────────────────────────────────────────────
 
+// A direct call has no request index-health scope, so it names its capabilities.
+let capabilities: DetectedCapabilities
+function searchV2(
+	...[db, prefix, query, agentId, context]: Parameters<typeof engineSearchV2>
+) {
+	return engineSearchV2(db, prefix, query, agentId, {
+		...context,
+		searchOptions: { capabilities, ...context.searchOptions },
+	})
+}
+
+// Writes reach the search indexes asynchronously.
+async function waitUntilIndexed(
+	collection: import("mongodb").Collection,
+	index: string,
+	agentId: string,
+): Promise<void> {
+	await vi.waitFor(
+		async () => {
+			const indexed = await collection
+				.aggregate([
+					{
+						$search: {
+							index,
+							compound: {
+								filter: [{ equals: { path: "agentId", value: agentId } }],
+							},
+						},
+					},
+				])
+				.toArray()
+			expect(indexed.length).toBe(await collection.countDocuments({ agentId }))
+		},
+		{ timeout: 60_000, interval: 1_000 },
+	)
+}
+
 describe("Real E2E: Memory v2 Full Capability Test", () => {
 	let client: MongoClient
 	let db: Db
@@ -303,6 +343,22 @@ describe("Real E2E: Memory v2 Full Capability Test", () => {
 			memoryTtlDays: 0,
 			relevanceRetentionDays: 14,
 		})
+		// Entity, episode and hybrid lookups below are all served by Search.
+		await ensureSearchIndexes(db, PREFIX, "atlas-local-preview", "automated")
+		for (const [name, indexNames] of [
+			["chunks", [`${PREFIX}chunks_text`, `${PREFIX}chunks_vector`]],
+			["entities", ["entity_autocomplete"]],
+			["episodes", ["episode_autocomplete"]],
+		] as const) {
+			await waitForSearchIndexesQueryable(db.collection(`${PREFIX}${name}`), {
+				indexNames: [...indexNames],
+				timeoutMs: 90_000,
+			})
+		}
+		capabilities = await detectCapabilities(db, `${PREFIX}chunks`, undefined, [
+			`${PREFIX}structured_mem`,
+			`${PREFIX}procedures`,
+		])
 
 		// Clean any leftover data for our agent
 		const allCollections = await db.listCollections().toArray()
@@ -478,6 +534,11 @@ describe("Real E2E: Memory v2 Full Capability Test", () => {
 				`  Extracted ${totalEntities} entity mentions, ${totalRelations} relations`,
 			)
 			expect(totalEntities).toBeGreaterThan(0)
+			await waitUntilIndexed(
+				db.collection(`${PREFIX}entities`),
+				"entity_autocomplete",
+				AGENT_ID,
+			)
 		})
 
 		it("should find @romiluz as a person entity", async () => {
@@ -532,7 +593,8 @@ describe("Real E2E: Memory v2 Full Capability Test", () => {
 				scopeRef: `agent:${AGENT_ID}`,
 				db,
 				prefix: PREFIX,
-				query: "github.com",
+				// Name lookup matches a whole name or alias, never a part of one.
+				query: "https://github.com/romiluz/datavault",
 				agentId: AGENT_ID,
 			})
 			expect(results.length).toBeGreaterThan(0)
@@ -1062,6 +1124,11 @@ describe("Real E2E: Memory v2 Full Capability Test", () => {
 		})
 
 		it("should search episodes by keyword", async () => {
+			await waitUntilIndexed(
+				db.collection(`${PREFIX}episodes`),
+				"episode_autocomplete",
+				AGENT_ID,
+			)
 			const results = await searchEpisodes({
 				scope: "agent",
 				scopeRef: `agent:${AGENT_ID}`,
@@ -1606,6 +1673,26 @@ describe("Real E2E: Memory v2 Full Capability Test", () => {
 	describeAutoEmbed("Phase 11: Voyage AI AutoEmbed Vector Search", () => {
 		// Allow up to 90s for atlas-local auto-embed to finish embedding documents
 		const VECTOR_SEARCH_TIMEOUT = 180_000
+
+		// Chunks embed one by one; a partial corpus would rank differently.
+		// biome-ignore lint/suspicious/noDuplicateTestHooks: Biome does not see that describeAutoEmbed is a describe block.
+		beforeAll(async () => {
+			const chunks = db.collection(`${PREFIX}chunks`)
+			await vi.waitFor(
+				async () => {
+					const total = await chunks.countDocuments()
+					const hits = await vectorSearch(chunks, null, {
+						maxResults: total,
+						minScore: 0,
+						indexName: `${PREFIX}chunks_vector`,
+						queryText: "DataVault",
+						embeddingMode: "automated",
+					})
+					expect(hits.length).toBe(total)
+				},
+				{ timeout: VECTOR_SEARCH_TIMEOUT, interval: 1_000 },
+			)
+		}, VECTOR_SEARCH_TIMEOUT)
 
 		it(
 			"should have autoEmbed search indexes on chunks",

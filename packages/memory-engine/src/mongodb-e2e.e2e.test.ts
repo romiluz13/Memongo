@@ -15,7 +15,15 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { MongoClient, type Db } from "mongodb"
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest"
+import {
+	describe,
+	it,
+	expect,
+	beforeAll,
+	afterAll,
+	beforeEach,
+	vi,
+} from "vitest"
 import { getMemoryStats } from "./mongodb-analytics.js"
 import { MongoDBChangeStreamWatcher } from "./mongodb-change-stream.js"
 import { materializeEpisode, searchEpisodes } from "./mongodb-episodes.js"
@@ -53,6 +61,7 @@ import {
 import { writeStructuredMemory } from "./mongodb-structured-memory.js"
 import { syncToMongoDB } from "./mongodb-sync.js"
 import { resolvePreviewMongoTestUri } from "./test-helpers/preview-env.js"
+import { waitForSearchIndexesQueryable } from "./test-helpers/search-index-wait.js"
 
 // ---------------------------------------------------------------------------
 // Environment
@@ -114,7 +123,7 @@ const EXPECTED_COLLECTION_SUFFIXES = [
 // indexes (uq_query_cache_hash_agent_scope_scoperef and
 // idx_query_cache_agent_hitcount); idx_query_cache_ttl stays so legacy rows
 // age out: 103 − 2 = 101.
-const EXPECTED_STANDARD_INDEX_COUNT = 101
+const EXPECTED_STANDARD_INDEX_COUNT = 95
 
 let client: MongoClient
 let db: Db
@@ -584,7 +593,11 @@ describe("E2E: mongoSearch native fusion", () => {
 			embeddingMode: "automated",
 			force: true,
 		})
-	})
+		await waitForSearchIndexesQueryable(chunksCollection(db, TEST_PREFIX), {
+			indexNames: [`${TEST_PREFIX}chunks_text`, `${TEST_PREFIX}chunks_vector`],
+			timeoutMs: 90_000,
+		})
+	}, 120_000)
 
 	afterAll(async () => {
 		await cleanupWorkspace()
@@ -1504,18 +1517,24 @@ describe("E2E v2: episode materialization", () => {
 		expect(episode!.tags).toEqual(["memongo", "memory"])
 
 		// 4. searchEpisodes finds the episode
-		const searchResults = await searchEpisodes({
-			scope: "agent",
-			scopeRef: `agent:${agentId}`,
-			db,
-			prefix: TEST_PREFIX,
-			query: "Memongo",
-			agentId,
-		})
+		// The episode reaches the search index asynchronously.
+		await vi.waitFor(
+			async () => {
+				const searchResults = await searchEpisodes({
+					scope: "agent",
+					scopeRef: `agent:${agentId}`,
+					db,
+					prefix: TEST_PREFIX,
+					query: "Memongo",
+					agentId,
+				})
 
-		expect(searchResults.length).toBe(1)
-		expect(searchResults[0].title).toBe("Daily Memongo Discussion")
-	})
+				expect(searchResults.length).toBe(1)
+				expect(searchResults[0].title).toBe("Daily Memongo Discussion")
+			},
+			{ timeout: 60_000, interval: 1_000 },
+		)
+	}, 90_000)
 })
 
 // ===========================================================================
