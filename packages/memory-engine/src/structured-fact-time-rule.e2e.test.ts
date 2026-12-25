@@ -20,6 +20,7 @@ import {
 	structuredMemCollection,
 } from "./mongodb-schema.js"
 import { resolvePreviewMongoTestUri } from "./test-helpers/preview-env.js"
+import { seededPick } from "./test-helpers/seeded-pick.js"
 import type { MemoryStructuredStableHandle } from "./types.js"
 
 const TEST_URI = resolvePreviewMongoTestUri(
@@ -39,6 +40,8 @@ const [JAN, FEB, MAR, APR, MAY, JUN] = DATES as [
 	number,
 ]
 const VALUES = ["Paris", "Rome", "Lyon"] as const
+/** An end that has not passed yet. */
+const FUTURE = Date.UTC(2031, 0, 1)
 
 type Kind = "direct" | "event" | "extracted"
 type Write = {
@@ -82,7 +85,7 @@ class Model {
 			this.current = next
 			return
 		}
-		const live = !current.retracted
+		const live = !current.retracted && current.to > now
 		const protectedStart =
 			kind !== "direct" ||
 			(live && (current.source === "stated" || current.source === "extracted"))
@@ -257,6 +260,7 @@ const PROBES = [
 /** Fixed dates by name; anything taken from the clock is just "clock". */
 function bound(at: number | undefined): string {
 	if (at === undefined || at === Number.POSITIVE_INFINITY) return "open"
+	if (at === FUTURE) return "future"
 	return DATES.includes(at) ? new Date(at).toISOString().slice(5, 7) : "clock"
 }
 
@@ -400,6 +404,25 @@ describe("structured fact placement rule (live MongoDB)", () => {
 		expect(result.current).toBe("Lyon active 03 open")
 	})
 
+	it("makes a direct statement current after a value's end has passed", async () => {
+		const result = await run([
+			direct("Rome", MAR, { until: MAY }),
+			direct("Lyon", JAN),
+		])
+
+		expect(result.current).toBe("Lyon active 01 open")
+	})
+
+	it("keeps an older event value in history after a value's end has passed", async () => {
+		const result = await run([
+			direct("Rome", MAR, { until: MAY }),
+			event("Paris", JAN),
+		])
+
+		expect(result.current).toBe("Rome active 03 05")
+		expect(on(result, FEB)).toEqual(["Paris"])
+	})
+
 	it("records a stated start for a value nobody had dated", async () => {
 		const result = await run([direct("Paris"), direct("Paris", JAN)])
 
@@ -446,16 +469,6 @@ describe("structured fact lifecycle edits (live MongoDB)", () => {
 // Random sequences against the model
 // ---------------------------------------------------------------------------
 
-function random(seed: number) {
-	let state = seed
-	return (below: number) => {
-		state = (state + 0x6d2b79f5) | 0
-		let t = Math.imul(state ^ (state >>> 15), 1 | state)
-		t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-		return ((t ^ (t >>> 14)) >>> 0) % below
-	}
-}
-
 function sequence(pick: (below: number) => number): Op[] {
 	return Array.from({ length: 2 + pick(6) }, (): Op => {
 		const roll = pick(20)
@@ -464,14 +477,12 @@ function sequence(pick: (below: number) => number): Op[] {
 		if (roll < 7) return direct(value, undefined, { newEvent: pick(2) === 0 })
 		const kind: Kind = roll < 14 ? "direct" : roll < 18 ? "event" : "extracted"
 		const at = pick(DATES.length)
-		const later = DATES.length - at - 1
+		const ends = [...DATES.slice(at + 1), FUTURE]
 		return {
 			value,
 			kind,
 			from: DATES[at] as number,
-			...(later > 0 && pick(3) === 0
-				? { until: DATES[at + 1 + pick(later)] as number }
-				: {}),
+			...(pick(3) === 0 ? { until: ends[pick(ends.length)] as number } : {}),
 			newEvent: kind !== "direct" || pick(2) === 0,
 		}
 	})
@@ -487,7 +498,7 @@ function describeOp(op: Op): string {
 it("matches the model on random write sequences", async () => {
 	const seed = Number(process.env.MEMONGO_FACT_SEED ?? 20261225)
 	const count = Number(process.env.MEMONGO_FACT_SEQUENCES ?? 400)
-	const pick = random(seed)
+	const pick = seededPick(seed)
 	const failures: string[][] = []
 	for (let n = 0; n < count; n++) {
 		const ops = sequence(pick)
