@@ -613,12 +613,11 @@ function memoryTools(client: MemongoClient): MemongoToolSet {
 		}),
 		memongo_consolidate: tool({
 			description:
-				"Run consolidation pipeline to promote high-value events to structured facts.",
+				"Run consolidation over new events: injection screening, inference from stored facts, deduplication and pruning.",
 			inputSchema: z.object({
 				agentId: z.string().optional(),
 				maxEvents: z.number().optional(),
 				minCombinedScore: z.number().optional(),
-				resolveContradictions: z.boolean().optional(),
 				llmDedup: z.boolean().optional(),
 				scope: memoryScopeSchema.optional(),
 				scopeRef: z.string().optional(),

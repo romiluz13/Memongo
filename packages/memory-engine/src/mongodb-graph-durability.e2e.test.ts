@@ -17,14 +17,8 @@ import {
 	ObjectId,
 } from "mongodb"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { consolidateMemory } from "./mongodb-consolidator.js"
-import { writeEvent } from "./mongodb-events.js"
 import { extractAndUpsertEntities } from "./mongodb-graph.js"
-import {
-	consolidationRunsCollection,
-	entitiesCollection,
-	eventsCollection,
-} from "./mongodb-schema-collections.js"
+import { entitiesCollection } from "./mongodb-schema-collections.js"
 import { ensureGraphStandardIndexes } from "./mongodb-schema-standard-indexes-graph.js"
 import { resolvePreviewMongoTestUri } from "./test-helpers/preview-env.js"
 
@@ -324,90 +318,6 @@ describe("graph bulk-write durability (live MongoDB, disposable database)", () =
 			`unsatisfiable write concern surfaced as: ${classification} (code ${String(raw.code)})`,
 		)
 	}, 30_000)
-
-	it("consolidation acknowledges only the graph-successful event and persists a failed run", async () => {
-		// B1 boundary proof at real persistence: seed two real events, inject a
-		// genuinely captured MongoBulkWriteError into the first entities
-		// bulkWrite only, run the real consolidator, then verify from real
-		// documents that (a) the graph-failed event has no dreamerProcessedAt,
-		// (b) exactly one peer event is acknowledged, and (c) the
-		// consolidation_runs document records status failed with the bounded
-		// error — the job layer's retry path can re-drive the failed event.
-		const entitiesCol = entitiesCollection(db, PREFIX)
-		const eventsCol = eventsCollection(db, PREFIX)
-		const runsCol = consolidationRunsCollection(db, PREFIX)
-		const captured = await captureRealNonDuplicateBulkError(
-			entitiesCol,
-			`immutable-probe-${randomUUID().slice(0, 8)}`,
-		)
-
-		const agentId = `consol-${randomUUID().slice(0, 8)}`
-		const seeded: string[] = []
-		for (const [i, body] of [
-			"Talked to @zoe about the rollout plan",
-			"Talked to @yara about the migration window",
-		].entries()) {
-			const { eventId } = await writeEvent({
-				db,
-				prefix: PREFIX,
-				event: {
-					agentId,
-					role: "user",
-					scope: "agent",
-					body,
-					timestamp: new Date(Date.now() - (10 - i) * 1000),
-				},
-			})
-			seeded.push(eventId)
-		}
-
-		let entitiesBulkCalls = 0
-		const proxied = dbWithEntitiesOverrides(db, (real) => ({
-			bulkWrite: ((...args: unknown[]) => {
-				entitiesBulkCalls += 1
-				if (entitiesBulkCalls === 1) {
-					return Promise.reject(captured)
-				}
-				return (real.bulkWrite as (...rest: unknown[]) => unknown)(...args)
-			}) as Collection["bulkWrite"],
-		}))
-
-		await expect(
-			consolidateMemory({
-				db: proxied,
-				prefix: PREFIX,
-				agentId,
-				options: { minIntervalMs: 0, minCombinedScore: 0 },
-			}),
-		).rejects.toThrow("bulkWrite entity upserts failed")
-		// Both events reached the graph phase (one failed, one wrote).
-		expect(entitiesBulkCalls).toBe(2)
-
-		// Real persistence: exactly one event acknowledged, one left pending.
-		const persisted = await eventsCol
-			.find({ eventId: { $in: seeded } })
-			.toArray()
-		const acknowledged = persisted.filter(
-			(doc) => doc.dreamerProcessedAt instanceof Date,
-		)
-		const pending = persisted.filter(
-			(doc) => !(doc.dreamerProcessedAt instanceof Date),
-		)
-		expect(acknowledged).toHaveLength(1)
-		expect(pending).toHaveLength(1)
-		expect(acknowledged[0].dreamerRunId).toBeTruthy()
-		// The pending event must be reprocessable: no dreamer fields at all.
-		expect(pending[0]).not.toHaveProperty("dreamerRunId")
-
-		// Real persistence: the run record flipped to failed with the bounded
-		// error surfaced and only the acknowledged event counted.
-		const run = await runsCol.findOne({ agentId }, { sort: { startedAt: -1 } })
-		expect(run?.status).toBe("failed")
-		expect(run?.error).toBe("bulkWrite entity upserts failed")
-		expect(run?.eventsProcessed).toBe(1)
-		// No server-side error text leaks into the durable record.
-		expect(run?.error).not.toContain("immutable")
-	}, 60_000)
 
 	it("a real write conflict stays retryable while its message is bounded", async () => {
 		const agentId = `conflict-${randomUUID().slice(0, 8)}`

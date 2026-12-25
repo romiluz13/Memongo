@@ -1122,9 +1122,9 @@ export async function writeStructuredMemory(params: {
 						content,
 						// W12: persist the FULL candidate shape at ingress. The
 						// quarantine row is the only durable record of the original
-						// structured intent — without it, promotion must re-derive
-						// type/key/value from the rendered text (matchPatterns) and
-						// can fail or alter identity. Promotion rebuilds this entry
+						// structured intent — without it, promotion can only keep the
+						// rendered text as a new fact and alters identity. Promotion
+						// rebuilds this entry
 						// verbatim (see promoteQuarantined's restoredCandidate path).
 						structuredCandidate: {
 							type: entry.type,

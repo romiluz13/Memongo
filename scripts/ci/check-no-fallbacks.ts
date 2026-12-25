@@ -94,12 +94,6 @@ export const ALLOWLIST: AllowlistEntry[] = [
 			"scores already-retrieved Search hits against the query terms in memory; the pattern is never part of a database filter",
 	},
 	{
-		file: "packages/memory-engine/src/mongodb-consolidator.ts",
-		rules: ["regexp-in-query"],
-		reason:
-			"the deterministic fact-extraction pattern table parses event text in memory; no pattern reaches a database filter",
-	},
-	{
 		file: "packages/memory-engine/src/backend-config.ts",
 		rules: ["removed-config"],
 		reason:

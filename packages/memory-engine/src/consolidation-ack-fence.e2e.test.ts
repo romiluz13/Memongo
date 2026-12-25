@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { writeFileSync } from "node:fs"
 import { FindCursor, type Document, MongoClient } from "mongodb"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
-import { consolidateMemory, matchPatterns } from "./mongodb-consolidator.js"
+import { consolidateMemory } from "./mongodb-consolidator.js"
 import { deleteAllForAgent } from "./mongodb-erasure.js"
 import { ensureCollections } from "./mongodb-schema.js"
 import {
@@ -13,19 +13,6 @@ import {
 
 vi.mock("./mongodb-novelty.js", () => ({
 	scanNovelty: vi.fn(async () => ({ events: [], scannedCount: 0 })),
-}))
-vi.mock("./mongodb-graph.js", async (importOriginal) => ({
-	...(await importOriginal<typeof import("./mongodb-graph.js")>()),
-	extractAndUpsertEntities: vi.fn(async () => ({
-		entities: [],
-		relationsCreated: 0,
-		diagnostics: {
-			durationMs: 0,
-			extractionMethod: "regex",
-			entitiesExtracted: 0,
-			relationsCreated: 0,
-		},
-	})),
 }))
 vi.mock("./mongodb-llm-enrichment.js", async (importOriginal) => ({
 	...(await importOriginal<typeof import("./mongodb-llm-enrichment.js")>()),
@@ -56,7 +43,6 @@ function evidence(label: string, data: unknown) {
 }
 beforeAll(async () => {
 	evidence("fixture-worker", { fixturePid: process.pid })
-	expect(matchPatterns(body)).toBeNull()
 	await client.connect()
 	await ensureCollections(db, prefix)
 	await db

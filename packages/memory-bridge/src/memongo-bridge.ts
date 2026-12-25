@@ -1199,7 +1199,6 @@ export async function memongoBridgeConsolidate(params: {
 	agentId?: string
 	maxEvents?: number
 	minCombinedScore?: number
-	resolveContradictions?: boolean
 	llmDedup?: boolean
 	scope?: MemoryScope
 	scopeRef?: string
@@ -1208,7 +1207,6 @@ export async function memongoBridgeConsolidate(params: {
 	return m.consolidate({
 		maxEvents: params.maxEvents,
 		minCombinedScore: params.minCombinedScore,
-		resolveContradictions: params.resolveContradictions,
 		llmDedup: params.llmDedup,
 		scope: params.scope,
 		// Tenant isolation: forward the authorized scopeRef so consolidation only

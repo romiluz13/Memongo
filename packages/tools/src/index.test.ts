@@ -97,7 +97,6 @@ describe("createMemongoTools", () => {
 		const consolidateInput = {
 			scope: "workspace",
 			scopeRef: "acme/platform",
-			resolveContradictions: false,
 			llmDedup: true,
 		}
 		expect(consolidateTool.inputSchema.parse(consolidateInput)).toEqual(

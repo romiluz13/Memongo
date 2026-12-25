@@ -384,7 +384,6 @@ export type MemongoConsolidateInput = {
 	userId?: MemongoUserId
 	maxEvents?: number
 	minCombinedScore?: number
-	resolveContradictions?: boolean
 	llmDedup?: boolean
 	scope?: MemongoScope
 	scopeRef?: string

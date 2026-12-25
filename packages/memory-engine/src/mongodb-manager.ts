@@ -1427,7 +1427,6 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 	async consolidate(params?: {
 		maxEvents?: number
 		minCombinedScore?: number
-		resolveContradictions?: boolean
 		llmDedup?: boolean
 		scope?: MemoryScope
 		scopeRef?: string

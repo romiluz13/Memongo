@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { writeFileSync } from "node:fs"
 import { Collection, type Document, MongoClient } from "mongodb"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
-import { consolidateMemory, matchPatterns } from "./mongodb-consolidator.js"
+import { consolidateMemory } from "./mongodb-consolidator.js"
 import { deleteAllForAgent } from "./mongodb-erasure.js"
 import type { EnrichmentProvider } from "./mongodb-llm-enrichment.js"
 import { ensureCollections } from "./mongodb-schema.js"
@@ -18,19 +18,6 @@ const transport = vi.hoisted(() => ({
 }))
 vi.mock("./mongodb-novelty.js", () => ({
 	scanNovelty: vi.fn(async () => ({ events: [], scannedCount: 0 })),
-}))
-vi.mock("./mongodb-graph.js", async (importOriginal) => ({
-	...(await importOriginal<typeof import("./mongodb-graph.js")>()),
-	extractAndUpsertEntities: vi.fn(async () => ({
-		entities: [],
-		relationsCreated: 0,
-		diagnostics: {
-			durationMs: 0,
-			extractionMethod: "regex",
-			entitiesExtracted: 0,
-			relationsCreated: 0,
-		},
-	})),
 }))
 vi.mock("./mongodb-llm-enrichment.js", async (importOriginal) => ({
 	...(await importOriginal<typeof import("./mongodb-llm-enrichment.js")>()),
@@ -74,7 +61,6 @@ function evidence(label: string, data: unknown) {
 }
 beforeAll(async () => {
 	evidence("fixture-worker", { fixturePid: process.pid })
-	expect(matchPatterns(body)).toBeNull()
 	await client.connect()
 	await ensureCollections(db, prefix)
 	await db.collection(`${prefix}consolidation_runs`).createIndex(
@@ -126,7 +112,7 @@ async function seed(agentId: string) {
 		scope: "agent",
 		scopeRef: `agent:${agentId}`,
 		body,
-		role: "user",
+		role: "assistant",
 		timestamp: now,
 		importance: 1,
 		createdAt: now,
@@ -310,7 +296,7 @@ describe("consolidation cost original admission", () => {
 			// failed at once, so its gate is reclaimable (#118).
 			expect(run).toMatchObject({ status: "failed", error: failure.message })
 			expect(run).not.toHaveProperty("leaseToken")
-			expect(gate?.serial).toBe(3)
+			expect(gate?.serial).toBe(1)
 		} finally {
 			spy.mockRestore()
 			vector.spy.mockRestore()

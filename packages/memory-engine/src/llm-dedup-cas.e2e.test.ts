@@ -22,19 +22,6 @@ vi.mock("@memongo/lib", async (importOriginal) => {
 vi.mock("./mongodb-novelty.js", () => ({
 	scanNovelty: vi.fn(async () => ({ events: [], scannedCount: 0 })),
 }))
-vi.mock("./mongodb-graph.js", async (importOriginal) => ({
-	...(await importOriginal<typeof import("./mongodb-graph.js")>()),
-	extractAndUpsertEntities: vi.fn(async () => ({
-		entities: [],
-		relationsCreated: 0,
-		diagnostics: {
-			durationMs: 0,
-			extractionMethod: "regex",
-			entitiesExtracted: 0,
-			relationsCreated: 0,
-		},
-	})),
-}))
 vi.mock("./mongodb-llm-enrichment.js", async (importOriginal) => ({
 	...(await importOriginal<typeof import("./mongodb-llm-enrichment.js")>()),
 	isExtractionLlmDisabled: () => false,
@@ -159,7 +146,7 @@ async function seed() {
 		eventId: randomUUID(),
 		...identity,
 		body: "meeting notes",
-		role: "user",
+		role: "assistant",
 		timestamp: now,
 		importance: 1,
 	})

@@ -816,8 +816,9 @@ export class EnrichmentConfigError extends Error {
 /**
  * B1: explicit extraction-off switch. When `MEMONGO_EXTRACTION_LLM=off`
  * ("off", "0", or "false"), the memory job path (LLM fact extraction,
- * session-batched prefetch, contradiction, consolidation) is regex-only and
- * makes zero enrichment-provider calls regardless of the enrichment env.
+ * session-batched prefetch, contradiction) is regex-only, consolidation infers
+ * and merges nothing, and no enrichment-provider call is made regardless of the
+ * enrichment env.
  *
  * This is the B20 ablation switch. It must not be emulated by unsetting the
  * enrichment provider: the benchmark answerer may share that configuration,

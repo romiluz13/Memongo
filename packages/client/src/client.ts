@@ -1843,7 +1843,6 @@ export class MemongoClient {
 			userId: input?.userId,
 			maxEvents: input?.maxEvents,
 			minCombinedScore: input?.minCombinedScore,
-			resolveContradictions: input?.resolveContradictions,
 			llmDedup: input?.llmDedup,
 			scope: input?.scope,
 			scopeRef: input?.scopeRef,
