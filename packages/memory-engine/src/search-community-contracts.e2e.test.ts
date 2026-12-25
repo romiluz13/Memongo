@@ -1,10 +1,15 @@
 import { randomUUID } from "node:crypto"
 import { writeFileSync } from "node:fs"
 import { MongoClient, type Document } from "mongodb"
-import { afterAll, beforeAll, expect, it } from "vitest"
+import { afterAll, beforeAll, expect, it, vi } from "vitest"
 import { searchV2, type SearchV2Context } from "./mongodb-search-v2.js"
 import { ensureCollections } from "./mongodb-schema.js"
+import { detectCapabilities } from "./mongodb-schema-capabilities.js"
+import { ensureSearchIndexes } from "./mongodb-schema-search-indexes.js"
 import { ensureCoreStandardIndexes } from "./mongodb-schema-standard-indexes-core.js"
+import type { DetectedCapabilities } from "./mongodb-schema-types.js"
+import { INDEX_AUTOEMBED_MODEL } from "./mongodb-schema-search-definitions.js"
+import { waitForSearchIndexesQueryable } from "./test-helpers/search-index-wait.js"
 
 const uri = process.env.MEMONGO_TEST_MONGODB_URI
 if (
@@ -20,7 +25,9 @@ const db = client.db(name),
 const now = new Date(),
 	past = new Date(now.getTime() - 3600000),
 	future = new Date(now.getTime() + 3600000)
-const capabilities = {
+// The structured lane is refused without Search; the other two run on it.
+let searchCapabilities: DetectedCapabilities
+const withoutSearch = {
 	vectorSearch: false,
 	textSearch: false,
 	scoreFusion: false,
@@ -43,14 +50,23 @@ beforeAll(async () => {
 	await client.connect()
 	await ensureCollections(db, prefix)
 	await ensureCoreStandardIndexes(db, prefix)
-	// M2 T1: boot no longer creates $text indexes. This fixture for the legacy
-	// $text lane creates them itself until that lane is removed.
-	await db
-		.collection(`${prefix}chunks`)
-		.createIndex({ text: "text" }, { name: "idx_chunks_text" })
-	await db
-		.collection(`${prefix}kb_chunks`)
-		.createIndex({ text: "text" }, { name: "idx_kbchunks_text" })
+	// Without the TTL index the seeded expired row outlives the indexing wait,
+	// so only the query can keep it out of the results.
+	await db.collection(`${prefix}chunks`).dropIndex("idx_chunks_ttl_expires_at")
+	await ensureSearchIndexes(db, prefix, "atlas-local-preview", "automated")
+	for (const collection of ["chunks", "kb_chunks"]) {
+		await waitForSearchIndexesQueryable(
+			db.collection(`${prefix}${collection}`),
+			{
+				indexNames: [
+					`${prefix}${collection}_text`,
+					`${prefix}${collection}_vector`,
+				],
+				timeoutMs: 90_000,
+			},
+		)
+	}
+	searchCapabilities = await detectCapabilities(db, `${prefix}chunks`)
 	const indexes: Record<string, Document[]> = {}
 	for (const collection of await db
 		.listCollections({}, { nameOnly: true })
@@ -59,13 +75,6 @@ beforeAll(async () => {
 			.collection(collection.name)
 			.listIndexes()
 			.toArray()
-	for (const [collection, index] of [
-		["chunks", "idx_chunks_text"],
-		["kb_chunks", "idx_kbchunks_text"],
-	])
-		expect(
-			indexes[`${prefix}${collection}`].some((entry) => entry.name === index),
-		).toBe(true)
 	// #101 R7: structured search no longer uses $text, so its index is gone.
 	expect(
 		indexes[`${prefix}structured_mem`].some(
@@ -75,10 +84,11 @@ beforeAll(async () => {
 	evidence("indexes", {
 		name,
 		indexes,
-		capabilities,
+		searchCapabilities,
 		server: await db.command({ buildInfo: 1 }),
 	})
-})
+	commands.length = 0
+}, 180_000)
 afterAll(async () => {
 	try {
 		evidence("commands", commands)
@@ -89,22 +99,18 @@ afterAll(async () => {
 			.listDatabases({ nameOnly: true, filter: { name } })
 		evidence("cleanup", { name, databases: listed.databases })
 		expect(listed.databases).toEqual([])
-		expect(commands).toHaveLength(3)
-		let searches = 0
-		for (const command of commands) {
-			const pipeline = command.pipeline as Document[]
-			for (const stage of [
-				"$search",
-				"$vectorSearch",
-				"$rankFusion",
-				"$scoreFusion",
-			])
-				for (const element of pipeline)
-					expect(element).not.toHaveProperty(stage)
-			if (JSON.stringify(pipeline[0].$match).includes('"$text"')) searches++
-			else expect(pipeline[1]).toEqual({ $group: { _id: 1, n: { $sum: 1 } } })
-		}
-		expect(searches).toBe(2)
+		// One native fusion per text lane, plus the hybrid lane's count; the
+		// refused structured lane sends nothing, and no lane uses $text.
+		expect(
+			commands
+				.map((c) => `${c.aggregate} ${Object.keys(c.pipeline[0])[0]}`)
+				.sort(),
+		).toEqual([
+			`${prefix}chunks $match`,
+			`${prefix}chunks $scoreFusion`,
+			`${prefix}kb_chunks $scoreFusion`,
+		])
+		expect(JSON.stringify(commands)).not.toContain('"$text"')
 	} finally {
 		await client.close()
 	}
@@ -122,13 +128,52 @@ function search(
 		availablePaths: new Set([path]),
 		maxResults: 20,
 		searchOptions: {
-			capabilities,
+			capabilities: withoutSearch,
 			conversationEvidenceMode: "disabled",
 			allowHybridBackstop: false,
 			questionDate: now,
 			...options,
 		},
 	})
+}
+// Every seeded row must be indexed, or a row that "did not come back" proves
+// nothing. These probes are not part of the commands under test.
+// Auto-embedding can take more than a minute on a busy server.
+async function indexed(name: "chunks" | "kb_chunks", text: string) {
+	const mark = commands.length
+	const collection = db.collection(`${prefix}${name}`)
+	await vi.waitFor(
+		async () => {
+			const total = await collection.countDocuments()
+			const lexical = await collection
+				.aggregate([
+					{
+						$search: {
+							index: `${prefix}${name}_text`,
+							text: { query: text, path: "text" },
+						},
+					},
+				])
+				.toArray()
+			const semantic = await collection
+				.aggregate([
+					{
+						$vectorSearch: {
+							index: `${prefix}${name}_vector`,
+							path: "text",
+							query: { text },
+							model: INDEX_AUTOEMBED_MODEL,
+							numCandidates: 100,
+							limit: 100,
+						},
+					},
+				])
+				.toArray()
+			expect([lexical.length, semantic.length]).toEqual([total, total])
+		},
+		{ timeout: 150_000, interval: 1_000 },
+	)
+	commands.length = mark
 }
 async function structured(agentId: string, rows: Document[]) {
 	await db.collection(`${prefix}structured_mem`).insertMany(
@@ -183,7 +228,10 @@ it("hybrid ordinary text applies identity, lifecycle and validity predicates", a
 			...row,
 		})),
 	)
-	const result = await search(agentId, text, "hybrid")
+	await indexed("chunks", text)
+	const result = await search(agentId, text, "hybrid", {
+		capabilities: searchCapabilities,
+	})
 	expect(result.results.map((hit) => hit.canonicalId)).toEqual(["event:chosen"])
 	expect(result.results[0].snippet).toBe(text)
 	expect(
@@ -192,7 +240,7 @@ it("hybrid ordinary text applies identity, lifecycle and validity predicates", a
 			.countDocuments({ agentId, path: "events/expired" }),
 	).toBe(1)
 	evidence("hybrid", result)
-})
+}, 180_000)
 it("explicit KB source and category override conflicting inferred filters", async () => {
 	const agentId = randomUUID(),
 		text = "file API endpoint graphite"
@@ -231,7 +279,9 @@ it("explicit KB source and category override conflicting inferred filters", asyn
 			updatedAt: now,
 		})
 	}
+	await indexed("kb_chunks", text)
 	const result = await search(agentId, text, "kb", {
+		capabilities: searchCapabilities,
 		referenceScope: { source: "url", category: "research" },
 	})
 	expect(result.metadata.plan.constraints?.kb).toMatchObject({
@@ -239,4 +289,4 @@ it("explicit KB source and category override conflicting inferred filters", asyn
 	})
 	expect(result.results.map((hit) => hit.path)).toEqual(["kb:chosen"])
 	evidence("kb-precedence", result)
-})
+}, 180_000)
