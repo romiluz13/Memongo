@@ -95,11 +95,9 @@ silently.
 A number is only reportable if all of the following hold. These are gates, not
 aspirations.
 
-1. **Shipped profile.** The run must execute the pipeline that ships. The
-   `diagnostic` profile writes session/userfact/preference evidence documents
-   and runs an LLM enrichment pass that production never performs — and the
-   shipped scorer then boosts exactly those documents. `shipped` is the default;
-   `diagnostic` requires an explicit opt-in and its numbers are not publishable.
+1. **The shipped pipeline.** The harness has one path: ordinary ingest, then
+   the product's search or bundle. A result measured any other way does not
+   count for the product.
 2. **Registered quality contract.** Thresholds live in
    `benchmark-quality-contracts.ts` and are bound to the dataset digest. The run
    fails if the contract and the bytes disagree.

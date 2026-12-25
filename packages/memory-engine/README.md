@@ -95,7 +95,7 @@ Legacy `emitTelemetry` calls retain their void return and capture a new diagnost
 
 `searchV2` accepts original admission in its context and reuses it for input-clamp, throttle, and rewrite-clamp telemetry. Both search paths, context bundles, and relevance explanations pass the pre-read token. Relevance-explanation admission failure prevents source reads. External calls without admission retain new-intent telemetry and cannot certify an earlier external read.
 
-Query-rewriter telemetry also inherits `searchV2` admission. Its telemetry failures remain asynchronous and leave provider results and strict provider errors unchanged. Direct leaf calls without admission retain new-intent telemetry and cannot certify an earlier external read. Provider error-log privacy and other diagnostic writers remain separate work.
+Direct leaf calls without admission retain new-intent telemetry and cannot certify an earlier external read. Provider error-log privacy and other diagnostic writers remain separate work.
 
 Telemetry aggregation, cost-ledger failure, and all six manager recall-trace failure warnings retain fixed operation labels and finite numeric driver codes without serializing error text or payloads. These warnings do not add query digests. Their existing results and asynchronous behavior are preserved. Other provider and planner error paths remain separate privacy work; errors implemented as proxies with throwing descriptor traps remain unsupported at this boundary.
 
@@ -214,7 +214,7 @@ After derived promotion, contradiction checks require an active, current, unexpi
 
 Search lane failures and exact procedural backstop warnings omit raw error text and retain only the fixed lane label and finite numeric error code. Strict failure propagation and lane outcome metadata remain unchanged (the searchV2 `onPathFailure` readiness hook was removed in M2: a lane failure is its outcome row); public error metadata retains separate privacy limitations.
 
-Conversation evidence and turn-precision event searches are each one `$rankFusion` aggregate over a vector input and a text input. A failed or budget-denied lane fails typed and appears in the lane outcomes; a surviving branch does not stand in for it. Without vector search, text search and `rankFusion` the lane reports `not-applicable` (`capability-absent`, stage `rank-fusion`) and runs nothing. The existing filters, freshness checks, scoring, and budgets still apply.
+The conversation-evidence event search is one `$rankFusion` aggregate over a vector input and a text input. A failed or budget-denied lane fails typed and appears in the lane outcomes; a surviving branch does not stand in for it. Without vector search, text search and `rankFusion` the lane reports `not-applicable` (`capability-absent`, stage `rank-fusion`) and runs nothing. The existing filters, freshness checks, scoring, and budgets still apply.
 
 A budget denial of `mongoSearch`'s fused aggregate or of its embedding is a typed `SearchBudgetDeniedError` and a `budget-denied` lane row. No lighter path runs in its place. A fusion that returns no rows is a final `ok-empty` answer. Each automated vector stage consumes its own embedding budget on warmup retries, including nested fusion inputs. Aggregation admission is charged before retry embedding admission, and first-attempt stage construction can charge an embedding even when execution is later refused, so these counters are conservative rather than exact billing. They do not account for explain executions.
 
@@ -222,7 +222,7 @@ In `searchV2`, a supplied `structuredScope.type` takes precedence over an inferr
 
 Structured search with `currentOnly` now honors a non-empty requested state or state array together with the existing validity window. Without a requested state, or with an empty array, it keeps the active default. Direct internal calls combining `currentOnly` with `invalidated` now filter invalidated rows by that window instead of returning active rows. The `searchV2` invalidated-state exception and non-current searches keep their existing behavior. This guarantees predicate composition, not that every superseded row has a closed validity window.
 
-A deployment with neither Vector Search nor Atlas Search does not boot, so no chunk lane has a `$text` path and boot creates no ordinary text index. The opt-in session and evidence-mirror lanes report `not-applicable` when their mode is disabled or their capability is absent.
+A deployment with neither Vector Search nor Atlas Search does not boot, so no chunk lane has a `$text` path and boot creates no ordinary text index.
 
 Every search reads conversation turns, facts, procedures and documents in parallel and orders them by one score; the retrieval planner only adds other lanes. Turns and documents add a bounded text bonus to raw vector similarity, facts and procedures keep theirs, and at most 3 of the top 10 results are not turns. Graph and episodic lanes run only when `sourcePreference` names them, and a lane without a similarity score that the request asked for keeps up to 3 places. Procedures keep their exact-match backstop. This makes every kind reachable; it does not establish an accuracy improvement.
 
