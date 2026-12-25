@@ -135,13 +135,14 @@ describe("mongodb-memory-jobs", () => {
 				jobType: "extraction",
 				$or: [
 					{ status: "pending", stagedAt: { $exists: false } },
-					// W05: a lease-less tracking row may be a live run and stays
-					// excluded; an expired lease means its run died. W18: reclaiming
-					// abandoned work is bounded by the attempt budget.
+					// W05: tracking rows (live synchronous runs) are excluded from
+					// reclamation even when lease-less. W18: reclaiming abandoned
+					// running work is bounded by the attempt budget.
 					{
 						status: "running",
 						leaseExpiresAt: { $lte: now },
 						attempts: { $lt: MEMORY_JOB_MAX_ATTEMPTS },
+						tracking: { $ne: true },
 					},
 					{
 						status: "running",

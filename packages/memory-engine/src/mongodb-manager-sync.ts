@@ -149,21 +149,6 @@ export class MongoDBManagerSyncOps {
 						},
 						session,
 					})
-					await emitTelemetry(
-						this.host.db,
-						this.host.prefix,
-						{
-							meta: {
-								agentId: this.host.agentId,
-								operation: "entity-extraction",
-							},
-							durationMs: diagnostics.durationMs,
-							ok: diagnostics.status === "ok",
-							extractionMethod: diagnostics.extractionMethod,
-							entitiesExtracted: diagnostics.entitiesExtracted,
-						},
-						{ session },
-					)
 					await recordProjectionRun({
 						db: this.host.db,
 						prefix: this.host.prefix,
@@ -190,6 +175,21 @@ export class MongoDBManagerSyncOps {
 					})
 				},
 			})
+			await emitTelemetry(
+				this.host.db,
+				this.host.prefix,
+				{
+					meta: {
+						agentId: this.host.agentId,
+						operation: "entity-extraction",
+					},
+					durationMs: diagnostics.durationMs,
+					ok: diagnostics.status === "ok",
+					extractionMethod: diagnostics.extractionMethod,
+					entitiesExtracted: diagnostics.entitiesExtracted,
+				},
+				{ admission },
+			)
 		} catch {
 			log.warn(
 				`deferred extraction repair diagnostics were not recorded for ${eventId}`,

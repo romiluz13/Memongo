@@ -1,5 +1,5 @@
 import { settledFailureMeta } from "./query-diagnostics.js"
-import type { ClientSession, Db, Document } from "mongodb"
+import type { Db, Document } from "mongodb"
 import { createSubsystemLogger } from "@memongo/lib"
 import {
 	captureAdmissionToken,
@@ -134,22 +134,16 @@ export function resolveTelemetrySampling(env: {
 	return { enabled: !disabled, sampleRate }
 }
 
-type TelemetryWriteOptions =
-	| { session: ClientSession; admission?: never }
-	| { admission: AdmissionToken; session?: never }
-
-/** Legacy calls start a new diagnostic intent; admitted calls preserve the original read epoch. */
+/**
+ * Legacy calls start a new diagnostic intent; admitted calls preserve the
+ * original read epoch. It takes no session: a retained time-series sink refuses
+ * a write in a transaction, and would abort the work it describes.
+ */
 export function emitTelemetry(
 	db: Db,
 	prefix: string,
 	doc: Omit<TelemetryDocument, "ts">,
-	options: { session: ClientSession; admission?: never },
-): Promise<void>
-export function emitTelemetry(
-	db: Db,
-	prefix: string,
-	doc: Omit<TelemetryDocument, "ts">,
-	options: { admission: AdmissionToken; session?: never },
+	options: { admission: AdmissionToken },
 ): Promise<void>
 export function emitTelemetry(
 	db: Db,
@@ -160,7 +154,7 @@ export function emitTelemetry(
 	db: Db,
 	prefix: string,
 	doc: Omit<TelemetryDocument, "ts">,
-	options?: TelemetryWriteOptions,
+	options?: { admission: AdmissionToken },
 ): void | Promise<void> {
 	const { enabled, sampleRate } = resolveTelemetrySampling(process.env)
 	if (
@@ -171,11 +165,6 @@ export function emitTelemetry(
 		return options ? Promise.resolve() : undefined
 	}
 	const entry: TelemetryDocument = { ...doc, ts: new Date() }
-	if (options?.session) {
-		return telemetryCollection(db, prefix)
-			.insertOne(entry, { session: options.session })
-			.then(() => undefined)
-	}
 	const emission = emitAdmittedTelemetry(db, prefix, entry, options?.admission)
 	if (options) return emission
 	void emission.catch(() => {

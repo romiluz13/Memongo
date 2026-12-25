@@ -31,6 +31,21 @@ application code, and it requires a deployment that supports the stage:
 
 This hybrid approach finds results that are both semantically relevant and keyword-accurate.
 
+## What a search reads
+
+A search reads conversation turns, facts, procedures, and documents, and orders
+them on one score. At most 3 of the top 10 results are not conversation turns,
+and the others follow. Graph and episode results appear only when the request
+names them. For the exact score and the `minScore` scale, see
+[search order](https://github.com/romiluz13/memongo/blob/main/BEHAVIOR-CHANGES.md#search-reads-four-kinds-and-orders-them-on-one-score).
+
+## Whose memory it is
+
+A `userId` means that user's memory. Searches in `user` or `session` scope also
+read the documents stored for the agent. To stop using a memory, retract it. To
+erase it, forget it. See
+[forget and retract in the API overview](/api/overview).
+
 For the full framework taxonomy, see [Memory Taxonomy](/concepts/memory-taxonomy).
 
 ## Automated embeddings

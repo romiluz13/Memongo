@@ -179,59 +179,6 @@ describe("emitTelemetry", () => {
 		expect(telemetryCollection).toHaveBeenCalledWith(fakeDb, "prod_")
 	})
 
-	it("returns an awaited session-bound write for fenced diagnostics", async () => {
-		const session = {} as ClientSession
-		let resolveInsert: (() => void) | undefined
-		const insertPending = new Promise<void>((resolve) => {
-			resolveInsert = resolve
-		})
-		vi.mocked(mockCol.insertOne).mockReturnValueOnce(insertPending as never)
-
-		const emission = emitTelemetry(
-			fakeDb,
-			PREFIX,
-			{
-				meta: { agentId: AGENT_ID, operation: "entity-extraction" },
-				durationMs: 12,
-				ok: true,
-			},
-			{ session },
-		)
-		expect(emission).toBeInstanceOf(Promise)
-		expect(mockCol.insertOne).toHaveBeenCalledWith(expect.any(Object), {
-			session,
-		})
-
-		let settled = false
-		void emission.then(() => {
-			settled = true
-		})
-		await Promise.resolve()
-		expect(settled).toBe(false)
-
-		resolveInsert?.()
-		await emission
-		expect(settled).toBe(true)
-	})
-
-	it("rejects a session-bound write so its diagnostic transaction aborts", async () => {
-		const failure = new Error("diagnostic insert failed")
-		vi.mocked(mockCol.insertOne).mockRejectedValueOnce(failure)
-
-		await expect(
-			emitTelemetry(
-				fakeDb,
-				PREFIX,
-				{
-					meta: { agentId: AGENT_ID, operation: "entity-extraction" },
-					durationMs: 12,
-					ok: false,
-				},
-				{ session: {} as ClientSession },
-			),
-		).rejects.toBe(failure)
-	})
-
 	it("uses supplied admission without capturing a new intent", async () => {
 		const admission = {
 			kind: "admission" as const,
