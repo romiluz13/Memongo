@@ -80,7 +80,7 @@ async function readNeighbours(params: {
 	agentId: string
 	scope: MemoryScope
 	scopeRef: string
-	lookups: Array<{ hit: SessionTurn; direction: 1 | -1 }>
+	lookups: Array<{ hit: SessionTurn; direction: 1 | -1; role?: "user" }>
 	windowSize: number
 	operation: string
 }): Promise<{ found: Document[][]; failures: SectionFailure[] }> {
@@ -96,10 +96,17 @@ async function readNeighbours(params: {
 	const fetchSide = async (
 		{ result, sessionId, timestamp }: SessionTurn,
 		direction: 1 | -1,
+		role?: "user",
 	): Promise<Document[]> => {
 		const eventId = result.path.slice("events/".length)
 		const [from, past] = direction === 1 ? ["$gte", "$gt"] : ["$lte", "$lt"]
-		const namespace = { agentId, scope, scopeRef, sessionId }
+		const namespace = {
+			agentId,
+			scope,
+			scopeRef,
+			sessionId,
+			...(role ? { role } : {}),
+		}
 		// RET-10: neighbor candidates are events — apply the same lifecycle
 		// guard the events search lanes apply so an expired, invalidated, or
 		// not-yet-valid turn cannot re-enter context as an expanded neighbor.
@@ -118,6 +125,8 @@ async function readNeighbours(params: {
 			direction,
 			windowSize + 1,
 		)
+		// A role filter can exclude the hit itself; its place is still known.
+		if (role) return fromHit.slice(0, windowSize)
 		if (fromHit[0]?.eventId === eventId) return fromHit.slice(1)
 		if (
 			!fromHit.some((row) => row.timestamp.getTime() === timestamp.getTime())
@@ -141,9 +150,9 @@ async function readNeighbours(params: {
 		async () => {
 			while (nextLookup < lookups.length) {
 				const index = nextLookup++
-				const { hit, direction } = lookups[index]
+				const { hit, direction, role } = lookups[index]
 				try {
-					found[index] = await fetchSide(hit, direction)
+					found[index] = await fetchSide(hit, direction, role)
 				} catch (err) {
 					collector.fail("context-expansion", "lane", err, {
 						lane: "raw-window",
@@ -295,7 +304,8 @@ export async function expandSearchContext(params: {
 
 /**
  * The other turn of each conversation hit's exchange, keyed by the hit's path:
- * the reply that follows a user turn, or the user turn before an assistant one.
+ * the reply that follows a user turn, or the user turn an assistant one answers,
+ * which is the nearest one before it.
  * A partner that is a hit itself is returned as that hit.
  */
 export async function findRoundPartners(params: {
@@ -313,10 +323,11 @@ export async function findRoundPartners(params: {
 		.filter(
 			({ result }) => result.role === "user" || result.role === "assistant",
 		)
-		.map((hit) => ({
-			hit,
-			direction: hit.result.role === "user" ? (1 as const) : (-1 as const),
-		}))
+		.map((hit) =>
+			hit.result.role === "user"
+				? { hit, direction: 1 as const }
+				: { hit, direction: -1 as const, role: "user" as const },
+		)
 	const { found, failures } = await readNeighbours({
 		...params,
 		lookups,

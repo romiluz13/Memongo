@@ -619,8 +619,8 @@ function buildEvidenceSections(entries: EvidenceEntry[]) {
 }
 
 /**
- * Hits are admitted in search order, each with its partner turn when both fit
- * and alone when not, so an earlier partner can leave a later hit no room.
+ * Hits are admitted in search order, an assistant turn only with the question it
+ * answers. The replies to user hits come after all of them, in the room left.
  */
 function admitEvidence(params: {
 	results: MemorySearchResult[]
@@ -641,30 +641,37 @@ function admitEvidence(params: {
 		tokenBudget
 
 	const shownTurns = new Set<string>()
+	const admit = (unit: MemorySearchResult[]): boolean => {
+		const next = [
+			...admitted,
+			...unit
+				.filter((result) => !shownTurns.has(turnPath(result) ?? ""))
+				.map(toEvidenceEntry),
+		]
+		if (!fits(next)) {
+			truncated = true
+			return false
+		}
+		admitted = next
+		for (const result of unit) {
+			const turn = turnPath(result)
+			if (turn) shownTurns.add(turn)
+		}
+		return true
+	}
+
 	let hits = 0
+	const replies: MemorySearchResult[] = []
 	for (const result of params.results) {
 		if (hits >= params.maxHits) break
-		const turn = turnPath(result)
-		if (turn && shownTurns.has(turn)) {
-			hits++
+		const partner = params.partners?.get(result.path)
+		if (!admit(partner?.role === "user" ? [partner, result] : [result])) {
 			continue
 		}
-		const partner = params.partners?.get(result.path)
-		const alone = [toEvidenceEntry(result)]
-		const units =
-			partner && !shownTurns.has(partner.path)
-				? [[...alone, toEvidenceEntry(partner)], alone]
-				: [alone]
-		const unit = units.find((entries) => fits([...admitted, ...entries]))
-		truncated ||= unit !== units[0]
-		if (!unit) continue
 		hits++
-		admitted = [...admitted, ...unit]
-		for (const entry of unit) {
-			const path = turnPath(entry.result)
-			if (path) shownTurns.add(path)
-		}
+		if (partner?.role === "assistant") replies.push(partner)
 	}
+	for (const reply of replies) admit([reply])
 
 	const sections: AdmittedSections["sections"] = new Map()
 	const parts: string[] = []

@@ -368,6 +368,60 @@ describe("question-and-answer pairs", () => {
 		)
 	})
 
+	it("leaves a reply hit out, with its question, when the question does not fit", async () => {
+		await session("s1", [
+			{ id: "u1", role: "user", body: words("long", 4000) },
+			{ id: "a1", role: "assistant", body: "yes, the second one" },
+		])
+		hits("a1")
+
+		const result = await bundle({ tokenBudget: 300 })
+
+		expect(evidencePaths(result)).toEqual([])
+		expect(result.metadata.truncated).toBe(true)
+	})
+
+	it("admits every hit before any reply, leaving out the reply that does not fit", async () => {
+		await session("s1", [
+			{ id: "u1", role: "user", body: "the first question" },
+			{ id: "a1", role: "assistant", body: words("reply", 600) },
+		])
+		await session(
+			"s2",
+			[{ id: "u2", role: "user", body: words("note", 400) }],
+			{
+				minute: 10,
+			},
+		)
+		hits("u1", "u2")
+
+		const result = await bundle({ tokenBudget: 300 })
+
+		expect(evidencePaths(result)).toEqual(paths("u1", "u2"))
+		expect(result.metadata.truncated).toBe(true)
+	})
+
+	it("delivers a later assistant turn with the user turn it answers", async () => {
+		await session("s1", [
+			{ id: "u1", role: "user", body: "the question" },
+			{ id: "a1", role: "assistant", body: "let me check" },
+			{ id: "a2", role: "assistant", body: "yes, the second one" },
+		])
+		hits("a2")
+
+		expect(evidencePaths(await bundle())).toEqual(paths("u1", "a2"))
+	})
+
+	it("delivers alone an assistant turn that opens its session", async () => {
+		await session("s0", [{ id: "u0", role: "user", body: "another talk" }])
+		await session("s1", [{ id: "a1", role: "assistant", body: "welcome" }], {
+			minute: 10,
+		})
+		hits("a1")
+
+		expect(evidencePaths(await bundle())).toEqual(paths("a1"))
+	})
+
 	it("renders turns in time order with date and author, whatever the search order", async () => {
 		await conversations()
 		hits("newer-a2", "older-q1")
