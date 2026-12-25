@@ -25,7 +25,7 @@ and MCP server.
 | POST | `/v1/write-event` | Write a conversation event (any role) |
 | POST | `/v1/write-structured` | Write a structured memory entry |
 | POST | `/v1/write-procedure` | Write a procedure memory |
-| POST | `/v1/search` | Search memory (hybrid vector + full-text) |
+| POST | `/v1/search` | Search conversation turns, facts, procedures, and documents |
 | POST | `/v1/search-detailed` | Search with passes, metadata, and evidence |
 | POST | `/v1/search-kb` | Search the knowledge base |
 | POST | `/v1/profile` | Synthesize a user profile from memory |
@@ -41,6 +41,66 @@ and MCP server.
 | POST | `/v1/lifecycle/update` | Update a structured or procedure memory by stable handle |
 | POST | `/v1/lifecycle/delete` | Delete or invalidate a structured or procedure memory by stable handle |
 | POST | `/v1/lifecycle/history` | Inspect lifecycle history by stable handle |
+| POST | `/v1/retract` | Mark memories as no longer true and keep their history |
+| POST | `/v1/forget` | Delete memories for good, in two calls |
+
+## Users and shared documents
+
+Pass a `userId` to remember across conversations. A write with a `sessionId` and
+no `userId`, `scope`, or `scopeRef` is stored in `session` scope, so only a call
+that names the same session finds it: `sessionId` on a context bundle,
+`sessionKey` on a search.
+
+A `userId` without a `scope` or `scopeRef` means that user's memory: scope
+`user`, ref `user:<userId>`. With an explicit `session`, `agent`, `workspace`,
+`tenant`, or `global` scope, the `userId` is only a label. The API answers 400
+when the id is blank or contradicts the scope or ref, and on a route that has no
+scope. A `userId` is a coordinate from your trusted host, not end-user
+authentication.
+
+A search in `user` or `session` scope also reads the documents stored for the
+same agent (`agent:<agentId>`), so you store a handbook once, not once per user.
+The admin key gets this. A scoped key gets it only if its policy allows that
+ref. For the full rules, see
+[users](https://github.com/romiluz13/memongo/blob/main/BEHAVIOR-CHANGES.md#a-userid-means-that-users-memory) and
+[shared documents](https://github.com/romiluz13/memongo/blob/main/BEHAVIOR-CHANGES.md#user-and-session-searches-find-the-agents-documents).
+
+## Forget and retract
+
+Both routes take `ids` (1 to 100) as search results and context lines show them,
+for example `events/<event_id>`, and the same `agentId`, `userId`, `scope`, and
+`scopeRef` as other routes. A write returns the bare event id, so put `events/`
+in front of it. Name the owner of the memory: an id of another scope is listed
+in `missing`. `session`, `workspace`, and `tenant` scope need `scopeRef`, and
+`user` scope needs `scopeRef` or `userId`.
+
+Use `/v1/retract` when a memory is no longer true. The response is
+`{ "retracted": [...], "missing": [...] }`.
+
+Use `/v1/forget` to erase. The first call deletes nothing and returns a preview
+with a `token`. Send the same ids with that token to delete:
+
+```bash
+curl -s http://127.0.0.1:3847/v1/forget \
+  -H "content-type: application/json" \
+  -H "authorization: Bearer local-dev-secret" \
+  -d '{"userId":"dana","ids":["events/<event_id>"]}'
+
+curl -s http://127.0.0.1:3847/v1/forget \
+  -H "content-type: application/json" \
+  -H "authorization: Bearer local-dev-secret" \
+  -d '{"userId":"dana","ids":["events/<event_id>"],"token":"<preview_token>"}'
+```
+
+| `kind` | Response fields |
+|---|---|
+| `preview` | `items`, `related`, `moreRelated`, `unverified`, `missing`, `token` |
+| `forgotten` | `forgotten`, `missing`, `related`, `moreRelated`, `unverified` |
+
+If the memory changed between the two calls, the second answers 409
+`FORGET_PREVIEW_STALE`, and `error.ids` holds the ids to preview again. To learn
+what a forget also deletes and what it cannot reach, read
+[forget and retract](https://github.com/romiluz13/memongo/blob/main/BEHAVIOR-CHANGES.md#forget-and-retract).
 
 ### System operations
 
@@ -68,5 +128,5 @@ When `MEMONGO_API_KEY` is set, all requests must include a `Bearer` token:
 http POST http://127.0.0.1:3847/v1/search \
   Authorization:"Bearer your-api-key" \
   query="search query" \
-  sessionKey="user-123"
+  userId="dana"
 ```

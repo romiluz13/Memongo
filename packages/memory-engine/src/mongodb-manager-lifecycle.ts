@@ -1,6 +1,9 @@
+import type { ForgetPreview, ForgetReceipt } from "./mongodb-forget.js"
+import type { RetractReceipt } from "./mongodb-retract.js"
 import { settledFailureMeta } from "./query-diagnostics.js"
 import { randomUUID } from "node:crypto"
 import { hydrateActiveSlate } from "./mongodb-active-slate.js"
+import { resolveDefaultScope } from "./backend-config.js"
 import { consolidateMemory } from "./mongodb-consolidator.js"
 import { resolveConsolidationMaxEvents } from "./mongodb-consolidation-options.js"
 import { buildContextBundle as composeContextBundle } from "./mongodb-context-bundle.js"
@@ -43,7 +46,11 @@ import {
 	isEventsVectorBitemporalPrefilterReady,
 } from "./mongodb-schema.js"
 import { INDEX_AUTOEMBED_MODEL } from "./mongodb-schema-search-definitions.js"
-import { resolveScopeRef } from "./mongodb-scope.js"
+import {
+	resolveScopeIdentity,
+	resolveScopeRef,
+	type ScopeIdentity,
+} from "./mongodb-scope.js"
 import {
 	annotateUncertainCommit,
 	assertSearchBarrierTargets,
@@ -59,6 +66,7 @@ import type {
 	StructuredMemoryLifecyclePatch,
 } from "./mongodb-structured-memory.js"
 import { annotateResultsWithTrust, summarizeTrust } from "./mongodb-trust.js"
+import { dateByValidFrom } from "./mongodb-temporal.js"
 import type {
 	ConversationRecallRequest,
 	ConversationRecallResponse,
@@ -331,6 +339,85 @@ export class MongoDBManagerLifecycleOps {
 			handle,
 			...(invalidatedBy ? { invalidatedBy } : {}),
 			client: this.host.client,
+			admission,
+		})
+	}
+
+	/** Resolves an unnamed scope and its ref as a write that names none does. */
+	private ownerOfIds(params: {
+		scope?: MemoryScope
+		scopeRef?: string
+	}): ScopeIdentity {
+		const scope =
+			params.scope ??
+			resolveDefaultScope({
+				value: process.env.MEMONGO_DEFAULT_SCOPE,
+				applyTo: "write",
+			})
+		const scopeRef = params.scopeRef?.trim()
+		// These refs come from a session, user or tenant, which ids do not name.
+		if (
+			!scopeRef &&
+			(scope === "session" || scope === "user" || scope === "tenant")
+		) {
+			const error = new Error(
+				params.scope
+					? `scopeRef is required for scope ${scope}`
+					: `scopeRef is required: the default scope is ${scope} (MEMONGO_DEFAULT_SCOPE)`,
+			)
+			error.name = "ScopeRefMissingError"
+			throw error
+		}
+		return resolveScopeIdentity({
+			scope,
+			scopeRef,
+			agentId: this.host.agentId,
+			workspaceDir: this.host.workspaceDir,
+		})
+	}
+
+	/** Without a token a preview; with its token, deletion. */
+	async forget(params: {
+		scope?: MemoryScope
+		scopeRef?: string
+		ids: string[]
+		token?: string
+	}): Promise<ForgetPreview | ForgetReceipt> {
+		const owner = this.ownerOfIds(params)
+		const admission = await captureAdmissionToken({
+			db: this.host.db,
+			prefix: this.host.prefix,
+			agentId: this.host.agentId,
+		})
+		const { forgetMemories } = await import("./mongodb-forget.js")
+		return forgetMemories({
+			...params,
+			...owner,
+			db: this.host.db,
+			prefix: this.host.prefix,
+			agentId: this.host.agentId,
+			admission,
+		})
+	}
+
+	async retract(params: {
+		scope?: MemoryScope
+		scopeRef?: string
+		ids: string[]
+	}): Promise<RetractReceipt> {
+		const owner = this.ownerOfIds(params)
+		const admission = await captureAdmissionToken({
+			db: this.host.db,
+			prefix: this.host.prefix,
+			agentId: this.host.agentId,
+		})
+		const { retractMemories } = await import("./mongodb-retract.js")
+		return retractMemories({
+			...params,
+			...owner,
+			db: this.host.db,
+			prefix: this.host.prefix,
+			agentId: this.host.agentId,
 			admission,
 		})
 	}
@@ -631,12 +718,12 @@ export class MongoDBManagerLifecycleOps {
 							),
 							scope: params.scope,
 							scopeRef: params.scopeRef,
+							kbAgentRefAllowed: request.kbAgentRefAllowed,
 							conversationScope:
 								params.scope === "session" && params.sessionId
 									? { sessionKey: params.sessionId }
 									: undefined,
 							rerankConfig: mongoCfg.reranking,
-							queryRewriteConfig: mongoCfg.queryRewriting,
 							budget: mongoCfg.searchBudget,
 						},
 					},
@@ -658,7 +745,9 @@ export class MongoDBManagerLifecycleOps {
 							params.scope === "session" ? params.sessionId : undefined,
 					},
 				)
-				const trustedResults = annotated.slice(0, result.results.length)
+				const trustedResults = annotated
+					.slice(0, result.results.length)
+					.map(dateByValidFrom)
 				const partners = new Map(
 					[...pairs.partners.keys()].map((path, index) => [
 						path,
@@ -673,6 +762,7 @@ export class MongoDBManagerLifecycleOps {
 				return {
 					results: trustedResults,
 					partners,
+					turnOrder: pairs.order,
 					pathsExecuted: result.metadata.pathsExecuted,
 					trustSummary: summarizeTrust(trustedResults),
 					// X-09: the search's lane rows, status and throttle marker
@@ -832,7 +922,6 @@ export class MongoDBManagerLifecycleOps {
 	async consolidate(params?: {
 		maxEvents?: number
 		minCombinedScore?: number
-		resolveContradictions?: boolean
 		llmDedup?: boolean
 		scope?: MemoryScope
 		scopeRef?: string
@@ -930,7 +1019,7 @@ export class MongoDBManagerLifecycleOps {
 						completedAt: new Date(),
 						durationMs: result.durationMs,
 						inputCount: result.eventsProcessed,
-						outputCount: result.factsPromoted,
+						outputCount: result.factsInferred,
 						metadata: {
 							...(params ? { ...params } : {}),
 							runId: result.runId,

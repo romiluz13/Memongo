@@ -5,9 +5,14 @@ import {
 	resolveTimeRangePreset,
 } from "./mongodb-retrieval-planner.js"
 import { isExactCapableDerivation } from "./memory-derivation.js"
-import { resolveScopeRef } from "./mongodb-scope.js"
+import { sharedDocumentOrigin, resolveScopeRef } from "./mongodb-scope.js"
 import { SearchLaneError } from "./search-outcomes.js"
-import { sortObject } from "./search-utils.js"
+import {
+	keepRequestedPlaces,
+	limitNonTurns,
+	requestedLanesByResults,
+	type RequestedLanes,
+} from "./mongodb-hybrid.js"
 import {
 	annotateResultsWithTrust,
 	rerankResultsByTrust,
@@ -54,7 +59,6 @@ export type MemorySearchExecutorPlanPass = {
 		| "original"
 		| "rewrite"
 		| "family-expansion"
-		| "decomposition"
 		| "breadth"
 		| "recovery"
 		| "constraint-retry"
@@ -85,7 +89,6 @@ function recipeDefaults(recipe: SearchRecipe): SearchConfig {
 				numCandidates: 20,
 				fusionMethod: "scoreFusion",
 				hybridMode: "vector-only",
-				allowHybridBackstop: false,
 			}
 		case "hybrid":
 			return {
@@ -95,7 +98,6 @@ function recipeDefaults(recipe: SearchRecipe): SearchConfig {
 				numCandidates: 100,
 				fusionMethod: "scoreFusion",
 				hybridMode: "hybrid",
-				allowHybridBackstop: true,
 			}
 		case "deep":
 			return {
@@ -105,7 +107,6 @@ function recipeDefaults(recipe: SearchRecipe): SearchConfig {
 				numCandidates: 200,
 				fusionMethod: "scoreFusion",
 				hybridMode: "hybrid",
-				allowHybridBackstop: true,
 			}
 		case "temporal":
 			return {
@@ -124,7 +125,6 @@ function recipeDefaults(recipe: SearchRecipe): SearchConfig {
 				numCandidates: 100,
 				fusionMethod: "scoreFusion",
 				hybridMode: "hybrid",
-				allowHybridBackstop: true,
 			}
 		case "chain-of-thought":
 			return {
@@ -134,7 +134,6 @@ function recipeDefaults(recipe: SearchRecipe): SearchConfig {
 				numCandidates: 200,
 				fusionMethod: "scoreFusion",
 				hybridMode: "hybrid",
-				allowHybridBackstop: true,
 			}
 	}
 }
@@ -232,10 +231,6 @@ export function resolveSearchConfig(request: MemorySearchRequest): Omit<
 		fusionMethod: request.searchConfig?.fusionMethod ?? configured.fusionMethod,
 		hybridMode:
 			request.searchConfig?.hybridMode ?? configured.hybridMode ?? "hybrid",
-		allowHybridBackstop:
-			request.searchConfig?.allowHybridBackstop ??
-			configured.allowHybridBackstop ??
-			true,
 	}
 }
 
@@ -260,7 +255,6 @@ export function applySearchConfig(
 			: {}),
 		...(resolved.fusionMethod ? { fusionMethod: resolved.fusionMethod } : {}),
 		hybridMode: resolved.hybridMode,
-		allowHybridBackstop: resolved.allowHybridBackstop,
 	}
 	return {
 		...request,
@@ -274,6 +268,21 @@ export function applySearchConfig(
 			request.allowConstraintRelaxation ?? resolved.allowConstraintRelaxation,
 		searchConfig: requestSearchConfig,
 	}
+}
+
+/**
+ * The sources the caller named, directly or through a recipe: the normalized
+ * request fills in every source, so it cannot say what was asked for.
+ */
+export function namedSourcePreference(
+	request: MemorySearchRequest,
+): MemorySearchSourcePreference[] | undefined {
+	const recipe = request.searchConfig?.recipe
+	return (
+		request.sourcePreference ??
+		request.searchConfig?.sourcePreference ??
+		(recipe ? recipeDefaults(recipe).sourcePreference : undefined)
+	)
 }
 
 function sourcePreferencePaths(
@@ -343,32 +352,6 @@ function selectPassPaths(params: {
 	)
 }
 
-export function buildMemorySearchRequestSignature(
-	request: MemorySearchRequest,
-): string {
-	return JSON.stringify(
-		sortObject({
-			query: request.query,
-			// Authorization changes lane eligibility, so any future request
-			// coalescing keyed by this signature must keep it distinct.
-			kbRestricted: request.kbRestricted,
-			maxResults: request.maxResults,
-			minScore: request.minScore,
-			searchMode: request.searchMode,
-			sourcePreference: request.sourcePreference,
-			timeRange: request.timeRange,
-			needExactEvidence: request.needExactEvidence,
-			allowConstraintRelaxation: request.allowConstraintRelaxation,
-			maxPasses: request.maxPasses,
-			conversationScope: request.conversationScope,
-			structuredScope: request.structuredScope,
-			referenceScope: request.referenceScope,
-			proceduralScope: request.proceduralScope,
-			searchConfig: request.searchConfig,
-		}),
-	)
-}
-
 export function normalizeMemorySearchRequest(
 	request: MemorySearchRequest,
 ): MemorySearchExecutorRequest {
@@ -406,8 +389,7 @@ export function resolveExecutorTimeRange(
  * with searchV2 so the V2 lanes resolve an explicit request range with the
  * SAME precedence — preset wins over explicit bounds; a partial or
  * unparseable explicit range is no range — while honoring the B14
- * reference clock (questionDate for fixed-clock benchmarks, wall clock
- * otherwise) for preset resolution.
+ * reference clock for preset resolution.
  */
 export function resolveExecutorTimeRangeAt(
 	raw: MemorySearchRequest["timeRange"] | undefined,
@@ -633,7 +615,8 @@ export function resultHasExactEvidence(result: MemorySearchResult): boolean {
 
 function searchResultIdentity(result: MemorySearchResult): string {
 	return (
-		result.canonicalId ?? `${result.path}:${result.startLine}:${result.endLine}`
+		result.canonicalId ??
+		`${result.path}:${result.startLine}:${result.endLine}:${sharedDocumentOrigin(result)?.scopeRef ?? ""}`
 	)
 }
 
@@ -1336,7 +1319,32 @@ export async function executeMongoSearchPlan(params: {
 	const allRejected: RejectedResultSummary[] = []
 	const acceptedById = new Map<string, MemorySearchResult>()
 	const seenFollowUpKinds = new Set<string>()
+	// A follow-up narrows the paths; it must not turn on a lane nobody named.
+	const named: readonly string[] = namedSourcePreference(params.request) ?? []
+	const followUpPaths = new Set(
+		Array.from(params.availablePaths).filter(
+			(path) =>
+				(path !== "graph" && path !== "episodic") || named.includes(path),
+		),
+	)
 	let lanesIncomplete = false
+	const accept = (result: MemorySearchResult) => {
+		const key = searchResultIdentity(result)
+		const kept = acceptedById.get(key)
+		if (!kept || result.score > kept.score) acceptedById.set(key, result)
+	}
+	const requestedLanes: RequestedLanes = new Map()
+	const executePass: typeof params.executePass = async (input) => {
+		const executed = await params.executePass(input)
+		const lanes = requestedLanesByResults.get(executed.results) ?? []
+		for (const [key, names] of lanes) {
+			requestedLanes.set(
+				key,
+				new Set([...(requestedLanes.get(key) ?? []), ...names]),
+			)
+		}
+		return executed
+	}
 
 	for (let passIndex = 0; passIndex < passPlans.length; passIndex++) {
 		const passPlan = passPlans[passIndex]
@@ -1348,7 +1356,7 @@ export async function executeMongoSearchPlan(params: {
 				? { preferredPaths: passPlan.preferredPaths }
 				: {}),
 		})
-		const executed = await params.executePass({
+		const executed = await executePass({
 			pass: passPlan.pass,
 			query: passPlan.query,
 			availablePaths: passPaths,
@@ -1361,7 +1369,7 @@ export async function executeMongoSearchPlan(params: {
 		})
 		allRejected.push(...filtered.rejected)
 		for (const result of filtered.accepted) {
-			acceptedById.set(searchResultIdentity(result), result)
+			accept(result)
 		}
 		passes.push({
 			pass: passPlan.pass,
@@ -1429,7 +1437,7 @@ export async function executeMongoSearchPlan(params: {
 				? planFollowUpPass({
 						request: normalized,
 						classification,
-						availablePaths: params.availablePaths,
+						availablePaths: followUpPaths,
 						executedPaths: new Set(
 							passes.flatMap((pass) => pass.pathsExecuted as RetrievalPath[]),
 						),
@@ -1510,7 +1518,7 @@ export async function executeMongoSearchPlan(params: {
 			correction.correction === "hybrid-evidence-relaxed"
 				? new Set(["hybrid" as const, ...params.availablePaths])
 				: params.availablePaths
-		const corrExec = await params.executePass({
+		const corrExec = await executePass({
 			pass: passes.length + 1,
 			query: normalized.query,
 			availablePaths: correctivePaths,
@@ -1531,7 +1539,7 @@ export async function executeMongoSearchPlan(params: {
 		})
 		allRejected.push(...corrFiltered.rejected)
 		for (const result of corrFiltered.accepted) {
-			acceptedById.set(searchResultIdentity(result), result)
+			accept(result)
 		}
 		passes.push({
 			pass: passes.length + 1,
@@ -1600,7 +1608,7 @@ export async function executeMongoSearchPlan(params: {
 					needExactEvidence: false,
 				}
 			}
-			const relaxExec = await params.executePass({
+			const relaxExec = await executePass({
 				pass: passes.length + 1,
 				query: normalized.query,
 				availablePaths: params.availablePaths,
@@ -1612,7 +1620,7 @@ export async function executeMongoSearchPlan(params: {
 				...(relaxedTimeRange ? { timeRange: relaxedTimeRange } : {}),
 			})
 			for (const result of relaxFiltered.accepted) {
-				acceptedById.set(searchResultIdentity(result), result)
+				accept(result)
 			}
 			passes.push({
 				pass: passes.length + 1,
@@ -1733,7 +1741,14 @@ export async function executeMongoSearchPlan(params: {
 	// abstention on the pool implies abstention on the slice); the slice is
 	// what the caller receives, so trustSummary and evidenceCoverage
 	// describe the served results, not the internal pool.
-	const servedResults = trustRankedResults.slice(0, normalized.maxResults)
+	// The trust rerank reorders across kinds, so the cap is applied again.
+	const ranked = limitNonTurns(trustRankedResults)
+	const servedResults = keepRequestedPlaces({
+		served: ranked.slice(0, normalized.maxResults),
+		ranked,
+		lanes: requestedLanes,
+		maxResults: normalized.maxResults ?? ranked.length,
+	})
 	trustSummary = summarizeTrust(servedResults)
 
 	return {

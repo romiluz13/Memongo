@@ -51,7 +51,6 @@ import { writeEventAndProject } from "./test-helpers/legacy-write-event.js"
 // v2 ops
 import { getRecentIngestRuns } from "./mongodb-ops.js"
 import { synthesizeProfile } from "./mongodb-profile.js"
-import { rewriteQuery, expandSynonyms } from "./mongodb-query-rewriter.js"
 // v2 retrieval planner
 import { planRetrieval } from "./mongodb-retrieval-planner.js"
 // Schema setup
@@ -2163,51 +2162,6 @@ describe("Real E2E: Memory v2 Full Capability Test", () => {
 
 	// ═══════════════════════════════════════════════════════════════════════════
 	// PHASE 16: Query Rewriting — Synonym expansion for better recall
-	// ═══════════════════════════════════════════════════════════════════════════
-
-	describe("Phase 16: Query Rewriting", () => {
-		it("should expand abbreviations and synonyms for domain queries", () => {
-			const expanded = expandSynonyms("auth db perf config")
-			expect(expanded).toContain("auth")
-			expect(expanded).toContain("authentication")
-			expect(expanded).toContain("database")
-			expect(expanded).toContain("performance")
-		})
-
-		it("should emit telemetry for query rewrite operations", async () => {
-			const result = await rewriteQuery({
-				db,
-				prefix: PREFIX,
-				agentId: AGENT_ID,
-				query: "auth config deploy",
-				config: { enabled: true, method: "synonym-expansion", maxTokens: 128 },
-			})
-
-			expect(result.rewritten).toBe(true)
-			expect(result.rewrittenQuery).toContain("authentication")
-			expect(
-				result.rewrittenQuery.split(/\s+/).filter(Boolean).length,
-			).toBeLessThanOrEqual(9)
-			expect(result.method).toBe("synonym-expansion")
-			expect(result.originalQuery).toBe("auth config deploy")
-		})
-
-		it("should preserve original query when disabled", async () => {
-			const result = await rewriteQuery({
-				db,
-				prefix: PREFIX,
-				agentId: AGENT_ID,
-				query: "MongoDB pipeline",
-				config: { enabled: false, method: "synonym-expansion", maxTokens: 128 },
-			})
-
-			expect(result.rewritten).toBe(false)
-			expect(result.rewrittenQuery).toBe("MongoDB pipeline")
-		})
-	})
-
-	// ═══════════════════════════════════════════════════════════════════════════
-	// PHASE 17: Pluggable Entity Extraction — RegexExtractor + LLM fallback
 	// ═══════════════════════════════════════════════════════════════════════════
 
 	describe("Phase 17: Pluggable Entity Extraction", () => {

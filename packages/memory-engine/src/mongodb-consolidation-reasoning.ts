@@ -99,6 +99,19 @@ function parseReasonedFacts(
 	return result
 }
 
+/**
+ * The inputs the model cited, as they are stored: forgetting one of them has to
+ * find the inference. A citation that matches none, or no citation at all, links
+ * to nothing, so the inference then rests on every input.
+ */
+function basisOf(cited: string[], inputs: string[]) {
+	const known = new Set(inputs.map((input) => input.trim()))
+	const wanted = new Set(cited.map((value) => value.trim()))
+	if (wanted.size === 0 || ![...wanted].every((value) => known.has(value)))
+		return inputs
+	return inputs.filter((input) => wanted.has(input.trim()))
+}
+
 async function reasonOverMemories(params: {
 	provider: EnrichmentProvider
 	model: string
@@ -106,10 +119,8 @@ async function reasonOverMemories(params: {
 	kind: ReasonedFact["kind"]
 	systemPrompt: string
 }): Promise<ReasonedFact[]> {
-	const facts = params.facts
-		.map((f) => f.trim())
-		.filter(Boolean)
-		.slice(0, MAX_FACTS)
+	const inputs = params.facts.filter((f) => f.trim()).slice(0, MAX_FACTS)
+	const facts = inputs.map((f) => f.trim())
 	if (facts.length < MIN_FACTS) {
 		return []
 	}
@@ -127,7 +138,10 @@ async function reasonOverMemories(params: {
 		maxTokens: MAX_TOKENS,
 	})
 
-	return parseReasonedFacts(response.content, params.kind)
+	return parseReasonedFacts(response.content, params.kind).map((fact) => ({
+		...fact,
+		sourceValues: basisOf(fact.sourceValues, inputs),
+	}))
 }
 
 export async function deduceFactsFromMemories(params: {

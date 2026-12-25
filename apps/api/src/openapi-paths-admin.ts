@@ -277,7 +277,7 @@ export const adminPaths = {
 			summary:
 				"Overrule the injection classifier and write a quarantined memory as structured memory",
 			description:
-				"Runs the standard pattern-match extraction on the quarantined content and writes the resulting structured memories with provenance back to the quarantine row. The decision (reviewer, notes, timestamp) is recorded on the row and in the mutation audit log. Admin-only: scoped and agent-scoped API keys are rejected.",
+				"Writes the structured entry the quarantine row holds, or else the quarantined text verbatim as one fact, with provenance back to the quarantine row. The decision (reviewer, notes, timestamp) is recorded on the row and in the mutation audit log. Admin-only: scoped and agent-scoped API keys are rejected.",
 			requestBody: {
 				required: true,
 				content: {

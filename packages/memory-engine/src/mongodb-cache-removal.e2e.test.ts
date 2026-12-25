@@ -64,7 +64,6 @@ function readerManager(): {
 				kb: { enabled: true },
 				episodes: { enabled: false },
 				graph: { enabled: false },
-				queryRewriting: { enabled: false },
 				reranking: { enabled: false },
 				// Keep the initial search cache-disabled even on pre-removal
 				// code (HEAD resolves cache.enabled to true unless told
@@ -202,11 +201,6 @@ describe("result-cache removal (live MongoDB, disposable database)", () => {
 			expect(mongo.kb.enabled).toBe(true)
 			expect(mongo.graph).toMatchObject({ enabled: false, maxGraphDepth: 2 })
 			expect(mongo.episodes.enabled).toBe(false)
-			expect(mongo.queryRewriting).toMatchObject({
-				enabled: false,
-				method: "synonym-expansion",
-				maxTokens: 128,
-			})
 			expect(mongo.reranking).toEqual({ temporalProximityBoost: 0.1 })
 			expect(mongo.sources.conversation.enabled).toBe(false)
 			expect(mongo.sources.reference.enabled).toBe(true)

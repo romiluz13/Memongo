@@ -21,18 +21,57 @@ import { MemongoClient } from "@memongo/client"
 
 const client = new MemongoClient({
 	baseUrl: "http://127.0.0.1:3847",
+	userId: "dana",
 })
 
 await client.add({
 	content: "The user prefers concise release notes.",
-	sessionId: "main",
+	sessionId: "monday",
 })
 
 const results = await client.search({
 	query: "What does the user prefer?",
-	sessionKey: "main",
 })
 ```
+
+A new memory is searchable a few seconds after the write. Without a `userId` or `scope`, a `sessionId` keeps the memory inside that one session, and only a call that names the same session finds it.
+
+## One memory per user
+
+Pass `userId` on a call, and it means scope `user`, ref `user:<userId>`. A `sessionId` stays a label. The client sends the resolved `scope` and `scopeRef`, so this also holds against an older server.
+
+```ts
+await client.add({ content: "Allergic to peanuts.", userId: "dana" })
+
+const dana = new MemongoClient({ baseUrl, apiKey, userId: "dana" })
+await dana.search({ query: "allergies" })
+```
+
+A client built with `userId` (or `client.withUser(id)`) is pinned. It refuses, before sending, a call naming another user, any `agentId`, a shared scope or another ref, calls no scope can limit (self edit, erasure, sync, jobs, traces, access analytics, quarantine promotion and rejection), and conversation import, which reads a shared workspace file. Status, stats and probes still work. `readFile` needs a tenant locator ending `?scope=user&scopeRef=user:<userId>`. A lifecycle handle must carry the user's scope and ref. Refusals throw `UserIdentityError`, also with `silent`.
+
+A blank, `null` or inexact numeric id is refused, and so is a `userId` key set to `undefined` in the constructor. With an explicit shared scope on an unpinned client, `userId` is only a label. `containerTag` is read as `scopeRef`, so use `sessionId` for a session label beside `userId`.
+
+A lifecycle call with a `userId`, pinned or not, sends it, and the server refuses a handle from another agent than its default one. An application with its own `agentId` leaves `userId` out of those calls on an unpinned client. A 3.x server does not check this. A 3.x client drops `userId` before sending, so no server can refuse it: upgrade the client.
+
+This addresses memory; it authenticates nobody. Give a user's own process an API key limited to `user:<userId>`.
+
+**Upgrading:** rows written while `userId` was ignored are in the agent's shared memory or in `session:<id>`. A call with `userId`, and a pinned client, no longer see them. The agent's documents stay readable with the admin key. A scoped key reads them only if it allows `agent:<agentId>` (the ref in `scopeRefs`, and `agent` in `scopes` when it lists scopes). A call that names no `agentId`, such as a pinned client's, means the server's default agent; a key with `agentIds` refuses such a call. Read the other rows without `userId`, using the scope and ref they were written under.
+
+## Forget and retract
+
+```ts
+await memongo.retract({ ids }) // no longer true, history stays
+
+const preview = await memongo.forget({ ids }) // deletes nothing
+if (preview.kind === "preview" && preview.items.length > 0) {
+	// show preview.items and preview.related to the user first
+	await memongo.forget({ ids, token: preview.token }) // deletes for good
+}
+```
+
+`ids` are the ids search results and context lines show (messages, facts, procedures; forget also takes quarantined entries and episodes). A write returns the bare event id: put `events/` in front of it. Documents, `conversation:` locators, graph ids and memory files are refused. Name the `scope` and `scopeRef` the memory is in, or the ids come back in `missing`; a pinned client does this itself. A stale token throws with status 409 and the error's `ids` to preview again. A fact can come back while its message stays. Documents and memory files are not checked; remove the text at its source. Backups and files on disk are not touched.
+
+To end one fact or procedure you hold a handle for, `deleteLifecycleItem` also works; `retract` does it by search id and `forget` erases.
 
 ## Memory intelligence methods
 
@@ -49,6 +88,10 @@ NUL, CR, LF, and characters above U+00FF are rejected. Batch IDs in
 the call before any request is sent; one invalid batch ID rejects the whole
 batch. Omitted or null IDs still receive generated UUIDs. Untyped callers
 that supplied numeric IDs must now supply strings.
+
+A write that fails with `commitState: "unknown"` may or may not be stored.
+Retry it with an idempotency key: pass `customId` and send the same one again,
+so the message is stored once.
 
 Eligible requests are retried up to `maxRetries` (default 2) on `429` and `503`,
 honoring the server's `Retry-After` header when present. Retrying is only

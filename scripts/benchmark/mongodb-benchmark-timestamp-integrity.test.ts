@@ -1,36 +1,8 @@
 import { describe, expect, it, vi } from "vitest"
 import { MongoDBManagerBenchmarkOps } from "./mongodb-manager-benchmark.js"
-import { MongoDBManagerBenchmarkScenarioOps } from "./mongodb-manager-benchmark-scenario.js"
 import { testOperationRunContext } from "../../packages/memory-engine/src/test-helpers/manager-test-kit.js"
 
 describe("benchmark timestamp admission across manager paths", () => {
-	it("fast ingest refuses a later invalid turn before any collection access", async () => {
-		const collection = vi.fn(() => {
-			throw new Error("unexpected fake write")
-		})
-		const ops = new MongoDBManagerBenchmarkScenarioOps({
-			db: { collection },
-		} as never)
-		await expect(
-			ops.fastIngestBenchmarkConversations({
-				datasetPath: "synthetic.json",
-				datasetKind: "longmemeval",
-				conversations: [
-					{
-						turns: [
-							{
-								role: "user",
-								body: "first",
-								timestamp: "2024/06/15 (Sat) 14:30",
-							},
-							{ role: "user", body: "second", timestamp: "invalid" },
-						],
-					},
-				],
-			}),
-		).rejects.toThrow("timestamp")
-		expect(collection).not.toHaveBeenCalled()
-	})
 	it.each([
 		null,
 		"",

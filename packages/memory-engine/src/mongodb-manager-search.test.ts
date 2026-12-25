@@ -5,9 +5,7 @@ import {
 	getActiveSources,
 	getActiveSourcesForStatus,
 	isConversationEvidenceQuery,
-	mergeRankedResultSets,
 	MongoDBMemoryManager,
-	scorePreferenceGroundingSignalBoost,
 	searchV2 as searchV2Core,
 } from "./mongodb-manager.js"
 import { withHealthyCapabilities } from "./test-helpers/search-capabilities.js"
@@ -58,12 +56,6 @@ vi.mock("./mongodb-schema.js", async () =>
 
 vi.mock("./mongodb-query-cache.js", async () =>
 	(await import("./test-helpers/manager-test-kit.js")).queryCacheModuleMock(),
-)
-
-vi.mock("./mongodb-query-rewriter.js", async () =>
-	(
-		await import("./test-helpers/manager-test-kit.js")
-	).queryRewriterModuleMock(),
 )
 
 vi.mock("./mongodb-lane-coverage.js", async () =>
@@ -130,53 +122,6 @@ describe("conversation evidence query detection", () => {
 				undefined,
 			),
 		).toBe(true)
-	})
-})
-
-describe("preference grounding signal boost", () => {
-	it("boosts first-person user memories for recommendation queries", () => {
-		const result: MemorySearchResult = {
-			path: "conversation/session-1",
-			startLine: 1,
-			endLine: 1,
-			score: 0.5,
-			snippet:
-				"I've been using a portable power bank on trips and I recently attended a mixology class.",
-			source: "conversation",
-			provenance: { eventRole: "user" },
-		}
-
-		expect(
-			scorePreferenceGroundingSignalBoost(
-				"Any suggestions for my weekend setup?",
-				result,
-			),
-		).toBeGreaterThanOrEqual(0.28)
-	})
-
-	it("does not boost assistant or non-recommendation evidence", () => {
-		const result: MemorySearchResult = {
-			path: "conversation/session-1",
-			startLine: 1,
-			endLine: 1,
-			score: 0.5,
-			snippet: "I've been using a portable power bank on trips.",
-			source: "conversation",
-			provenance: { eventRole: "assistant" },
-		}
-
-		expect(
-			scorePreferenceGroundingSignalBoost(
-				"Any tips for improving battery life?",
-				result,
-			),
-		).toBe(0)
-		expect(
-			scorePreferenceGroundingSignalBoost("What date was the meeting?", {
-				...result,
-				provenance: { eventRole: "user" },
-			}),
-		).toBe(0)
 	})
 })
 
@@ -274,60 +219,6 @@ describe("deduplicateSearchResults", () => {
 		expect(dedupCount).toBe(1)
 	})
 })
-
-describe("mergeRankedResultSets", () => {
-	const makeResult = (
-		path: string,
-		score: number,
-		source: MemorySearchResult["source"] = "conversation",
-	): MemorySearchResult => ({
-		path,
-		filePath: path,
-		startLine: 0,
-		endLine: 0,
-		score,
-		snippet: path,
-		source,
-		canonicalId: path,
-	})
-
-	it("combines independent ranked lists without penalizing later arrays", () => {
-		const turnResults = Array.from({ length: 8 }, (_, index) =>
-			makeResult(`event:${index}`, 1 - index * 0.01),
-		)
-		const sessionResults = [
-			makeResult("session-chunk:best", 0.01),
-			makeResult("session-chunk:next", 0.009),
-		]
-
-		const merged = mergeRankedResultSets([turnResults, sessionResults])
-
-		expect(merged.slice(0, 4).map((result) => result.canonicalId)).toContain(
-			"session-chunk:best",
-		)
-		expect(
-			merged.findIndex((result) => result.canonicalId === "session-chunk:best"),
-		).toBeLessThan(
-			merged.findIndex((result) => result.canonicalId === "event:7"),
-		)
-	})
-
-	it("sums RRF contribution for duplicate evidence identities", () => {
-		const sharedA = makeResult("event:shared", 0.2)
-		const sharedB = makeResult("event:shared", 0.9)
-		const merged = mergeRankedResultSets([
-			[makeResult("event:other-a", 0.8), sharedA],
-			[sharedB, makeResult("event:other-b", 0.7)],
-		])
-
-		expect(merged[0]?.canonicalId).toBe("event:shared")
-		expect(merged[0]?.snippet).toBe("event:shared")
-	})
-})
-
-// ---------------------------------------------------------------------------
-// Phase 3: Source policy enforcement helpers
-// ---------------------------------------------------------------------------
 
 describe("getActiveSources", () => {
 	it("returns all sources when all enabled", () => {
@@ -482,7 +373,7 @@ describe("searchV2", () => {
 					"episodic",
 				]),
 				searchOptions: {
-					allowHybridBackstop: false,
+					sourcePreference: ["episodic"],
 				},
 			},
 		)
@@ -522,7 +413,7 @@ describe("searchV2", () => {
 			"agent-1",
 			{
 				availablePaths: new Set(["episodic"]),
-				searchOptions: { allowHybridBackstop: false },
+				searchOptions: {},
 			},
 		)
 
@@ -562,7 +453,7 @@ describe("searchV2", () => {
 
 		await searchV2(fakeDb, fakePrefix, "what happened today", "agent-1", {
 			availablePaths: new Set(["episodic", "raw-window"]),
-			searchOptions: { allowHybridBackstop: false },
+			searchOptions: {},
 		})
 
 		expect(rawWindowStartedBeforeEpisodicResolved).toBe(true)
@@ -606,7 +497,7 @@ describe("searchV2", () => {
 					"episodic",
 				]),
 				searchOptions: {
-					allowHybridBackstop: false,
+					sourcePreference: ["episodic"],
 				},
 			},
 		)
@@ -651,7 +542,7 @@ describe("searchV2", () => {
 			"agent-1",
 			{
 				availablePaths: new Set(["episodic"]),
-				searchOptions: { allowHybridBackstop: false },
+				searchOptions: {},
 			},
 		)
 
@@ -692,7 +583,7 @@ describe("searchV2", () => {
 				"agent-1",
 				{
 					availablePaths: new Set(["episodic"]),
-					searchOptions: { allowHybridBackstop: false },
+					searchOptions: {},
 				},
 			).catch((err: unknown) => err)
 			expect(failure).toBeInstanceOf(SearchLaneError)
@@ -745,7 +636,9 @@ describe("searchV2", () => {
 			"agent-1",
 			{
 				availablePaths: new Set(["kb", "episodic"]),
-				searchOptions: { allowHybridBackstop: false },
+				searchOptions: {
+					sourcePreference: ["episodic"],
+				},
 			},
 		)
 
@@ -795,7 +688,7 @@ describe("searchV2", () => {
 				"agent-1",
 				{
 					availablePaths: new Set(["kb", "episodic"]),
-					searchOptions: { allowHybridBackstop: false },
+					searchOptions: {},
 				},
 			).catch((err: unknown) => err)
 			expect(failure).toBeInstanceOf(SearchLaneError)
@@ -822,7 +715,6 @@ describe("searchV2", () => {
 			await searchV2(fakeDb, fakePrefix, "summarize today", "agent-1", {
 				availablePaths: new Set(["episodic"]),
 				searchOptions: {
-					allowHybridBackstop: false,
 					capabilities: {
 						vectorSearch: false,
 						textSearch,
@@ -855,7 +747,6 @@ describe("searchV2", () => {
 				availablePaths: new Set(["graph"]),
 				knownEntityNames: ["Alice"],
 				searchOptions: {
-					allowHybridBackstop: false,
 					capabilities: {
 						vectorSearch: false,
 						textSearch,
@@ -893,7 +784,6 @@ describe("searchV2", () => {
 			{
 				availablePaths: new Set(["hybrid"]),
 				searchOptions: {
-					allowHybridBackstop: false,
 					capabilities: {
 						vectorSearch: true,
 						textSearch: true,
@@ -1031,7 +921,7 @@ describe("searchV2", () => {
 				]),
 				knownEntityNames: ["Alice"],
 				searchOptions: {
-					allowHybridBackstop: false,
+					sourcePreference: ["graph"],
 				},
 			},
 		)
@@ -1074,7 +964,6 @@ describe("searchV2", () => {
 			availablePaths: new Set(["graph"]),
 			knownEntityNames: ["Alice"],
 			searchOptions: {
-				allowHybridBackstop: false,
 				graphMaxDepth: 4,
 			},
 		})
@@ -1143,223 +1032,5 @@ describe("searchV2", () => {
 				asOf: plannedEnd,
 			}),
 		)
-	})
-
-	it("accepts questionDate in searchOptions type for post-retrieval scoring", async () => {
-		mocked(planRetrieval).mockReturnValue({
-			paths: ["raw-window"],
-			confidence: "high",
-			reasoning: "temporal query",
-		})
-
-		const recentTimestamp = new Date("2024-03-14T00:00:00Z")
-		const oldTimestamp = new Date("2023-01-01T00:00:00Z")
-
-		seedRawWindow([
-			{
-				_id: "evt-old",
-				eventId: "evt-old",
-				body: "weather in Paris is nice today",
-				role: "user",
-				timestamp: oldTimestamp,
-				agentId: "agent-1",
-				scope: "agent",
-				scopeRef: "agent:agent-1",
-				sessionId: "sess-1",
-				channel: "default",
-			},
-			{
-				_id: "evt-recent",
-				eventId: "evt-recent",
-				body: "Tokyo restaurant was amazing last week",
-				role: "user",
-				timestamp: recentTimestamp,
-				agentId: "agent-1",
-				scope: "agent",
-				scopeRef: "agent:agent-1",
-				sessionId: "sess-1",
-				channel: "default",
-			},
-		])
-
-		const questionDate = new Date("2024-03-15T00:00:00Z")
-		const result = await searchV2(
-			fakeDb,
-			fakePrefix,
-			"What about the Tokyo restaurant last week",
-			"agent-1",
-			{
-				availablePaths: new Set(["raw-window"]),
-				searchOptions: {
-					allowHybridBackstop: false,
-					questionDate,
-				},
-			},
-		)
-
-		// Post-retrieval scoring with questionDate should execute without error
-		// and return results (the scoring is ranking-only)
-		expect(result.results.length).toBeGreaterThan(0)
-	})
-
-	it("uses MongoDB Search temporal coverage lane for temporal questions", async () => {
-		const previousMode = process.env.MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE
-		process.env.MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE = "enabled"
-		try {
-			mocked(planRetrieval).mockReturnValue({
-				paths: ["raw-window"],
-				confidence: "high",
-				reasoning: "temporal coverage query",
-			})
-			const direct = [
-				{
-					_id: "evt-direct",
-					eventId: "evt-direct",
-					body: "I attended a guided tour at the Natural History Museum yesterday with my dad.",
-					role: "user",
-					timestamp: new Date("2023-02-18T04:22:00Z"),
-					agentId: "agent-1",
-					scope: "agent",
-					scopeRef: "agent:agent-1",
-					sessionId: "answer_f4ea84fb_1",
-					channel: "default",
-				},
-			]
-
-			// Raw-window's $search (a window `range` with gte) answers with the
-			// direct event; the temporal lane and its session expansion with
-			// the museum events.
-			const aggregate = vi.fn((pipeline: Array<Record<string, any>>) => ({
-				toArray: vi.fn(async () =>
-					pipeline[0]?.$search?.compound?.filter?.some(
-						(clause: Record<string, any>) => clause.range?.gte,
-					)
-						? direct
-						: [
-								{
-									eventId: "evt-history",
-									body: "I learned about Petra in a lecture at the History Museum about ancient civilizations this month.",
-									sessionId: "answer_f4ea84fb_2",
-									timestamp: new Date("2023-01-11T10:24:00Z"),
-									scope: "agent",
-									scopeRef: "agent:agent-1",
-									score: 0.8,
-								},
-								{
-									eventId: "evt-science",
-									body: "I went to the Science Museum with a friend who is a chemistry professor.",
-									sessionId: "answer_f4ea84fb_3",
-									timestamp: new Date("2022-10-22T18:38:00Z"),
-									scope: "agent",
-									scopeRef: "agent:agent-1",
-									score: 0.7,
-								},
-							],
-				),
-			}))
-			const find = vi.fn().mockReturnValue({
-				toArray: vi.fn().mockResolvedValue([
-					{
-						eventId: "evt-history",
-						body: "I learned about Petra in a lecture at the History Museum about ancient civilizations this month.",
-						sessionId: "answer_f4ea84fb_2",
-						timestamp: new Date("2023-01-11T10:24:00Z"),
-						scope: "agent",
-						scopeRef: "agent:agent-1",
-					},
-					{
-						eventId: "evt-science",
-						body: "I went to the Science Museum with a friend who is a chemistry professor.",
-						sessionId: "answer_f4ea84fb_3",
-						timestamp: new Date("2022-10-22T18:38:00Z"),
-						scope: "agent",
-						scopeRef: "agent:agent-1",
-					},
-				]),
-			})
-			mocked(eventsCollection).mockReturnValue({
-				aggregate,
-				find,
-			} as never)
-
-			const questionDate = new Date("2023-03-25T17:18:00Z")
-			const result = await searchV2(
-				fakeDb,
-				fakePrefix,
-				"How many months have passed since I last visited a museum with a friend?",
-				"agent-1",
-				{
-					availablePaths: new Set(["raw-window"]),
-					maxResults: 10,
-					searchOptions: {
-						allowHybridBackstop: false,
-						questionDate,
-					},
-				},
-			)
-
-			expect(aggregate).toHaveBeenCalled()
-			// M2 T6: the session expansion selects through $search too.
-			expect(find).not.toHaveBeenCalled()
-			const expansion = aggregate.mock.calls
-				.map((call) => call[0] as Record<string, any>[])
-				.find((candidate) =>
-					candidate[0]?.$search?.compound?.filter?.some(
-						(clause: Record<string, any>) => clause.in?.path === "sessionId",
-					),
-				)
-			expect(expansion?.[0]?.$search?.compound?.filter).toContainEqual({
-				in: {
-					path: "sessionId",
-					value: expect.arrayContaining([
-						"answer_f4ea84fb_2",
-						"answer_f4ea84fb_3",
-					]),
-				},
-			})
-			const pipeline = aggregate.mock.calls
-				.map((call) => call[0] as Record<string, any>[])
-				.find(
-					(candidate) =>
-						candidate[0]?.$search?.index === `${fakePrefix}events_text` &&
-						candidate[0]?.$search?.compound?.should?.some(
-							(clause: Record<string, any>) => clause.near,
-						),
-				)
-			expect(pipeline).toBeDefined()
-			const searchStage = pipeline[0]?.$search
-			expect(searchStage.index).toBe(`${fakePrefix}events_text`)
-			expect(searchStage.compound.must[0].text.query).toContain("museum")
-			expect(searchStage.compound.filter).toContainEqual({
-				range: { path: "timestamp", lte: questionDate },
-			})
-			const nearClause = searchStage.compound.should.find(
-				(clause: Record<string, any>) => clause.near,
-			)
-			expect(nearClause?.near).toMatchObject({
-				path: "timestamp",
-				origin: questionDate,
-			})
-			const timeline = result.results.find(
-				(entry) => entry.provenance?.temporalTimeline === true,
-			)
-			expect(timeline?.provenance?.temporalTimeline).toBe(true)
-			expect(timeline?.sourceEventIds).toEqual(
-				expect.arrayContaining(["evt-history", "evt-science"]),
-			)
-			expect(result.results[0]?.provenance?.temporalTimeline).not.toBe(true)
-			expect(result.results.map((entry) => entry.sessionId)).toContain(
-				"answer_f4ea84fb_2",
-			)
-			expect(result.results.map((entry) => entry.sessionId)).toContain(
-				"answer_f4ea84fb_3",
-			)
-		} finally {
-			if (previousMode === undefined) {
-				delete process.env.MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE
-			} else {
-				process.env.MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE = previousMode
-			}
-		}
 	})
 })

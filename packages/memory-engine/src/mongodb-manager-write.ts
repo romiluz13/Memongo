@@ -1,19 +1,14 @@
 import { randomUUID } from "node:crypto"
-import type { MemoryJob } from "./types.js"
 import type { OperationRunContext } from "./mongodb-operation-accounting.js"
 import { isDuplicateKeyError } from "./internal.js"
 import { settledFailureMeta } from "./query-diagnostics.js"
-import { recordEmbeddingSpend } from "./mongodb-cost-ledger.js"
-import {
-	extractStructuredCandidatesFromEvent,
-	extractProcedureCandidatesFromEvent,
-} from "./mongodb-derived-memory.js"
+import { recordEmbeddingSpendInSession } from "./mongodb-cost-ledger.js"
+import { extractStructuredCandidatesFromEvent } from "./mongodb-derived-memory.js"
 import {
 	buildCanonicalEventDocument,
+	sessionPlaces,
 	classifyBulkInsertError,
 	EVENT_IDEMPOTENCY_REPLAY_PROJECTION,
-	clearEventExtractionJobPending,
-	clearEventExtractionJobPendingBatch,
 	eventReplayMatches,
 	type EventReplayDocument,
 	type EventWriteInput,
@@ -28,6 +23,10 @@ import {
 	IDEMPOTENCY_FINGERPRINT_PRUNE_INTERVAL_MS,
 } from "./mongodb-events.js"
 import {
+	ForgottenMessageError,
+	forgottenKeys,
+} from "./mongodb-forgotten-keys.js"
+import {
 	EVENT_IDENTITY_READ_OPTIONS,
 	type EventMetadataWriteOptions,
 	eventMetadataMatchesPersistedForm,
@@ -40,14 +39,11 @@ import { recordIngestRun, recordProjectionRun } from "./mongodb-ops.js"
 import {
 	createMemoryJob,
 	createMemoryJobsBatch,
-	getMemoryJob,
-	releaseStagedMemoryJob,
-	releaseStagedMemoryJobsBatch,
+	type MemoryJobBatchInput,
 } from "./mongodb-memory-jobs.js"
 import { QueryCacheInvalidationCoalescer } from "./mongodb-query-cache-invalidation.js"
 import { invalidateQueryCache } from "./mongodb-query-cache.js"
 import { emitTelemetry } from "./mongodb-telemetry.js"
-import { recordBestEffortFailure } from "./best-effort.js"
 import { chunksCollection, eventsCollection } from "./mongodb-schema.js"
 import {
 	annotateUncertainCommit,
@@ -70,6 +66,7 @@ import {
 	withFencedWrite,
 } from "./mongodb-write-fence.js"
 import type { MemoryScope } from "@memongo/lib"
+import { ObjectId } from "mongodb"
 import type { ClientSession, Document } from "mongodb"
 import { createSubsystemLogger } from "@memongo/lib"
 
@@ -92,7 +89,7 @@ type PreparedBatchItem = {
 	index: number
 	input: EventWriteInput
 	event: CanonicalEvent
-	job?: Omit<MemoryJob, "createdAt"> & { createdAt?: Date }
+	job?: MemoryJobBatchInput
 }
 
 type PreparedBatchGroup = {
@@ -103,6 +100,7 @@ type PreparedBatchGroup = {
 type BatchRoundDraft = {
 	receipts: Map<number, BatchEventWriteReceipt>
 	inserted: PreparedBatchItem[]
+	chunksCreated: number
 }
 
 type AttributableEventIssue = {
@@ -136,6 +134,26 @@ class BatchBodyAbort extends Error {
 		super(cause instanceof Error ? cause.message : String(cause), { cause })
 		this.name = "BatchBodyAbort"
 		this.attemptedIndexes = attemptedIndexes
+	}
+}
+
+/** Claimable as soon as it commits: it commits with the event it reads. */
+function extractionJob(
+	event: Pick<CanonicalEvent, "eventId" | "agentId" | "scope" | "scopeRef">,
+	admissionEpoch: number,
+): MemoryJobBatchInput {
+	return {
+		jobId: `extraction-${event.eventId}`,
+		jobType: "extraction",
+		agentId: event.agentId,
+		admissionEpoch,
+		status: "pending",
+		metadata: { eventId: event.eventId },
+		payload: {
+			eventId: event.eventId,
+			scope: event.scope,
+			scopeRef: event.scopeRef,
+		},
 	}
 }
 
@@ -325,12 +343,17 @@ function draftGroupAgainstWinner(params: {
 function draftInsertedGroup(params: {
 	group: PreparedBatchGroup
 	writeOptions: EventMetadataWriteOptions
+	chunkCreated: boolean
 }): Map<number, BatchEventWriteReceipt> {
 	const [leader, ...followers] = params.group.members
 	const receipts = new Map<number, BatchEventWriteReceipt>([
 		[
 			leader.index,
-			{ ok: true, eventId: leader.event.eventId, chunkCreated: false },
+			{
+				ok: true,
+				eventId: leader.event.eventId,
+				chunkCreated: params.chunkCreated,
+			},
 		],
 	])
 	for (const follower of followers) {
@@ -339,7 +362,7 @@ function draftInsertedGroup(params: {
 				receipts.set(follower.index, {
 					ok: true,
 					eventId: leader.event.eventId,
-					chunkCreated: false,
+					chunkCreated: params.chunkCreated,
 					replayed: true,
 				})
 			} else {
@@ -470,6 +493,13 @@ export type WriteConversationEventInput = {
 	 * payload is rejected with IdempotencyConflictError (422 upstream).
 	 */
 	idempotencyKey?: string
+	/**
+	 * Place among the session's turns as the caller sent them, set when the
+	 * caller refused some of them before this call. Read by the batch write.
+	 */
+	batchAt?: number
+	/** Shared by calls that store one sequence. A call is its own by default. */
+	batchId?: string
 }
 
 /**
@@ -757,6 +787,15 @@ export class MongoDBManagerWriteOps {
 					readConcern: { level: "majority" },
 				}))) as CanonicalEvent | null
 		if (!existing) {
+			const forgotten = await forgottenKeys({
+				db: this.host.db,
+				prefix: this.host.prefix,
+				agentId: this.host.agentId,
+				keys: [params.idempotencyKey],
+				session: params.session,
+			})
+			if (forgotten.size > 0)
+				throw new ForgottenMessageError(params.idempotencyKey)
 			return null
 		}
 		if (
@@ -805,6 +844,131 @@ export class MongoDBManagerWriteOps {
 		return chunk.matchedCount === 0 && stored
 			? { missingChunkEvent: stored }
 			: {}
+	}
+
+	/**
+	 * The chunks projection run, lane counts and indexing cost of newly
+	 * inserted events, in the transaction that inserts them.
+	 */
+	private async recordWrittenEvents(params: {
+		session: ClientSession
+		events: CanonicalEvent[]
+		chunksCreated: number
+		jobsEnabled: boolean
+		startedAt: number
+	}): Promise<void> {
+		const { session, events, chunksCreated } = params
+		const { db, prefix, agentId } = this.host
+		await recordProjectionRun({
+			db,
+			prefix,
+			session,
+			run: {
+				agentId,
+				projectionType: "chunks",
+				status: "ok",
+				itemsProjected: chunksCreated,
+				durationMs: Date.now() - params.startedAt,
+			},
+		})
+		// Regex-only on purpose: the counts only feed planner hints, so the
+		// write path neither calls an LLM (issue #30) nor checks each
+		// candidate against the store (P3.9). Episodic coverage is counted
+		// when an episode materializes.
+		const structured = params.jobsEnabled
+			? events.reduce(
+					(count, event) =>
+						count +
+						extractStructuredCandidatesFromEvent({
+							eventId: event.eventId,
+							agentId,
+							role: event.role,
+							body: event.body,
+							timestamp: event.timestamp,
+							sessionId: event.sessionId,
+							scope: event.scope,
+							scopeRef: event.scopeRef,
+						}).length,
+					0,
+				)
+			: 0
+		await updateLaneCoverage({
+			db,
+			prefix,
+			agentId,
+			session,
+			increments: {
+				"raw-window": events.length,
+				hybrid: chunksCreated,
+				...(structured > 0 ? { structured } : {}),
+			},
+		})
+		// C-017: each new chunk is embedded server-side (autoEmbed) in
+		// automated mode, one indexing unit each; replays create none.
+		if (this.host.config.mongodb?.embeddingMode === "automated") {
+			await recordEmbeddingSpendInSession({
+				db,
+				prefix,
+				agentId,
+				kind: "indexing",
+				units: chunksCreated,
+				session,
+			})
+		}
+	}
+
+	/**
+	 * What follows a committed write. It stays outside the transaction body,
+	 * which the driver may run again.
+	 */
+	private async afterEventsWritten(params: {
+		events: CanonicalEvent[]
+		chunksCreated: number
+		jobsEnabled: boolean
+		admission: AdmissionToken
+		generation: number
+		runContext?: OperationRunContext
+	}): Promise<void> {
+		const { events, chunksCreated, admission, generation } = params
+		if (events.length === 0) return
+		this.host.chunkCount += chunksCreated
+		if (params.jobsEnabled) {
+			// W8: the wake reuses the write's admission token, so the drain does
+			// not capture a second one against the same erasure gate.
+			if (this.host.memoryJobWorkerStopped) {
+				this.host.startMemoryJobWorker(admission, generation)
+			} else {
+				this.host.wakeMemoryJobWorker(admission, generation)
+			}
+		}
+		// Episode triggers read the whole unconsolidated scope backlog, so one
+		// evaluation per scope identity is enough.
+		const derivedScopes = new Set<string>()
+		for (const event of events) {
+			const scopeIdentity = `${event.scope}\u0000${event.scopeRef}`
+			if (!derivedScopes.has(scopeIdentity)) {
+				derivedScopes.add(scopeIdentity)
+				await this.host.schedulePostWriteDerivations({
+					eventId: event.eventId,
+					role: event.role,
+					body: event.body,
+					sessionId: event.sessionId,
+					timestamp: event.timestamp,
+					scope: event.scope,
+					scopeRef: event.scopeRef,
+					runContext: params.runContext,
+					admission,
+				})
+			}
+			// P2.4: invalidation is coalesced, so a burst of writes does not
+			// delete the scope's cache once per write.
+			this.host.scheduleQueryCacheInvalidation({
+				agentId: this.host.agentId,
+				scope: event.scope,
+				scopeRef: event.scopeRef,
+				admission,
+			})
+		}
 	}
 
 	async writeConversationEvent(
@@ -874,11 +1038,7 @@ export class MongoDBManagerWriteOps {
 				workspaceDir: this.host.workspaceDir,
 				defaultScope: writeDefaultScope,
 			})
-			const postWriteDerivedWorkEnabled =
-				this.host.shouldRunPostWriteDerivedWork()
-			const extractionJobPendingAt = postWriteDerivedWorkEnabled
-				? new Date()
-				: undefined
+			const jobsEnabled = this.host.shouldRunPostWriteDerivedWork()
 			// P4.4.1: explicit per-write expiresAt wins; otherwise the
 			// session-scope TTL default applies to session writes only. When
 			// neither applies the key is omitted entirely (byte-identical writes
@@ -904,58 +1064,6 @@ export class MongoDBManagerWriteOps {
 						this.host.workspaceDir,
 					)
 				: undefined
-			const persistEvent = (session?: ClientSession) =>
-				writeEvent({
-					db: this.host.db,
-					prefix: this.host.prefix,
-					...(session ? { session } : {}),
-					event: {
-						eventId,
-						agentId: this.host.agentId,
-						sessionId: event.sessionId,
-						role: event.role,
-						body: event.body,
-						scope,
-						// W06: the manager-resolved scopeRef (complete identity
-						// resolved once at the boundary), not the raw request
-						// field — buildCanonicalEventDocument consumes this
-						// instead of re-resolving without the workspaceDir.
-						scopeRef,
-						timestamp: event.timestamp,
-						validAt: event.validAt,
-						invalidAt: event.invalidAt,
-						metadata: event.metadata,
-						idempotencyKey: event.idempotencyKey,
-						...(idempotencyFingerprint ? { idempotencyFingerprint } : {}),
-						extractionJobPendingAt,
-						...(expiresAt ? { expiresAt } : {}),
-						...(searchWriteToken ? { searchWriteToken } : {}),
-					},
-				})
-			const stageExtractionJob = async (
-				written: Awaited<ReturnType<typeof writeEvent>>,
-				session: ClientSession,
-			) => {
-				await createMemoryJob({
-					db: this.host.db,
-					prefix: this.host.prefix,
-					session,
-					job: {
-						jobId: `extraction-${written.eventId}`,
-						jobType: "extraction",
-						agentId: this.host.agentId,
-						admissionEpoch: admitted.token.epoch,
-						status: "pending",
-						stagedAt: extractionJobPendingAt,
-						metadata: { eventId: written.eventId },
-						payload: {
-							eventId: written.eventId,
-							scope,
-							scopeRef: written.scopeRef,
-						},
-					},
-				})
-			}
 			// #101: a barrier replay whose chunk is missing re-projects it with
 			// the fresh token, which also heals it. A failed heal is a committed
 			// projection-failed outcome, never a rejection.
@@ -982,10 +1090,61 @@ export class MongoDBManagerWriteOps {
 					log.warn("search barrier replay chunk re-projection failed")
 				}
 			}
-			// W16: ingest-run clock starts at the write attempt. A replay returns
-			// from the fenced transaction without recording an ingest run.
-			const ingestStartMs = Date.now()
-			let written: Awaited<ReturnType<typeof writeEvent>>
+			const insertEvent = async (
+				session: ClientSession,
+			): Promise<CanonicalEvent> => {
+				const written = await writeEvent({
+					db: this.host.db,
+					prefix: this.host.prefix,
+					session,
+					event: {
+						eventId,
+						agentId: this.host.agentId,
+						sessionId: event.sessionId,
+						role: event.role,
+						body: event.body,
+						scope,
+						// W06: the manager-resolved scopeRef (complete identity
+						// resolved once at the boundary), not the raw request
+						// field — buildCanonicalEventDocument consumes this
+						// instead of re-resolving without the workspaceDir.
+						scopeRef,
+						timestamp: event.timestamp,
+						validAt: event.validAt,
+						invalidAt: event.invalidAt,
+						metadata: event.metadata,
+						idempotencyKey: event.idempotencyKey,
+						...(idempotencyFingerprint ? { idempotencyFingerprint } : {}),
+						projectedAt: new Date(),
+						...(expiresAt ? { expiresAt } : {}),
+						...(searchWriteToken ? { searchWriteToken } : {}),
+					},
+				})
+				return {
+					eventId: written.eventId,
+					agentId: this.host.agentId,
+					role: event.role,
+					body: event.body,
+					scope,
+					scopeRef: written.scopeRef,
+					timestamp: written.timestamp,
+					validAt: event.validAt ?? written.timestamp,
+					...(event.invalidAt ? { invalidAt: event.invalidAt } : {}),
+					...(expiresAt ? { expiresAt } : {}),
+					...(event.sessionId ? { sessionId: event.sessionId } : {}),
+					...(event.metadata ? { metadata: event.metadata } : {}),
+				}
+			}
+
+			let contextJobId: string | undefined
+			const forgetRunContext = () => {
+				if (contextJobId) {
+					this.host.memoryJobOperationContexts.delete(contextJobId)
+				}
+			}
+			const startedAt = Date.now()
+			let written: CanonicalEvent
+			let chunkCreated: boolean
 			try {
 				const outcome = await withFencedWrite({
 					db: this.host.db,
@@ -1011,19 +1170,71 @@ export class MongoDBManagerWriteOps {
 								return { kind: "replay" as const, receipt: replay }
 							}
 						}
-						const persisted = await persistEvent(session)
-						if (postWriteDerivedWorkEnabled) {
-							await stageExtractionJob(persisted, session)
+						const inserted = await insertEvent(session)
+						const chunk = await projectEventChunk({
+							db: this.host.db,
+							prefix: this.host.prefix,
+							event: inserted,
+							session,
+							recordRun: false,
+							newEvent: true,
+							...(searchWriteToken ? { searchWriteToken } : {}),
+						})
+						if (jobsEnabled) {
+							const job = extractionJob(inserted, admitted.token.epoch)
+							await createMemoryJob({
+								db: this.host.db,
+								prefix: this.host.prefix,
+								session,
+								job,
+							})
+							// Set before the commit: a running drain can claim the job
+							// as soon as it is visible.
+							if (operationRunContext) {
+								contextJobId = job.jobId
+								this.host.memoryJobOperationContexts.set(
+									job.jobId,
+									operationRunContext,
+								)
+							}
 						}
-						return { kind: "written" as const, written: persisted }
+						await this.recordWrittenEvents({
+							session,
+							events: [inserted],
+							chunksCreated: chunk.chunkCreated ? 1 : 0,
+							jobsEnabled,
+							startedAt,
+						})
+						// W16: the canonicalIngest health lane reads these rows.
+						await recordIngestRun({
+							db: this.host.db,
+							prefix: this.host.prefix,
+							session,
+							run: {
+								agentId: this.host.agentId,
+								source: "event-write",
+								status: "ok",
+								itemsProcessed: 1,
+								itemsFailed: 0,
+								durationMs: Date.now() - startedAt,
+							},
+						})
+						return {
+							kind: "written" as const,
+							event: inserted,
+							chunkCreated: chunk.chunkCreated,
+						}
 					},
 				})
 				if (outcome.kind === "replay") {
+					forgetRunContext()
 					await healReplayChunk()
 					return outcome.receipt
 				}
-				written = outcome.written
+				written = outcome.event
+				chunkCreated = outcome.chunkCreated
 			} catch (err) {
+				forgetRunContext()
 				if (event.idempotencyKey && isDuplicateKeyError(err)) {
 					// A duplicate-key error aborts its transaction, so replay in a
 					// new fenced transaction with the original admission token.
@@ -1053,291 +1264,26 @@ export class MongoDBManagerWriteOps {
 							},
 						})
 					} catch (replayErr) {
-						throw searchBarrier ? annotateUncertainCommit(replayErr) : replayErr
+						throw annotateUncertainCommit(replayErr)
 					}
 					if (replay) {
 						await healReplayChunk()
 						return replay
 					}
 				}
-				throw searchBarrier ? annotateUncertainCommit(err) : err
+				throw annotateUncertainCommit(err)
 			}
-			const projectionStartMs = Date.now()
-			const projectionEvent: CanonicalEvent = {
-				eventId: written.eventId,
-				agentId: this.host.agentId,
-				role: event.role,
-				body: event.body,
-				scope,
-				scopeRef: written.scopeRef,
-				timestamp: written.timestamp,
-				validAt: event.validAt ?? written.timestamp,
-				...(event.invalidAt ? { invalidAt: event.invalidAt } : {}),
-				...(expiresAt ? { expiresAt } : {}),
-				...(event.sessionId ? { sessionId: event.sessionId } : {}),
-				...(event.metadata ? { metadata: event.metadata } : {}),
-			}
-			let projected: { chunkCreated: boolean }
-			let projectionFailed = false
-			try {
-				projected = await withFencedWrite({
-					db: this.host.db,
-					prefix: this.host.prefix,
-					token: admitted.token,
-					fn: (session) =>
-						projectEventChunk({
-							db: this.host.db,
-							prefix: this.host.prefix,
-							event: projectionEvent,
-							session,
-							recordRun: false,
-							...(searchWriteToken ? { searchWriteToken } : {}),
-						}),
-				})
-			} catch (err) {
-				projectionFailed = true
-				barrierProjectionFailed = true
-				projected = { chunkCreated: false }
-				log.warn(
-					`chunk projection failed for durable event ${written.eventId}; leaving it unprojected for the repair pass: ${String(err)}`,
-				)
-			}
-			const projectionRun = {
-				agentId: this.host.agentId,
-				projectionType: "chunks" as const,
-				status: projectionFailed ? ("failed" as const) : ("ok" as const),
-				itemsProjected: projected.chunkCreated ? 1 : 0,
-				durationMs: Date.now() - projectionStartMs,
-			}
-			await withFencedWrite({
-				db: this.host.db,
-				prefix: this.host.prefix,
-				token: admitted.token,
-				fn: (session) =>
-					recordProjectionRun({
-						db: this.host.db,
-						prefix: this.host.prefix,
-						run: projectionRun,
-						session,
-					}),
-			}).catch((err) => recordBestEffortFailure("projection-run-record", err))
-			if (projected.chunkCreated) {
-				this.host.chunkCount += 1
-				// C-017: a newly projected chunk is embedded server-side
-				// (autoEmbed) in automated mode — bill one indexing unit per
-				// created chunk; replays create none.
-				if (this.host.config.mongodb?.embeddingMode === "automated") {
-					void recordEmbeddingSpend(
-						this.host.db,
-						this.host.prefix,
-						this.host.agentId,
-						"indexing",
-						1,
-						{ admission: admitted.token },
-					).catch(() => {
-						log.warn("indexing cost ledger recording failed")
-					})
-				}
-			}
-			if (postWriteDerivedWorkEnabled) {
-				const jobId = `extraction-${written.eventId}`
-				if (operationRunContext) {
-					this.host.memoryJobOperationContexts.set(jobId, operationRunContext)
-				}
-				let clearPendingMarker = false
-				try {
-					const released = await releaseStagedMemoryJob({
-						db: this.host.db,
-						prefix: this.host.prefix,
-						jobId,
-						agentId: this.host.agentId,
-					})
-					clearPendingMarker = released
-					if (!released) {
-						const existing = await getMemoryJob({
-							db: this.host.db,
-							prefix: this.host.prefix,
-							jobId,
-							agentId: this.host.agentId,
-						})
-						if (
-							!existing ||
-							(existing.status === "pending" && Boolean(existing.stagedAt))
-						) {
-							// P0.1: the event is already committed — throwing here turned a
-							// fully durable write into a client-visible 500 that invited
-							// duplicate retries. Leave extractionJobPendingAt SET so
-							// repairExtractionOutbox (which exists for exactly this) re-stages
-							// the job, and acknowledge the write.
-							this.host.memoryJobOperationContexts.delete(jobId)
-							clearPendingMarker = false
-							log.warn(
-								`staged extraction job ${jobId} was not released; leaving the outbox marker set for the repair pass`,
-							)
-						}
-					}
-				} catch (err) {
-					// W08: a thrown release/lookup error gets the same P0.1
-					// treatment as an unreleased job — the marker stays set
-					// for the repair pass and the durable write is
-					// acknowledged.
-					this.host.memoryJobOperationContexts.delete(jobId)
-					clearPendingMarker = false
-					log.warn(
-						`staged extraction job release failed for ${jobId}; leaving the outbox marker set for the repair pass: ${String(err)}`,
-					)
-				}
-				if (clearPendingMarker) {
-					try {
-						await clearEventExtractionJobPending({
-							db: this.host.db,
-							prefix: this.host.prefix,
-							eventId: written.eventId,
-							agentId: this.host.agentId,
-						})
-					} catch (err) {
-						log.warn(
-							`extraction outbox cleanup failed for ${written.eventId}: ${String(err)}`,
-						)
-					}
-				}
-				// W8: one admission per write chain — the post-write wake
-				// reuses this write's admission token, so the drain's repair
-				// and claim rounds do not capture a second admission against
-				// the same erasure gate.
-				if (this.host.memoryJobWorkerStopped) {
-					this.host.startMemoryJobWorker(admitted.token, generation)
-				} else {
-					this.host.wakeMemoryJobWorker(admitted.token, generation)
-				}
-			}
-
-			await this.host.schedulePostWriteDerivations({
-				eventId: written.eventId,
-				role: event.role,
-				body: event.body,
-				sessionId: event.sessionId,
-				timestamp: written.timestamp,
-				scope,
-				scopeRef: written.scopeRef,
+			await this.afterEventsWritten({
+				events: [written],
+				chunksCreated: chunkCreated ? 1 : 0,
+				jobsEnabled,
+				admission: admitted.token,
+				generation,
 				runContext: operationRunContext,
-				admission: admitted.token,
 			})
-
-			// P2.4: the hot write path coalesces invalidation — a burst of
-			// writes collapses into a leading + single trailing scope-level
-			// delete instead of a deleteMany per write (which drove the cache
-			// hit rate to ~0 and put an extra round trip on every write).
-			this.host.scheduleQueryCacheInvalidation({
-				agentId: this.host.agentId,
-				scope,
-				scopeRef: written.scopeRef,
-				admission: admitted.token,
-			})
-
-			// Lane coverage tracking (non-blocking)
-			// Note: episodic lane coverage is handled asynchronously inside
-			// schedulePostWriteDerivations when checkAutoEpisodeTriggers fires.
-			try {
-				const increments: Record<string, number> = {
-					"raw-window": 1,
-					hybrid: projected.chunkCreated ? 1 : 0,
-				}
-				// Regex-only on purpose: this is a synchronous coverage counter on
-				// the hot write path. The LLM-augmented promotion (issue #30) runs
-				// in the background job, so this count is a cheap regex lower bound,
-				// not a blocking LLM call duplicated per event. P3.9: count by
-				// regex/classification ONLY — the promotion resolver did a
-				// per-candidate findOne existence check (N+1) and the counts only
-				// feed planner hints, never durable writes.
-				const candidates = postWriteDerivedWorkEnabled
-					? extractStructuredCandidatesFromEvent({
-							eventId: written.eventId,
-							agentId: this.host.agentId,
-							role: event.role,
-							body: event.body,
-							timestamp: written.timestamp,
-							sessionId: event.sessionId,
-							scope,
-							scopeRef: written.scopeRef,
-						})
-					: []
-				if (candidates.length > 0) {
-					increments.structured = candidates.length
-				}
-				const procedureCandidates = postWriteDerivedWorkEnabled
-					? extractProcedureCandidatesFromEvent({
-							eventId: written.eventId,
-							agentId: this.host.agentId,
-							role: event.role,
-							body: event.body,
-							timestamp: written.timestamp,
-							sessionId: event.sessionId,
-							scope,
-							scopeRef: written.scopeRef,
-						})
-					: []
-				if (procedureCandidates.length > 0) {
-					increments.procedural = procedureCandidates.length
-				}
-				await withFencedWrite({
-					db: this.host.db,
-					prefix: this.host.prefix,
-					token: admitted.token,
-					fn: (session) =>
-						updateLaneCoverage({
-							db: this.host.db,
-							prefix: this.host.prefix,
-							agentId: this.host.agentId,
-							increments,
-							session,
-						}),
-				})
-			} catch (err) {
-				log.warn("lane coverage update failed after event write", {
-					error: err instanceof Error ? err.message : String(err),
-				})
-			}
-
-			// W16: the production event-write boundary records ingest runs so
-			// the canonicalIngest health lane reflects real write outcomes —
-			// the legacy helper always recorded them, but this path (the one
-			// production callers use) never did, leaving the lane permanently
-			// health-uncertain. status stays "ok" even when the inline chunk
-			// projection degraded: the INGEST (canonical write) succeeded and
-			// the unprojected event is the chunks lane's own obligation now.
-			// Best-effort by design — the write is already durable and a
-			// failed ledger insert must not reject it.
-			try {
-				const run = {
-					agentId: this.host.agentId,
-					source: "event-write" as const,
-					status: "ok" as const,
-					itemsProcessed: 1,
-					itemsFailed: 0,
-					durationMs: Date.now() - ingestStartMs,
-				}
-				await withFencedWrite({
-					db: this.host.db,
-					prefix: this.host.prefix,
-					token: admitted.token,
-					fn: (session) =>
-						recordIngestRun({
-							db: this.host.db,
-							prefix: this.host.prefix,
-							run,
-							session,
-						}),
-				})
-			} catch (err) {
-				log.warn("ingest run recording failed after durable event write", {
-					eventId: written.eventId,
-					error: err instanceof Error ? err.message : String(err),
-				})
-			}
 
 			this.host.dirty = false
-			return { eventId: written.eventId, chunkCreated: projected.chunkCreated }
+			return { eventId: written.eventId, chunkCreated }
 		}
 
 		// WS-11 change 4: bounded enqueue (fast-fail at cap + saturation
@@ -1365,8 +1311,9 @@ export class MongoDBManagerWriteOps {
 	 * Fenced batch variant of writeConversationEvent. The whole batch occupies
 	 * one slot in the per-agent write queue and prepares stable IDs and clocks
 	 * once. Known-aborted event rounds may shrink and retry, but exactly one
-	 * fenced round commits. Event leaders and staged extraction jobs commit
-	 * atomically; projection, job release, and accounting run afterward.
+	 * fenced round commits: event leaders with their chunks, extraction jobs,
+	 * projection run and lane counts. The ingest run, which summarizes every
+	 * round, follows.
 	 */
 	async writeConversationEventsBatch(
 		events: WriteConversationEventInput[],
@@ -1396,14 +1343,13 @@ export class MongoDBManagerWriteOps {
 			const ingestStartMs = Date.now()
 			const receipts: Array<WriteConversationEventReceipt | undefined> =
 				events.map(() => undefined)
-			const postWriteDerivedWorkEnabled =
-				this.host.shouldRunPostWriteDerivedWork()
-			const extractionJobPendingAt = postWriteDerivedWorkEnabled
-				? new Date()
-				: undefined
+			const jobsEnabled = this.host.shouldRunPostWriteDerivedWork()
 			const writeDefaultScope = this.resolveWriteDefaultScope()
 			const prepared: PreparedBatchItem[] = []
+			const batchId = randomUUID()
+			const placeInSession = sessionPlaces()
 			for (const [index, input] of events.entries()) {
+				const at = placeInSession(input.sessionId)
 				try {
 					const { scope, scopeRef } = resolveScopeIdentity({
 						scope: input.scope,
@@ -1441,30 +1387,28 @@ export class MongoDBManagerWriteOps {
 									),
 								}
 							: {}),
-						extractionJobPendingAt,
+						projectedAt: new Date(),
 						...(expiresAt ? { expiresAt } : {}),
+						batch: {
+							id: input.batchId ?? batchId,
+							at: input.batchAt ?? at,
+						},
 					}
-					const event = buildCanonicalEventDocument(eventInput)
+					// Assigned here, not by the driver: a later round may insert
+					// an earlier turn, and `_id` has to ascend as sent.
+					const event = {
+						...buildCanonicalEventDocument(eventInput),
+						_id: new ObjectId(),
+					}
 					prepared.push({
 						index,
 						input: eventInput,
 						event,
-						...(postWriteDerivedWorkEnabled
+						...(jobsEnabled
 							? {
 									job: {
-										jobId: `extraction-${event.eventId}`,
-										jobType: "extraction",
-										agentId: this.host.agentId,
-										status: "pending",
+										...extractionJob(event, admitted.token.epoch),
 										createdAt: event.recordedAt,
-										stagedAt: extractionJobPendingAt,
-										admissionEpoch: admitted.token.epoch,
-										metadata: { eventId: event.eventId },
-										payload: {
-											eventId: event.eventId,
-											scope: event.scope,
-											scopeRef: event.scopeRef,
-										},
 									},
 								}
 							: {}),
@@ -1498,8 +1442,31 @@ export class MongoDBManagerWriteOps {
 			let resolveGroups: PreparedBatchGroup[] = []
 			let needsResolutionFence = false
 			const writtenPrepared: PreparedBatchItem[] = []
+			let chunksCreated = 0
 			const attemptedIndexes = new Set<number>()
 			const collection = eventsCollection(this.host.db, this.host.prefix)
+			const startedAt = Date.now()
+			// Set before the commit: a running drain can claim a job as soon as
+			// it is visible.
+			const runContext = jobsEnabled ? operationRunContext : undefined
+			const forgetRunContexts = (written: ReadonlySet<PreparedBatchItem>) => {
+				if (!runContext) return
+				for (const item of prepared) {
+					if (!written.has(item)) {
+						this.host.memoryJobOperationContexts.delete(
+							`extraction-${item.event.eventId}`,
+						)
+					}
+				}
+			}
+			if (runContext) {
+				for (const item of prepared) {
+					this.host.memoryJobOperationContexts.set(
+						`extraction-${item.event.eventId}`,
+						runContext,
+					)
+				}
+			}
 
 			while (
 				insertGroups.length > 0 ||
@@ -1559,7 +1526,35 @@ export class MongoDBManagerWriteOps {
 								}
 							}
 
+							let forgotten: Set<string>
+							try {
+								forgotten = await forgottenKeys({
+									db: this.host.db,
+									prefix: this.host.prefix,
+									agentId: this.host.agentId,
+									keys: keys.filter((key) => !storedByKey.has(key)),
+									session,
+								})
+							} catch (err) {
+								if (hasMongoErrorLabel(err, "TransientTransactionError")) {
+									throw err
+								}
+								throw new BatchBodyAbort(err)
+							}
+							const refuseForgotten = (group: PreparedBatchGroup) => {
+								const key = group.idempotencyKey
+								if (!key || !forgotten.has(key)) return false
+								for (const member of group.members) {
+									roundReceipts.set(
+										member.index,
+										batchWriteError(new ForgottenMessageError(key).message),
+									)
+								}
+								return true
+							}
+
 							for (const group of insertSnapshot) {
+								if (refuseForgotten(group)) continue
 								const stored = group.idempotencyKey
 									? storedByKey.get(group.idempotencyKey)
 									: undefined
@@ -1576,6 +1571,7 @@ export class MongoDBManagerWriteOps {
 								}
 							}
 							for (const group of resolveSnapshot) {
+								if (refuseForgotten(group)) continue
 								const stored = group.idempotencyKey
 									? storedByKey.get(group.idempotencyKey)
 									: undefined
@@ -1600,6 +1596,7 @@ export class MongoDBManagerWriteOps {
 							}
 
 							const leaders = localInsertGroups.map((group) => group.members[0])
+							let roundChunksCreated = 0
 							if (leaders.length > 0) {
 								try {
 									await collection.insertMany(
@@ -1626,8 +1623,8 @@ export class MongoDBManagerWriteOps {
 										leaders.map((leader) => leader.index),
 									)
 								}
-								if (postWriteDerivedWorkEnabled) {
-									try {
+								try {
+									if (jobsEnabled) {
 										await createMemoryJobsBatch({
 											db: this.host.db,
 											prefix: this.host.prefix,
@@ -1639,26 +1636,50 @@ export class MongoDBManagerWriteOps {
 												return leader.job
 											}),
 										})
-									} catch (err) {
-										if (hasMongoErrorLabel(err, "TransientTransactionError")) {
-											throw err
+									}
+									const events = leaders.map((leader) => leader.event)
+									const chunks = await projectEventChunksBatch({
+										db: this.host.db,
+										prefix: this.host.prefix,
+										events,
+										session,
+										recordRun: false,
+										newEvents: true,
+									})
+									roundChunksCreated = chunks.filter(
+										(chunk) => chunk.chunkCreated,
+									).length
+									await this.recordWrittenEvents({
+										session,
+										events,
+										chunksCreated: roundChunksCreated,
+										jobsEnabled,
+										startedAt,
+									})
+									for (const [position, group] of localInsertGroups.entries()) {
+										for (const [index, receipt] of draftInsertedGroup({
+											group,
+											writeOptions: collection.bsonOptions,
+											chunkCreated: chunks[position]?.chunkCreated ?? false,
+										})) {
+											roundReceipts.set(index, receipt)
 										}
-										throw new BatchBodyAbort(
-											err,
-											leaders.map((leader) => leader.index),
-										)
 									}
-								}
-								for (const group of localInsertGroups) {
-									for (const [index, receipt] of draftInsertedGroup({
-										group,
-										writeOptions: collection.bsonOptions,
-									})) {
-										roundReceipts.set(index, receipt)
+								} catch (err) {
+									if (hasMongoErrorLabel(err, "TransientTransactionError")) {
+										throw err
 									}
+									throw new BatchBodyAbort(
+										err,
+										leaders.map((leader) => leader.index),
+									)
 								}
 							}
-							return { receipts: roundReceipts, inserted: leaders }
+							return {
+								receipts: roundReceipts,
+								inserted: leaders,
+								chunksCreated: roundChunksCreated,
+							}
 						},
 					})
 					for (const [index, receipt] of draft.receipts) {
@@ -1668,6 +1689,7 @@ export class MongoDBManagerWriteOps {
 						attemptedIndexes.add(item.index)
 					}
 					writtenPrepared.push(...draft.inserted)
+					chunksCreated += draft.chunksCreated
 					insertGroups = []
 					resolveGroups = []
 					needsResolutionFence = false
@@ -1704,6 +1726,7 @@ export class MongoDBManagerWriteOps {
 						continue
 					}
 					if (err instanceof ErasureGateConflictError) {
+						forgetRunContexts(new Set())
 						throw err
 					}
 					if (err instanceof BatchBodyAbort) {
@@ -1752,13 +1775,16 @@ export class MongoDBManagerWriteOps {
 							if (!matches) {
 								continue
 							}
+							// The chunk committed with the event.
 							for (const [index, receipt] of draftInsertedGroup({
 								group,
 								writeOptions: collection.bsonOptions,
+								chunkCreated: true,
 							})) {
 								receipts[index] = receipt
 							}
 							writtenPrepared.push(leader)
+							chunksCreated += 1
 						}
 					} catch {
 						// The generic uncertainty receipts above remain authoritative.
@@ -1770,247 +1796,15 @@ export class MongoDBManagerWriteOps {
 			const pending = prepared.filter((item) =>
 				attemptedIndexes.has(item.index),
 			)
-			const written = writtenPrepared.map((item) => ({
-				index: item.index,
-				input: events[item.index],
-				eventId: item.event.eventId,
-				scope: item.event.scope,
-				scopeRef: item.event.scopeRef,
-				timestamp: item.event.timestamp,
-				expiresAt: item.event.expiresAt,
-			}))
-
-			// 4. ONE bulkWrite for chunk projection + ONE updateMany marking the
-			// events projected. A projection failure degrades to
-			// chunkCreated:false without failing the (already durable) writes —
-			// the projection repair pass recovers them.
-			if (written.length > 0) {
-				const projectionStartMs = Date.now()
-				const projectionEvents: CanonicalEvent[] = written.map((item) => ({
-					eventId: item.eventId,
-					agentId: this.host.agentId,
-					role: item.input.role,
-					body: item.input.body,
-					scope: item.scope,
-					scopeRef: item.scopeRef,
-					timestamp: item.timestamp,
-					validAt: item.input.validAt ?? item.timestamp,
-					...(item.input.invalidAt ? { invalidAt: item.input.invalidAt } : {}),
-					// C-005: expiry computed at pending time — identical to
-					// the value persisted on the event document.
-					...(item.expiresAt ? { expiresAt: item.expiresAt } : {}),
-					...(item.input.sessionId ? { sessionId: item.input.sessionId } : {}),
-					...(item.input.metadata ? { metadata: item.input.metadata } : {}),
-				}))
-				let chunkResults: Array<{ chunkCreated: boolean }> = []
-				let projectionFailed = false
-				try {
-					chunkResults = await withFencedWrite({
-						db: this.host.db,
-						prefix: this.host.prefix,
-						token: admitted.token,
-						fn: (session) =>
-							projectEventChunksBatch({
-								db: this.host.db,
-								prefix: this.host.prefix,
-								events: projectionEvents,
-								session,
-								recordRun: false,
-							}),
-					})
-				} catch (err) {
-					projectionFailed = true
-					log.warn(
-						`batch chunk projection failed after durable writes; leaving events unprojected for repair: ${String(err)}`,
-					)
-				}
-				const projectionRun = {
-					agentId: this.host.agentId,
-					projectionType: "chunks" as const,
-					status: projectionFailed ? ("failed" as const) : ("ok" as const),
-					itemsProjected: chunkResults.filter((result) => result.chunkCreated)
-						.length,
-					durationMs: Date.now() - projectionStartMs,
-				}
-				await withFencedWrite({
-					db: this.host.db,
-					prefix: this.host.prefix,
-					token: admitted.token,
-					fn: (session) =>
-						recordProjectionRun({
-							db: this.host.db,
-							prefix: this.host.prefix,
-							run: projectionRun,
-							session,
-						}),
-				}).catch((err) => recordBestEffortFailure("projection-run-record", err))
-				let createdChunkCount = 0
-				for (const [position, item] of written.entries()) {
-					const chunkCreated = chunkResults[position]?.chunkCreated ?? false
-					if (chunkCreated) {
-						this.host.chunkCount += 1
-						createdChunkCount += 1
-					}
-					for (const [index, receipt] of receipts.entries()) {
-						if (receipt?.ok && receipt.eventId === item.eventId) {
-							receipts[index] = { ...receipt, chunkCreated }
-						}
-					}
-				}
-				// C-017: each newly projected chunk is embedded server-side
-				// (autoEmbed) in automated mode — one indexing unit per created
-				// chunk, billed as one ledger increment for the batch.
-				if (
-					createdChunkCount > 0 &&
-					this.host.config.mongodb?.embeddingMode === "automated"
-				) {
-					void recordEmbeddingSpend(
-						this.host.db,
-						this.host.prefix,
-						this.host.agentId,
-						"indexing",
-						createdChunkCount,
-						{ admission: admitted.token },
-					).catch(() => {
-						log.warn("indexing cost ledger recording failed")
-					})
-				}
-			}
-
-			// 5. Jobs were atomically staged with their events. Release all
-			// committed jobs in one update, then clear event outbox markers only
-			// when every expected job became claimable. A partial release keeps
-			// every marker armed so the repair pass can converge the batch.
-			if (postWriteDerivedWorkEnabled && written.length > 0) {
-				const jobIds = written.map((item) => `extraction-${item.eventId}`)
-				if (operationRunContext) {
-					for (const jobId of jobIds) {
-						this.host.memoryJobOperationContexts.set(jobId, operationRunContext)
-					}
-				}
-				try {
-					const released = await releaseStagedMemoryJobsBatch({
-						db: this.host.db,
-						prefix: this.host.prefix,
-						jobIds,
-						agentId: this.host.agentId,
-					})
-					if (released === written.length) {
-						await clearEventExtractionJobPendingBatch({
-							db: this.host.db,
-							prefix: this.host.prefix,
-							eventIds: written.map((item) => item.eventId),
-							agentId: this.host.agentId,
-						})
-					} else {
-						log.warn(
-							`batch extraction job release matched ${released}/${written.length}; leaving outbox markers for repair`,
-						)
-					}
-					if (released > 0) {
-						if (this.host.memoryJobWorkerStopped) {
-							this.host.startMemoryJobWorker(admitted.token, generation)
-						} else {
-							this.host.wakeMemoryJobWorker(admitted.token, generation)
-						}
-					}
-				} catch (err) {
-					log.warn(
-						`batch extraction job release failed; leaving outbox markers for repair: ${String(err)}`,
-					)
-				}
-			}
-
-			// 6. Post-write derivations + coalesced query-cache invalidation.
-			// Episode triggers inspect the whole unconsolidated scope backlog, so
-			// evaluating once per event in the same batch only repeats the same
-			// expensive scan. Schedule at most once per tenant scope identity.
-			const scheduledDerivationScopes = new Set<string>()
-			for (const item of written) {
-				const scopeIdentity = `${item.scope}\u0000${item.scopeRef}`
-				if (!scheduledDerivationScopes.has(scopeIdentity)) {
-					scheduledDerivationScopes.add(scopeIdentity)
-					await this.host.schedulePostWriteDerivations({
-						eventId: item.eventId,
-						role: item.input.role,
-						body: item.input.body,
-						sessionId: item.input.sessionId,
-						timestamp: item.timestamp,
-						scope: item.scope,
-						scopeRef: item.scopeRef,
-						runContext: operationRunContext,
-						admission: admitted.token,
-					})
-				}
-				this.host.scheduleQueryCacheInvalidation({
-					agentId: this.host.agentId,
-					scope: item.scope,
-					scopeRef: item.scopeRef,
-					admission: admitted.token,
-				})
-			}
-
-			// 7. Lane coverage: aggregate the per-item increments across the
-			// batch into ONE update. Regex-only candidate counting (P3.9) — the
-			// counts only feed planner hints.
-			try {
-				const increments: Record<string, number> = {}
-				const bump = (lane: string, by: number) => {
-					if (by > 0) {
-						increments[lane] = (increments[lane] ?? 0) + by
-					}
-				}
-				for (const item of written) {
-					bump("raw-window", 1)
-					const receipt = receipts[item.index]
-					bump("hybrid", receipt?.ok && receipt.chunkCreated ? 1 : 0)
-					if (postWriteDerivedWorkEnabled) {
-						const candidates = extractStructuredCandidatesFromEvent({
-							eventId: item.eventId,
-							agentId: this.host.agentId,
-							role: item.input.role,
-							body: item.input.body,
-							timestamp: item.timestamp,
-							sessionId: item.input.sessionId,
-							scope: item.scope,
-							scopeRef: item.scopeRef,
-						})
-						bump("structured", candidates.length)
-						bump(
-							"procedural",
-							extractProcedureCandidatesFromEvent({
-								eventId: item.eventId,
-								agentId: this.host.agentId,
-								role: item.input.role,
-								body: item.input.body,
-								timestamp: item.timestamp,
-								sessionId: item.input.sessionId,
-								scope: item.scope,
-								scopeRef: item.scopeRef,
-							}).length,
-						)
-					}
-				}
-				if (written.length > 0) {
-					await withFencedWrite({
-						db: this.host.db,
-						prefix: this.host.prefix,
-						token: admitted.token,
-						fn: (session) =>
-							updateLaneCoverage({
-								db: this.host.db,
-								prefix: this.host.prefix,
-								agentId: this.host.agentId,
-								increments,
-								session,
-							}),
-					})
-				}
-			} catch (err) {
-				log.warn("lane coverage update failed after batch event write", {
-					error: err instanceof Error ? err.message : String(err),
-				})
-			}
+			forgetRunContexts(new Set(writtenPrepared))
+			await this.afterEventsWritten({
+				events: writtenPrepared.map((item) => item.event),
+				chunksCreated,
+				jobsEnabled,
+				admission: admitted.token,
+				generation,
+				runContext: operationRunContext,
+			})
 
 			// W16: same boundary contract as the single write — ONE ingest run
 			// per batch call, summarizing the outcomes of the items that

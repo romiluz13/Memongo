@@ -45,7 +45,6 @@ export type ArmTokenTotals = { answer: TokenTotals; judge: TokenTotals }
 export type PairedArmSummary = {
 	name: string
 	protocol: BenchmarkArm["protocol"]
-	sessionTurnRecall: boolean
 	configurationHash: string
 	questions: number
 	verdicts: number
@@ -181,7 +180,6 @@ export function buildPairedArmsReport(params: {
 		return {
 			name: entry.arm.name,
 			protocol: entry.arm.protocol,
-			sessionTurnRecall: entry.arm.sessionTurnRecall,
 			configurationHash: entry.configurationHash,
 			questions: params.caseIds.length,
 			verdicts,

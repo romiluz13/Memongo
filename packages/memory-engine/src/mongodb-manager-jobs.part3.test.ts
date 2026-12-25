@@ -39,12 +39,6 @@ vi.mock("./mongodb-query-cache.js", async () =>
 	(await import("./test-helpers/manager-test-kit.js")).queryCacheModuleMock(),
 )
 
-vi.mock("./mongodb-query-rewriter.js", async () =>
-	(
-		await import("./test-helpers/manager-test-kit.js")
-	).queryRewriterModuleMock(),
-)
-
 vi.mock("./mongodb-lane-coverage.js", async () =>
 	(await import("./test-helpers/manager-test-kit.js")).laneCoverageModuleMock(),
 )
@@ -218,7 +212,16 @@ describe("P2.1 memory-job worker sweep", () => {
 describe("P3.9 extraction worker concurrency + session-batched LLM", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
+		vi.unstubAllEnvs()
 	})
+
+	// Jobs run side by side when a model is configured; without one a round
+	// commits as a group.
+	function configureModel() {
+		vi.stubEnv("MEMONGO_ENRICHMENT_API_KEY", "test-key")
+		vi.stubEnv("MEMONGO_ENRICHMENT_BASE_URL", "https://llm.example/v1")
+		vi.stubEnv("MEMONGO_ENRICHMENT_MODEL", "test-model")
+	}
 
 	function makeExtractionJob(eventId: string, startedAt?: Date) {
 		return {
@@ -316,6 +319,7 @@ describe("P3.9 extraction worker concurrency + session-batched LLM", () => {
 	}
 
 	it("processes up to 3 claimed jobs concurrently per drain round", async () => {
+		configureModel()
 		const docs = [
 			makeEventDoc("evt-c1"),
 			makeEventDoc("evt-c2"),
@@ -340,7 +344,7 @@ describe("P3.9 extraction worker concurrency + session-batched LLM", () => {
 			async (params: { event: { eventId: string } }) => {
 				started.push(params.event.eventId)
 				await gate
-				return { structuredCreated: 0, proceduresCreated: 0, skipped: false }
+				return { structuredCreated: 0, skipped: false }
 			},
 		)
 
@@ -373,7 +377,6 @@ describe("P3.9 extraction worker concurrency + session-batched LLM", () => {
 			.mockResolvedValue(null)
 		mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 			structuredCreated: 0,
-			proceduresCreated: 0,
 			skipped: false,
 		})
 
@@ -426,7 +429,6 @@ describe("P3.9 extraction worker concurrency + session-batched LLM", () => {
 				.mockResolvedValue(null)
 			mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 				structuredCreated: 1,
-				proceduresCreated: 0,
 				skipped: false,
 			})
 
@@ -489,7 +491,6 @@ describe("P3.9 extraction worker concurrency + session-batched LLM", () => {
 				.mockResolvedValue(null)
 			mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 				structuredCreated: 0,
-				proceduresCreated: 0,
 				skipped: false,
 			})
 
@@ -545,7 +546,6 @@ describe("P3.9 extraction worker concurrency + session-batched LLM", () => {
 				.mockResolvedValue(null)
 			mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 				structuredCreated: 0,
-				proceduresCreated: 0,
 				skipped: false,
 			})
 
@@ -628,7 +628,6 @@ describe("P3.9 extraction worker concurrency + session-batched LLM", () => {
 			mocked(claimMemoryJob).mockResolvedValue(null)
 			mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 				structuredCreated: 1,
-				proceduresCreated: 0,
 				skipped: false,
 			})
 
@@ -691,7 +690,6 @@ describe("P3.9 extraction worker concurrency + session-batched LLM", () => {
 				.mockResolvedValue(null)
 			mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 				structuredCreated: 1,
-				proceduresCreated: 0,
 				skipped: false,
 			})
 
@@ -765,7 +763,6 @@ describe("P3.9 extraction worker concurrency + session-batched LLM", () => {
 			)
 			mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 				structuredCreated: 1,
-				proceduresCreated: 0,
 				skipped: false,
 			})
 
@@ -806,6 +803,7 @@ describe("P3.9 extraction worker concurrency + session-batched LLM", () => {
 	})
 
 	it("fences a job that loses its lease mid-batch while its sibling completes", async () => {
+		configureModel()
 		vi.useFakeTimers()
 		try {
 			const docs = [makeEventDoc("evt-fenced"), makeEventDoc("evt-healthy")]
@@ -840,7 +838,6 @@ describe("P3.9 extraction worker concurrency + session-batched LLM", () => {
 					await gate
 					return {
 						structuredCreated: 1,
-						proceduresCreated: 0,
 						skipped: false,
 					}
 				},
@@ -978,7 +975,6 @@ describe("C3: typed-relation failure surfacing", () => {
 		} as unknown as import("mongodb").Collection)
 		mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 			structuredCreated: 1,
-			proceduresCreated: 0,
 			skipped: false,
 		})
 

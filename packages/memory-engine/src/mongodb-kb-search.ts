@@ -4,6 +4,7 @@ import type {
 	MemoryMongoDBFusionMethod,
 	MemoryMongoDBQueryEmbeddingModel,
 } from "@memongo/lib"
+import { similarityWithTextBonusExpression } from "./mongodb-hybrid.js"
 import { summarizeExplain } from "./mongodb-relevance.js"
 import { buildUnexpiredClause, mergeQueryClauses } from "./mongodb-temporal.js"
 import {
@@ -30,43 +31,14 @@ import type { MemorySearchResult } from "./types.js"
 const KB_FUSION_VECTOR_WEIGHT = 0.7
 const KB_FUSION_TEXT_WEIGHT = 0.3
 
-// $scoreFusion: the raw vector score, plus a text match that closes at most
-// this share of the distance to 1. Small enough that a weak double hit stays
-// below a clearly stronger semantic-only hit.
-const KB_TEXT_BONUS_SHARE = 0.25
-// The BM25 score that earns half of the bonus.
-const KB_TEXT_BONUS_MIDPOINT = 2
-// A chunk only the text input found has no vector score (a deeper vector pool
-// than ours held better ones, or it is not embedded yet). It counts as
-// orthogonal to the query, which Atlas scores 0.5 — not 0, or minScore would
-// drop the match as the knowledge base grows.
-const KB_UNKNOWN_VECTOR_SCORE = 0.5
-
-function kbScoreExpression(): Document {
-	const vector = {
-		$cond: [{ $gt: ["$$vector", 0] }, "$$vector", KB_UNKNOWN_VECTOR_SCORE],
-	}
-	return {
-		$add: [
-			vector,
-			{
-				$multiply: [
-					KB_TEXT_BONUS_SHARE,
-					{ $subtract: [1, vector] },
-					{
-						$divide: ["$$words", { $add: ["$$words", KB_TEXT_BONUS_MIDPOINT] }],
-					},
-				],
-			},
-		],
-	}
-}
-
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
-function toKBSearchResult(doc: Document): MemorySearchResult {
+function toKBSearchResult(
+	doc: Document,
+	sharedScopeRef?: string,
+): MemorySearchResult {
 	const rawPath = typeof doc.path === "string" ? doc.path : ""
 	return {
 		path: rawPath ? `kb:${rawPath}` : "kb:",
@@ -80,10 +52,29 @@ function toKBSearchResult(doc: Document): MemorySearchResult {
 		// RET-09: KB chunks are verbatim spans of ingested external
 		// documents — cited material, not conversation authorship.
 		derivation: "reference",
+		// Provenance, not `scopeRef`: trust reads a `scopeRef` that differs from
+		// the request's as a mismatch, and this ref was authorized.
+		...(sharedScopeRef && doc.scopeRef === sharedScopeRef
+			? { provenance: { scope: doc.scope, scopeRef: doc.scopeRef } }
+			: {}),
 		...(doc.updatedAt instanceof Date ? { timestamp: doc.updatedAt } : {}),
 		// Preserve the source retention deadline in result provenance.
 		...(doc.expiresAt instanceof Date ? { expiresAt: doc.expiresAt } : {}),
 	}
+}
+
+function dropSharedCopies(
+	docs: Document[],
+	sharedScopeRef: string,
+): Document[] {
+	const own = new Set(
+		docs
+			.filter((doc) => doc.scopeRef !== sharedScopeRef)
+			.map((doc) => doc.text),
+	)
+	return docs.filter(
+		(doc) => doc.scopeRef !== sharedScopeRef || !own.has(doc.text),
+	)
 }
 
 function normalizeKBFilter(raw?: {
@@ -111,17 +102,22 @@ function normalizeKBFilter(raw?: {
 
 async function resolveKBChunkFilter(params: {
 	scopeRef: string
+	sharedScopeRef?: string
 	kbDocs?: Collection
 	filter?: { tags?: string[]; category?: string; source?: string }
 }): Promise<Document> {
 	// scopeRef is ALWAYS applied — it is the tenant isolation predicate, so a
 	// search can never return another tenant's KB chunks (issue #27).
-	const base: Document = { scopeRef: params.scopeRef }
+	const scopeRef = params.sharedScopeRef
+		? { $in: [params.scopeRef, params.sharedScopeRef] }
+		: params.scopeRef
+	const base: Document = { scopeRef }
 	const normalized = normalizeKBFilter(params.filter)
 	if (!normalized) {
 		return base
 	}
-	if (!params.kbDocs) {
+	const { kbDocs } = params
+	if (!kbDocs) {
 		// A filter the caller asked for is never dropped: searching without it
 		// would return chunks the caller excluded.
 		throw new SearchLaneError({
@@ -131,7 +127,7 @@ async function resolveKBChunkFilter(params: {
 		})
 	}
 
-	const kbDocFilter: Document = { scopeRef: params.scopeRef }
+	const kbDocFilter: Document = {}
 	if (normalized.tags?.length) {
 		kbDocFilter.tags = { $all: normalized.tags }
 	}
@@ -142,13 +138,21 @@ async function resolveKBChunkFilter(params: {
 		kbDocFilter["source.type"] = normalized.source
 	}
 
-	// Keep this bounded to avoid oversized $in filters.
-	const docs = await params.kbDocs
-		.find(kbDocFilter, { projection: { _id: 1 } })
-		.limit(10_000)
-		.toArray()
-	const docIds = docs.map((doc) => String(doc._id))
-	return { scopeRef: params.scopeRef, docId: { $in: docIds } }
+	// Keep this bounded to avoid oversized $in filters. Each ref has its own
+	// cap, so the agent's documents cannot crowd out the caller's.
+	const refs = params.sharedScopeRef
+		? [params.scopeRef, params.sharedScopeRef]
+		: [params.scopeRef]
+	const docs = await Promise.all(
+		refs.map((ref) =>
+			kbDocs
+				.find({ scopeRef: ref, ...kbDocFilter }, { projection: { _id: 1 } })
+				.limit(10_000)
+				.toArray(),
+		),
+	)
+	const docIds = docs.flat().map((doc) => String(doc._id))
+	return { scopeRef, docId: { $in: docIds } }
 }
 
 // ---------------------------------------------------------------------------
@@ -171,6 +175,8 @@ export async function searchKB(
 		maxResults: number
 		minScore: number
 		scopeRef: string
+		/** A second ref the caller was authorized to read (see sharedKBScopeRef in mongodb-scope.ts). */
+		sharedScopeRef?: string
 		filter?: { tags?: string[]; category?: string; source?: string }
 		/** Resolves `filter` to document ids; required whenever `filter` is set. */
 		kbDocs?: Collection
@@ -201,10 +207,16 @@ export async function searchKB(
 	const stage: SearchStage =
 		fusionMethod === "scoreFusion" ? "score-fusion" : "rank-fusion"
 
+	const sharedScopeRef =
+		opts.sharedScopeRef === opts.scopeRef ? undefined : opts.sharedScopeRef
+	// Copies are dropped after the fusion, so ask for twice as many to fill up.
+	const fetchLimit = sharedScopeRef ? opts.maxResults * 2 : opts.maxResults
+
 	let chunkFilter: Document
 	try {
 		chunkFilter = await resolveKBChunkFilter({
 			scopeRef: opts.scopeRef,
+			sharedScopeRef,
 			kbDocs: opts.kbDocs,
 			filter: opts.filter,
 		})
@@ -225,7 +237,7 @@ export async function searchKB(
 		return []
 	}
 	const numCandidates = Math.min(
-		opts.numCandidates ?? Math.max(opts.maxResults * 20, 100),
+		opts.numCandidates ?? Math.max(fetchLimit * 20, 100),
 		MONGODB_MAX_NUM_CANDIDATES,
 	)
 
@@ -249,8 +261,7 @@ export async function searchKB(
 			// The score adds the text match to the vector score, so a chunk the
 			// text input finds needs its real vector score, not only the top
 			// maxResults. $rankFusion keeps its own depth.
-			limit:
-				fusionMethod === "scoreFusion" ? opts.maxResults * 4 : opts.maxResults,
+			limit: fusionMethod === "scoreFusion" ? fetchLimit * 4 : fetchLimit,
 			filter: chunkFilter,
 			// Authoritative serving hydrates the full current document from
 			// mongod (the documented default); storedSource may return stale
@@ -276,7 +287,7 @@ export async function searchKB(
 			// document — the compound filter runs against the indexed copy,
 			// which can lag the latest write.
 			...freshnessRevalidationStages(revalidationFilter),
-			{ $limit: opts.maxResults * 4 },
+			{ $limit: fetchLimit * 4 },
 		]
 		const pipelines = {
 			vector: [
@@ -298,7 +309,10 @@ export async function searchKB(
 							input: { pipelines, normalization: "none" },
 							combination: {
 								method: "expression",
-								expression: kbScoreExpression(),
+								expression: similarityWithTextBonusExpression(
+									"vector",
+									"words",
+								),
 							},
 						},
 					}
@@ -310,7 +324,7 @@ export async function searchKB(
 					}
 		const pipeline: Document[] = [
 			fusionStage,
-			{ $limit: opts.maxResults },
+			{ $limit: fetchLimit },
 			{
 				$project: {
 					_id: 0,
@@ -323,6 +337,7 @@ export async function searchKB(
 					// was dead — no KB projection included the field.
 					expiresAt: 1,
 					updatedAt: 1,
+					...(sharedScopeRef ? { scope: 1, scopeRef: 1 } : {}),
 					score: { $meta: "score" },
 				},
 			},
@@ -353,20 +368,23 @@ export async function searchKB(
 		const docs = await runSearchAggregateWithRetry(kbChunks, pipeline, {
 			stage,
 		})
-		const results = docs.map(toKBSearchResult)
-		if (fusionMethod === "scoreFusion") {
-			// The expression stays in [0,1] — threshold directly.
-			return results.filter((r) => r.score >= opts.minScore)
-		}
+		const results = (
+			sharedScopeRef ? dropSharedCopies(docs, sharedScopeRef) : docs
+		).map((doc) => toKBSearchResult(doc, sharedScopeRef))
+		// scoreFusion: the expression stays in [0,1] — threshold directly.
 		// P0.10: raw RRF scores top out at Σweights/61 ≈ 0.0164 — rescale into
 		// [0,1] exactly like the general path before thresholding, or the lane
 		// silently empties under the default minScore.
-		return normalizeAndFilterRankFusionResults(
-			results,
-			opts.minScore,
-			KB_FUSION_VECTOR_WEIGHT,
-			KB_FUSION_TEXT_WEIGHT,
-		)
+		const passing =
+			fusionMethod === "scoreFusion"
+				? results.filter((r) => r.score >= opts.minScore)
+				: normalizeAndFilterRankFusionResults(
+						results,
+						opts.minScore,
+						KB_FUSION_VECTOR_WEIGHT,
+						KB_FUSION_TEXT_WEIGHT,
+					)
+		return passing.slice(0, opts.maxResults)
 	}
 
 	let results: MemorySearchResult[] | null

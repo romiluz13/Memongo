@@ -47,8 +47,6 @@ vi.mock("./mongodb-search.js", async (original) => ({
 vi.mock("./mongodb-search-lanes.js", async (original) => ({
 	...(await original<typeof import("./mongodb-search-lanes.js")>()),
 	searchConversationEvidenceEvents: vi.fn(),
-	searchTemporalCoverageEvents: vi.fn(),
-	searchTurnEventsWithinSessions: vi.fn(),
 }))
 
 import { getLaneCoverage } from "./mongodb-lane-coverage.js"
@@ -178,7 +176,10 @@ function request(
 	return runWithIndexHealth(source, () =>
 		searchV2({} as Db, PREFIX, "what did we decide", "agent-1", {
 			availablePaths: new Set(paths),
-			searchOptions: { allowHybridBackstop: false },
+			searchOptions: {
+				// Graph and episodes are read only for a caller that asks for them.
+				sourcePreference: ["graph", "episodic"],
+			},
 		}),
 	)
 }
@@ -187,9 +188,6 @@ beforeEach(() => {
 	vi.clearAllMocks()
 	vi.stubEnv("MEMONGO_BENCHMARK_STRICT", "false")
 	vi.stubEnv("MEMONGO_CONVERSATION_EVIDENCE_MODE", "disabled")
-	vi.stubEnv("MEMONGO_BENCHMARK_TURN_PRECISION_MODE", "disabled")
-	vi.stubEnv("MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE", "disabled")
-	vi.stubEnv("MEMONGO_TEMPORAL_COVERAGE_MODE", "disabled")
 	resetSearchAdmissionForTests(Date.now())
 	vi.spyOn(console, "warn").mockImplementation(() => {})
 	vi.spyOn(console, "error").mockImplementation(() => {})
@@ -429,7 +427,6 @@ describe("searchV2 lane gate on the request's index snapshot (M2 decision 8)", (
 			{
 				availablePaths: new Set<RetrievalPath>(["structured"]),
 				searchOptions: {
-					allowHybridBackstop: false,
 					capabilities: HEALTHY_TEST_CAPABILITIES,
 				},
 			},
@@ -445,7 +442,7 @@ describe("searchV2 lane gate on the request's index snapshot (M2 decision 8)", (
 		await expect(
 			searchV2({} as Db, PREFIX, "what did we decide", "agent-1", {
 				availablePaths: new Set<RetrievalPath>(["structured"]),
-				searchOptions: { allowHybridBackstop: false },
+				searchOptions: {},
 			}),
 		).rejects.toMatchObject({
 			name: "SearchLaneError",
@@ -470,7 +467,6 @@ describe("index metadata checks in the request ledger (M2 decision 8)", () => {
 			searchV2({} as Db, PREFIX, "what did we decide", "agent-1", {
 				availablePaths: new Set<RetrievalPath>(["structured"]),
 				searchOptions: {
-					allowHybridBackstop: false,
 					budget: { maxAggregations: 8, maxEmbeds: 4 },
 				},
 			}),

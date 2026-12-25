@@ -56,13 +56,23 @@ export {
 	type QuarantinedEntry,
 	type QuarantineReviewReceipt,
 	type QuarantineStatus,
-	type RerankWeights,
 	type RelevanceExplainResult,
 	type TenantErasureReceipt,
 	type V2Status,
 	type WriteConversationEventInput,
 	type WriteConversationEventReceipt,
 } from "./mongodb-manager.js"
+export {
+	type ForgetItem,
+	type ForgetKind,
+	type ForgetPreview,
+	type ForgetReceipt,
+	ForgetStaleError,
+} from "./mongodb-forget.js"
+export type { Unverified as ForgetUnverified } from "./mongodb-forget-copies.js"
+export { ForgottenMessageError } from "./mongodb-forgotten-keys.js"
+export { UnsupportedMemoryIdError } from "./mongodb-memory-ids.js"
+export type { RetractReceipt } from "./mongodb-retract.js"
 export {
 	classifySearchError,
 	SearchBudgetDeniedError,

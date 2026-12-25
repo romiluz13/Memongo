@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 const bridge = vi.hoisted(() => ({
+	memongoBridgeResolveAgentId: (explicit?: string) => explicit ?? "main",
 	memongoBridgeSearchKBWithDegradation: vi.fn(
 		async (_params: Record<string, unknown>) => ({ results: [] }),
 	),

@@ -17,8 +17,10 @@ import {
 	buildEventLifecycleClause,
 	buildRelationLifecycleClause,
 	buildUnexpiredClause,
+	factDate,
 	mergeQueryClauses,
 } from "./mongodb-temporal.js"
+import { compareTurns, readNearest } from "./mongodb-turn-order.js"
 import {
 	entitiesCollection,
 	episodesCollection,
@@ -296,7 +298,7 @@ function toStructuredEvidence(
 		path: buildStructuredPath(doc),
 		source: "structured",
 		canonicalId: `structured:${String(doc.type ?? "unknown")}:${String(doc.key ?? "")}`,
-		...(doc.updatedAt instanceof Date ? { timestamp: doc.updatedAt } : {}),
+		...(factDate(doc) ? { timestamp: factDate(doc) } : {}),
 		...(doc.supersededAt instanceof Date
 			? { timestamp: doc.supersededAt }
 			: {}),
@@ -323,14 +325,15 @@ function toStructuredChangeEvidence(params: {
 			: oldValue.slice(0, 700)
 	const sourceEventIds = mergeSourceEventIds(revision, current)
 	const pathDoc = current ?? revision
+	const currentDate = current ? factDate(current) : undefined
 	return {
 		title: String(revision.key ?? revision.type ?? "memory"),
 		summary,
 		path: buildStructuredPath(pathDoc),
 		source: "structured",
 		canonicalId: `structured:${String(revision.type ?? "unknown")}:${String(revision.key ?? "")}`,
-		...(current?.updatedAt instanceof Date
-			? { timestamp: current.updatedAt }
+		...(currentDate
+			? { timestamp: currentDate }
 			: revision.supersededAt instanceof Date
 				? { timestamp: revision.supersededAt }
 				: revision.updatedAt instanceof Date
@@ -361,7 +364,7 @@ function toProcedureEvidence(doc: Document): MemoryDiscoveryProjectionEvidence {
 		path: buildProcedurePath(doc),
 		source: "procedural",
 		canonicalId: `procedure:${String(doc.procedureId ?? "")}`,
-		...(doc.updatedAt instanceof Date ? { timestamp: doc.updatedAt } : {}),
+		...(factDate(doc) ? { timestamp: factDate(doc) } : {}),
 		...(typeof doc.scope === "string"
 			? { scope: doc.scope as MemoryScope }
 			: {}),
@@ -993,20 +996,22 @@ async function buildWhatChanged(params: {
 						sort: { timestamp: -1 },
 						limit: laneQueryLimit,
 					})
-				: eventsCollection(db, prefix)
-						.find({
+				: readNearest(
+						eventsCollection(db, prefix),
+						{
 							...scopeFilter,
 							timestamp: dateFilter,
 							// RET-10: the same lifecycle guard the events search lanes apply.
 							...buildEventLifecycleClause(),
-						})
-						.sort({ timestamp: -1 })
-						.limit(laneQueryLimit)
-						.toArray(),
+						},
+						-1,
+						laneQueryLimit,
+					),
 		{ lane: "raw-window", label: "what-changed.events" },
 	)
 	collector.throwIfAllFailed()
-	const eventDocs = events.value ?? []
+	// Neither read breaks a tie between turns that share a time.
+	const eventDocs = (events.value ?? []).toSorted((a, b) => compareTurns(b, a))
 
 	const sections: MemoryDiscoveryProjectionSection[] = []
 	if (revisionDocs.length > 0) {

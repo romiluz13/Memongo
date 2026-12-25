@@ -51,7 +51,7 @@ describe("custom QA answer cap identity", () => {
 		"custom-v2",
 		"custom-v3",
 	] as const)("gives the %s arm different identities at 512 and 8192", (protocol) => {
-		const arm = { name: "a", protocol, sessionTurnRecall: false }
+		const arm = { name: "a", protocol }
 		expect(
 			benchmarkArmConfiguration(atCaps(512, 512), arm).configurationHash,
 		).not.toBe(
@@ -60,6 +60,6 @@ describe("custom QA answer cap identity", () => {
 	})
 
 	it("moves coverage past b02-keyed-v8 so an older manifest does not resume", () => {
-		expect(BENCHMARK_CONFIGURATION_COVERAGE).toBe("b02-keyed-v10")
+		expect(BENCHMARK_CONFIGURATION_COVERAGE).toBe("b02-keyed-v12")
 	})
 })

@@ -244,16 +244,6 @@ vi.mock("../../packages/memory-engine/src/mongodb-query-cache.js", async () =>
 	).queryCacheModuleMock(),
 )
 
-vi.mock(
-	"../../packages/memory-engine/src/mongodb-query-rewriter.js",
-	async () =>
-		(
-			await import(
-				"../../packages/memory-engine/src/test-helpers/manager-test-kit.js"
-			)
-		).queryRewriterModuleMock(),
-)
-
 vi.mock("../../packages/memory-engine/src/mongodb-lane-coverage.js", async () =>
 	(
 		await import(
@@ -334,11 +324,6 @@ describe("benchmark run configuration identity", () => {
 						similarityThreshold: 0.92,
 					},
 					reranking: { temporalProximityBoost: 0.1 },
-					queryRewriting: {
-						enabled: false,
-						method: "rules",
-						maxTokens: 128,
-					},
 					sources: {
 						conversation: { enabled: true },
 						reference: { enabled: true },
@@ -367,8 +352,6 @@ describe("benchmark run configuration identity", () => {
 			const configuration = new MongoDBManagerBenchmarkScenarioOps(
 				host,
 			).snapshotBenchmarkRunConfiguration({
-				executionProfile: "shipped",
-				retrievalLane: "native",
 				maxResults: 50,
 				minScore: 0.01,
 			})
@@ -463,8 +446,6 @@ describe("runScenarioBenchmarkDataset", () => {
 			runContext: createOperationRunContext({
 				runId: "run-shipped-engine",
 				configuration: {
-					executionProfile: "shipped",
-					retrievalLane: "native",
 					maxResults: 10,
 					minScore: 0.1,
 					settings: {},
@@ -501,8 +482,6 @@ describe("runScenarioBenchmarkDataset", () => {
 		const runContext = createOperationRunContext({
 			runId: "run-resume",
 			configuration: {
-				executionProfile: "shipped",
-				retrievalLane: "native",
 				maxResults: 10,
 				minScore: 0.1,
 				settings: {},
@@ -616,17 +595,12 @@ describe("runScenarioBenchmarkDataset", () => {
 			datasetVersion: "dataset-v1",
 			maxResults: 10,
 			minScore: 0.1,
-			executionProfile: "shipped",
 			resumeCheckpoint,
 			runContext,
 		})
 
 		expect(search).toHaveBeenCalledOnce()
-		expect(search).toHaveBeenCalledWith(
-			"Second question",
-			expect.any(Object),
-			runContext,
-		)
+		expect(search).toHaveBeenCalledWith("Second question", expect.any(Object))
 		expect(result.result.cases).toBe(2)
 		expect(result.result.scoredCases).toBe(2)
 	})
@@ -743,8 +717,6 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 		return createOperationRunContext({
 			runId,
 			configuration: {
-				executionProfile: "shipped",
-				retrievalLane: "native",
 				maxResults: 10,
 				minScore: 0.1,
 				settings: producedRunConfiguration().configuration.settings,
@@ -790,7 +762,6 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 				datasetSha256: "a".repeat(64),
 				maxResults: 10,
 				minScore: 0.1,
-				executionProfile: "shipped",
 				checkpointPath: path.join(checkpointDir, "checkpoint.json"),
 				// resumeCheckpoint intentionally ABSENT — this is a fresh run.
 				runContext: probeRunContext("run-fresh-checkpoint"),
@@ -848,7 +819,6 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 				datasetSha256: "a".repeat(64),
 				maxResults: 10,
 				minScore: 0.1,
-				executionProfile: "shipped",
 				checkpointPath: path.join(checkpointDir, "checkpoint.json"),
 				resumeCheckpoint: checkpointSkeleton(runContext, []),
 				runContext,
@@ -926,7 +896,6 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 				datasetSha256: "a".repeat(64),
 				maxResults: 10,
 				minScore: 0.1,
-				executionProfile: "shipped",
 				checkpointPath,
 				resumeCheckpoint,
 				runContext,
@@ -984,7 +953,6 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 				datasetVersion: "w5-harness-v1",
 				maxResults: 10,
 				minScore: 0.1,
-				executionProfile: "shipped",
 				// no checkpointPath — the --no-checkpoint escape hatch
 				runContext: probeRunContext("run-fresh-no-checkpoint"),
 			})
@@ -1040,7 +1008,6 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 				datasetVersion: "w5-harness-v1",
 				maxResults: 10,
 				minScore: 0.1,
-				executionProfile: "shipped",
 				runContext: probeRunContext("run-custom-v2"),
 			})
 			const answerUsers = chat.mock.calls
@@ -1063,7 +1030,7 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 		}
 	})
 
-	it("custom-v3 searches with round partners and sends budgeted sessions", async () => {
+	it("custom-v3 searches with nothing the HTTP API cannot send and sends budgeted sessions", async () => {
 		vi.stubEnv("MEMONGO_ENRICHMENT_API_KEY", "synthetic")
 		vi.stubEnv("MEMONGO_ENRICHMENT_MODEL", "synthetic-model")
 		vi.stubEnv("MEMONGO_BENCHMARK_JUDGE_MODEL", "synthetic-judge-model")
@@ -1085,11 +1052,6 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 							canonicalId: "event:e-u1",
 							sessionId: "session-1",
 							role: "user",
-							roundPartner: {
-								canonicalId: "event:e-a1",
-								role: "assistant",
-								text: "The sky is violet.",
-							},
 						},
 					] satisfies MemorySearchResult[],
 			)
@@ -1107,17 +1069,11 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 				datasetVersion: "w5-harness-v1",
 				maxResults: 10,
 				minScore: 0.1,
-				executionProfile: "shipped",
 				runContext: probeRunContext("run-custom-v3"),
 			})
-			expect(
-				(search.mock.calls[0] as unknown[] | undefined)?.[1],
-			).toMatchObject({
-				includeRoundPartner: true,
-			})
-			expect(
-				(search.mock.calls[0] as unknown[] | undefined)?.[1],
-			).not.toHaveProperty("sessionTurnRecall")
+			const options = (search.mock.calls[0] as unknown[] | undefined)?.[1]
+			expect(options).not.toHaveProperty("questionDate")
+			expect(options).not.toHaveProperty("includeRoundPartner")
 			const answerUsers = chat.mock.calls
 				.map(([call]) => call.messages.find((m) => m.role === "user")?.content)
 				.filter((user) => user !== undefined && !user.includes("GOLD ANSWER:"))
@@ -1128,7 +1084,6 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 					"### Session 1:",
 					"Session Content:",
 					"User: What color is the sky?",
-					"Assistant: The sky is violet.",
 					"",
 					"Current Date: 2031/02/14 (Fri) 09:30",
 					"Question: What color is the sky in case one?",
@@ -1170,11 +1125,6 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 							canonicalId: "event:e-u1",
 							sessionId: "session-1",
 							role: "user",
-							roundPartner: {
-								canonicalId: "event:e-a1",
-								role: "assistant",
-								text: "The sky is violet.",
-							},
 						},
 					] satisfies MemorySearchResult[],
 			)
@@ -1192,13 +1142,7 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 				datasetVersion: "w5-harness-v1",
 				maxResults: 10,
 				minScore: 0.1,
-				executionProfile: "shipped",
 				runContext: probeRunContext("run-custom-v4"),
-			})
-			expect(
-				(search.mock.calls[0] as unknown[] | undefined)?.[1],
-			).toMatchObject({
-				includeRoundPartner: true,
 			})
 			const answers = chat.mock.calls
 				.map(([call]) => call.messages)
@@ -1217,7 +1161,6 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 					"### Session 1:",
 					"Session Content:",
 					"User: What color is the sky?",
-					"Assistant: The sky is violet.",
 					"",
 					"Current Date: 2031/02/14 (Fri) 09:30",
 					"Question: What color is the sky in case one?",
@@ -1240,82 +1183,6 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 		}
 	})
 
-	it("custom-v3 marks scoped relevance-search units as not-requested", async () => {
-		vi.stubEnv("MEMONGO_ENRICHMENT_API_KEY", "synthetic")
-		vi.stubEnv("MEMONGO_ENRICHMENT_MODEL", "synthetic-model")
-		vi.stubEnv("MEMONGO_BENCHMARK_JUDGE_MODEL", "synthetic-judge-model")
-		vi.stubEnv("MEMONGO_BENCHMARK_QA_PROTOCOL", "custom-v3")
-		enrichmentProbe.reset()
-		try {
-			const search = buildSearchStub()
-			const relevanceExplain = vi.fn(async () => ({
-				results: [
-					{
-						path: "events/e-u1",
-						startLine: 1,
-						endLine: 1,
-						score: 0.9,
-						snippet: "The sky is violet today.",
-						text: "The sky is violet today.",
-						source: "conversation",
-						canonicalId: "event:e-u1",
-						sessionId: "session-1",
-						role: "user",
-					},
-				] satisfies MemorySearchResult[],
-			}))
-			const manager = Object.assign(buildProbeManager(search), {
-				relevanceExplain,
-			})
-			const dataset = syntheticLongMemEvalDataset()
-			const evaluation = dataset.scenarios[0]?.evaluations[0]
-			if (!evaluation) throw new Error("fixture has no evaluation")
-			Object.assign(evaluation, { sourceScope: "memory" })
-			const result = await benchmarkOps(manager).runScenarioBenchmarkDataset({
-				datasetPath: "/tmp/benchmark.json",
-				dataset: { ...dataset, scenarios: [dataset.scenarios[0]] },
-				datasetVersion: "w5-harness-v1",
-				maxResults: 10,
-				minScore: 0.1,
-				executionProfile: "shipped",
-				runContext: probeRunContext("run-custom-v3-scoped"),
-			})
-			expect(relevanceExplain).toHaveBeenCalledTimes(1)
-			expect(search).not.toHaveBeenCalled()
-			expect(result.e2eQa?.caseResults[0]?.readerBudget).toMatchObject({
-				units: { candidates: 1, admitted: 1 },
-				admittedRoundPartnerMissing: { "not-requested": 1 },
-			})
-		} finally {
-			vi.unstubAllEnvs()
-		}
-	})
-
-	it("custom-v1 and custom-v2 search without round partners", async () => {
-		for (const protocol of ["custom-v1", "custom-v2"]) {
-			vi.stubEnv("MEMONGO_BENCHMARK_QA_PROTOCOL", protocol)
-			const search = buildSearchStub()
-			try {
-				await benchmarkOps(
-					buildProbeManager(search),
-				).runScenarioBenchmarkDataset({
-					datasetPath: "/tmp/benchmark.json",
-					dataset: syntheticLongMemEvalDataset(),
-					datasetVersion: "w5-harness-v1",
-					maxResults: 10,
-					minScore: 0.1,
-					executionProfile: "shipped",
-					runContext: probeRunContext(`run-${protocol}-search`),
-				})
-				const options = (search.mock.calls[0] as unknown[] | undefined)?.[1]
-				expect(options).not.toHaveProperty("includeRoundPartner")
-				expect(options).not.toHaveProperty("sessionTurnRecall")
-			} finally {
-				vi.unstubAllEnvs()
-			}
-		}
-	})
-
 	describe("official QA protocol (Slice B)", () => {
 		it("unknown protocol value fails preflight before any scenario work", async () => {
 			vi.stubEnv("MEMONGO_BENCHMARK_QA_PROTOCOL", "banana")
@@ -1329,7 +1196,6 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 					datasetVersion: "w5-harness-v1",
 					maxResults: 10,
 					minScore: 0.1,
-					executionProfile: "shipped",
 					runContext: probeRunContext("run-protocol-invalid"),
 				}),
 			).rejects.toThrow(/MEMONGO_BENCHMARK_QA_PROTOCOL/)
@@ -1353,7 +1219,6 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 					datasetSha256: "a".repeat(64),
 					maxResults: 10,
 					minScore: 0.1,
-					executionProfile: "shipped",
 					checkpointPath: "/tmp/unused-official-checkpoint.json",
 					runContext: probeRunContext("run-official-kind"),
 				}),
@@ -1374,7 +1239,6 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 					datasetVersion: "w5-harness-v1",
 					maxResults: 10,
 					minScore: 0.1,
-					executionProfile: "shipped",
 					// no checkpointPath — official preflight must refuse
 					runContext: probeRunContext("run-official-no-checkpoint"),
 				}),
@@ -1479,7 +1343,6 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 					datasetSha256: "a".repeat(64),
 					maxResults: 10,
 					minScore: 0.1,
-					executionProfile: "shipped",
 					checkpointPath,
 					runContext,
 				})
@@ -1642,7 +1505,6 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 					datasetSha256: "a".repeat(64),
 					maxResults: 10,
 					minScore: 0.1,
-					executionProfile: "shipped",
 					checkpointPath,
 					runContext,
 				})
@@ -1685,7 +1547,6 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 					datasetSha256: "a".repeat(64),
 					maxResults: 10,
 					minScore: 0.1,
-					executionProfile: "shipped",
 					checkpointPath,
 					runContext,
 				})
@@ -1734,7 +1595,6 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 					datasetSha256: "a".repeat(64),
 					maxResults: 10,
 					minScore: 0.1,
-					executionProfile: "shipped" as const,
 					checkpointPath,
 					executableDigest: "d".repeat(64),
 					runContext,
@@ -1851,7 +1711,6 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 						datasetVersion: "w5-harness-v1",
 						maxResults: 10,
 						minScore: 0.1,
-						executionProfile: "shipped",
 						// no checkpointPath — custom-judge preflight must refuse
 						runContext: probeRunContext("run-custom-judge-no-checkpoint"),
 					}),
@@ -1970,7 +1829,6 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 					datasetSha256: "a".repeat(64),
 					maxResults: 10,
 					minScore: 0.1,
-					executionProfile: "shipped",
 					checkpointPath,
 					runContext,
 				})

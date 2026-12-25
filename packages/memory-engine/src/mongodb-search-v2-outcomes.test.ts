@@ -47,8 +47,6 @@ vi.mock("./mongodb-search.js", async (original) => ({
 vi.mock("./mongodb-search-lanes.js", async (original) => ({
 	...(await original<typeof import("./mongodb-search-lanes.js")>()),
 	searchConversationEvidenceEvents: vi.fn(),
-	searchTemporalCoverageEvents: vi.fn(),
-	searchTurnEventsWithinSessions: vi.fn(),
 	searchRawWindowEvents: vi.fn(async () => []),
 }))
 
@@ -67,7 +65,6 @@ import { mongoSearch } from "./mongodb-search.js"
 import {
 	searchConversationEvidenceEvents,
 	searchRawWindowEvents,
-	searchTemporalCoverageEvents,
 } from "./mongodb-search-lanes.js"
 import { resetSearchAdmissionForTests } from "./mongodb-search-admission.js"
 import { searchV2 } from "./mongodb-search-v2.js"
@@ -119,7 +116,6 @@ function run(
 		availablePaths: new Set(paths),
 		...extra,
 		searchOptions: {
-			allowHybridBackstop: false,
 			capabilities: HEALTHY_TEST_CAPABILITIES,
 			...searchOptions,
 		},
@@ -130,9 +126,6 @@ beforeEach(() => {
 	vi.clearAllMocks()
 	vi.stubEnv("MEMONGO_BENCHMARK_STRICT", "false")
 	vi.stubEnv("MEMONGO_CONVERSATION_EVIDENCE_MODE", "disabled")
-	vi.stubEnv("MEMONGO_BENCHMARK_TURN_PRECISION_MODE", "disabled")
-	vi.stubEnv("MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE", "disabled")
-	vi.stubEnv("MEMONGO_TEMPORAL_COVERAGE_MODE", "disabled")
 	resetSearchAdmissionForTests(Date.now())
 	vi.spyOn(console, "warn").mockImplementation(() => {})
 	vi.spyOn(console, "error").mockImplementation(() => {})
@@ -151,12 +144,10 @@ afterEach(() => {
 })
 
 describe("searchV2 outcome rows (#101 section 1b)", () => {
-	it("V1: a coverage read failure is a planner row, partial, and never arms a backstop", async () => {
+	it("V1: a coverage read failure is a planner row, partial, and the turns are still read", async () => {
 		plan(["structured"])
 		vi.mocked(getLaneCoverage).mockRejectedValue(new Error("coverage down"))
-		const result = await run("what did we decide", ["structured", "hybrid"], {
-			allowHybridBackstop: true,
-		})
+		const result = await run("what did we decide", ["structured", "hybrid"], {})
 		expect(result.metadata.laneOutcomes).toContainEqual({
 			lane: "planner",
 			stage: "plan",
@@ -164,9 +155,8 @@ describe("searchV2 outcome rows (#101 section 1b)", () => {
 			reason: "internal-error",
 		})
 		expect(result.metadata.outcomeStatus).toBe("partial")
-		// Unknown coverage no longer makes the hybrid backstop permissive.
-		expect(mongoSearch).not.toHaveBeenCalled()
-		expect(rowsFor(result.metadata.laneOutcomes, "backstop:hybrid")).toEqual([])
+		// The turns are read whatever the coverage read said.
+		expect(mongoSearch).toHaveBeenCalledOnce()
 	})
 
 	it("V2/V3: a failed lane records one value-free failed row and never also ok", async () => {
@@ -206,7 +196,7 @@ describe("searchV2 outcome rows (#101 section 1b)", () => {
 
 	it("V5: zero runnable lanes is a failed request, never a silent empty", async () => {
 		plan([])
-		const result = await run("what did we decide", ["structured"])
+		const result = await run("what did we decide", [])
 		expect(result.results).toEqual([])
 		expect(result.metadata.laneOutcomes).toContainEqual({
 			lane: "search",
@@ -305,22 +295,10 @@ describe("searchV2 outcome rows (#101 section 1b)", () => {
 		expect(result.metadata.outcomeStatus).toBe("failed")
 	})
 
-	it("V11/V12: disabled hybrid sub-lanes are mode-disabled rows; hybrid aggregates its sub-lanes", async () => {
+	it("V11/V12: hybrid aggregates its sub-lanes", async () => {
 		plan(["hybrid"])
 		const result = await run("what did we decide", ["hybrid"])
 		const rows = result.metadata.laneOutcomes ?? []
-		expect(rows).toContainEqual({
-			lane: "hybrid:session_chunks",
-			stage: "lane",
-			outcome: "not-applicable",
-			reason: "mode-disabled",
-		})
-		expect(rows).toContainEqual({
-			lane: "hybrid:memory_evidence",
-			stage: "lane",
-			outcome: "not-applicable",
-			reason: "mode-disabled",
-		})
 		expect(rowsFor(rows, "hybrid")).toEqual([
 			{
 				lane: "hybrid",
@@ -427,112 +405,21 @@ describe("searchV2 outcome rows (#101 section 1b)", () => {
 		])
 	})
 
-	it("V17/V18: no backstop runs after a planned lane failed", async () => {
+	it("V17: no backstop runs after a lane failed", async () => {
 		plan(["structured"])
 		coverage({ procedural: true, hybrid: true })
 		vi.mocked(searchStructuredMemory).mockRejectedValue(new Error("down"))
 		const result = await run(
 			"deploy runbook",
 			["structured", "procedural", "hybrid"],
-			{ allowHybridBackstop: true },
+			{},
 		)
 		expect(findExactProcedureMatches).not.toHaveBeenCalled()
-		expect(searchProcedures).not.toHaveBeenCalled()
-		expect(mongoSearch).not.toHaveBeenCalled()
+		expect(searchProcedures).toHaveBeenCalledOnce()
 		expect(
 			(result.metadata.laneOutcomes ?? []).some((row) =>
 				row.lane.startsWith("backstop:"),
 			),
 		).toBe(false)
-	})
-
-	it("V18: the procedural backstop runs after a healthy zero and records its lane row", async () => {
-		plan(["structured"])
-		coverage({ procedural: true })
-		const result = await run("deploy runbook", ["structured", "procedural"])
-		expect(searchProcedures).toHaveBeenCalledOnce()
-		expect(result.metadata.laneOutcomes).toContainEqual({
-			lane: "backstop:procedural",
-			stage: "lane",
-			outcome: "ok-empty",
-			reason: "zero-hits",
-			resultCount: 0,
-		})
-	})
-
-	it("V19: the hybrid backstop merges the inner search's rows into the parent ledger", async () => {
-		plan(["structured"])
-		coverage({ hybrid: true })
-		vi.mocked(planRetrieval)
-			.mockReturnValueOnce({
-				paths: ["structured"],
-				confidence: "high",
-				reasoning: "outer",
-			})
-			.mockReturnValueOnce({
-				paths: ["hybrid"],
-				confidence: "high",
-				reasoning: "inner",
-			})
-		vi.mocked(mongoSearch).mockRejectedValue(new Error("chunks down"))
-		const result = await run("what did we decide", ["structured", "hybrid"], {
-			allowHybridBackstop: true,
-		})
-		const rows = result.metadata.laneOutcomes ?? []
-		expect(rows).toContainEqual({
-			lane: "hybrid:chunks",
-			stage: "lane",
-			outcome: "failed",
-			reason: "internal-error",
-		})
-		expect(rowsFor(rows, "backstop:hybrid")).toEqual([
-			{
-				lane: "backstop:hybrid",
-				stage: "lane",
-				outcome: "ok-empty",
-				reason: "zero-hits",
-				resultCount: 0,
-			},
-		])
-		// The backstop's inner failure makes the request partial, not failed.
-		expect(result.metadata.outcomeStatus).toBe("partial")
-	})
-
-	it("V20: a failed temporal-coverage phase is a failed row; off is mode-disabled", async () => {
-		plan(["structured"])
-		const off = await run("what did we decide", ["structured"])
-		expect(rowsFor(off.metadata.laneOutcomes, "temporal-coverage")).toEqual([
-			{
-				lane: "temporal-coverage",
-				stage: "plan",
-				outcome: "not-applicable",
-				reason: "mode-disabled",
-			},
-		])
-		vi.stubEnv("MEMONGO_TEMPORAL_COVERAGE_MODE", "enabled")
-		vi.mocked(searchTemporalCoverageEvents).mockRejectedValue(new Error("down"))
-		const on = await run("what did we decide", ["structured"])
-		expect(rowsFor(on.metadata.laneOutcomes, "temporal-coverage")).toEqual([
-			{
-				lane: "temporal-coverage",
-				stage: "lane",
-				outcome: "failed",
-				reason: "internal-error",
-			},
-		])
-		expect(on.metadata.outcomeStatus).toBe("partial")
-	})
-
-	it("V21: turn-precision off is a mode-disabled row", async () => {
-		plan(["structured"])
-		const result = await run("what did we decide", ["structured"])
-		expect(rowsFor(result.metadata.laneOutcomes, "turn-precision")).toEqual([
-			{
-				lane: "turn-precision",
-				stage: "plan",
-				outcome: "not-applicable",
-				reason: "mode-disabled",
-			},
-		])
 	})
 })

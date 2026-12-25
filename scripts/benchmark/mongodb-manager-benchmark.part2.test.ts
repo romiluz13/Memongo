@@ -147,16 +147,6 @@ vi.mock("../../packages/memory-engine/src/mongodb-query-cache.js", async () =>
 	).queryCacheModuleMock(),
 )
 
-vi.mock(
-	"../../packages/memory-engine/src/mongodb-query-rewriter.js",
-	async () =>
-		(
-			await import(
-				"../../packages/memory-engine/src/test-helpers/manager-test-kit.js"
-			)
-		).queryRewriterModuleMock(),
-)
-
 vi.mock("../../packages/memory-engine/src/mongodb-lane-coverage.js", async () =>
 	(
 		await import(
@@ -538,8 +528,6 @@ describe("benchmark scenario queue settling", () => {
 			datasetVersion: "dataset-v1",
 			maxResults: 50,
 			minScore: 0.01,
-			retrievalLane: "native",
-			executionProfile: "shipped",
 			runContext: testOperationRunContext("worker-cleanup"),
 		})
 
@@ -672,8 +660,6 @@ describe("benchmark scenario queue settling", () => {
 			datasetVersion: "dataset-v1",
 			maxResults: 50,
 			minScore: 0.01,
-			retrievalLane: "native",
-			executionProfile: "shipped",
 			runContext: testOperationRunContext("measurement-passes"),
 		})) as { result: RelevanceBenchmarkResult }
 
@@ -774,8 +760,6 @@ describe("benchmark scenario queue settling", () => {
 			datasetVersion: "dataset-v1",
 			maxResults: 50,
 			minScore: 0.01,
-			retrievalLane: "native",
-			executionProfile: "shipped",
 			runContext: testOperationRunContext("single-pass"),
 		})) as { result: RelevanceBenchmarkResult }
 

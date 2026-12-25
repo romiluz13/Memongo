@@ -72,13 +72,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-const CONFIGURATION_FIELDS = [
-	"executionProfile",
-	"maxResults",
-	"minScore",
-	"retrievalLane",
-	"settings",
-]
+const CONFIGURATION_FIELDS = ["maxResults", "minScore", "settings"]
 
 function finiteNumber(value: unknown): value is number {
 	return typeof value === "number" && Number.isFinite(value)
@@ -97,10 +91,6 @@ export function parseBoundRunConfiguration(
 	if (
 		!isRecord(value) ||
 		Object.keys(value).sort().join() !== CONFIGURATION_FIELDS.join() ||
-		(value.executionProfile !== "shipped" &&
-			value.executionProfile !== "diagnostic") ||
-		(value.retrievalLane !== "native" &&
-			value.retrievalLane !== "raw-session") ||
 		!finiteNumber(value.maxResults) ||
 		!finiteNumber(value.minScore) ||
 		!isRecord(value.settings) ||

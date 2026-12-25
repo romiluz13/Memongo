@@ -78,7 +78,6 @@ export type BenchmarkArmRun = {
 export type BenchmarkArmResult = {
 	name: string
 	protocol: BenchmarkArm["protocol"]
-	sessionTurnRecall: boolean
 	configurationHash: string
 	/** Pass-0 retrieval metrics and ledgers of this arm's searches. */
 	result: Pick<
@@ -121,38 +120,13 @@ export function createArmRuns(
 	}))
 }
 
-/** Refuses, before any work, a run whose searches would not take the arm's mode. */
+/** Refuses, before any work, a dataset without judged answers. */
 export function assertArmsRunnable(params: {
 	datasetKind: string | undefined
-	retrievalLane: string | undefined
-	queryDecomposition: boolean
-	scenarios: readonly MemoryBenchmarkScenario[]
 }): void {
 	if (params.datasetKind !== "longmemeval") {
 		throw new Error(
 			`paired arms require a LongMemEval dataset: judged answers exist only there, got datasetKind=${params.datasetKind ?? "unknown"}`,
-		)
-	}
-	if (params.retrievalLane === "raw-session") {
-		throw new Error(
-			"paired arms require the native retrieval lane: raw-session searches do not take an arm's turn recall mode",
-		)
-	}
-	if (params.queryDecomposition) {
-		throw new Error(
-			"paired arms cannot run with query decomposition: decomposed searches do not take an arm's turn recall mode",
-		)
-	}
-	const scoped = params.scenarios
-		.flatMap((scenario) => scenario.evaluations)
-		.find(
-			(evaluation) =>
-				evaluation.sourceScope !== undefined &&
-				evaluation.sourceScope !== "all",
-		)
-	if (scoped) {
-		throw new Error(
-			`paired arms cannot run scoped relevance searches (case ${scoped.caseId}): they do not take an arm's turn recall mode`,
 		)
 	}
 }
@@ -439,7 +413,6 @@ export function buildArmResults(params: {
 		return {
 			name: run.arm.name,
 			protocol: run.arm.protocol,
-			sessionTurnRecall: run.arm.sessionTurnRecall,
 			configurationHash: run.configurationHash,
 			result: {
 				cases: summary.cases,

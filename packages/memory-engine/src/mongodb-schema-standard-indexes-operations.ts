@@ -4,7 +4,6 @@ import type { Db } from "mongodb"
 import { createSubsystemLogger } from "@memongo/lib"
 
 const log = createSubsystemLogger("memory:mongodb:schema")
-import { isEvidenceMirrorEnabled } from "./mongodb-evidence-mirror.js"
 import {
 	kbChunksCollection,
 	structuredMemCollection,
@@ -15,7 +14,6 @@ import {
 	episodesCollection,
 	ingestRunsCollection,
 	projectionRunsCollection,
-	queryCacheCollection,
 	telemetryCollection,
 	accessEventsCollection,
 	mutationsCollection,
@@ -24,8 +22,6 @@ import {
 	memoryQuarantineCollection,
 	recallTracesCollection,
 	memoryJobsCollection,
-	sessionChunksCollection,
-	memoryEvidenceCollection,
 	costLedgerCollection,
 } from "./mongodb-schema-collections.js"
 
@@ -138,15 +134,6 @@ export async function ensureOperationalStandardIndexes(
 	await procedureRevisions.createIndex(
 		{ procedureId: 1, agentId: 1, scope: 1, scopeRef: 1, revision: -1 },
 		{ name: "idx_procedure_revisions_identity_revision" },
-	)
-	applied++
-
-	// Legacy result-cache rows are never served, but retain the TTL index so
-	// rows from older deployments age out without a migration.
-	const queryCache = queryCacheCollection(db, prefix)
-	await queryCache.createIndex(
-		{ expiresAt: 1 },
-		{ name: "idx_query_cache_ttl", expireAfterSeconds: 0 },
 	)
 	applied++
 
@@ -458,42 +445,6 @@ export async function ensureOperationalStandardIndexes(
 		applied++
 	}
 
-	// Session chunks (Option B session-evidence collection)
-	const sessionChunks = sessionChunksCollection(db, prefix)
-	try {
-		await sessionChunks.createIndex(
-			{ agentId: 1, sessionId: 1 },
-			{ name: "uq_session_chunks_agent_session", unique: true },
-		)
-		applied++
-	} catch (err) {
-		handleUniqueIndexCreationError(err, "uq_session_chunks_agent_session")
-		applied++
-	}
-	await sessionChunks.createIndex(
-		{ agentId: 1, scope: 1, scopeRef: 1 },
-		{ name: "idx_session_chunks_agent_scope" },
-	)
-	applied++
-	await sessionChunks.createIndex(
-		{ agentId: 1, timestamp: -1 },
-		{ name: "idx_session_chunks_agent_time" },
-	)
-	applied++
-	// C-005: session-evidence docs inherit the latest source-event expiry
-	// (absent = the session has a never-expiring event and never expires),
-	// so this collection needs the same partial TTL + read-guard pair as the
-	// chunks collection.
-	await sessionChunks.createIndex(
-		{ expiresAt: 1 },
-		{
-			name: "idx_session_chunks_ttl_expires_at",
-			expireAfterSeconds: 0,
-			partialFilterExpression: { expiresAt: { $exists: true } },
-		},
-	)
-	applied++
-
 	// -----------------------------------------------------------------------
 	// Cost ledger (C-017 per-tenant per-day spend accounting)
 	// -----------------------------------------------------------------------
@@ -520,42 +471,6 @@ export async function ensureOperationalStandardIndexes(
 		{ name: "idx_cost_ledger_ttl", expireAfterSeconds: 90 * 86_400 },
 	)
 	applied++
-
-	if (isEvidenceMirrorEnabled()) {
-		const memoryEvidence = memoryEvidenceCollection(db, prefix)
-		try {
-			await memoryEvidence.createIndex(
-				{ canonicalId: 1 },
-				{ name: "uq_memory_evidence_canonical", unique: true },
-			)
-			applied++
-		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err)
-			if (msg.includes("duplicate") || msg.includes("already exists")) {
-				log.warn(
-					"unique index uq_memory_evidence_canonical: index exists or duplicates detected; skipping",
-				)
-				applied++
-			} else {
-				throw err
-			}
-		}
-		await memoryEvidence.createIndex(
-			{ agentId: 1, scope: 1, scopeRef: 1, unit: 1, status: 1 },
-			{ name: "idx_memory_evidence_scope_unit_status" },
-		)
-		applied++
-		await memoryEvidence.createIndex(
-			{ agentId: 1, sessionId: 1, unit: 1 },
-			{ name: "idx_memory_evidence_session_unit" },
-		)
-		applied++
-		await memoryEvidence.createIndex(
-			{ agentId: 1, timestamp: -1 },
-			{ name: "idx_memory_evidence_agent_time" },
-		)
-		applied++
-	}
 
 	log.info(`ensured ${applied} standard indexes`)
 	return applied

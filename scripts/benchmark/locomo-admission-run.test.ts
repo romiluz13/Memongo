@@ -118,16 +118,6 @@ vi.mock("../../packages/memory-engine/src/mongodb-query-cache.js", async () =>
 	).queryCacheModuleMock(),
 )
 
-vi.mock(
-	"../../packages/memory-engine/src/mongodb-query-rewriter.js",
-	async () =>
-		(
-			await import(
-				"../../packages/memory-engine/src/test-helpers/manager-test-kit.js"
-			)
-		).queryRewriterModuleMock(),
-)
-
 vi.mock("../../packages/memory-engine/src/mongodb-lane-coverage.js", async () =>
 	(
 		await import(
@@ -297,8 +287,6 @@ async function runLoCoMo() {
 			datasetVersion: "locomo-fixture",
 			maxResults: 10,
 			minScore: 0.01,
-			retrievalLane: "native",
-			executionProfile: "shipped",
 			runContext: testOperationRunContext("run-locomo"),
 			checkpointPath,
 			datasetSha256: "a".repeat(64),

@@ -6,6 +6,7 @@ import { secureHeaders } from "hono/secure-headers"
 import { cors } from "hono/cors"
 import { requestId } from "hono/request-id"
 import { formatErrorMessage, timingSafeBearerEquals } from "@memongo/lib"
+import { memongoBridgeResolveAgentId } from "@memongo/memory-bridge"
 import { openApiSpec } from "./openapi-spec.js"
 import { internalError } from "./lib/errors.js"
 import { checkReadiness } from "./lib/readiness.js"
@@ -403,6 +404,20 @@ async function authorizeScopedApiKey(
 	)
 }
 
+// A scoped key reads the agent's documents only if it could ask for them itself.
+async function policyAllowsAgentRef(
+	c: Context,
+	policy: ScopedApiKeyPolicy,
+): Promise<boolean> {
+	const agentId = memongoBridgeResolveAgentId(
+		firstStringField(await readRequestScopeInput(c), "agentId"),
+	)
+	return (
+		allowedByPolicy("scope", "agent", policy.scopes) === null &&
+		allowedByPolicy("scopeRef", `agent:${agentId}`, policy.scopeRefs) === null
+	)
+}
+
 /**
  * Agent-global /v1 routes: operations that read or mutate data across an
  * agent's whole memory (all scopes) — admin analytics, operational status,
@@ -633,6 +648,7 @@ export function createApp(): Hono<V1RouterEnv> {
 			const auth = c.req.header("Authorization") ?? ""
 			const bearer = auth.startsWith("Bearer ") ? auth.slice(7).trim() : ""
 			if (token && timingSafeBearerEquals(bearer, token)) {
+				c.set("kbAgentRefAllowed", true)
 				await next()
 				return
 			}
@@ -692,6 +708,7 @@ export function createApp(): Hono<V1RouterEnv> {
 			// Request bodies cannot grant this authority, and the context value
 			// lives only for this request even when the manager is cached.
 			c.set("kbRestricted", !hasConcreteConstraint(scopedPolicy.scopeRefs))
+			c.set("kbAgentRefAllowed", await policyAllowsAgentRef(c, scopedPolicy))
 			await next()
 		})
 	} else if (allowInsecureNoAuth) {
@@ -701,6 +718,10 @@ export function createApp(): Hono<V1RouterEnv> {
 				"WARNING: MEMONGO_ALLOW_INSECURE_NO_AUTH is enabled; /v1 routes are unauthenticated. Use only for trusted local development.",
 			)
 		}
+		app.use("/v1/*", async (c, next) => {
+			c.set("kbAgentRefAllowed", true)
+			await next()
+		})
 	} else {
 		app.use("/v1/*", async (c) =>
 			c.json(

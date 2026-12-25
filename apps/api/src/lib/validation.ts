@@ -257,6 +257,7 @@ export const searchConfigSchema = z
 		numCandidates: z.number().int().positive().optional(),
 		fusionMethod: z.enum(["scoreFusion", "rankFusion"]).optional(),
 		hybridMode: z.enum(["hybrid", "vector-only"]).optional(),
+		// Accepted and ignored: the schema is strict and older clients send it.
 		allowHybridBackstop: z.boolean().optional(),
 	})
 	.strict()

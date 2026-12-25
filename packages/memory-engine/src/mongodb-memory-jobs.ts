@@ -455,6 +455,42 @@ export async function renewMemoryJobLease(params: {
 	return result.matchedCount === 1
 }
 
+/**
+ * Puts claimed jobs this worker never started back as pending, without the
+ * attempt their claim counted. Only rows still under this worker's live lease.
+ */
+export async function releaseClaimedMemoryJobs(params: {
+	db: Db
+	prefix: string
+	agentId: string
+	jobs: ClaimedMemoryJob[]
+}): Promise<void> {
+	await memoryJobsCollection(params.db, params.prefix).updateMany(
+		{
+			agentId: params.agentId,
+			status: "running",
+			leaseExpiresAt: { $gt: new Date() },
+			$or: params.jobs.map(({ jobId, leaseOwner, leaseToken }) => ({
+				jobId,
+				leaseOwner,
+				leaseToken,
+			})),
+		},
+		{
+			$set: { status: "pending" },
+			$inc: { attempts: -1 },
+			$unset: {
+				leaseOwner: "",
+				leaseToken: "",
+				leaseExpiresAt: "",
+				heartbeatAt: "",
+				startedAt: "",
+			},
+		},
+		{ writeConcern: DURABLE_JOB_WRITE_CONCERN },
+	)
+}
+
 export class MemoryJobOwnershipLostError extends Error {
 	readonly code = "MEMORY_JOB_OWNERSHIP_LOST"
 
@@ -519,6 +555,51 @@ export async function withClaimedMemoryJobEffectBatch<T>(params: {
 			)
 			if (ownership.matchedCount !== 1) {
 				throw new MemoryJobOwnershipLostError(params.jobId)
+			}
+			return params.fn(session)
+		},
+	})
+}
+
+/** withClaimedMemoryJobEffectBatch for a group: every lease holds, or nothing commits. */
+export async function withClaimedMemoryJobGroupEffectBatch<T>(params: {
+	db: Db
+	prefix: string
+	token: AdmissionToken
+	agentId: string
+	jobs: Array<Pick<ClaimedMemoryJob, "jobId" | "leaseOwner" | "leaseToken">>
+	fn: (session: ClientSession) => Promise<T>
+}): Promise<T> {
+	return withFencedWrite({
+		db: params.db,
+		prefix: params.prefix,
+		token: params.token,
+		fn: async (session) => {
+			const ownership = await memoryJobsCollection(
+				params.db,
+				params.prefix,
+			).updateMany(
+				{
+					agentId: params.agentId,
+					status: "running",
+					leaseExpiresAt: { $gt: new Date() },
+					admissionEpoch: params.token.epoch,
+					$or: params.jobs.map(({ jobId, leaseOwner, leaseToken }) => ({
+						jobId,
+						leaseOwner,
+						leaseToken,
+					})),
+				},
+				{
+					$inc: { effectFenceSerial: 1 },
+					$currentDate: { effectFenceAt: true },
+				},
+				{ session },
+			)
+			if (ownership.matchedCount !== params.jobs.length) {
+				throw new MemoryJobOwnershipLostError(
+					params.jobs.map((job) => job.jobId).join(", "),
+				)
 			}
 			return params.fn(session)
 		},
@@ -674,22 +755,19 @@ async function finishClaimedMemoryJob(
 		log.error(
 			`memory job dead-lettered after ${params.attempts ?? 1} attempts: jobId=${params.jobId} jobType=${params.jobType ?? "unknown"} error=${params.error ?? ""}`,
 		)
-		const telemetry = {
-			meta: {
-				agentId: params.agentId,
-				operation: "memory-job-dead-letter",
-			},
-			durationMs: params.durationMs ?? 0,
-			ok: false,
-			itemCount: params.attempts ?? 1,
-			eventType: params.jobType ?? "unknown",
-		} as const
-		if (params.session) {
-			await emitTelemetry(params.db, params.prefix, telemetry, {
-				session: params.session,
+		// No telemetry in a transaction: a retained time-series sink refuses it,
+		// which left the job running. The job row holds the same figures.
+		if (!params.session) {
+			emitTelemetry(params.db, params.prefix, {
+				meta: {
+					agentId: params.agentId,
+					operation: "memory-job-dead-letter",
+				},
+				durationMs: params.durationMs ?? 0,
+				ok: false,
+				itemCount: params.attempts ?? 1,
+				eventType: params.jobType ?? "unknown",
 			})
-		} else {
-			emitTelemetry(params.db, params.prefix, telemetry)
 		}
 	}
 	return result.matchedCount === 1
@@ -787,31 +865,6 @@ export async function releaseStagedMemoryJob(params: {
 			: { writeConcern: DURABLE_JOB_WRITE_CONCERN },
 	)
 	return result.matchedCount === 1
-}
-
-export async function releaseStagedMemoryJobsBatch(params: {
-	db: Db
-	prefix: string
-	jobIds: string[]
-	agentId: string
-}): Promise<number> {
-	if (params.jobIds.length === 0) {
-		return 0
-	}
-	const result = await memoryJobsCollection(
-		params.db,
-		params.prefix,
-	).updateMany(
-		{
-			jobId: { $in: params.jobIds },
-			agentId: params.agentId,
-			status: "pending",
-			stagedAt: { $exists: true },
-		},
-		{ $unset: { stagedAt: "" } },
-		{ writeConcern: DURABLE_JOB_WRITE_CONCERN },
-	)
-	return result.matchedCount
 }
 
 export async function updateMemoryJob(params: {

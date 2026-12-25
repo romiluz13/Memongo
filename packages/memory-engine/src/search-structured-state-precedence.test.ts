@@ -38,8 +38,6 @@ beforeEach(() => {
 	vi.clearAllMocks()
 	vi.stubEnv("MEMONGO_BENCHMARK_STRICT", "false")
 	vi.stubEnv("MEMONGO_CONVERSATION_EVIDENCE_MODE", "disabled")
-	vi.stubEnv("MEMONGO_BENCHMARK_TURN_PRECISION_MODE", "disabled")
-	vi.stubEnv("MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE", "disabled")
 	resetSearchAdmissionForTests(Date.now())
 })
 afterEach(() => vi.unstubAllEnvs())
@@ -143,7 +141,6 @@ it.each([
 		searchOptions: {
 			capabilities: HEALTHY_TEST_CAPABILITIES,
 			structuredScope: { state },
-			allowHybridBackstop: false,
 			timeRange: { start: "2026-04-10T00:00:00Z", end: asOf.toISOString() },
 		},
 	})

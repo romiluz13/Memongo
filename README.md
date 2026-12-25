@@ -19,7 +19,7 @@
   <a href="./apps/docs/concepts/architecture.mdx">Architecture</a> ·
   <a href="./apps/docs/api/overview.mdx">API</a> ·
   <a href="./docs/benchmarks/BENCHMARKS.md">Benchmarks</a> ·
-  <a href="./BEHAVIOR-CHANGES.md">Upgrading to 3.0</a>
+  <a href="./BEHAVIOR-CHANGES.md#upgrading-to-40">Upgrading to 4.0</a>
 </p>
 
 Agents forget everything between sessions. Memongo keeps every conversation turn, finds the ones that matter for the next question, and hands your model a dated, sourced context that fits a token budget.
@@ -27,27 +27,26 @@ Agents forget everything between sessions. Memongo keeps every conversation turn
 ```ts
 import { MemongoClient } from "@memongo/client"
 
-const memory = new MemongoClient({ baseUrl: "http://127.0.0.1:3847", apiKey: "local-dev-secret" })
-const dana = { scope: "user", scopeRef: "user:dana" } as const
+const memory = new MemongoClient({ baseUrl: "http://127.0.0.1:3847", apiKey: "local-dev-secret", userId: "dana" })
 
 // March, April and June: three separate conversations.
-await memory.writeEvent({ ...dana, role: "user", body: "I live in Haifa and work as a nurse.", timestamp: "2026-03-02T09:00:00Z" })
-await memory.writeEvent({ ...dana, role: "user", body: "I'm allergic to peanuts, so check every recipe.", timestamp: "2026-04-11T18:00:00Z" })
-await memory.writeEvent({ ...dana, role: "user", body: "Big news: I moved to Berlin last week and started at the Charité hospital.", timestamp: "2026-06-20T08:00:00Z" })
+await memory.writeEvent({ sessionId: "march", role: "user", body: "I live in Haifa and work as a nurse.", timestamp: "2026-03-02T09:00:00Z" })
+await memory.writeEvent({ sessionId: "april", role: "user", body: "I'm allergic to peanuts, so check every recipe.", timestamp: "2026-04-11T18:00:00Z" })
+await memory.writeEvent({ sessionId: "june", role: "user", body: "Big news: I moved to Berlin last week and started at the Charité hospital.", timestamp: "2026-06-20T08:00:00Z" })
 
 const { rendered } = await memory.buildContextBundle({
-  ...dana,
   query: "Where does the user live now, and what must dinner avoid?",
 })
 ```
 
-`rendered` is text you put in the prompt. This is the real output, with event ids and source paths cut for width:
+`rendered` is text you put in the prompt. This is the real output, with the event ids shortened:
 
 ```text
 ## Conversation Evidence
-- [user] [2026-03-02T09:00:00Z]: "User: I live in Haifa and work as a nurse." {trust:high}
-- [user] [2026-04-11T18:00:00Z]: "User: I'm allergic to peanuts, so check every recipe." {trust:high}
-- [user] [2026-06-20T08:00:00Z]: "User: Big news: I moved to Berlin last week and started at the Charité hospital." {trust:high}
+"3 conversation turns, oldest first."
+- [user] [2026-03-02 09:00] "User: I live in Haifa and work as a nurse." ("events/0bb2bb9b…")
+- [user] [2026-04-11 18:00] "User: I'm allergic to peanuts, so check every recipe." ("events/dcc9a580…")
+- [user] [2026-06-20 08:00] "User: Big news: I moved to Berlin last week and started at the Charité hospital." ("events/49dce552…")
 ```
 
 The evidence arrives oldest first, so the model can see that Berlin replaced Haifa. No generative model was called to store or to find any of it.
@@ -63,6 +62,8 @@ npm install @memongo/client
 ```
 
 MongoDB and the Memongo API now run on `127.0.0.1:3847`, and the snippet above works as it stands. MongoDB embeds and indexes a new memory in the background, so give it a few seconds before you search for it (we saw 7 to 13 seconds on a busy laptop).
+
+**Pass a `userId` to remember across conversations.** It makes one memory per user, over all of their sessions. A `sessionId` without a `userId` or `scope` keeps the memory inside that one session, so the next conversation does not find it.
 
 **Vercel AI SDK**: give a model memory without changing your prompts. See [@memongo/tools](packages/tools/README.md).
 
@@ -84,7 +85,7 @@ To work from source, or to use your own MongoDB, follow the [full quickstart](ap
 - **Evidence before summaries.** Raw turns are kept, and search returns them with their date and source. Facts are an extra layer that can be traced to the turn it came from.
 - **Facts have history.** Each fact carries the time it held. An older statement that is processed late goes to history and does not overwrite the current value.
 - **No silent fallback.** A search that cannot run fails with a typed error. An empty answer means nothing matched. A [source check](scripts/ci/check-no-fallbacks.ts) enforces this in CI.
-- **Built for many users.** Every memory has a scope: `session`, `user`, `agent`, `workspace`, `tenant` or `global`. Erasing an agent's memory blocks the reads and writes that race with it.
+- **Built for many users.** Every memory has a scope: `session`, `user`, `agent`, `workspace`, `tenant` or `global`. A `userId` means that user's memory, and `forget` deletes a message with what was built from it. Erasing an agent's memory blocks the reads and writes that race with it.
 
 ## How it works
 
@@ -111,7 +112,7 @@ The old build does better with its best settings (60.0% at 2,452 tokens); 3.0 st
 
 ## Requirements and status
 
-**Active.** 3.0 is a breaking release: read [Behavior changes](BEHAVIOR-CHANGES.md) before upgrading from 2.x.
+**Active.** 4.0 is a breaking release: read [Behavior changes](BEHAVIOR-CHANGES.md) before upgrading.
 
 - MongoDB 8.3 or later as a replica set or Atlas cluster, with Search and Automated Embedding. Memongo refuses to start on anything less and names what is missing. See the [deployment contract](docs/platform/self-host.md#deployment-contract).
 - ⚠️ [MongoDB Automated Embedding](https://www.mongodb.com/docs/vector-search/crud-embeddings/automated-embedding/) is a Preview feature, and MongoDB advises against it in production.

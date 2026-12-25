@@ -5,6 +5,7 @@ import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import {
 	ConversationImportRejectedError,
+	IMPORT_WRITE_BATCH_SIZE,
 	importConversationDataset,
 	loadConversationDataset,
 	type ConversationReplayBatchTurn,
@@ -120,6 +121,71 @@ describe("B01 malformed import rejections", () => {
 		// datasetPath is a pre-existing receipt field; the new diagnostics
 		// themselves carry no path.
 		expect(JSON.stringify(receipt.rejections)).not.toContain(path.dirname(file))
+	})
+
+	it("leaves a gap where a turn was rejected, and between two conversations of one session", async () => {
+		const turn = (role: string, body: string) => ({ role, body })
+		const file = await datasetFile(
+			"gaps.json",
+			JSON.stringify({
+				conversations: [
+					{
+						sessionId: "s1",
+						turns: [
+							turn("user", "q1"),
+							turn("assistant", "a1"),
+							turn("user", ""),
+							turn("assistant", "a2"),
+						],
+					},
+					{ sessionId: "s2", turns: [turn("user", "other")] },
+					{ sessionId: "s1", turns: [turn("assistant", "later")] },
+				],
+			}),
+		)
+		const sink = capture()
+		await importConversationDataset({
+			datasetPath: file,
+			writeTurns: sink.writeTurns,
+		})
+		expect(sink.written.map((each) => [each.body, each.batchAt])).toEqual([
+			["q1", 0],
+			["a1", 1],
+			["a2", 3],
+			["other", 0],
+			["later", 5],
+		])
+	})
+
+	it("writes a conversation longer than one write batch as one sequence", async () => {
+		const turns = Array.from(
+			{ length: IMPORT_WRITE_BATCH_SIZE + 2 },
+			(_, n) => ({
+				role: n % 2 ? "assistant" : "user",
+				body: `turn ${n}`,
+			}),
+		)
+		const file = await datasetFile(
+			"long.json",
+			JSON.stringify({ conversations: [{ sessionId: "s1", turns }] }),
+		)
+		const calls: ConversationReplayBatchTurn[][] = []
+		const writeTurns = async (batch: ConversationReplayBatchTurn[]) => {
+			calls.push(batch)
+			return batch.map(() => ({ ok: true as const }))
+		}
+		await importConversationDataset({ datasetPath: file, writeTurns })
+		await importConversationDataset({ datasetPath: file, writeTurns })
+
+		expect(calls.map((batch) => batch.length)).toEqual([500, 2, 500, 2])
+		expect(calls[1].map((turn) => turn.batchAt)).toEqual([500, 501])
+		const ids = calls.map((batch) => [
+			...new Set(batch.map((turn) => turn.batchId)),
+		])
+		expect(ids[0]).toEqual([expect.any(String)])
+		expect(ids[1]).toEqual(ids[0])
+		expect(ids[3]).toEqual(ids[2])
+		expect(ids[2]).not.toEqual(ids[0])
 	})
 
 	it("JSONL: same rejections with physical line numbers; parse failures stay failedLines", async () => {
@@ -499,7 +565,9 @@ describe("typed normalizer results", () => {
 			},
 			at,
 		)
-		expect(result.value?.turns).toEqual([{ role: "user", body: "kept" }])
+		expect(result.value?.turns).toEqual([
+			{ role: "user", body: "kept", turnIndex: 0 },
+		])
 		expect(result.rejections).toEqual([
 			{ line: 3, conversationIndex: 1, turnIndex: 1, reason: "empty-body" },
 		])

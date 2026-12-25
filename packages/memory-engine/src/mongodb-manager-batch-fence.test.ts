@@ -13,12 +13,26 @@ const mocks = vi.hoisted(() => ({
 	withFencedWrite: vi.fn(),
 	eventsCollection: vi.fn(),
 	projectEventChunksBatch: vi.fn(),
-	clearEventExtractionJobPendingBatch: vi.fn(),
 	createMemoryJobsBatch: vi.fn(),
-	releaseStagedMemoryJobsBatch: vi.fn(),
 	recordIngestRun: vi.fn(),
 	recordProjectionRun: vi.fn(async () => "projection-run-id"),
 	updateLaneCoverage: vi.fn(),
+}))
+
+// No forget receipt exists here; refusal is tested in
+// mongodb-manager-write-state.test.ts.
+vi.mock("./mongodb-forgotten-keys.js", async (importOriginal) => ({
+	...(await importOriginal<typeof import("./mongodb-forgotten-keys.js")>()),
+	forgottenKeys: vi.fn(async () => new Set<string>()),
+}))
+
+// These tests mock the data layer: every source row is still there. The recheck
+// itself is tested in mongodb-forget-late-writers.test.ts.
+vi.mock("./mongodb-source-events.js", () => ({
+	readSourceEvents: vi.fn(
+		async ({ eventIds }: { eventIds: string[] }) =>
+			new Map(eventIds.map((id) => [id, {}])),
+	),
 }))
 
 vi.mock("./mongodb-write-fence.js", async (importOriginal) => ({
@@ -35,14 +49,11 @@ vi.mock("./mongodb-schema.js", async (importOriginal) => ({
 vi.mock("./mongodb-events.js", async (importOriginal) => ({
 	...(await importOriginal<typeof import("./mongodb-events.js")>()),
 	projectEventChunksBatch: mocks.projectEventChunksBatch,
-	clearEventExtractionJobPendingBatch:
-		mocks.clearEventExtractionJobPendingBatch,
 }))
 
 vi.mock("./mongodb-memory-jobs.js", async (importOriginal) => ({
 	...(await importOriginal<typeof import("./mongodb-memory-jobs.js")>()),
 	createMemoryJobsBatch: mocks.createMemoryJobsBatch,
-	releaseStagedMemoryJobsBatch: mocks.releaseStagedMemoryJobsBatch,
 }))
 
 vi.mock("./mongodb-ops.js", async (importOriginal) => ({
@@ -137,19 +148,58 @@ describe("MongoDBManagerWriteOps fenced batch", () => {
 			async ({ events }: { events: unknown[] }) =>
 				events.map(() => ({ chunkCreated: true })),
 		)
-		mocks.clearEventExtractionJobPendingBatch.mockResolvedValue(0)
 		mocks.createMemoryJobsBatch.mockImplementation(
 			async ({ jobs }: { jobs: Array<{ jobId: string }> }) =>
 				jobs.map((job) => ({ ok: true, jobId: job.jobId })),
-		)
-		mocks.releaseStagedMemoryJobsBatch.mockImplementation(
-			async ({ jobIds }: { jobIds: string[] }) => jobIds.length,
 		)
 		mocks.recordIngestRun.mockResolvedValue(undefined)
 		mocks.updateLaneCoverage.mockResolvedValue(undefined)
 		mocks.eventsCollection.mockReturnValue(
 			createCollection() as unknown as Collection,
 		)
+	})
+
+	it("marks every event with its batch and its place among its session's turns", async () => {
+		const collection = createCollection()
+		mocks.eventsCollection.mockReturnValue(collection as unknown as Collection)
+		const { writer } = createWriter()
+		const at = new Date("2026-09-08T12:00:00.000Z")
+
+		await write(writer, [
+			{ role: "user", body: "one", sessionId: "s1", timestamp: at },
+			{ role: "user", body: "two", sessionId: "s2", timestamp: at },
+			{
+				role: "user",
+				body: "refused",
+				sessionId: "s1",
+				timestamp: at,
+				invalidAt: new Date(0),
+			},
+			{ role: "assistant", body: "three", sessionId: "s1", timestamp: at },
+			{ role: "user", body: "four", sessionId: "s1", batchAt: 7 },
+		])
+		await write(writer, [{ role: "user", body: "five", timestamp: at }])
+		await write(writer, [
+			{ role: "user", body: "six", batchId: "import", batchAt: 500 },
+		])
+
+		const [first, second, third] = collection.insertMany.mock.calls.map(
+			([docs]) => docs as Document[],
+		)
+		const id = first[0].batch.id
+		expect(first.map((doc) => doc.batch)).toEqual([
+			{ id, at: 0 },
+			{ id, at: 0 },
+			{ id, at: 2 },
+			{ id, at: 7 },
+		])
+		expect(first.slice(0, 3).map((doc) => doc.timestamp)).toEqual([at, at, at])
+		expect(second[0].batch.id).not.toBe(id)
+		expect(third[0].batch).toEqual({ id: "import", at: 500 })
+		// Turns of one time are ordered by _id, so it ascends as sent.
+		const ids = first.map((doc) => String(doc._id))
+		expect(ids).toEqual([...ids].sort())
+		expect(new Set(ids).size).toBe(4)
 	})
 
 	it("captures admission before queue delay and reuses the token", async () => {
@@ -205,7 +255,6 @@ describe("MongoDBManagerWriteOps fenced batch", () => {
 		const secondJob = mocks.createMemoryJobsBatch.mock.calls[1][0].jobs[0]
 		expect(secondJob.jobId).toBe(firstJob.jobId)
 		expect(secondJob.createdAt).toEqual(firstJob.createdAt)
-		expect(secondJob.stagedAt).toEqual(firstJob.stagedAt)
 	})
 
 	it("publishes only the final callback draft after a driver rerun", async () => {
@@ -446,7 +495,7 @@ describe("MongoDBManagerWriteOps fenced batch", () => {
 		expect(collection.insertMany.mock.calls[1][0][0].body).toBe(
 			"valid successor",
 		)
-		expect(commits).toBe(5)
+		expect(commits).toBe(2)
 	})
 
 	it("runs a final fence-only round when code 121 removes the last item", async () => {
@@ -525,8 +574,10 @@ describe("MongoDBManagerWriteOps fenced batch", () => {
 		])
 
 		expect(receipts[0]).toMatchObject({ ok: true })
+		// The chunk committed with the event, so nothing is written again.
+		expect(receipts[0]).toMatchObject({ chunkCreated: true })
 		expect(mocks.projectEventChunksBatch).toHaveBeenCalledOnce()
-		expect(mocks.withFencedWrite).toHaveBeenCalledTimes(4)
+		expect(mocks.withFencedWrite).toHaveBeenCalledTimes(1)
 	})
 
 	it.each([
@@ -626,7 +677,7 @@ describe("MongoDBManagerWriteOps fenced batch", () => {
 				throw new Error("response lost after commit")
 			},
 		)
-		const { writer } = createWriter()
+		const { host, writer } = createWriter()
 
 		const receipts = await write(writer, [
 			{
@@ -643,7 +694,7 @@ describe("MongoDBManagerWriteOps fenced batch", () => {
 			message:
 				"event durability unconfirmed; a keyless outcome cannot be retried safely",
 		})
-		expect(mocks.projectEventChunksBatch).not.toHaveBeenCalled()
+		expect(host.schedulePostWriteDerivations).not.toHaveBeenCalled()
 	})
 
 	it.each([
@@ -671,7 +722,7 @@ describe("MongoDBManagerWriteOps fenced batch", () => {
 				throw new Error("response lost after commit")
 			},
 		)
-		const { writer } = createWriter()
+		const { host, writer } = createWriter()
 
 		const receipts = await write(writer, [
 			{ role: "user", body: "committed", scope: "agent" },
@@ -683,7 +734,7 @@ describe("MongoDBManagerWriteOps fenced batch", () => {
 			message:
 				"event durability unconfirmed; a keyless outcome cannot be retried safely",
 		})
-		expect(mocks.projectEventChunksBatch).not.toHaveBeenCalled()
+		expect(host.schedulePostWriteDerivations).not.toHaveBeenCalled()
 	})
 
 	it("does not claim that a keyless uncertain outcome is safely retryable", async () => {
@@ -967,9 +1018,9 @@ describe("MongoDBManagerWriteOps fenced batch", () => {
 		expect(collection.insertMany).not.toHaveBeenCalled()
 	})
 
-	it("does not publish event success when staged job insertion aborts", async () => {
+	it("does not publish event success when job insertion aborts", async () => {
 		mocks.createMemoryJobsBatch.mockRejectedValueOnce(
-			new Error("staged job insert failed"),
+			new Error("job insert failed"),
 		)
 		const { writer } = createWriter({ derivedWork: true })
 
@@ -981,36 +1032,24 @@ describe("MongoDBManagerWriteOps fenced batch", () => {
 			{
 				ok: false,
 				code: "WRITE_ERROR",
-				message: "staged job insert failed",
+				message: "job insert failed",
 			},
 		])
 		expect(mocks.projectEventChunksBatch).not.toHaveBeenCalled()
-		expect(mocks.releaseStagedMemoryJobsBatch).not.toHaveBeenCalled()
 	})
 
-	it("keeps outbox markers when the staged-job batch release is partial", async () => {
-		mocks.releaseStagedMemoryJobsBatch.mockResolvedValueOnce(0)
-		const { writer } = createWriter({ derivedWork: true })
-
-		const receipts = await write(writer, [
-			{ role: "user", body: "release later", scope: "agent" },
-		])
-
-		expect(receipts[0]).toMatchObject({ ok: true })
-		expect(mocks.releaseStagedMemoryJobsBatch).toHaveBeenCalledOnce()
-		expect(mocks.clearEventExtractionJobPendingBatch).not.toHaveBeenCalled()
-	})
-
-	it("keeps primary success when post-commit projection fails", async () => {
+	it("fails the round when the chunk write fails", async () => {
 		mocks.projectEventChunksBatch.mockRejectedValueOnce(
-			new Error("projection unavailable"),
+			new Error("chunk write failed"),
 		)
 		const { writer } = createWriter()
 
 		const receipts = await write(writer, [
-			{ role: "user", body: "durable primary", scope: "agent" },
+			{ role: "user", body: "all or nothing", scope: "agent" },
 		])
 
-		expect(receipts[0]).toMatchObject({ ok: true, chunkCreated: false })
+		expect(receipts).toEqual([
+			{ ok: false, code: "WRITE_ERROR", message: "chunk write failed" },
+		])
 	})
 })

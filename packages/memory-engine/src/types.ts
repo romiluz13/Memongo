@@ -151,36 +151,7 @@ export type MemorySearchResult = {
 	 * no notion of rank fusion).
 	 */
 	scoreDetails?: MemorySearchScoreDetails
-	/**
-	 * C-2, only with the `includeRoundPartner` search option: the other turn
-	 * of this conversation turn's round (the next turn for a user turn, the
-	 * previous one for an assistant turn), or null with `roundPartnerMissing`.
-	 */
-	roundPartner?: MemoryRoundPartner | null
-	roundPartnerMissing?: MemoryRoundPartnerMissingReason
 }
-
-export type MemoryRoundPartner = {
-	canonicalId: string
-	role?: MemoryResultRole
-	text: string
-	timestamp?: Date
-}
-
-/**
- * - `session-end`: no adjacent turn in the session at or before the question.
- * - `partner-excluded`: the adjacent turn exists but fails the lifecycle,
- *   validity or question-date constraints.
- * - `turn-not-found`: the result's own turn is not readable in this namespace.
- * - `no-round-role`: neither a user nor an assistant turn.
- * - `lookup-failed`: the partner query did not run; the lane row says why.
- */
-export type MemoryRoundPartnerMissingReason =
-	| "session-end"
-	| "partner-excluded"
-	| "turn-not-found"
-	| "no-round-role"
-	| "lookup-failed"
 
 /**
  * Task 35: rank-fusion per-pipeline contribution for observability.
@@ -437,7 +408,6 @@ export type SearchConfig = {
 	numCandidates?: number
 	fusionMethod?: SearchFusionMethod
 	hybridMode?: SearchHybridMode
-	allowHybridBackstop?: boolean
 }
 
 export type ResolvedSearchConfig = {
@@ -453,7 +423,6 @@ export type ResolvedSearchConfig = {
 	numCandidates: number
 	fusionMethod: SearchFusionMethod
 	hybridMode: SearchHybridMode
-	allowHybridBackstop: boolean
 }
 
 export type MemoryConversationScope = {
@@ -483,6 +452,8 @@ export type MemorySearchRequest = {
 	scopeRef?: string
 	/** Trusted boundary decision: exclude shared-KB retrieval for this request. */
 	kbRestricted?: boolean
+	/** Trusted boundary decision: this request may read the agent's documents. */
+	kbAgentRefAllowed?: boolean
 	maxResults?: number
 	minScore?: number
 	searchMode?: MemorySearchMode
@@ -822,6 +793,8 @@ export type MemoryContextBundleRequest = {
 	scopeRef?: string
 	/** Trusted boundary decision: exclude shared-KB retrieval for this request. */
 	kbRestricted?: boolean
+	/** Trusted boundary decision: this request may read the agent's documents. */
+	kbAgentRefAllowed?: boolean
 	sessionId?: string
 	tokenBudget?: number
 	maxActiveItems?: number
@@ -851,6 +824,7 @@ export interface MemorySearchManager {
 			scope?: MemoryScope
 			scopeRef?: string
 			kbRestricted?: boolean
+			kbAgentRefAllowed?: boolean
 		},
 	): Promise<MemorySearchResult[]>
 	searchDetailed(request: MemorySearchRequest): Promise<MemorySearchResponse>
@@ -1720,8 +1694,6 @@ export type BenchmarkRunIdentity = {
 	datasetSha256: string
 	retrievalUnit: BenchmarkRetrievalUnit
 	configurationHash: string
-	executionProfile: "shipped" | "diagnostic"
-	retrievalLane: "native" | "raw-session"
 	maxResults: number
 	minScore: number
 	settings: Record<string, string | number | boolean | null>
@@ -1835,7 +1807,6 @@ export type BenchmarkOperationName =
 	| "embedding"
 	| "rerank"
 	| "enrichment"
-	| "query-decomposition"
 	| "answer-generation"
 	| "answer-judge"
 	| "decoy-judge"
@@ -2574,15 +2545,6 @@ export type ConsolidationOptions = {
 	 * start a heartbeat; expired leases still reject writes.
 	 */
 	leaseMs?: number
-	/**
-	 * P4.4.2 — contradiction wiring inside the consolidation loop. When a
-	 * promotion candidate conflicts with an existing structured memory entry,
-	 * resolve instead of skip: detect contradictions, invalidate the losing
-	 * side, then re-evaluate the candidate. Requires an enrichment LLM; with
-	 * none configured the historical skip is preserved either way.
-	 * Default true.
-	 */
-	resolveContradictions?: boolean
 	/**
 	 * P4.4.3 — LLM-adjudicated dedup. Optional phase between the NOOP gate
 	 * (similarity 0.85) and prune: fact pairs in the similarity band

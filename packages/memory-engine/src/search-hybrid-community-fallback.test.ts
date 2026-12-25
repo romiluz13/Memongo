@@ -43,12 +43,7 @@ beforeEach(() => {
 		"MEMONGO_EVIDENCE_MIRROR_MODE",
 	])
 		vi.stubEnv(key, "false")
-	for (const key of [
-		"MEMONGO_CONVERSATION_EVIDENCE_MODE",
-		"MEMONGO_BENCHMARK_TURN_PRECISION_MODE",
-		"MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE",
-		"MEMONGO_SESSION_EVIDENCE_MODE",
-	])
+	for (const key of ["MEMONGO_CONVERSATION_EVIDENCE_MODE"])
 		vi.stubEnv(key, "disabled")
 	resetSearchAdmissionForTests(Date.now())
 	aggregate = vi.fn((_pipeline: Document[], _options?: Document) => ({
@@ -81,7 +76,6 @@ function search(hybridMode: "hybrid" | "vector-only" = "hybrid") {
 		searchOptions: {
 			capabilities,
 			conversationEvidenceMode: "disabled",
-			allowHybridBackstop: false,
 			searchConfig: {
 				...resolveSearchConfig({ query: "graphite choice" }),
 				numCandidates: 500,
@@ -99,7 +93,8 @@ it("default hybrid issues the one native fusion aggregate, never $text, whatever
 	const [pipeline, options] = aggregate.mock.calls[0]
 	expect(pipeline[0].$scoreFusion).toBeDefined()
 	expect(pipeline.some((stage) => "$text" in (stage.$match ?? {}))).toBe(false)
-	expect(JSON.stringify(pipeline)).not.toContain("$text")
+	// Quoted, so the expression variable `$$text` is not read as the operator.
+	expect(JSON.stringify(pipeline)).not.toContain('"$text"')
 	const inputs = pipeline[0].$scoreFusion.input.pipelines as Record<
 		string,
 		Document[]
@@ -158,15 +153,4 @@ it("a successful no-match query remains empty", async () => {
 	const result = await search()
 	expect(aggregate).toHaveBeenCalledOnce()
 	expect(result.results).toEqual([])
-})
-it.each([
-	"session",
-	"mirror",
-	"both",
-])("keeps unsupported opt-in sibling queries disabled: %s", async (mode) => {
-	if (mode !== "mirror") vi.stubEnv("MEMONGO_SESSION_EVIDENCE_MODE", "B")
-	if (mode !== "session") vi.stubEnv("MEMONGO_EVIDENCE_MIRROR_MODE", "enabled")
-	await search()
-	expect(aggregate).toHaveBeenCalledOnce()
-	expect(unsupportedAggregate).not.toHaveBeenCalled()
 })

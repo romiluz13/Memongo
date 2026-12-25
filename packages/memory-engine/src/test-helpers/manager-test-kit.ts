@@ -24,8 +24,6 @@ export function testOperationRunContext(runId: string) {
 	return createOperationRunContext({
 		runId,
 		configuration: {
-			executionProfile: "diagnostic",
-			retrievalLane: "native",
 			maxResults: 50,
 			minScore: 0.01,
 			settings: {},
@@ -34,8 +32,6 @@ export function testOperationRunContext(runId: string) {
 }
 
 export function testBenchmarkRunConfiguration(params: {
-	executionProfile: "shipped" | "diagnostic"
-	retrievalLane: "native" | "raw-session"
 	maxResults: number
 	minScore: number
 }) {
@@ -68,7 +64,6 @@ export function kitMongoConfig(overrides?: Record<string, unknown>) {
 			episodes: { enabled: true, minEventsForEpisode: 6 },
 			graph: { enabled: false },
 			reranking: {},
-			queryRewriting: { enabled: false },
 			// RET-21: every recordRecallTrace site reads the diagnostic
 			// privacy mode from the resolved relevance telemetry config —
 			// mirror the resolver's safe default so trace writes in
@@ -145,7 +140,6 @@ export async function eventsModuleMock() {
 		writeEvent: vi.fn(),
 		writeEventsBatch: vi.fn(),
 		projectEventChunksBatch: vi.fn(),
-		clearEventExtractionJobPendingBatch: vi.fn().mockResolvedValue(0),
 		clearEventExtractionJobPending: vi.fn().mockResolvedValue(true),
 		getPendingExtractionEvents: vi.fn().mockResolvedValue([]),
 		getUnprojectedEvents: vi.fn().mockResolvedValue([]),
@@ -263,6 +257,10 @@ export function opsModuleMock() {
 		recordIngestRun: vi.fn(),
 		recordProjectionRun: vi.fn(async () => "projection-run-id"),
 		getProjectionLag: vi.fn(),
+		getExtractionBacklog: vi.fn(async () => ({
+			lagSeconds: null,
+			dead: false,
+		})),
 		getLatestIngestRun: vi.fn(),
 		getLatestProjectionRun: vi.fn(),
 	}
@@ -418,6 +416,11 @@ export function schemaModuleMock() {
 	}) as typeof mockedEventsCollection.mockReturnValue
 	return {
 		eventsCollection: mockedEventsCollection,
+		// No forget receipts: a keyed write finds nothing forgotten.
+		mutationsCollection: vi.fn(() => ({
+			find: vi.fn(() => ({ toArray: vi.fn(async () => []) })),
+			insertOne: vi.fn(async () => ({ acknowledged: true })),
+		})),
 		entitiesCollection: vi.fn(),
 		relationsCollection: vi.fn(),
 		episodesCollection: vi.fn(),
@@ -480,18 +483,6 @@ export function queryCacheModuleMock() {
 	}
 }
 
-export function queryRewriterModuleMock() {
-	return {
-		rewriteQuery: vi.fn(async ({ query }: { query: string }) => ({
-			originalQuery: query,
-			rewrittenQuery: query,
-			rewritten: false,
-			method: "synonym-expansion",
-			latencyMs: 0,
-		})),
-	}
-}
-
 export function laneCoverageModuleMock() {
 	return {
 		getLaneCoverage: vi.fn().mockResolvedValue(null),
@@ -523,7 +514,6 @@ export function memoryJobsModuleMock() {
 		getMemoryJob: vi.fn(),
 		listMemoryJobs: vi.fn(),
 		releaseStagedMemoryJob: vi.fn().mockResolvedValue(true),
-		releaseStagedMemoryJobsBatch: vi.fn().mockResolvedValue(0),
 		renewMemoryJobLease: vi.fn(),
 		retryFailedMemoryJob: vi.fn(),
 		updateMemoryJob: vi.fn(),
@@ -560,13 +550,11 @@ export function derivedMemoryModuleMock() {
 		})),
 		prepareDerivedMemoryPromotion: vi.fn(async () => ({
 			structuredCandidates: [],
-			procedureCandidates: [],
 			promotionGuards: {},
 		})),
 		promoteDerivedMemoryFromEvent: vi.fn(),
 		extractStructuredCandidatesFromEvent: vi.fn(() => []),
 		resolveStructuredCandidatesForPromotion: vi.fn(async () => []),
-		extractProcedureCandidatesFromEvent: vi.fn(() => []),
 	}
 }
 

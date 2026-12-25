@@ -16,6 +16,7 @@ vi.mock("./mongodb-retrieval-planner.js", async (original) => ({
 }))
 
 import { planRetrieval } from "./mongodb-retrieval-planner.js"
+import { similarityWithTextBonusExpression } from "./mongodb-hybrid.js"
 import * as searchModule from "./mongodb-search.js"
 import { mongoSearch } from "./mongodb-search.js"
 import { resetSearchAdmissionForTests } from "./mongodb-search-admission.js"
@@ -98,10 +99,6 @@ function pipelineJson(pipelines: Document[][]): string {
 beforeEach(() => {
 	vi.stubEnv("MEMONGO_BENCHMARK_STRICT", "false")
 	vi.stubEnv("MEMONGO_CONVERSATION_EVIDENCE_MODE", "disabled")
-	vi.stubEnv("MEMONGO_BENCHMARK_TURN_PRECISION_MODE", "disabled")
-	vi.stubEnv("MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE", "disabled")
-	vi.stubEnv("MEMONGO_TEMPORAL_COVERAGE_MODE", "disabled")
-	vi.stubEnv("MEMONGO_SESSION_EVIDENCE_MODE", "")
 	vi.stubEnv("MEMONGO_EVIDENCE_MIRROR_MODE", "")
 	resetSearchAdmissionForTests(Date.now())
 	vi.spyOn(console, "warn").mockImplementation(() => {})
@@ -112,7 +109,7 @@ afterEach(() => {
 })
 
 describe("chunk search runs one native operation (#112)", () => {
-	it("scoreFusion emits one $scoreFusion aggregate with the unchanged sigmoid, avg and weights", async () => {
+	it("scoreFusion emits one $scoreFusion aggregate that scores raw inputs on the similarity scale", async () => {
 		const { collection, pipelines } = fakeCollection(() => [HIT])
 		await mongoSearch(collection, "payment service", null, {
 			...baseOpts,
@@ -122,10 +119,10 @@ describe("chunk search runs one native operation (#112)", () => {
 		expect(pipelines()).toHaveLength(1)
 		const fusion = pipelines()[0]?.[0]?.$scoreFusion
 		expect(Object.keys(fusion.input.pipelines)).toEqual(["vector", "text"])
-		expect(fusion.input.normalization).toBe("sigmoid")
+		expect(fusion.input.normalization).toBe("none")
 		expect(fusion.combination).toEqual({
-			weights: { vector: 0.7, text: 0.3 },
-			method: "avg",
+			method: "expression",
+			expression: similarityWithTextBonusExpression("vector", "text"),
 		})
 		expect(fusion.input.pipelines.vector[0].$vectorSearch.query).toEqual({
 			text: "payment service",
@@ -313,7 +310,6 @@ function plannerRun(
 		availablePaths: new Set(["hybrid"] as const),
 		...extra,
 		searchOptions: {
-			allowHybridBackstop: false,
 			capabilities: {
 				vectorSearch: true,
 				textSearch: true,
@@ -376,15 +372,24 @@ describe("planner chunk sub-lanes fuse natively (#112)", () => {
 				"bridgeVector",
 				"bridgeText",
 			])
-			expect(fusion.combination.weights).toEqual({
-				vector: 0.7,
-				text: 0.3,
-				bridgeVector: 0.7,
-				bridgeText: 0.3,
-			})
 			if (fusionMethod === "scoreFusion") {
-				expect(fusion.input.normalization).toBe("sigmoid")
-				expect(fusion.combination.method).toBe("avg")
+				expect(fusion.input.normalization).toBe("none")
+				expect(fusion.combination).toEqual({
+					method: "expression",
+					expression: {
+						$max: [
+							similarityWithTextBonusExpression("vector", "text"),
+							similarityWithTextBonusExpression("bridgeVector", "bridgeText"),
+						],
+					},
+				})
+			} else {
+				expect(fusion.combination.weights).toEqual({
+					vector: 0.7,
+					text: 0.3,
+					bridgeVector: 0.7,
+					bridgeText: 0.3,
+				})
 			}
 			// Each sub-lane's own filter rides its own input pipelines.
 			const primaryFilter = inputs.vector[0].$vectorSearch.filter

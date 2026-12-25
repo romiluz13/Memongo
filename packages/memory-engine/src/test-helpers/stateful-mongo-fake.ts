@@ -34,6 +34,7 @@
 // NOT implemented (callers degrade or the paths are out of scope): sessions/
 // transactions, change streams, real text/vector indexes, TTL sweeps,
 // ordered bulk semantics.
+import { ObjectId } from "mongodb"
 import type { BSONSerializeOptions, Db, Document } from "mongodb"
 
 // ---------------------------------------------------------------------------
@@ -138,6 +139,10 @@ function deepClone<T>(value: T): T {
 	if (value instanceof Date) {
 		return new Date(value.getTime()) as T
 	}
+	// Immutable, and a copy would lose its class.
+	if (value instanceof ObjectId) {
+		return value
+	}
 	if (Array.isArray(value)) {
 		return value.map((entry) => deepClone(entry)) as T
 	}
@@ -217,6 +222,10 @@ function compareValues(a: unknown, b: unknown): number {
 	if (typeof a === "boolean" && typeof b === "boolean") {
 		return Number(a) - Number(b)
 	}
+	// ObjectIds, which the batch writers assign, sort by their bytes.
+	if (a instanceof ObjectId && b instanceof ObjectId) {
+		return compareValues(a.toHexString(), b.toHexString())
+	}
 	return 0
 }
 
@@ -272,6 +281,11 @@ function matchesCondition(
 				case "$exists":
 					if (Boolean(operand) !== exists) return false
 					break
+				case "$type":
+					if (operand !== "date")
+						throw new Error(`fake filter: unsupported $type ${operand}`)
+					if (!(value instanceof Date)) return false
+					break
 				case "$gt":
 					if (!(compareValues(value, operand) > 0)) return false
 					break
@@ -319,6 +333,10 @@ export function matchesFilter(doc: Document, filter: Document): boolean {
 			) {
 				return false
 			}
+			continue
+		}
+		if (key === "$expr") {
+			if (!evalPipelineExpression(condition, doc)) return false
 			continue
 		}
 		if (!matchesCondition(doc, key, condition)) {
@@ -422,6 +440,69 @@ function evalPipelineExpression(expr: unknown, doc: Document): unknown {
 				null,
 			)
 		}
+		if (keys.length === 1 && keys[0] === "$literal") {
+			return record.$literal
+		}
+		if (keys.length === 1 && keys[0] === "$type") {
+			const value = evalPipelineExpression(record.$type, doc)
+			return typeof value === "string" ? "string" : "other"
+		}
+		if (keys.length === 1 && keys[0] === "$toLower") {
+			return String(evalPipelineExpression(record.$toLower, doc) ?? "").replace(
+				/[A-Z]+/g,
+				(run) => run.toLowerCase(),
+			)
+		}
+		if (keys.length === 1 && keys[0] === "$cond") {
+			const [test, then, otherwise] = record.$cond as unknown[]
+			return evalPipelineExpression(
+				evalPipelineExpression(test, doc) ? then : otherwise,
+				doc,
+			)
+		}
+		if (
+			keys.length === 1 &&
+			(keys[0] === "$eq" || keys[0] === "$gte" || keys[0] === "$indexOfCP")
+		) {
+			const [left, right] = (record[keys[0]] as unknown[]).map((entry) =>
+				evalPipelineExpression(entry, doc),
+			)
+			if (keys[0] === "$eq") return deepEqual(left, right)
+			if (keys[0] === "$gte") return compareValues(left, right) >= 0
+			return String(left).indexOf(String(right))
+		}
+		if (keys.length === 1 && keys[0] === "$in") {
+			const [value, candidates] = (record.$in as unknown[]).map((entry) =>
+				evalPipelineExpression(entry, doc),
+			)
+			return (
+				Array.isArray(candidates) &&
+				candidates.some((candidate) => deepEqual(candidate, value))
+			)
+		}
+		if (keys.length === 1 && keys[0] === "$concatArrays") {
+			return (record.$concatArrays as unknown[]).flatMap((entry) =>
+				evalPipelineExpression(entry, doc),
+			)
+		}
+		if (keys.length === 1 && keys[0] === "$slice") {
+			// Only the form in use: the last n elements, with a negative n.
+			const [array, count] = record.$slice as [unknown, number]
+			return (evalPipelineExpression(array, doc) as unknown[]).slice(count)
+		}
+		if (keys.length === 1 && keys[0] === "$reduce") {
+			const spec = record.$reduce as Document
+			return (evalPipelineExpression(spec.input, doc) as unknown[]).reduce(
+				(value, item) =>
+					// "$$this" and "$$value" read as the fields "$this" and "$value".
+					evalPipelineExpression(spec.in, {
+						...doc,
+						$this: item,
+						$value: value,
+					}),
+				evalPipelineExpression(spec.initialValue, doc),
+			)
+		}
 		if (keys.length === 1 && keys[0] === "$ifNull") {
 			const [candidate, fallback] = (record.$ifNull as unknown[]).map((entry) =>
 				evalPipelineExpression(entry, doc),
@@ -476,6 +557,14 @@ function applyUpdateOperators(
 						path,
 						(typeof current === "number" ? current : 0) + Number(value),
 					)
+				}
+				break
+			case "$max":
+				for (const [path, value] of Object.entries(spec)) {
+					const current = getPath(doc, path)
+					if (typeof current !== "number" || current < Number(value)) {
+						setPath(doc, path, value)
+					}
 				}
 				break
 			case "$currentDate":
@@ -684,6 +773,7 @@ class FakeCollection {
 	constructor(
 		readonly name: string,
 		private readonly failures: InjectedFailure[],
+		private readonly sibling: (name: string) => FakeCollection,
 	) {}
 
 	private gate(method: string): void {
@@ -1094,6 +1184,19 @@ class FakeCollection {
 				)
 			} else if (stage.$sort) {
 				docs = sortDocuments(docs, stage.$sort as Document)
+			} else if (stage.$lookup) {
+				const { from, localField, foreignField, pipeline, as } =
+					stage.$lookup as Document
+				docs = docs.map((doc) => ({
+					...doc,
+					[as]: this.runPipeline(
+						pipeline,
+						this.sibling(from).docs.filter(
+							(other) =>
+								getPath(other, foreignField) === getPath(doc, localField),
+						),
+					),
+				}))
 			} else if (stage.$limit !== undefined) {
 				docs = docs.slice(0, Number(stage.$limit))
 			} else if (stage.$skip !== undefined) {
@@ -1300,6 +1403,8 @@ export type StatefulMongoFake = {
  */
 export function createStatefulMongoFake(params?: {
 	prefix?: string
+	/** Restore every collection when a transaction body throws, as an abort does. */
+	rollback?: boolean
 }): StatefulMongoFake {
 	const prefix = params?.prefix ?? "test_"
 	const failures: InjectedFailure[] = []
@@ -1308,7 +1413,7 @@ export function createStatefulMongoFake(params?: {
 	const obtain = (name: string): FakeCollection => {
 		let collection = collections.get(name)
 		if (!collection) {
-			collection = new FakeCollection(name, failures)
+			collection = new FakeCollection(name, failures, obtain)
 			collections.set(name, collection)
 		}
 		return collection
@@ -1348,12 +1453,33 @@ export function createStatefulMongoFake(params?: {
 	// single-threaded, so the fence's meta-gate checks are what matter.
 	const fenceSession = {
 		inTransaction: () => false,
-		withTransaction: async (fn: () => Promise<unknown>) => fn(),
+		withTransaction: async (fn: () => Promise<unknown>) => {
+			if (!params?.rollback) return fn()
+			const before = new Map(
+				[...collections.values()].map((collection) => [
+					collection,
+					deepClone(collection.docs) as Document[],
+				]),
+			)
+			try {
+				return await fn()
+			} catch (err) {
+				for (const collection of collections.values()) {
+					collection.docs.splice(
+						0,
+						collection.docs.length,
+						...(before.get(collection) ?? []),
+					)
+				}
+				throw err
+			}
+		},
 		endSession: async () => {},
 	}
 	const db = {
 		collection: (name: string) => obtain(name),
 		client: { startSession: () => fenceSession },
+		listCollections: () => ({ toArray: async () => [] }),
 	} as unknown as Db
 
 	return {

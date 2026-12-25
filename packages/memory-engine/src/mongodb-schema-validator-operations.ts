@@ -64,58 +64,6 @@ export const PROJECTION_RUNS_SCHEMA: Document = {
 	},
 }
 
-export const QUERY_CACHE_SCHEMA: Document = {
-	$jsonSchema: {
-		bsonType: "object",
-		required: [
-			"queryHash",
-			"queryNorm",
-			"agentId",
-			"scope",
-			"scopeRef",
-			"results",
-			"pathUsed",
-			"sourceScope",
-			"createdAt",
-			"expiresAt",
-			"hitCount",
-			"lastHitAt",
-		],
-		properties: {
-			queryHash: {
-				bsonType: "string",
-				description: "SHA-256 of normalized query",
-			},
-			queryNorm: {
-				bsonType: "string",
-				description: "Normalized query text (autoEmbed source)",
-			},
-			agentId: {
-				bsonType: "string",
-				description: "Agent that generated this cache entry",
-			},
-			scope: { enum: SCOPE_ENUM, description: "Memory scope" },
-			scopeRef: { bsonType: "string", description: "Resolved scope namespace" },
-			results: {
-				bsonType: "array",
-				description: "Cached MemorySearchResult[]",
-			},
-			pathUsed: {
-				bsonType: "string",
-				description: "Retrieval path that produced results",
-			},
-			sourceScope: {
-				bsonType: "string",
-				description: "Source scope for cache partitioning",
-			},
-			createdAt: { bsonType: "date" },
-			expiresAt: { bsonType: "date", description: "Per-document TTL expiry" },
-			hitCount: { bsonType: "number", minimum: 0 },
-			lastHitAt: { bsonType: "date" },
-		},
-	},
-}
-
 export const MEMORY_MUTATIONS_SCHEMA: Document = {
 	$jsonSchema: {
 		bsonType: "object",
@@ -322,56 +270,6 @@ export const MEMORY_QUARANTINE_SCHEMA: Document = {
 				description:
 					"Source event ids if the candidate came from consolidation",
 			},
-		},
-	},
-}
-
-export const MEMORY_EVIDENCE_SCHEMA: Document = {
-	$jsonSchema: {
-		bsonType: "object",
-		required: [
-			"source",
-			"path",
-			"text",
-			"agentId",
-			"scope",
-			"scopeRef",
-			"sessionId",
-			"sourceIds",
-			"unit",
-			"canonicalId",
-			"status",
-			"timestamp",
-			"updatedAt",
-			"provenance",
-		],
-		properties: {
-			source: { enum: ["conversation"] },
-			path: { bsonType: "string" },
-			text: { bsonType: "string" },
-			agentId: { bsonType: "string" },
-			scope: { bsonType: "string" },
-			scopeRef: { bsonType: "string" },
-			sessionId: { bsonType: "string" },
-			sourceIds: { bsonType: "array", items: { bsonType: "string" } },
-			sourceEventIds: { bsonType: "array", items: { bsonType: "string" } },
-			unit: {
-				enum: [
-					"turn",
-					"session",
-					"preference",
-					"userfact",
-					"assistant",
-					"temporal_anchor",
-					"graph",
-				],
-			},
-			canonicalId: { bsonType: "string" },
-			status: { enum: ["active", "deleted", "stale"] },
-			timestamp: { bsonType: "date" },
-			updatedAt: { bsonType: "date" },
-			provenance: { bsonType: "object" },
-			metadata: { bsonType: "object" },
 		},
 	},
 }

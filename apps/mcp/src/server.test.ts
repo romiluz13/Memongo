@@ -48,7 +48,6 @@ describe("toolList", () => {
 		)
 		expect(consolidate?.inputSchema.properties).toEqual(
 			expect.objectContaining({
-				resolveContradictions: expect.objectContaining({ type: "boolean" }),
 				llmDedup: expect.objectContaining({ type: "boolean" }),
 			}),
 		)
@@ -153,7 +152,7 @@ describe("server instructions (P1.4)", () => {
 describe("core tool descriptions (P1.4)", () => {
 	it("gives every core tool explicit when-to-use guidance", () => {
 		const core = toolCatalog.filter((tool) => tool.category === "core")
-		expect(core).toHaveLength(12)
+		expect(core).toHaveLength(14)
 		// Spot-assert the three highest-traffic tools.
 		const byName = new Map(core.map((tool) => [tool.name, tool.description]))
 		expect(byName.get("memongo_search")).toMatch(/[Uu]se when/)
@@ -237,7 +236,6 @@ describe("handleToolCall", () => {
 		const out = await handleToolCall(
 			"memongo_consolidate",
 			{
-				resolveContradictions: false,
 				llmDedup: true,
 			},
 			{ consolidate } as any,
@@ -245,7 +243,6 @@ describe("handleToolCall", () => {
 
 		expect(consolidate).toHaveBeenCalledWith(
 			expect.objectContaining({
-				resolveContradictions: false,
 				llmDedup: true,
 			}),
 		)
@@ -253,7 +250,6 @@ describe("handleToolCall", () => {
 	})
 
 	it.each([
-		["resolveContradictions", "false"],
 		["llmDedup", 1],
 	])("rejects malformed consolidation %s", async (field, value) => {
 		const consolidate = vi.fn()
@@ -835,6 +831,8 @@ describe("structuredContent envelopes (P1.2)", () => {
 		memongo_quarantine_reject: { quarantineId: "q-1" },
 		memongo_get_job: { jobId: "job-1" },
 		memongo_extract: { eventId: "evt-1" },
+		memongo_retract: { ids: ["events/1"] },
+		memongo_forget: { ids: ["events/1"] },
 	}
 
 	for (const tool of toolCatalog) {

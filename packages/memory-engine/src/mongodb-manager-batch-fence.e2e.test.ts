@@ -138,7 +138,7 @@ afterAll(async () => {
 
 describe("MongoDBMemoryManager fenced batch writes (real replica set)", () => {
 	it(
-		"commits the events and staged extraction jobs in one successful fence",
+		"commits the events and claimable extraction jobs in one successful fence",
 		async () => {
 			const agent = agentId("commit")
 			const manager = managerFor(agent)
@@ -182,10 +182,10 @@ describe("MongoDBMemoryManager fenced batch writes (real replica set)", () => {
 			expect(
 				commits().filter((id) => id === transactionOf(eventInsert)),
 			).toHaveLength(1)
-			// Derived writes commit in their own fences, each gated once.
+			// The write and the ingest run each take the gate once.
 			expect(
 				await readErasureGate({ db, prefix: PREFIX, agentId: agent }),
-			).toMatchObject({ state: "open", epoch: 0, serial: 6 })
+			).toMatchObject({ state: "open", epoch: 0, serial: 2 })
 		},
 		TIMEOUT,
 	)
@@ -479,9 +479,10 @@ describe("MongoDBMemoryManager fenced batch writes (real replica set)", () => {
 			expect(commits().filter((id) => eventTransactions.has(id))).toHaveLength(
 				1,
 			)
+			// The write and the ingest run each take the gate once.
 			expect(
 				await readErasureGate({ db, prefix: PREFIX, agentId: agent }),
-			).toMatchObject({ state: "open", epoch: 0, serial: 6 })
+			).toMatchObject({ state: "open", epoch: 0, serial: 2 })
 		},
 		TIMEOUT,
 	)
@@ -632,7 +633,7 @@ describe("MongoDBMemoryManager fenced batch writes (real replica set)", () => {
 	)
 
 	it(
-		"rolls back every event when staged-job insertion aborts the transaction",
+		"rolls back every event when job insertion aborts the transaction",
 		async () => {
 			const agent = agentId("job-abort")
 			await db.command({

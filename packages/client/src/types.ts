@@ -5,6 +5,9 @@
 
 export type MemongoContainerTag = string
 
+/** Your application's id for a user; a number must be an exact integer. */
+export type MemongoUserId = string | number
+
 /** Tenant-isolation scope understood by the API. */
 export type MemongoScope =
 	| "session"
@@ -45,6 +48,7 @@ export type MemongoAddInput = {
 	customId?: string
 	metadata?: Record<string, string | number | boolean | null>
 	agentId?: string
+	userId?: MemongoUserId
 	sessionId?: string
 	scope?: MemongoScope
 	scopeRef?: string
@@ -59,6 +63,7 @@ export type MemongoSearchInput = {
 	containerTag?: MemongoContainerTag
 	limit?: number
 	agentId?: string
+	userId?: MemongoUserId
 	minScore?: number
 	sessionKey?: string
 	scope?: MemongoScope
@@ -96,12 +101,11 @@ export type SearchConfig = {
 	numCandidates?: number
 	fusionMethod?: "scoreFusion" | "rankFusion"
 	hybridMode?: "hybrid" | "vector-only"
-	allowHybridBackstop?: boolean
 }
 
 export type MemongoConversationRecallInput = {
-	scope: MemongoScope
-	scopeRef: string
+	scope?: MemongoScope
+	scopeRef?: string
 	query?: string
 	sessionId?: string
 	roles?: Array<"user" | "assistant" | "system" | "tool">
@@ -112,6 +116,7 @@ export type MemongoConversationRecallInput = {
 	includeToolMessages?: boolean
 	limit?: number
 	agentId?: string
+	userId?: MemongoUserId
 }
 
 export type MemongoConversationImportInput = {
@@ -121,6 +126,7 @@ export type MemongoConversationImportInput = {
 	limitConversations?: number
 	limitTurnsPerConversation?: number
 	agentId?: string
+	userId?: MemongoUserId
 }
 
 export type MemongoSourceAgent = {
@@ -265,30 +271,36 @@ export type MemongoProcedureLifecyclePatch = Partial<
 
 export type MemongoLifecycleGetInput = {
 	handle: MemongoStableHandle
+	userId?: MemongoUserId
 }
 
 export type MemongoLifecycleUpdateInput =
 	| {
 			handle: MemongoStructuredStableHandle
+			userId?: MemongoUserId
 			patch: MemongoStructuredLifecyclePatch
 	  }
 	| {
 			handle: MemongoProcedureStableHandle
+			userId?: MemongoUserId
 			patch: MemongoProcedureLifecyclePatch
 	  }
 
 export type MemongoLifecycleDeleteInput = {
 	handle: MemongoStableHandle
+	userId?: MemongoUserId
 	invalidatedBy?: Record<string, unknown>
 }
 
 export type MemongoLifecycleHistoryInput = {
 	handle: MemongoStableHandle
+	userId?: MemongoUserId
 	limit?: number
 }
 
 export type MemongoProcedureOutcomeInput = {
 	handle: MemongoProcedureStableHandle
+	userId?: MemongoUserId
 	success: boolean
 	note?: string
 	actorRole?: MemongoActorRole
@@ -297,12 +309,14 @@ export type MemongoProcedureOutcomeInput = {
 export type MemongoMemoryFeedbackInput =
 	| {
 			handle: MemongoStructuredStableHandle
+			userId?: MemongoUserId
 			signal: "confirm"
 			note?: string
 			actorRole?: MemongoActorRole
 	  }
 	| {
 			handle: MemongoStructuredStableHandle
+			userId?: MemongoUserId
 			signal: "correct"
 			patch: MemongoStructuredLifecyclePatch
 			note?: string
@@ -310,6 +324,7 @@ export type MemongoMemoryFeedbackInput =
 	  }
 	| {
 			handle: MemongoStructuredStableHandle
+			userId?: MemongoUserId
 			signal: "irrelevant"
 			note?: string
 			actorRole?: MemongoActorRole
@@ -320,6 +335,7 @@ export type MemongoProfileInput = {
 	/** @deprecated Prefer `scopeRef`. */
 	containerTag?: MemongoContainerTag
 	agentId?: string
+	userId?: MemongoUserId
 	scope?: MemongoScope
 	scopeRef?: string
 	maxEntities?: number
@@ -328,6 +344,7 @@ export type MemongoProfileInput = {
 
 export type MemongoActiveSlateInput = {
 	agentId?: string
+	userId?: MemongoUserId
 	scope?: MemongoScope
 	scopeRef?: string
 	maxItems?: number
@@ -335,6 +352,7 @@ export type MemongoActiveSlateInput = {
 
 export type MemongoDiscoveryProjectionInput = {
 	agentId?: string
+	userId?: MemongoUserId
 	kind: "entity-brief" | "topic-brief" | "what-changed" | "contradiction-report"
 	query?: string
 	scope?: MemongoScope
@@ -346,14 +364,16 @@ export type MemongoDiscoveryProjectionInput = {
 export type MemongoTraceChainInput = {
 	factId: string
 	collection: string
-	scope: MemongoScope
-	scopeRef: string
+	scope?: MemongoScope
+	scopeRef?: string
 	agentId?: string
+	userId?: MemongoUserId
 	maxDepth?: number
 }
 
 export type MemongoScanNoveltyInput = {
 	agentId?: string
+	userId?: MemongoUserId
 	limit?: number
 	scope?: MemongoScope
 	scopeRef?: string
@@ -361,9 +381,9 @@ export type MemongoScanNoveltyInput = {
 
 export type MemongoConsolidateInput = {
 	agentId?: string
+	userId?: MemongoUserId
 	maxEvents?: number
 	minCombinedScore?: number
-	resolveContradictions?: boolean
 	llmDedup?: boolean
 	scope?: MemongoScope
 	scopeRef?: string
@@ -404,6 +424,7 @@ export type MemongoLifecycleMutationResult =
 export type MemongoExtractInput = {
 	eventId: string
 	agentId?: string
+	userId?: MemongoUserId
 	scope?: MemongoScope
 	scopeRef?: string
 }
@@ -611,24 +632,28 @@ export type MemongoProfileResponse = {
 		value: string
 		salience: string
 		updatedAt: string
+		validFrom?: string
 	}>
 	decisions: Array<{
 		key: string
 		value: string
 		salience: string
 		updatedAt: string
+		validFrom?: string
 	}>
 	facts: Array<{
 		key: string
 		value: string
 		salience: string
 		updatedAt: string
+		validFrom?: string
 	}>
 	todos: Array<{
 		key: string
 		value: string
 		salience: string
 		updatedAt: string
+		validFrom?: string
 	}>
 	topEntities: Array<{ name: string; type: string; relationCount: number }>
 	recentEpisodes: Array<{
@@ -1114,6 +1139,7 @@ export type MemongoSearchResponse = {
 
 export type MemongoContextBundleInput = {
 	agentId?: string
+	userId?: MemongoUserId
 	query?: string
 	scope?: MemongoScope
 	scopeRef?: string
@@ -1134,4 +1160,52 @@ export type MemongoContextBundleInput = {
 	timeRange?: { preset?: string; start?: string; end?: string }
 	/** "wake-up" returns a compact 250-token projection for session start. Default: "full". */
 	mode?: "full" | "wake-up"
+}
+
+/** What `forget` and `retract` take: ids as search results and context show them. */
+export type MemongoMemoryIdsInput = {
+	ids: string[]
+	agentId?: string
+	userId?: MemongoUserId
+	scope?: MemongoScope
+	scopeRef?: string
+}
+
+export type MemongoForgetItem = {
+	id: string
+	kind: "message" | "fact" | "procedure" | "quarantine" | "episode" | "derived"
+	text: string
+	reason: string
+}
+
+/** A copy of a forgotten text that no id names, or a row left in place. */
+export type MemongoForgetUnverified = {
+	collection: string
+	id?: string
+	reason: string
+}
+
+export type MemongoForgetResponse =
+	| {
+			/** Nothing was deleted. Send the same ids with `token` to delete. */
+			kind: "preview"
+			items: MemongoForgetItem[]
+			related: MemongoForgetItem[]
+			moreRelated: boolean
+			unverified: MemongoForgetUnverified[]
+			missing: string[]
+			token: string
+	  }
+	| {
+			kind: "forgotten"
+			forgotten: string[]
+			missing: string[]
+			related: MemongoForgetItem[]
+			moreRelated: boolean
+			unverified: MemongoForgetUnverified[]
+	  }
+
+export type MemongoRetractResponse = {
+	retracted: string[]
+	missing: string[]
 }

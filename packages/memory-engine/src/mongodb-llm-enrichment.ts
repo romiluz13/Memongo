@@ -1,35 +1,19 @@
 /**
- * LLM-powered session enrichment for benchmark ingest.
- *
- * Extracts atomic user facts and synthetic QA pairs per session using a
- * provider-agnostic LLM interface (OpenAI-compatible chat completions or
- * Anthropic Messages).
- * Produces two doc types in the canonical chunks collection:
- *   - "userfact-evidence" with extractionMethod "llm" (replaces regex when available)
- *   - "qa-evidence" (new synthetic QA pairs for EnrichIndex-style retrieval)
- *
- * Behind MEMONGO_LLM_ENRICHMENT_MODE flag:
- *   - "enabled": extract facts + QA pairs
- *   - "facts-only": extract facts only (no QA pairs)
- *   - "none" (default): fall back to regex-only userfact extraction
+ * LLM extraction: one call per session turns its text into atomic facts,
+ * through OpenAI-compatible chat completions or Anthropic Messages.
  */
 
-import { type MemoryScope, createSubsystemLogger } from "@memongo/lib"
+import { createSubsystemLogger } from "@memongo/lib"
 import {
 	buildRemoteBaseUrlPolicy,
 	withRemoteHttpResponse,
 	withoutRemotePayload,
 } from "./remote-http.js"
-import type {
-	MemoryBenchmarkConversation,
-	MemoryBenchmarkTurn,
-} from "./types.js"
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
-export type EnrichmentMode = "enabled" | "facts-only" | "none"
 export type EnrichmentAuthStyle =
 	| "authorization-bearer"
 	| "api-key"
@@ -149,65 +133,18 @@ export type EnrichmentResult = {
 	hasPersonalContent: boolean
 }
 
-export type UserfactEvidenceEnrichedDocument = {
-	source: "userfact-evidence"
-	text: string
-	agentId: string
-	scope: MemoryScope
-	scopeRef: string
-	sessionId: string
-	canonicalId: string
-	status: "active"
-	timestamp: Date
-	updatedAt: Date
-	metadata: {
-		sourceEventIds: string[]
-		docType: "userfact"
-		extractedFacts: number
-		extractionMethod: "llm"
-		turnCount: number
-	}
-}
-
-export type QaEvidenceDocument = {
-	source: "qa-evidence"
-	text: string
-	agentId: string
-	scope: MemoryScope
-	scopeRef: string
-	sessionId: string
-	canonicalId: string
-	status: "active"
-	timestamp: Date
-	updatedAt: Date
-	metadata: {
-		sourceEventIds: string[]
-		docType: "qa"
-		qaPairs: number
-		extractionMethod: "llm"
-		turnCount: number
-	}
-}
-
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
 
 const log = createSubsystemLogger("memory:mongodb:llm-enrichment")
 
-const USERFACT_CHUNK_PREFIX = "userfact-chunk/"
-const QA_CHUNK_PREFIX = "qa-chunk/"
-const MAX_CONCURRENT = 5
 const DEFAULT_MAX_RETRIES = 3
 const INITIAL_BACKOFF_MS = 1000
 // N1-a: the common gateway failures (502, 504) retry alongside 408/429/500/503.
 const RETRYABLE_STATUS_CODES = new Set([408, 429, 500, 502, 503, 504])
 const DEFAULT_LLM_TIMEOUT_MS = 30_000
 const DEFAULT_LLM_MAX_TOKENS = 1024
-const MAX_ENRICHED_DOC_CHARS = 700
-const MAX_ENRICHED_FACTS = 10
-const MAX_ENRICHED_QA_PAIRS = 10
-const MAX_FAILURE_SAMPLES = 5
 
 // ---------------------------------------------------------------------------
 // Extraction prompt
@@ -255,28 +192,6 @@ export function buildEnrichmentUserPrompt(sessionText: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// Mode resolution
-// ---------------------------------------------------------------------------
-
-export function resolveEnrichmentMode(
-	envValue: string | undefined,
-): EnrichmentMode {
-	if (typeof envValue !== "string") return "none"
-	const normalized = envValue.trim().toLowerCase()
-	if (normalized === "enabled") return "enabled"
-	if (normalized === "facts-only") return "facts-only"
-	return "none"
-}
-
-export function resolveEnrichmentStrictMode(
-	envValue: string | undefined,
-): boolean {
-	if (typeof envValue !== "string") return false
-	const normalized = envValue.trim().toLowerCase()
-	return normalized === "1" || normalized === "true" || normalized === "yes"
-}
-
-// ---------------------------------------------------------------------------
 // HTTP provider (OpenAI-compatible gateways and Anthropic Messages)
 // ---------------------------------------------------------------------------
 
@@ -284,6 +199,11 @@ const DEFAULT_OPENAI_COMPATIBLE_AUTH_STYLE: EnrichmentAuthStyle =
 	"authorization-bearer"
 const DEFAULT_ANTHROPIC_AUTH_STYLE: EnrichmentAuthStyle = "x-api-key"
 const DEFAULT_TOKEN_PARAM: EnrichmentTokenParam = "max_tokens"
+
+function isFlagSet(envValue: string | undefined): boolean {
+	const normalized = envValue?.trim().toLowerCase()
+	return normalized === "1" || normalized === "true" || normalized === "yes"
+}
 
 function isAbortError(err: unknown): boolean {
 	return err instanceof DOMException && err.name === "AbortError"
@@ -896,8 +816,9 @@ export class EnrichmentConfigError extends Error {
 /**
  * B1: explicit extraction-off switch. When `MEMONGO_EXTRACTION_LLM=off`
  * ("off", "0", or "false"), the memory job path (LLM fact extraction,
- * session-batched prefetch, contradiction, consolidation) is regex-only and
- * makes zero enrichment-provider calls regardless of the enrichment env.
+ * session-batched prefetch, contradiction) is regex-only, consolidation infers
+ * and merges nothing, and no enrichment-provider call is made regardless of the
+ * enrichment env.
  *
  * This is the B20 ablation switch. It must not be emulated by unsetting the
  * enrichment provider: the benchmark answerer may share that configuration,
@@ -966,7 +887,7 @@ function resolveConfiguredEnrichmentProvider(
 		provider,
 		authStyle,
 		tokenParam,
-		allowPrivateNetwork: resolveEnrichmentStrictMode(
+		allowPrivateNetwork: isFlagSet(
 			env.MEMONGO_ENRICHMENT_ALLOW_PRIVATE_NETWORK,
 		),
 	})
@@ -1096,161 +1017,6 @@ export async function extractSessionEnrichment(
 	return { facts, qaPairs, hasPersonalContent }
 }
 
-// ---------------------------------------------------------------------------
-// Document builders
-// ---------------------------------------------------------------------------
-
-export function buildEnrichedUserfactDocument(params: {
-	facts: string[]
-	agentId: string
-	scope: MemoryScope
-	scopeRef: string
-	sessionId: string
-	sourceEventIds: string[]
-	turnCount: number
-	timestamp: Date
-}): UserfactEvidenceEnrichedDocument | null {
-	if (params.facts.length === 0) return null
-
-	const cappedFacts = params.facts.slice(0, MAX_ENRICHED_FACTS)
-	let text = `User facts: ${cappedFacts.join("; ")}.`
-	if (text.length > MAX_ENRICHED_DOC_CHARS) {
-		text = text.slice(0, MAX_ENRICHED_DOC_CHARS - 3) + "..."
-	}
-
-	return {
-		source: "userfact-evidence",
-		text,
-		agentId: params.agentId,
-		scope: params.scope,
-		scopeRef: params.scopeRef,
-		sessionId: params.sessionId,
-		canonicalId: `${USERFACT_CHUNK_PREFIX}${params.sessionId}`,
-		status: "active",
-		timestamp: params.timestamp,
-		updatedAt: params.timestamp,
-		metadata: {
-			sourceEventIds: params.sourceEventIds,
-			docType: "userfact",
-			extractedFacts: cappedFacts.length,
-			extractionMethod: "llm",
-			turnCount: params.turnCount,
-		},
-	}
-}
-
-export function buildQaEvidenceDocument(params: {
-	qaPairs: Array<{ q: string; a: string }>
-	agentId: string
-	scope: MemoryScope
-	scopeRef: string
-	sessionId: string
-	sourceEventIds: string[]
-	turnCount: number
-	timestamp: Date
-}): QaEvidenceDocument | null {
-	if (params.qaPairs.length === 0) return null
-
-	const cappedPairs = params.qaPairs.slice(0, MAX_ENRICHED_QA_PAIRS)
-	let text = cappedPairs.map((pair) => `Q: ${pair.q} A: ${pair.a}`).join(" ")
-	if (text.length > MAX_ENRICHED_DOC_CHARS) {
-		text = text.slice(0, MAX_ENRICHED_DOC_CHARS - 3) + "..."
-	}
-
-	return {
-		source: "qa-evidence",
-		text,
-		agentId: params.agentId,
-		scope: params.scope,
-		scopeRef: params.scopeRef,
-		sessionId: params.sessionId,
-		canonicalId: `${QA_CHUNK_PREFIX}${params.sessionId}`,
-		status: "active",
-		timestamp: params.timestamp,
-		updatedAt: params.timestamp,
-		metadata: {
-			sourceEventIds: params.sourceEventIds,
-			docType: "qa",
-			qaPairs: cappedPairs.length,
-			extractionMethod: "llm",
-			turnCount: params.turnCount,
-		},
-	}
-}
-
-// ---------------------------------------------------------------------------
-// Batch enrichment with concurrency + retry
-// ---------------------------------------------------------------------------
-
-export type EnrichSessionsResult = {
-	userfactDocs: UserfactEvidenceEnrichedDocument[]
-	qaDocs: QaEvidenceDocument[]
-	sessionsEnriched: number
-	sessionsFailed: number
-	failedSessionIds: string[]
-	failureSamples: Array<{
-		sessionId: string
-		errorName: string
-		statusCode?: number
-		message: string
-	}>
-}
-
-function getSessionTimestamp(turns: MemoryBenchmarkTurn[]): Date {
-	const ts = turns[0]?.timestamp ? new Date(turns[0].timestamp) : new Date()
-	return !Number.isNaN(ts.getTime()) ? ts : new Date()
-}
-
-async function enrichSingleSession(params: {
-	provider: EnrichmentProvider
-	model: string
-	mode: EnrichmentMode
-	sessionText: string
-	sessionId: string
-	agentId: string
-	scope: MemoryScope
-	scopeRef: string
-	sourceEventIds: string[]
-	turnCount: number
-	timestamp: Date
-}): Promise<{
-	userfactDoc: UserfactEvidenceEnrichedDocument | null
-	qaDoc: QaEvidenceDocument | null
-}> {
-	const result = await extractSessionEnrichment(
-		params.provider,
-		params.sessionText,
-		params.model,
-	)
-
-	const userfactDoc = buildEnrichedUserfactDocument({
-		facts: result.facts,
-		agentId: params.agentId,
-		scope: params.scope,
-		scopeRef: params.scopeRef,
-		sessionId: params.sessionId,
-		sourceEventIds: params.sourceEventIds,
-		turnCount: params.turnCount,
-		timestamp: params.timestamp,
-	})
-
-	const qaDoc =
-		params.mode === "enabled"
-			? buildQaEvidenceDocument({
-					qaPairs: result.qaPairs,
-					agentId: params.agentId,
-					scope: params.scope,
-					scopeRef: params.scopeRef,
-					sessionId: params.sessionId,
-					sourceEventIds: params.sourceEventIds,
-					turnCount: params.turnCount,
-					timestamp: params.timestamp,
-				})
-			: null
-
-	return { userfactDoc, qaDoc }
-}
-
 /**
  * Bounded transport-level retry: 408/429/5xx, abort (timeout) and network
  * TypeError failures retry with exponential backoff and jitter; every other
@@ -1283,154 +1049,4 @@ export async function withRetry<T>(
 		}
 	}
 	throw lastError
-}
-
-function toFailureSample(
-	sessionId: string,
-	err: unknown,
-): EnrichSessionsResult["failureSamples"][number] {
-	if (err instanceof EnrichmentHttpError) {
-		return {
-			sessionId,
-			errorName: err.name,
-			statusCode: err.statusCode,
-			message: err.message.slice(0, 500),
-		}
-	}
-	if (err instanceof Error) {
-		return {
-			sessionId,
-			errorName: err.name || "Error",
-			message: err.message.slice(0, 500),
-		}
-	}
-	return {
-		sessionId,
-		errorName: "UnknownError",
-		message: String(err).slice(0, 500),
-	}
-}
-
-export async function enrichSessionsWithLLM(params: {
-	provider: EnrichmentProvider
-	model: string
-	mode: EnrichmentMode
-	conversations: MemoryBenchmarkConversation[]
-	agentId: string
-	scope: MemoryScope
-	scopeRef: string
-	eventIds: Map<string, string[]>
-	concurrency?: number
-	onProviderCall?: (outcome: "attempted" | "succeeded" | "failed") => void
-}): Promise<EnrichSessionsResult> {
-	const concurrency = params.concurrency ?? MAX_CONCURRENT
-	const userfactDocs: UserfactEvidenceEnrichedDocument[] = []
-	const qaDocs: QaEvidenceDocument[] = []
-	const failedSessionIds: string[] = []
-	const failureSamples: EnrichSessionsResult["failureSamples"] = []
-	let sessionsEnriched = 0
-	let sessionsFailed = 0
-	const recordProviderCall = (
-		outcome: "attempted" | "succeeded" | "failed",
-	) => {
-		try {
-			params.onProviderCall?.(outcome)
-		} catch (error) {
-			log.warn("LLM enrichment provider-call observer failed", { error })
-		}
-	}
-
-	// Build session work items
-	type SessionWork = {
-		sessionId: string
-		sessionText: string
-		turnCount: number
-		sourceEventIds: string[]
-		timestamp: Date
-	}
-	const workItems: SessionWork[] = []
-
-	for (const conversation of params.conversations) {
-		const sessionId = conversation.sessionId
-		if (!sessionId) continue
-
-		const userTurns = conversation.turns.filter((turn) => turn.role === "user")
-		if (userTurns.length === 0) continue
-
-		const sessionText = userTurns.map((turn) => turn.body).join("\n")
-		const sourceEventIds = params.eventIds.get(sessionId) ?? []
-		const timestamp = getSessionTimestamp(userTurns)
-
-		workItems.push({
-			sessionId,
-			sessionText,
-			turnCount: userTurns.length,
-			sourceEventIds,
-			timestamp,
-		})
-	}
-
-	// Process with concurrency control
-	let index = 0
-	const processNext = async (): Promise<void> => {
-		while (index < workItems.length) {
-			const currentIndex = index++
-			const work = workItems[currentIndex]
-			try {
-				const result = await withRetry(async () => {
-					recordProviderCall("attempted")
-					try {
-						const enriched = await enrichSingleSession({
-							provider: params.provider,
-							model: params.model,
-							mode: params.mode,
-							sessionText: work.sessionText,
-							sessionId: work.sessionId,
-							agentId: params.agentId,
-							scope: params.scope,
-							scopeRef: params.scopeRef,
-							sourceEventIds: work.sourceEventIds,
-							turnCount: work.turnCount,
-							timestamp: work.timestamp,
-						})
-						recordProviderCall("succeeded")
-						return enriched
-					} catch (error) {
-						recordProviderCall("failed")
-						throw error
-					}
-				})
-				if (result.userfactDoc) {
-					userfactDocs.push(result.userfactDoc)
-				}
-				if (result.qaDoc) {
-					qaDocs.push(result.qaDoc)
-				}
-				if (result.userfactDoc || result.qaDoc) {
-					sessionsEnriched++
-				}
-			} catch (err) {
-				sessionsFailed++
-				failedSessionIds.push(work.sessionId)
-				if (failureSamples.length < MAX_FAILURE_SAMPLES) {
-					failureSamples.push(toFailureSample(work.sessionId, err))
-				}
-			}
-		}
-	}
-
-	const workers = Array.from(
-		{ length: Math.min(concurrency, workItems.length) },
-		() => processNext(),
-	)
-	await Promise.all(workers)
-
-	return {
-		userfactDocs,
-		qaDocs,
-		sessionsEnriched,
-		sessionsFailed,
-		failedSessionIds,
-		failureSamples,
-	}
 }

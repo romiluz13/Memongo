@@ -98,7 +98,7 @@ export const maintenancePaths = {
 	},
 	"/v1/consolidate": {
 		post: {
-			summary: "Run Dreamer consolidation — extract facts from events",
+			summary: "Run Dreamer consolidation over new events",
 			requestBody: {
 				content: {
 					"application/json": {
@@ -114,11 +114,6 @@ export const maintenancePaths = {
 									type: "number",
 									description: "Minimum combined score threshold.",
 								},
-								resolveContradictions: {
-									type: "boolean",
-									description:
-										"Whether consolidation resolves contradictory facts. Defaults to true.",
-								},
 								llmDedup: {
 									type: "boolean",
 									description:
@@ -127,6 +122,10 @@ export const maintenancePaths = {
 								scope: {
 									type: "string",
 									description: "Scope filter.",
+								},
+								scopeRef: {
+									type: "string",
+									description: "Scope reference filter.",
 								},
 							},
 						},

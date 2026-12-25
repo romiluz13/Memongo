@@ -83,8 +83,6 @@ export function applyOperationAccountingEffects(
 }
 
 export type OperationRunConfiguration = {
-	executionProfile: "shipped" | "diagnostic"
-	retrievalLane: "native" | "raw-session"
 	maxResults: number
 	minScore: number
 	settings: Record<string, string | number | boolean | null>
@@ -120,7 +118,6 @@ const VECTOR_QUERY_ACCOUNTING: BenchmarkOperationAccounting = {
 const OBSERVED_PROVIDER_OPERATIONS = [
 	"rerank",
 	"enrichment",
-	"query-decomposition",
 	"answer-generation",
 	"answer-judge",
 	"decoy-judge",
@@ -372,8 +369,6 @@ export function hashOperationRunConfiguration(
 	return createHash("sha256")
 		.update(
 			JSON.stringify({
-				executionProfile: configuration.executionProfile,
-				retrievalLane: configuration.retrievalLane,
 				maxResults: configuration.maxResults,
 				minScore: configuration.minScore,
 				settings: Object.fromEntries(

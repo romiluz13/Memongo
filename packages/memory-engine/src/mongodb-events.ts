@@ -14,7 +14,9 @@ import {
 import { recordProjectionRun } from "./mongodb-ops.js"
 import { eventsCollection, chunksCollection } from "./mongodb-schema.js"
 import { resolveScopeIdentity } from "./mongodb-scope.js"
+import { readSourceEvents } from "./mongodb-source-events.js"
 import { requireTenantIdentity } from "./mongodb-tenant-identity.js"
+import type { EventBatchPlace } from "./mongodb-turn-order.js"
 import { buildUnexpiredClause } from "./mongodb-temporal.js"
 import {
 	captureAdmissionToken,
@@ -165,6 +167,8 @@ export type CanonicalEvent = {
 	 * opt-in search barrier write (see mongodb-search-barrier.ts).
 	 */
 	searchWriteToken?: string
+	/** Set by the batch writers: it orders turns that share a timestamp. */
+	batch?: EventBatchPlace
 }
 
 /**
@@ -477,10 +481,25 @@ export function buildCanonicalEventDocument(
 		...(event.extractionJobPendingAt
 			? { extractionJobPendingAt: event.extractionJobPendingAt }
 			: {}),
+		...(event.projectedAt ? { projectedAt: event.projectedAt } : {}),
 		...(event.expiresAt ? { expiresAt: event.expiresAt } : {}),
 		...(event.searchWriteToken
 			? { searchWriteToken: event.searchWriteToken }
 			: {}),
+		...(event.batch ? { batch: event.batch } : {}),
+	}
+}
+
+/**
+ * The place of each turn of a batch among its session's turns, in the order
+ * given. A turn that is refused keeps its place, so it leaves a gap.
+ */
+export function sessionPlaces(): (sessionId: string | undefined) => number {
+	const next = new Map<string | undefined, number>()
+	return (sessionId) => {
+		const at = next.get(sessionId) ?? 0
+		next.set(sessionId, at + 1)
+		return at
 	}
 }
 
@@ -827,9 +846,17 @@ export async function writeEventsBatch(params: {
 		duplicateKey: false,
 		message: "event write not attempted",
 	}))
+	const batchId = randomUUID()
+	const placeInSession = sessionPlaces()
 	for (const [index, event] of events.entries()) {
+		const at = placeInSession(event.sessionId)
 		try {
-			docs.push(buildCanonicalEventDocument(event))
+			docs.push(
+				buildCanonicalEventDocument({
+					...event,
+					batch: { id: batchId, at },
+				}),
+			)
 			inputs.push(event)
 			docIndexes.push(index)
 		} catch (err) {
@@ -997,32 +1024,6 @@ export async function clearEventExtractionJobPending(params: {
 			: { writeConcern: DURABLE_EVENT_WRITE_CONCERN },
 	)
 	return result.matchedCount === 1
-}
-
-/**
- * P3.9: batch variant of clearEventExtractionJobPending — one updateMany for
- * every event whose extraction job became claimable in a batch write.
- * Returns the number of events whose marker was cleared.
- */
-export async function clearEventExtractionJobPendingBatch(params: {
-	db: Db
-	prefix: string
-	eventIds: string[]
-	agentId: string
-}): Promise<number> {
-	if (params.eventIds.length === 0) {
-		return 0
-	}
-	const result = await eventsCollection(params.db, params.prefix).updateMany(
-		{
-			eventId: { $in: params.eventIds },
-			agentId: params.agentId,
-			extractionJobPendingAt: { $exists: true },
-		},
-		{ $unset: { extractionJobPendingAt: "" } },
-		{ writeConcern: DURABLE_EVENT_WRITE_CONCERN },
-	)
-	return result.matchedCount
 }
 
 // ---------------------------------------------------------------------------
@@ -1222,7 +1223,7 @@ export async function getSessionEventsWithBound(params: {
 	const events = (await collection
 		.find(filter)
 		// oxlint-disable-next-line unicorn/no-array-sort -- MongoDB cursor .sort(), not Array
-		.sort({ timestamp: -1 })
+		.sort({ timestamp: -1, _id: -1 })
 		.limit(effectiveBound)
 		.toArray()) as unknown as CanonicalEvent[]
 
@@ -1329,8 +1330,7 @@ export async function projectChunksFromEvents(params: {
  * retryTransientMongoWrite wrapper: the outer transaction owns retry) and any
  * failure rethrows RAW (the sessionless partial and W08 degrades must not
  * mask an abort inside the caller's fence). recordRun must be false and no
- * projection run is recorded — the caller owns diagnostics in separate
- * fenced writes.
+ * projection run is recorded.
  */
 export async function projectEventChunksBatch(params: {
 	db: Db
@@ -1338,6 +1338,8 @@ export async function projectEventChunksBatch(params: {
 	events: CanonicalEvent[]
 	recordRun?: boolean
 	session?: ClientSession
+	/** The caller inserted these events, marked projected, in this session. */
+	newEvents?: boolean
 }): Promise<Array<{ chunkCreated: boolean }>> {
 	const { db, prefix, events } = params
 	const startMs = Date.now()
@@ -1350,7 +1352,28 @@ export async function projectEventChunksBatch(params: {
 		)
 	}
 	const chunks = chunksCollection(db, prefix)
-	const ops = events.map((event) => {
+	const current =
+		params.session && !params.newEvents
+			? await readSourceEvents({
+					db,
+					prefix,
+					agentId: events[0].agentId,
+					eventIds: events.map((event) => event.eventId),
+					session: params.session,
+				})
+			: undefined
+	const sources = current
+		? events
+				.filter((event) => current.has(event.eventId))
+				.map((event) => ({
+					...event,
+					invalidAt: current.get(event.eventId)?.invalidAt,
+				}))
+		: events
+	if (sources.length === 0) {
+		return events.map(() => ({ chunkCreated: false }))
+	}
+	const ops = sources.map((event) => {
 		const path = `events/${event.eventId}`
 		const text = renderEventChunkText(event)
 		const hash = createHash("sha256").update(text).digest("hex")
@@ -1395,8 +1418,7 @@ export async function projectEventChunksBatch(params: {
 		// retryTransientMongoWrite wrapper, and any failure rethrows RAW —
 		// the sessionless partial and W08 degrades would mask an abort
 		// inside the caller's fence. recordRun is pinned false by the guard
-		// above; no projection run is recorded — the caller owns diagnostics
-		// in separate fenced writes.
+		// above; no projection run is recorded.
 		const result = await chunks.bulkWrite(ops, {
 			ordered: false,
 			session: params.session,
@@ -1404,14 +1426,21 @@ export async function projectEventChunksBatch(params: {
 		const sessionUpsertedIndexes = new Set(
 			Object.keys(result.upsertedIds ?? {}).map((key) => Number(key)),
 		)
-		await markEventsProjected({
-			db,
-			prefix,
-			eventIds: events.map((event) => event.eventId),
-			session: params.session,
-		})
-		return events.map((_, index) => ({
-			chunkCreated: sessionUpsertedIndexes.has(index),
+		if (!params.newEvents) {
+			await markEventsProjected({
+				db,
+				prefix,
+				eventIds: sources.map((event) => event.eventId),
+				session: params.session,
+			})
+		}
+		const created = new Set(
+			sources
+				.filter((_, index) => sessionUpsertedIndexes.has(index))
+				.map((event) => event.eventId),
+		)
+		return events.map((event) => ({
+			chunkCreated: created.has(event.eventId),
 		}))
 	}
 
@@ -1496,12 +1525,27 @@ export async function projectEventChunk(params: {
 	session?: ClientSession
 	/** #101: barrier witness, set (not set-on-insert) so re-projection re-stamps. */
 	searchWriteToken?: string
+	/** The caller inserted this event, marked projected, in this session. */
+	newEvent?: boolean
 }): Promise<{ chunkCreated: boolean }> {
-	const { db, prefix, event } = params
+	const { db, prefix } = params
 	if (params.session && params.recordRun !== false) {
 		throw new TypeError(
 			"projectEventChunk requires recordRun:false when a session is provided",
 		)
+	}
+	let event = params.event
+	if (params.session && !params.newEvent) {
+		const current = await readSourceEvents({
+			db,
+			prefix,
+			agentId: event.agentId,
+			eventIds: [event.eventId],
+			session: params.session,
+		})
+		const row = current.get(event.eventId)
+		if (!row) return { chunkCreated: false }
+		event = { ...event, invalidAt: row.invalidAt }
 	}
 	const startMs = Date.now()
 	const chunks = chunksCollection(db, prefix)
@@ -1538,8 +1582,7 @@ export async function projectEventChunk(params: {
 				// sweeps. validAt/invalidAt are the bitemporal bounds that
 				// searchV2's chunk lane filter enforces. All carried in $set
 				// (not $setOnInsert) so re-projection also HEALS a chunk that
-				// an older projection path wrote without them — events are
-				// immutable, so re-setting the values is idempotent. Legacy
+				// an older projection path wrote without them. Legacy
 				// chunks keep missing fields and match the filter's null arms
 				// until this heal rewrites them.
 				$set: {
@@ -1567,7 +1610,9 @@ export async function projectEventChunk(params: {
 				eventIds: [event.eventId],
 				session: params.session,
 			})
-		if (params.session) {
+		if (params.newEvent) {
+			// The insert already carried the marker.
+		} else if (params.session) {
 			await markProjected()
 		} else {
 			await retryTransientMongoWrite("events.markProjected", markProjected)

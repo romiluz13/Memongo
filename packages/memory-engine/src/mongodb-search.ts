@@ -6,7 +6,10 @@ import {
 	type MemoryScope,
 	createSubsystemLogger,
 } from "@memongo/lib"
-import { rrfScore } from "./mongodb-hybrid.js"
+import {
+	rrfScore,
+	similarityWithTextBonusExpression,
+} from "./mongodb-hybrid.js"
 import { resolveChunkProvenance } from "./memory-derivation.js"
 import {
 	consumeSearchAggregationOrThrow,
@@ -364,42 +367,6 @@ function filterByScore(
  * of a second fused sub-lane can exceed this one-lane ceiling; the clamp to 1
  * keeps the server's order.
  */
-/**
- * Rescale raw `$scoreFusion` output into the same [0,1] space, then apply the
- * caller's threshold.
- *
- * `normalization: "sigmoid"` maps every input-pipeline score into (0,1) and
- * the `avg` combination weights-and-averages them, so the raw ceiling is
- * `max(maxWeight, Σweights / 2)` — 0.7 with the 0.7/0.3 weights used here —
- * never 1. (The docs do not pin down whether `avg` divides by all pipelines
- * or only those that returned the document; this ceiling bounds both
- * readings.) Thresholding the raw value against a [0,1] `minScore` is the
- * same silent-empty-lane failure documented on
- * {@link normalizeAndFilterRankFusionResults}.
- */
-export function normalizeAndFilterScoreFusionResults(
-	results: MemorySearchResult[],
-	minScore: number,
-	vectorWeight: number,
-	textWeight: number,
-): MemorySearchResult[] {
-	const maxPossibleScore = Math.max(
-		vectorWeight,
-		textWeight,
-		(vectorWeight + textWeight) / 2,
-	)
-	if (!(maxPossibleScore > 0)) {
-		return []
-	}
-	return results
-		.filter((r) => r.score > 0)
-		.map((r) => ({
-			...r,
-			score: Number(Math.min(1, r.score / maxPossibleScore).toFixed(6)),
-		}))
-		.filter((r) => r.score >= minScore)
-}
-
 export function normalizeAndFilterRankFusionResults(
 	results: MemorySearchResult[],
 	minScore: number,
@@ -910,6 +877,17 @@ const FUSION_STAGE = {
 	rankFusion: "rank-fusion",
 } as const
 
+// Each sub-lane's filter is its own, so a turn takes the better of the pairs
+// that found it.
+function turnScoreExpression(
+	subLanes: Array<{ vectorName: string; textName: string }>,
+): Document {
+	const [first, ...rest] = subLanes.map((subLane) =>
+		similarityWithTextBonusExpression(subLane.vectorName, subLane.textName),
+	)
+	return rest.length > 0 ? { $max: [first, ...rest] } : (first as Document)
+}
+
 async function chunkFusionSearch(
 	kind: NativeFusionMethod,
 	collection: Collection,
@@ -1021,8 +999,11 @@ async function chunkFusionSearch(
 		kind === "scoreFusion"
 			? {
 					$scoreFusion: {
-						input: { pipelines, normalization: "sigmoid" },
-						combination: { weights, method: "avg" },
+						input: { pipelines, normalization: "none" },
+						combination: {
+							method: "expression",
+							expression: turnScoreExpression(subLanes),
+						},
 						...scoreDetails,
 					},
 				}
@@ -1091,13 +1072,9 @@ async function chunkFusionSearch(
 		stage,
 	})
 	const results = docs.map((doc) => toSearchResult(doc, "memory"))
+	// The expression stays in [0,1]; raw rank-fusion output does not.
 	return kind === "scoreFusion"
-		? normalizeAndFilterScoreFusionResults(
-				results,
-				opts.minScore,
-				opts.vectorWeight,
-				opts.textWeight,
-			)
+		? filterByScore(results, opts.minScore)
 		: normalizeAndFilterRankFusionResults(
 				results,
 				opts.minScore,
@@ -1113,15 +1090,6 @@ export function hybridSearchScoreFusion(
 	opts: FusionSearchOpts,
 ): Promise<MemorySearchResult[]> {
 	return chunkFusionSearch("scoreFusion", collection, query, queryVector, opts)
-}
-
-export function hybridSearchRankFusion(
-	collection: Collection,
-	query: string,
-	queryVector: number[] | null,
-	opts: FusionSearchOpts,
-): Promise<MemorySearchResult[]> {
-	return chunkFusionSearch("rankFusion", collection, query, queryVector, opts)
 }
 
 // ---------------------------------------------------------------------------

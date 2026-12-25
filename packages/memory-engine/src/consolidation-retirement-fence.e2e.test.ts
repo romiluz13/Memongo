@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { writeFileSync } from "node:fs"
 import { Collection, type Document, MongoClient, ObjectId } from "mongodb"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
-import { consolidateMemory, matchPatterns } from "./mongodb-consolidator.js"
+import { consolidateMemory } from "./mongodb-consolidator.js"
 import { deleteAllForAgent } from "./mongodb-erasure.js"
 import type { EnrichmentProvider } from "./mongodb-llm-enrichment.js"
 import { ensureCollections } from "./mongodb-schema.js"
@@ -18,19 +18,6 @@ const transport = vi.hoisted(() => ({
 }))
 vi.mock("./mongodb-novelty.js", () => ({
 	scanNovelty: vi.fn(async () => ({ events: [], scannedCount: 0 })),
-}))
-vi.mock("./mongodb-graph.js", async (importOriginal) => ({
-	...(await importOriginal<typeof import("./mongodb-graph.js")>()),
-	extractAndUpsertEntities: vi.fn(async () => ({
-		entities: [],
-		relationsCreated: 0,
-		diagnostics: {
-			durationMs: 0,
-			extractionMethod: "regex",
-			entitiesExtracted: 0,
-			relationsCreated: 0,
-		},
-	})),
 }))
 vi.mock("./mongodb-cost-ledger.js", async (importOriginal) => ({
 	...(await importOriginal<typeof import("./mongodb-cost-ledger.js")>()),
@@ -90,7 +77,6 @@ function evidence(label: string, value: unknown) {
 }
 beforeAll(async () => {
 	evidence("fixture-worker", { fixturePid: process.pid })
-	expect(matchPatterns(body)).toBeNull()
 	await client.connect()
 	await ensureCollections(db, prefix)
 	await db.collection(`${prefix}consolidation_runs`).createIndex(
@@ -156,7 +142,7 @@ async function seed(agentId: string) {
 		scope: "agent",
 		scopeRef: `agent:${agentId}`,
 		body,
-		role: "user",
+		role: "assistant",
 		timestamp: now,
 		importance: 1,
 		createdAt: now,
@@ -357,7 +343,7 @@ describe("duplicate retirement on the owned real database", () => {
 					expect(kept?.value).toBe(seeded.docs[1].value)
 				}
 				expect(kept?.state).toBe("active")
-				expect(gate).toMatchObject({ epoch: 0, state: "open", serial: 6 })
+				expect(gate).toMatchObject({ epoch: 0, state: "open", serial: 4 })
 				expect(
 					(
 						await db
@@ -426,7 +412,7 @@ describe("duplicate retirement on the owned real database", () => {
 			})
 			expect(actual).toEqual(before)
 			// One write fewer than a successful run: no event acknowledgement.
-			expect(gate).toMatchObject({ epoch: 0, state: "open", serial: 4 })
+			expect(gate).toMatchObject({ epoch: 0, state: "open", serial: 2 })
 			// The event stays unacknowledged so a retry processes it.
 			expect(
 				await db

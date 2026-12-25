@@ -95,15 +95,13 @@ export function registerMaintenanceRoutes(v1: Hono<V1RouterEnv>): void {
 
 	v1.post("/consolidate", async (c) => {
 		const body = (await readJsonBody(c)) as Record<string, unknown>
-		for (const field of ["resolveContradictions", "llmDedup"] as const) {
-			if (field in body && typeof body[field] !== "boolean") {
-				return jsonError(
-					c,
-					400,
-					"VALIDATION_ERROR",
-					`${field} must be a boolean when provided`,
-				)
-			}
+		if ("llmDedup" in body && typeof body.llmDedup !== "boolean") {
+			return jsonError(
+				c,
+				400,
+				"VALIDATION_ERROR",
+				"llmDedup must be a boolean when provided",
+			)
 		}
 		try {
 			const result = await memongoBridgeConsolidate({
@@ -113,10 +111,6 @@ export function registerMaintenanceRoutes(v1: Hono<V1RouterEnv>): void {
 				minCombinedScore:
 					typeof body.minCombinedScore === "number"
 						? body.minCombinedScore
-						: undefined,
-				resolveContradictions:
-					typeof body.resolveContradictions === "boolean"
-						? body.resolveContradictions
 						: undefined,
 				llmDedup:
 					typeof body.llmDedup === "boolean" ? body.llmDedup : undefined,

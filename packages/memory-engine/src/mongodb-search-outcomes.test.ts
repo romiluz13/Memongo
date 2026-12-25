@@ -2,7 +2,6 @@ import type { Collection, Document } from "mongodb"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
 	buildVectorSearchStage,
-	hybridSearchRankFusion,
 	hybridSearchScoreFusion,
 	mongoSearch,
 	runSearchAggregateWithRetry,
@@ -170,7 +169,6 @@ describe("S4-S8 vector stage and vector-bearing tiers", () => {
 	it.each([
 		["S6 vectorSearch", "vector"],
 		["S7 scoreFusion", "score-fusion"],
-		["S8 rankFusion", "rank-fusion"],
 	] as const)("%s reports not-applicable/empty-query for an empty query", async (_label, stage) => {
 		const { collection, pipelines } = fixture()
 		const rows: SearchTierOutcome[] = []
@@ -185,9 +183,7 @@ describe("S4-S8 vector stage and vector-bearing tiers", () => {
 		const results =
 			stage === "vector"
 				? await vectorSearch(collection, null, common)
-				: stage === "score-fusion"
-					? await hybridSearchScoreFusion(collection, "", null, common)
-					: await hybridSearchRankFusion(collection, "", null, common)
+				: await hybridSearchScoreFusion(collection, "", null, common)
 		expect(results).toEqual([])
 		expect(pipelines).toHaveLength(0)
 		expect(rows).toEqual([
@@ -214,7 +210,11 @@ describe("S4-S8 vector stage and vector-bearing tiers", () => {
 					? vectorSearch(collection, null, common)
 					: stage === "score-fusion"
 						? hybridSearchScoreFusion(collection, "garden", null, common)
-						: hybridSearchRankFusion(collection, "garden", null, common),
+						: mongoSearch(collection, "garden", null, {
+								...baseOpts,
+								...common,
+								fusionMethod: "rankFusion",
+							}),
 			),
 		).rejects.toMatchObject({ stage, reason: "budget-embeds" })
 	})

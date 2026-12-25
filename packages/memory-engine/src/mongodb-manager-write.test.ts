@@ -24,6 +24,10 @@ vi.mock("./mongodb-conversation-recall.js", async () =>
 	).conversationRecallModuleMock(),
 )
 
+vi.mock("./mongodb-cost-ledger.js", async (importOriginal) => ({
+	...(await importOriginal<typeof import("./mongodb-cost-ledger.js")>()),
+	recordEmbeddingSpendInSession: vi.fn(async () => {}),
+}))
 vi.mock("./mongodb-ops.js", async () =>
 	(await import("./test-helpers/manager-test-kit.js")).opsModuleMock(),
 )
@@ -49,12 +53,6 @@ vi.mock("./mongodb-schema.js", async () =>
 
 vi.mock("./mongodb-query-cache.js", async () =>
 	(await import("./test-helpers/manager-test-kit.js")).queryCacheModuleMock(),
-)
-
-vi.mock("./mongodb-query-rewriter.js", async () =>
-	(
-		await import("./test-helpers/manager-test-kit.js")
-	).queryRewriterModuleMock(),
 )
 
 vi.mock("./mongodb-lane-coverage.js", async () =>
@@ -168,7 +166,6 @@ describe("MongoDBMemoryManager write idempotency (P0.1)", () => {
 		mocked(claimMemoryJob).mockResolvedValue(null)
 		mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 			structuredCreated: 0,
-			proceduresCreated: 0,
 			skipped: true,
 			skipReason: "already-promoted",
 		})
@@ -273,7 +270,7 @@ describe("MongoDBMemoryManager write idempotency (P0.1)", () => {
 		}
 	})
 
-	it("fences event-only mode without staging an extraction job", async () => {
+	it("writes event-only mode in one fenced transaction, without a job", async () => {
 		const { writeEvent, createMemoryJob } = await mockWritePathDefaults()
 		const { withFencedWrite } = await import("./mongodb-write-fence.js")
 		const manager = makeManager()
@@ -287,7 +284,8 @@ describe("MongoDBMemoryManager write idempotency (P0.1)", () => {
 			scope: "agent",
 		})
 
-		expect(withFencedWrite).toHaveBeenCalledTimes(6)
+		// The write, then the coalesced query-cache invalidation.
+		expect(withFencedWrite).toHaveBeenCalledTimes(2)
 		expect(writeEvent).toHaveBeenCalledTimes(1)
 		expect(createMemoryJob).not.toHaveBeenCalled()
 	})
@@ -321,7 +319,8 @@ describe("MongoDBMemoryManager write idempotency (P0.1)", () => {
 		})
 
 		expect(captureAdmissionToken).toHaveBeenCalledTimes(1)
-		expect(withFencedWrite).toHaveBeenCalledTimes(6)
+		// The write, then the coalesced query-cache invalidation.
+		expect(withFencedWrite).toHaveBeenCalledTimes(2)
 		expect(writeEvent).toHaveBeenCalledTimes(2)
 		expect(createMemoryJob).toHaveBeenCalledWith(
 			expect.objectContaining({
@@ -884,8 +883,7 @@ describe("MongoDBMemoryManager write idempotency (P0.1)", () => {
 		})
 
 		// The canonicalIngest health lane reads ingest_runs; the production
-		// write path (unlike the legacy helper) must feed it. status stays ok
-		// even though inline chunk projection degraded elsewhere.
+		// write path (unlike the legacy helper) must feed it.
 		expect(recordIngestRun).toHaveBeenCalledTimes(1)
 		const [[call]] = mocked(recordIngestRun).mock.calls
 		expect(call.prefix).toBe("test_")
@@ -931,120 +929,6 @@ describe("MongoDBMemoryManager write idempotency (P0.1)", () => {
 		// (the ingestStartMs clock starts only after the replay short-circuit).
 		expect(recordIngestRun).not.toHaveBeenCalled()
 	})
-
-	it("does not fail the write when ingest run recording fails (W16)", async () => {
-		const { eventsCollection } = await import("./mongodb-schema.js")
-		const { recordIngestRun } = await import("./mongodb-ops.js")
-		await mockWritePathDefaults()
-		mocked(eventsCollection).mockReturnValue({
-			findOne: vi.fn(async () => null),
-		} as unknown as import("mongodb").Collection)
-		mocked(recordIngestRun).mockRejectedValue(
-			new Error("ingest_runs unavailable"),
-		)
-
-		const manager = makeManager()
-		const result = await manager.writeConversationEvent({
-			role: "user",
-			body: "durable write, ledger insert failed",
-			scope: "agent",
-		})
-
-		// Best-effort by design: the write is already durable, so a failed
-		// ledger insert logs but never rejects it.
-		expect(result).toEqual({ eventId: "evt-new-attempt", chunkCreated: false })
-	})
-
-	it("does not throw after commit when the staged job release fails — the outbox repair recovers", async () => {
-		const { clearEventExtractionJobPending } = await import(
-			"./mongodb-events.js"
-		)
-		const { releaseStagedMemoryJob, getMemoryJob } = await import(
-			"./mongodb-memory-jobs.js"
-		)
-		const { eventsCollection } = await import("./mongodb-schema.js")
-		await mockWritePathDefaults()
-		mocked(eventsCollection).mockReturnValue({
-			findOne: vi.fn(async () => null),
-		} as unknown as import("mongodb").Collection)
-		mocked(releaseStagedMemoryJob).mockResolvedValue(false)
-		mocked(getMemoryJob).mockResolvedValue({
-			jobId: "extraction-evt-new-attempt",
-			jobType: "extraction",
-			agentId: "agent-1",
-			status: "pending",
-			stagedAt: new Date(),
-		} as never)
-
-		const manager = makeManager()
-		const result = await manager.writeConversationEvent({
-			role: "user",
-			body: "committed, but the job release failed",
-			scope: "agent",
-		})
-		await manager.derivationSchedulingQueue
-		await manager.memoryJobWorkerPromise
-
-		// The write is acknowledged — the extractionJobPendingAt marker is left
-		// set so repairExtractionOutbox can re-stage the job.
-		expect(result).toEqual({ eventId: "evt-new-attempt", chunkCreated: false })
-		expect(clearEventExtractionJobPending).not.toHaveBeenCalled()
-	})
-
-	it("acknowledges the write when chunk projection throws after commit (W08)", async () => {
-		const { projectEventChunk } = await import("./mongodb-events.js")
-		const { eventsCollection } = await import("./mongodb-schema.js")
-		await mockWritePathDefaults()
-		mocked(eventsCollection).mockReturnValue({
-			findOne: vi.fn(async () => null),
-		} as unknown as import("mongodb").Collection)
-		mocked(projectEventChunk).mockRejectedValue(
-			new Error("chunk upsert exhausted retries"),
-		)
-
-		const manager = makeManager()
-		const result = await manager.writeConversationEvent({
-			role: "user",
-			body: "durable, but projection failed",
-			scope: "agent",
-		})
-		await manager.derivationSchedulingQueue
-		await manager.memoryJobWorkerPromise
-
-		// The event is durable; the failed projection degrades to a
-		// diagnostic and the repair pass re-projects it — never a rejection.
-		expect(result).toEqual({ eventId: "evt-new-attempt", chunkCreated: false })
-		expect(manager.chunkCount).toBe(0)
-	})
-
-	it("acknowledges the write when the staged job release throws after commit (W08)", async () => {
-		const { clearEventExtractionJobPending } = await import(
-			"./mongodb-events.js"
-		)
-		const { releaseStagedMemoryJob } = await import("./mongodb-memory-jobs.js")
-		const { eventsCollection } = await import("./mongodb-schema.js")
-		await mockWritePathDefaults()
-		mocked(eventsCollection).mockReturnValue({
-			findOne: vi.fn(async () => null),
-		} as unknown as import("mongodb").Collection)
-		mocked(releaseStagedMemoryJob).mockRejectedValue(
-			new Error("release update exhausted retries"),
-		)
-
-		const manager = makeManager()
-		const result = await manager.writeConversationEvent({
-			role: "user",
-			body: "committed, but the job release threw",
-			scope: "agent",
-		})
-		await manager.derivationSchedulingQueue
-		await manager.memoryJobWorkerPromise
-
-		// Same P0.1 treatment as an unreleased job: the marker stays set for
-		// the repair pass and the durable write is acknowledged.
-		expect(result).toEqual({ eventId: "evt-new-attempt", chunkCreated: false })
-		expect(clearEventExtractionJobPending).not.toHaveBeenCalled()
-	})
 })
 
 describe("MongoDBMemoryManager writeConversationEventsBatch (P3.9)", () => {
@@ -1083,17 +967,13 @@ describe("MongoDBMemoryManager writeConversationEventsBatch (P3.9)", () => {
 	}
 
 	async function mockBatchPath() {
-		const {
-			writeEventsBatch,
-			projectEventChunksBatch,
-			clearEventExtractionJobPendingBatch,
-		} = await import("./mongodb-events.js")
+		const { writeEventsBatch, projectEventChunksBatch } = await import(
+			"./mongodb-events.js"
+		)
 		const { extractAndUpsertEntities } = await import("./mongodb-graph.js")
-		const {
-			claimMemoryJob,
-			createMemoryJobsBatch,
-			releaseStagedMemoryJobsBatch,
-		} = await import("./mongodb-memory-jobs.js")
+		const { claimMemoryJob, createMemoryJobsBatch } = await import(
+			"./mongodb-memory-jobs.js"
+		)
 		mocked(writeEventsBatch).mockImplementation(
 			async ({ events }: { events: Array<{ eventId?: string }> }) =>
 				events.map((event) => ({
@@ -1107,7 +987,6 @@ describe("MongoDBMemoryManager writeConversationEventsBatch (P3.9)", () => {
 			async ({ events }: { events: Array<{ eventId: string }> }) =>
 				events.map((_, index) => ({ chunkCreated: index === 0 })),
 		)
-		mocked(clearEventExtractionJobPendingBatch).mockResolvedValue(2)
 		mocked(extractAndUpsertEntities).mockResolvedValue({
 			entities: [],
 			relationsCreated: 0,
@@ -1116,16 +995,11 @@ describe("MongoDBMemoryManager writeConversationEventsBatch (P3.9)", () => {
 			async ({ jobs }: { jobs: Array<{ jobId: string }> }) =>
 				jobs.map((job) => ({ ok: true as const, jobId: job.jobId })),
 		)
-		mocked(releaseStagedMemoryJobsBatch).mockImplementation(
-			async ({ jobIds }: { jobIds: string[] }) => jobIds.length,
-		)
 		mocked(claimMemoryJob).mockResolvedValue(null)
 		return {
 			writeEventsBatch,
 			projectEventChunksBatch,
 			createMemoryJobsBatch,
-			releaseStagedMemoryJobsBatch,
-			clearEventExtractionJobPendingBatch,
 		}
 	}
 
@@ -1182,12 +1056,8 @@ describe("MongoDBMemoryManager writeConversationEventsBatch (P3.9)", () => {
 	})
 
 	it("amortizes a batch into one insertMany/bulkWrite pass with per-item receipts", async () => {
-		const {
-			writeEventsBatch,
-			projectEventChunksBatch,
-			createMemoryJobsBatch,
-			clearEventExtractionJobPendingBatch,
-		} = await mockBatchPath()
+		const { writeEventsBatch, projectEventChunksBatch, createMemoryJobsBatch } =
+			await mockBatchPath()
 		const { extractAndUpsertEntities } = await import("./mongodb-graph.js")
 		const { eventsCollection } = await import("./mongodb-schema.js")
 		const { updateLaneCoverage } = await import("./mongodb-lane-coverage.js")
@@ -1214,12 +1084,11 @@ describe("MongoDBMemoryManager writeConversationEventsBatch (P3.9)", () => {
 		expect(receipts[1]).toMatchObject({ ok: true, chunkCreated: false })
 
 		// ONE insertMany for events, ONE bulkWrite for chunks, ONE insertMany
-		// for jobs, ONE updateMany clearing the outbox markers.
+		// for jobs.
 		expect(writeEventsBatch).toHaveBeenCalledTimes(1)
 		expect(mocked(writeEventsBatch).mock.calls[0][0].events).toHaveLength(2)
 		expect(projectEventChunksBatch).toHaveBeenCalledTimes(1)
 		expect(createMemoryJobsBatch).toHaveBeenCalledTimes(1)
-		expect(clearEventExtractionJobPendingBatch).toHaveBeenCalledTimes(1)
 		// The durable extraction jobs own entity extraction. The write path must
 		// not extract and persist the same entities before those jobs run.
 		expect(extractAndUpsertEntities).not.toHaveBeenCalled()
@@ -1448,11 +1317,8 @@ describe("MongoDBMemoryManager writeConversationEventsBatch (P3.9)", () => {
 		expect(createMemoryJobsBatch).not.toHaveBeenCalled()
 	})
 
-	it("acknowledges a keyless durable-exists receipt as a replay and still converges projection and jobs (W09)", async () => {
+	it("acknowledges a keyless durable-exists receipt as a replay and still writes its chunk and job (W09)", async () => {
 		const { writeEventsBatch, projectEventChunksBatch } = await mockBatchPath()
-		const { clearEventExtractionJobPendingBatch } = await import(
-			"./mongodb-events.js"
-		)
 		const { createMemoryJobsBatch } = await import("./mongodb-memory-jobs.js")
 		const { eventsCollection } = await import("./mongodb-schema.js")
 		const find = vi.fn(() => ({ toArray: vi.fn(async () => []) }))
@@ -1498,9 +1364,8 @@ describe("MongoDBMemoryManager writeConversationEventsBatch (P3.9)", () => {
 			(event: { eventId?: string }) => event.eventId,
 		)
 
-		// The durable-exists item is acknowledged as a replay, and BOTH items
-		// flow through projection and job staging in this pass (idempotent
-		// convergence) instead of being failed as WRITE_ERROR.
+		// The durable-exists item is acknowledged, and BOTH items get a chunk
+		// and a job in this pass instead of being failed as WRITE_ERROR.
 		expect(receipts[0]).toEqual({
 			ok: true,
 			eventId: pendingIds[0],
@@ -1516,9 +1381,6 @@ describe("MongoDBMemoryManager writeConversationEventsBatch (P3.9)", () => {
 			mocked(projectEventChunksBatch).mock.calls[0][0].events,
 		).toHaveLength(2)
 		expect(mocked(createMemoryJobsBatch).mock.calls[0][0].jobs).toHaveLength(2)
-		expect(clearEventExtractionJobPendingBatch).toHaveBeenCalledWith(
-			expect.objectContaining({ eventIds: pendingIds }),
-		)
 	})
 
 	it("evaluates automatic episode triggers once per scope identity in a batch", async () => {
@@ -1944,12 +1806,8 @@ describe("MongoDBMemoryManager writeConversationEventsBatch (P3.9)", () => {
 	})
 
 	it("fails every still-pending item when a retry-round preflight read fails", async () => {
-		const {
-			writeEventsBatch,
-			projectEventChunksBatch,
-			createMemoryJobsBatch,
-			clearEventExtractionJobPendingBatch,
-		} = await mockBatchPath()
+		const { writeEventsBatch, projectEventChunksBatch, createMemoryJobsBatch } =
+			await mockBatchPath()
 		const { eventsCollection } = await import("./mongodb-schema.js")
 		const { recordIngestRun } = await import("./mongodb-ops.js")
 		let findCalls = 0
@@ -2014,7 +1872,6 @@ describe("MongoDBMemoryManager writeConversationEventsBatch (P3.9)", () => {
 		expect(find).toHaveBeenCalledTimes(2)
 		expect(projectEventChunksBatch).not.toHaveBeenCalled()
 		expect(createMemoryJobsBatch).not.toHaveBeenCalled()
-		expect(clearEventExtractionJobPendingBatch).not.toHaveBeenCalled()
 		expect(recordIngestRun).toHaveBeenCalledWith(
 			expect.objectContaining({
 				run: expect.objectContaining({
@@ -2066,8 +1923,7 @@ describe("MongoDBMemoryManager writeConversationEventsBatch (P3.9)", () => {
 	})
 
 	it("fails the transactional batch when staged job insertion fails", async () => {
-		const { createMemoryJobsBatch, clearEventExtractionJobPendingBatch } =
-			await mockBatchPath()
+		const { createMemoryJobsBatch } = await mockBatchPath()
 		const { eventsCollection } = await import("./mongodb-schema.js")
 		mocked(eventsCollection).mockReturnValue({
 			find: vi.fn(() => ({ toArray: vi.fn(async () => []) })),
@@ -2086,7 +1942,6 @@ describe("MongoDBMemoryManager writeConversationEventsBatch (P3.9)", () => {
 		expect(receipts[0]).toMatchObject({ ok: false, code: "WRITE_ERROR" })
 		expect(receipts[1]).toMatchObject({ ok: false, code: "WRITE_ERROR" })
 		// The transaction did not commit, so no post-primary cleanup ran.
-		expect(clearEventExtractionJobPendingBatch).not.toHaveBeenCalled()
 	})
 
 	it("queues the whole batch behind a previously queued write", async () => {
@@ -2222,7 +2077,6 @@ describe("Receipts parity: batch vs single write (UU-3)", () => {
 		})
 		mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 			structuredCreated: 0,
-			proceduresCreated: 0,
 			skipped: true,
 			skipReason: "already-promoted",
 		})
@@ -2448,7 +2302,6 @@ describe("MongoDBMemoryManager write TTL defaults (P4.4.1)", () => {
 		mocked(claimMemoryJob).mockResolvedValue(null)
 		mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 			structuredCreated: 0,
-			proceduresCreated: 0,
 			skipped: true,
 			skipReason: "already-promoted",
 		})
@@ -2531,11 +2384,9 @@ describe("MongoDBMemoryManager write TTL defaults (P4.4.1)", () => {
 	})
 
 	it("carries the session TTL default through the batch write path", async () => {
-		const {
-			writeEventsBatch,
-			projectEventChunksBatch,
-			clearEventExtractionJobPendingBatch,
-		} = await import("./mongodb-events.js")
+		const { writeEventsBatch, projectEventChunksBatch } = await import(
+			"./mongodb-events.js"
+		)
 		const { extractAndUpsertEntities } = await import("./mongodb-graph.js")
 		const { claimMemoryJob, createMemoryJobsBatch } = await import(
 			"./mongodb-memory-jobs.js"
@@ -2554,7 +2405,6 @@ describe("MongoDBMemoryManager write TTL defaults (P4.4.1)", () => {
 			async ({ events }: { events: Array<{ eventId: string }> }) =>
 				events.map(() => ({ chunkCreated: false })),
 		)
-		mocked(clearEventExtractionJobPendingBatch).mockResolvedValue(2)
 		mocked(extractAndUpsertEntities).mockResolvedValue({
 			entities: [],
 			relationsCreated: 0,
@@ -2656,7 +2506,6 @@ describe("MongoDBMemoryManager workspace-scope identity (W06)", () => {
 		mocked(claimMemoryJob).mockResolvedValue(null)
 		mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 			structuredCreated: 0,
-			proceduresCreated: 0,
 			skipped: true,
 			skipReason: "already-promoted",
 		})
@@ -2694,11 +2543,9 @@ describe("MongoDBMemoryManager workspace-scope identity (W06)", () => {
 
 	it("batches implicit workspace writes into the hashed workspace partition", async () => {
 		const { writeEvent } = await import("./mongodb-events.js")
-		const {
-			writeEventsBatch,
-			projectEventChunksBatch,
-			clearEventExtractionJobPendingBatch,
-		} = await import("./mongodb-events.js")
+		const { writeEventsBatch, projectEventChunksBatch } = await import(
+			"./mongodb-events.js"
+		)
 		const { extractAndUpsertEntities } = await import("./mongodb-graph.js")
 		const { claimMemoryJob, createMemoryJobsBatch } = await import(
 			"./mongodb-memory-jobs.js"
@@ -2719,7 +2566,6 @@ describe("MongoDBMemoryManager workspace-scope identity (W06)", () => {
 			async ({ events }: { events: Array<{ eventId: string }> }) =>
 				events.map(() => ({ chunkCreated: false })),
 		)
-		mocked(clearEventExtractionJobPendingBatch).mockResolvedValue(2)
 		mocked(extractAndUpsertEntities).mockResolvedValue({
 			entities: [],
 			relationsCreated: 0,

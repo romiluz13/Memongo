@@ -30,6 +30,12 @@ vi.mock("./benchmark/mongodb-manager-benchmark.js", () => ({
 	},
 }))
 
+const runBundleBenchmarkMock = vi.fn()
+vi.mock("./benchmark/longmemeval-bundle.js", async (importOriginal) => ({
+	...(await importOriginal<object>()),
+	runBundleBenchmark: (...args: unknown[]) => runBundleBenchmarkMock(...args),
+}))
+
 const resolveEnrichmentProviderMock = vi.fn()
 // Partial mock: resolveEnrichmentProvider is the observed answer-provider
 // seam, but the module's other exports (createHttpProvider, used by the
@@ -770,7 +776,7 @@ describe("CLI control flow (parseArgs → publishable → pre-ingest gate)", () 
 	it("refuses paired arms on the full500 run before any external work", async () => {
 		stubFullRunEnv({
 			MEMONGO_BENCHMARK_QA_PROTOCOL: undefined,
-			MEMONGO_BENCHMARK_ARMS: "a=custom-v1,b=custom-v3+recall",
+			MEMONGO_BENCHMARK_ARMS: "a=custom-v1,b=custom-v3",
 		})
 		const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
 		vi.spyOn(console, "log").mockImplementation(() => {})
@@ -807,7 +813,7 @@ describe("CLI control flow (parseArgs → publishable → pre-ingest gate)", () 
 	it("prints the paired arms report of a subset run", async () => {
 		vi.stubEnv("MEMONGO_MONGODB_URI", "mongodb://offline-test")
 		vi.stubEnv("MEMONGO_BENCHMARK_FINGERPRINT_KEY", FINGERPRINT_KEY)
-		vi.stubEnv("MEMONGO_BENCHMARK_ARMS", "a=custom-v1,b=custom-v3+recall")
+		vi.stubEnv("MEMONGO_BENCHMARK_ARMS", "a=custom-v1,b=custom-v3")
 		delete process.env.MEMONGO_BENCHMARK_QA_PROTOCOL
 		const consoleLog = vi.spyOn(console, "log").mockImplementation(() => {})
 		vi.spyOn(console, "error").mockImplementation(() => {})
@@ -832,7 +838,6 @@ describe("CLI control flow (parseArgs → publishable → pre-ingest gate)", () 
 		const arm = (name: string, correct: number) => ({
 			name,
 			protocol: "custom-v1",
-			sessionTurnRecall: false,
 			configurationHash: "a".repeat(64),
 			questions: 8,
 			verdicts: 8,
@@ -1017,4 +1022,106 @@ describe("recall regression subprocess (real, .orchestrator exclusion)", () => {
 		// excluded invocation shape, not a bare file filter.
 		expect(result.evidence).toContain("--exclude **/.orchestrator/**")
 	}, 240_000)
+})
+
+describe("CLI bundle mode", () => {
+	let keptAtLoad: string | undefined
+
+	beforeEach(() => {
+		vi.spyOn(process, "exit").mockImplementation((() => {
+			throw new Error("process.exit called")
+		}) as never)
+		vi.spyOn(console, "log").mockImplementation(() => {})
+		vi.spyOn(console, "error").mockImplementation(() => {})
+		getManagerMock.mockReset()
+		relevanceBenchmarkMock.mockReset()
+		runBundleBenchmarkMock.mockReset()
+		getManagerMock.mockResolvedValue({ close: async () => {} })
+		keptAtLoad = undefined
+		relevanceBenchmarkMock.mockImplementation(async () => {
+			keptAtLoad = process.env.MEMONGO_BENCHMARK_KEEP_SCENARIO_DATA
+			return officialRunResult()
+		})
+		runBundleBenchmarkMock.mockResolvedValue([])
+		vi.stubEnv("MEMONGO_MONGODB_URI", "mongodb://offline-test")
+		vi.stubEnv("MEMONGO_BENCHMARK_FINGERPRINT_KEY", FINGERPRINT_KEY)
+		vi.stubEnv("MEMONGO_BENCHMARK_KEEP_SCENARIO_DATA", "")
+		vi.stubEnv("MEMONGO_BENCHMARK_QA_PROTOCOL", "")
+		vi.stubEnv("MEMONGO_BENCHMARK_ANSWER_TEMPERATURE", "")
+	})
+
+	afterEach(() => {
+		vi.unstubAllEnvs()
+		vi.restoreAllMocks()
+	})
+
+	it("loads through the existing run with the data kept, then runs the bundle pass", async () => {
+		const recall = vi.fn(offlineDeps.runRecallRegression)
+
+		await main(["--bundle", "--sample", "2"], {
+			...offlineDeps,
+			runRecallRegression: recall,
+		})
+
+		const datasetPath = path.join(DATASET, "longmemeval_sample_2.json")
+		expect(relevanceBenchmarkMock).toHaveBeenCalledTimes(1)
+		expect(relevanceBenchmarkMock.mock.calls[0]![0]).toMatchObject({
+			datasetPath,
+		})
+		expect(relevanceBenchmarkMock.mock.calls[0]![0]).not.toHaveProperty(
+			"qualityThresholds",
+		)
+		expect(keptAtLoad).toBe("1")
+		expect(runBundleBenchmarkMock).toHaveBeenCalledWith(
+			expect.objectContaining({ datasetPath }),
+		)
+		expect(recall).not.toHaveBeenCalled()
+	})
+
+	it("loads nothing on a search-only run", async () => {
+		vi.stubEnv("MEMONGO_BENCHMARK_FINGERPRINT_KEY", "")
+
+		await main(["--bundle", "--search-only"], offlineDeps)
+
+		expect(relevanceBenchmarkMock).not.toHaveBeenCalled()
+		expect(getManagerMock).not.toHaveBeenCalled()
+		expect(keptAtLoad).toBeUndefined()
+		expect(runBundleBenchmarkMock).toHaveBeenCalledWith(
+			expect.objectContaining({
+				datasetPath: path.join(DATASET, "longmemeval_s_cleaned.json"),
+			}),
+		)
+	})
+
+	it.each([
+		[["--search-only"], "require --bundle"],
+		[["--token-budget", "3000"], "require --bundle"],
+		[["--bundle", "--token-budget", "lots"], "positive integer"],
+		[["--bundle", "--token-budget"], "positive integer"],
+	])("refuses %j before any work", async (argv, message) => {
+		await expect(main(argv, offlineDeps)).rejects.toThrow("process.exit called")
+
+		expect(console.error).toHaveBeenCalledWith(expect.stringContaining(message))
+		expect(relevanceBenchmarkMock).not.toHaveBeenCalled()
+		expect(runBundleBenchmarkMock).not.toHaveBeenCalled()
+	})
+
+	it("refuses a self-judging model setup before loading anything", async () => {
+		vi.stubEnv("MEMONGO_BENCHMARK_JUDGE_API_KEY", "judge-key")
+		vi.stubEnv("MEMONGO_BENCHMARK_JUDGE_MODEL", "answer-model-x")
+		vi.stubEnv("MEMONGO_ENRICHMENT_MODEL", "answer-model-x")
+		vi.stubEnv("MEMONGO_BENCHMARK_ANSWER_API_KEY", "")
+		vi.stubEnv("MEMONGO_BENCHMARK_ANSWER_MODEL", "")
+		resolveEnrichmentProviderMock.mockReturnValue({ name: "stub" })
+
+		await expect(
+			main(["--bundle", "--sample", "2"], offlineDeps),
+		).rejects.toThrow("process.exit called")
+
+		expect(console.error).toHaveBeenCalledWith(
+			expect.stringContaining("judge model distinct"),
+		)
+		expect(relevanceBenchmarkMock).not.toHaveBeenCalled()
+		expect(runBundleBenchmarkMock).not.toHaveBeenCalled()
+	})
 })

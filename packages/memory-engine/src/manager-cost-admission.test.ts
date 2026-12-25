@@ -6,13 +6,16 @@ import {
 	fakeDb,
 	fakePrefix,
 } from "./test-helpers/manager-test-kit.js"
-import { recordEmbeddingSpend } from "./mongodb-cost-ledger.js"
+import { recordEmbeddingSpendInSession } from "./mongodb-cost-ledger.js"
 import {
 	projectEventChunk,
 	projectEventChunksBatch,
 	writeEvent,
 } from "./mongodb-events.js"
-import { captureAdmissionToken } from "./mongodb-write-fence.js"
+import {
+	captureAdmissionToken,
+	withFencedWrite,
+} from "./mongodb-write-fence.js"
 
 vi.mock("./mongodb-write-fence.js", async () =>
 	(await import("./test-helpers/manager-test-kit.js")).writeFenceModuleMock(),
@@ -28,24 +31,33 @@ vi.mock("./mongodb-schema.js", async (importOriginal) => ({
 		insertMany: async () => ({ acknowledged: true, insertedCount: 1 }),
 	}),
 }))
+vi.mock("./mongodb-ops.js", async () =>
+	(await import("./test-helpers/manager-test-kit.js")).opsModuleMock(),
+)
+vi.mock("./mongodb-lane-coverage.js", async () =>
+	(await import("./test-helpers/manager-test-kit.js")).laneCoverageModuleMock(),
+)
 vi.mock("./mongodb-cost-ledger.js", () => ({
-	recordEmbeddingSpend: vi.fn(async () => {}),
+	recordEmbeddingSpendInSession: vi.fn(async () => {}),
 }))
 captureManagerPrototype(MongoDBMemoryManager)
 beforeEach(() => vi.clearAllMocks())
+const payload = {
+	role: "user" as const,
+	body: "index this",
+	scope: "agent" as const,
+}
+
 it.each([
 	false,
 	true,
-])("threads the original indexing admission through batch=%s and preserves receipts", async (batch) => {
+])("bills indexing inside the admitted write transaction batch=%s", async (batch) => {
 	const admission = {
 		kind: "admission" as const,
 		agentId: "agent-1",
 		epoch: 12,
 	}
 	vi.mocked(captureAdmissionToken).mockResolvedValueOnce(admission)
-	vi.mocked(recordEmbeddingSpend).mockRejectedValueOnce(
-		new Error("private ledger failure"),
-	)
 	vi.mocked(writeEvent).mockResolvedValue({
 		eventId: "single",
 		timestamp: new Date(),
@@ -60,11 +72,6 @@ it.each([
 		bumpSourceHintVersion: () => {},
 		appendLedgerEntry: () => {},
 	})
-	const payload = {
-		role: "user" as const,
-		body: "index this",
-		scope: "agent" as const,
-	}
 	if (batch)
 		await expect(
 			manager.writeConversationEventsBatch([payload]),
@@ -76,15 +83,13 @@ it.each([
 			eventId: "single",
 			chunkCreated: true,
 		})
-	expect(recordEmbeddingSpend).toHaveBeenCalledWith(
-		fakeDb,
-		fakePrefix,
-		"agent-1",
-		"indexing",
-		1,
-		{ admission },
-	)
-	expect(vi.mocked(recordEmbeddingSpend).mock.calls[0]?.[5]?.admission).toBe(
-		admission,
-	)
+	expect(recordEmbeddingSpendInSession).toHaveBeenCalledWith({
+		db: fakeDb,
+		prefix: fakePrefix,
+		agentId: "agent-1",
+		kind: "indexing",
+		units: 1,
+		session: expect.anything(),
+	})
+	expect(vi.mocked(withFencedWrite).mock.calls[0]?.[0].token).toBe(admission)
 })

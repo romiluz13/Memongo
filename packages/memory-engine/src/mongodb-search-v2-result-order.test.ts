@@ -80,7 +80,6 @@ describe("searchV2: result order", () => {
 			{
 				availablePaths: new Set(["hybrid"]),
 				searchOptions: {
-					allowHybridBackstop: false,
 					capabilities: HEALTHY_TEST_CAPABILITIES,
 				},
 			},
@@ -98,7 +97,6 @@ describe("searchV2: result order", () => {
 		return searchV2({} as Db, "test_", query, "agent-1", {
 			availablePaths: new Set(["hybrid"]),
 			searchOptions: {
-				allowHybridBackstop: false,
 				capabilities: HEALTHY_TEST_CAPABILITIES,
 			},
 		})

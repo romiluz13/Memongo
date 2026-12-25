@@ -57,20 +57,23 @@ describe("explicit autoEmbed quantization at the real index ensure seam", () => 
 		"scalar",
 		"binary",
 	] as const)("propagates %s rejection without an omitted-option retry", async (mode) => {
-		vi.stubEnv("MEMONGO_BENCHMARK_SEARCH_INDEX_PROFILE", "raw-session")
-		const f = storage("test_session_chunks_vector")
+		vi.stubEnv("MEMONGO_BENCHMARK_SEARCH_INDEX_PROFILE", "")
+		const f = storage("test_chunks_vector")
 		await expect(
 			ensureSearchIndexes(f.db, "test_", "atlas-managed", "automated", mode),
 		).rejects.toMatchObject({
 			name: "MemongoBootError",
 			code: "autoembed-unavailable",
 		})
-		expect(f.attempts).toHaveLength(1)
-		expect(f.attempts[0].definition.fields[0].quantization).toBe(mode)
+		const rejected = f.attempts.filter(
+			(index) => index.name === "test_chunks_vector",
+		)
+		expect(rejected).toHaveLength(1)
+		expect(rejected[0].definition.fields[0].quantization).toBe(mode)
 	})
 	it("does not turn a rejected explicit update into already-exists success", async () => {
-		vi.stubEnv("MEMONGO_BENCHMARK_SEARCH_INDEX_PROFILE", "raw-session")
-		const f = storage("test_session_chunks_vector", true)
+		vi.stubEnv("MEMONGO_BENCHMARK_SEARCH_INDEX_PROFILE", "")
+		const f = storage("test_chunks_vector", true)
 		await expect(
 			ensureSearchIndexes(
 				f.db,
@@ -84,7 +87,9 @@ describe("explicit autoEmbed quantization at the real index ensure seam", () => 
 			code: "autoembed-unavailable",
 		})
 		expect(f.updates()).toBe(1)
-		expect(f.attempts).toEqual([])
+		expect(f.attempts.map((index) => index.name)).not.toContain(
+			"test_chunks_vector",
+		)
 	})
 	it.each([
 		"chunks",
@@ -92,12 +97,9 @@ describe("explicit autoEmbed quantization at the real index ensure seam", () => 
 		"structured_mem",
 		"procedures",
 		"events",
-		"session_chunks",
-		"memory_evidence",
 	])("propagates rejection from the %s lane", async (lane) => {
 		vi.stubEnv("MEMONGO_BENCHMARK_SEARCH_INDEX_PROFILE", "")
 		vi.stubEnv("MEMONGO_SKIP_OPTIONAL_SEARCH_INDEXES", "0")
-		vi.stubEnv("MEMONGO_EVIDENCE_MIRROR_MODE", "enabled")
 		const f = storage(`test_${lane}_vector`)
 		await expect(
 			ensureSearchIndexes(
@@ -123,12 +125,14 @@ describe("explicit autoEmbed quantization at the real index ensure seam", () => 
 		"scalar",
 		"binary",
 	] as const)("preserves accepted %s definition", async (mode) => {
-		vi.stubEnv("MEMONGO_BENCHMARK_SEARCH_INDEX_PROFILE", "raw-session")
+		vi.stubEnv("MEMONGO_BENCHMARK_SEARCH_INDEX_PROFILE", "")
 		const f = storage()
 		await expect(
 			ensureSearchIndexes(f.db, "test_", "atlas-managed", "automated", mode),
-		).resolves.toEqual({ text: false, vector: true })
-		const field = f.attempts[0].definition.fields[0]
+		).resolves.toEqual({ text: true, vector: true })
+		const field = f.attempts.find(
+			(index) => index.name === "test_chunks_vector",
+		)!.definition.fields[0]
 		if (!mode || mode === "none")
 			expect(field).not.toHaveProperty("quantization")
 		else expect(field.quantization).toBe(mode)

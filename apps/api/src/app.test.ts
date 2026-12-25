@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import contractFixtures from "./__fixtures__/contract-fixtures.js"
 
 const bridgeMocks = vi.hoisted(() => ({
+	memongoBridgeResolveAgentId: (explicit?: string) => explicit ?? "main",
 	memongoBridgeAdd: vi.fn(),
 	memongoBridgeAccessSummaries: vi.fn(),
 	memongoBridgeAccessTrends: vi.fn(),
@@ -632,6 +633,7 @@ describe("createApp", () => {
 				sessionKey: undefined,
 				scope: "workspace",
 				scopeRef: "/workspace/memongo",
+				kbAgentRefAllowed: true,
 			},
 		)
 	})

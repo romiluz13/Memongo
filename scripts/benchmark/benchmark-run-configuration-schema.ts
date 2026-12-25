@@ -11,8 +11,12 @@ import {
 	JUDGE_TOKEN_PARAMS,
 } from "./longmemeval-official-scoring.js"
 
-/** Hash-bound coverage marker; a manifest of another coverage never verifies. */
-export const BENCHMARK_CONFIGURATION_COVERAGE = "b02-keyed-v10"
+/**
+ * Hash-bound coverage marker; a manifest of another coverage never verifies.
+ * v11: the benchmark-only retrieval modes, their settings and the execution
+ * profile and retrieval lane fields are gone.
+ */
+export const BENCHMARK_CONFIGURATION_COVERAGE = "b02-keyed-v12"
 
 /** Raw env inputs, recorded trimmed or null as `env.<KEY>`. */
 export const BENCHMARK_CONFIGURATION_ENV_KEYS = [
@@ -29,8 +33,6 @@ export const BENCHMARK_CONFIGURATION_ENV_KEYS = [
 	"MEMONGO_BENCHMARK_DERIVED_WORK_MODE",
 	"MEMONGO_BENCHMARK_EVENT_SEARCH_PROBE_MAX_TIME_MS",
 	"MEMONGO_BENCHMARK_EVENT_SEARCH_SETTLE_TIMEOUT_MS",
-	"MEMONGO_BENCHMARK_FAST_INGEST",
-	"MEMONGO_BENCHMARK_FAST_INGEST_BATCH_SIZE",
 	// The official judge resolver reads these directly; omitting them let
 	// two runs graded by different judges share one identity.
 	"MEMONGO_BENCHMARK_JUDGE_AUTH_STYLE",
@@ -44,34 +46,22 @@ export const BENCHMARK_CONFIGURATION_ENV_KEYS = [
 	"MEMONGO_BENCHMARK_RETRY_ATTEMPTS",
 	"MEMONGO_BENCHMARK_RETRY_BASE_DELAY_MS",
 	"MEMONGO_BENCHMARK_RETRY_MAX_DELAY_MS",
-	"MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE",
-	"MEMONGO_BENCHMARK_TURN_PRECISION_MODE",
 	"MEMONGO_BENCHMARK_VECTOR_SEARCH_PROBE_MAX_TIME_MS",
 	"MEMONGO_BENCHMARK_VECTOR_SEARCH_SETTLE_TIMEOUT_MS",
-	"MEMONGO_ENRICHMENT_CONCURRENCY",
 	"MEMONGO_ENRICHMENT_ALLOW_PRIVATE_NETWORK",
 	"MEMONGO_ENRICHMENT_AUTH_STYLE",
 	"MEMONGO_ENRICHMENT_MODEL",
 	"MEMONGO_ENRICHMENT_PROVIDER",
 	"MEMONGO_ENRICHMENT_TOKEN_PARAM",
 	"MEMONGO_EVIDENCE_SETTLE_MS",
-	"MEMONGO_EVIDENCE_MIRROR_MODE",
 	// B1: extraction-off changes what gets written, so it must not
 	// hash identically to an extraction-on run.
 	"MEMONGO_EXTRACTION_LLM",
 	"MEMONGO_LLM_ENRICHMENT_MAX_RETRIES",
 	"MEMONGO_LLM_ENRICHMENT_MAX_TOKENS",
-	"MEMONGO_LLM_ENRICHMENT_MODE",
-	"MEMONGO_LLM_ENRICHMENT_STRICT",
 	"MEMONGO_LLM_ENRICHMENT_TIMEOUT_MS",
-	"MEMONGO_PREFERENCE_EVIDENCE_MODE",
-	"MEMONGO_QUERY_DECOMPOSITION_MODE",
 	"MEMONGO_SCORING_ABLATION",
 	"MEMONGO_SEARCH_MAX_TIME_MS",
-	"MEMONGO_SESSION_EVIDENCE_MODE",
-	"MEMONGO_SESSION_TURN_RECALL",
-	"MEMONGO_TEMPORAL_COVERAGE_MODE",
-	"MEMONGO_USERFACT_EVIDENCE_MODE",
 	"MEMONGO_VECTOR_INDEXING_METHOD",
 	"MEMONGO_VECTOR_STORED_SOURCE",
 ] as const
@@ -164,9 +154,6 @@ const RESOLVED_CONTRACTS: Record<string, Contract> = {
 	rerankerInstructionSha256: nullable(sha256),
 	rerankerApiKeyHmac: nullable(sha256),
 	credentialFingerprintKeyId: sha256,
-	queryRewritingEnabled: scalar,
-	queryRewritingMethod: scalar,
-	queryRewritingMaxTokens: scalar,
 	conversationSourceEnabled: scalar,
 	referenceSourceEnabled: scalar,
 	structuredSourceEnabled: scalar,
@@ -188,10 +175,6 @@ const RESOLVED_CONTRACTS: Record<string, Contract> = {
 	effectiveTextSearchSettleTimeoutMs: scalar,
 	effectiveVectorSearchSettleTimeoutMs: scalar,
 	effectiveJobDrainStallMs: scalar,
-	effectiveSessionTurnRecall: scalar,
-	sessionTurnRecallSeedResults: scalar,
-	sessionTurnRecallSeedSessions: scalar,
-	sessionTurnRecallTurnsPerSession: scalar,
 	readerBudgetEstimatedTokens: scalar,
 	readerBudgetTokenizer: scalar,
 	customQaAnswerMaxTokens: positiveInteger,

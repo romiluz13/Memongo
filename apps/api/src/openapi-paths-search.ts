@@ -59,7 +59,7 @@ export const searchLaneOutcomeSchema = {
 		lane: {
 			type: "string",
 			description:
-				"Retrieval lane, tier owner or phase (e.g. structured, procedural, hybrid:chunks, kb, conversation-evidence, backstop:hybrid, search).",
+				"Retrieval lane, tier owner or phase (e.g. structured, procedural, hybrid:chunks, kb, conversation-evidence, backstop:procedural-exact, search).",
 		},
 		stage: {
 			type: "string",
@@ -157,7 +157,7 @@ export function nonSearchFailureResponses(
 	// M2 review D3: a route whose operation can fail after it committed work
 	// (consolidation) says its error body carries the commit state.
 	const commitNote500 = options.reportsCommitState
-		? " An operation that had already committed work (a consolidation run that committed candidates before a later Search failure) keeps this status and code and adds error.commitState (none, committed or unknown) and error.commit (the run's identity and the work known to be committed) to the body; a body without error.commitState makes no commit claim."
+		? " An operation that had already committed work (a consolidation run that committed writes before a later Search failure) keeps this status and code and adds error.commitState (none, committed or unknown) and error.commit (the run's identity and the work known to be committed) to the body; a body without error.commitState makes no commit claim."
 		: ""
 	const commitNote503 = options.reportsCommitState
 		? " An operation that had already committed work keeps this status and code and adds error.commitState and error.commit to the body, as on 500."
@@ -411,7 +411,11 @@ export const searchPaths = {
 											type: "string",
 											enum: ["hybrid", "vector-only"],
 										},
-										allowHybridBackstop: { type: "boolean" },
+										allowHybridBackstop: {
+											type: "boolean",
+											deprecated: true,
+											description: "Accepted and ignored.",
+										},
 									},
 								},
 								maxResults: {
@@ -543,7 +547,6 @@ export const searchPaths = {
 													numCandidates: { type: "number" },
 													fusionMethod: { type: "string" },
 													hybridMode: { type: "string" },
-													allowHybridBackstop: { type: "boolean" },
 												},
 											},
 											passes: {

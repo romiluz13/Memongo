@@ -2,6 +2,29 @@ import { createHash } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import type { MemoryScope } from "@memongo/lib"
+import type { MemorySearchResult } from "./types.js"
+
+/** The agent ref a `user` or `session` document search may also read, if authorized. */
+export function sharedKBScopeRef(params: {
+	allowed: boolean | undefined
+	scope: MemoryScope | undefined
+	agentId: string
+}): string | undefined {
+	return params.allowed === true &&
+		(params.scope === "user" || params.scope === "session")
+		? resolveScopeRef({ scope: "agent", agentId: params.agentId })
+		: undefined
+}
+
+/** Set on a document result that came from the shared agent ref. */
+export function sharedDocumentOrigin(
+	result: MemorySearchResult,
+): { scope?: MemoryScope; scopeRef: string } | undefined {
+	return result.source === "reference" &&
+		typeof result.provenance?.scopeRef === "string"
+		? (result.provenance as { scope?: MemoryScope; scopeRef: string })
+		: undefined
+}
 
 type ScopeRefParams = {
 	scope?: MemoryScope

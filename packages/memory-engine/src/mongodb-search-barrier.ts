@@ -208,7 +208,7 @@ export function isUncertainCommitError(err: unknown): boolean {
 }
 
 /**
- * A barrier write whose commit outcome is unknown rejects with its own error,
+ * A single write whose commit outcome is unknown rejects with its own error,
  * marked `commitState: "unknown"`; it claims neither committed nor searchable.
  */
 export function annotateUncertainCommit<T>(err: T): T {

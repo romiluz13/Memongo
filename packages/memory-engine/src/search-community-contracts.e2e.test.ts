@@ -130,8 +130,6 @@ function search(
 		searchOptions: {
 			capabilities: withoutSearch,
 			conversationEvidenceMode: "disabled",
-			allowHybridBackstop: false,
-			questionDate: now,
 			...options,
 		},
 	})
@@ -283,9 +281,6 @@ it("explicit KB source and category override conflicting inferred filters", asyn
 	const result = await search(agentId, text, "kb", {
 		capabilities: searchCapabilities,
 		referenceScope: { source: "url", category: "research" },
-	})
-	expect(result.metadata.plan.constraints?.kb).toMatchObject({
-		category: "api",
 	})
 	expect(result.results.map((hit) => hit.path)).toEqual(["kb:chosen"])
 	evidence("kb-precedence", result)

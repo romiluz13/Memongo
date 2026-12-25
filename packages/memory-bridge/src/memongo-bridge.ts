@@ -99,6 +99,8 @@ function resolveAgentId(explicit?: string): string {
 	return (explicit ?? process.env.MEMONGO_AGENT_ID ?? "main").trim() || "main"
 }
 
+export { resolveAgentId as memongoBridgeResolveAgentId }
+
 export async function memongoBridgeGetManager(
 	agentId?: string,
 	opts?: {
@@ -209,6 +211,8 @@ export async function memongoBridgeSearchWithDegradation(params: {
 	scope?: MemoryScope
 	scopeRef?: string
 	kbRestricted?: boolean
+	/** Trusted boundary decision: this request may read the agent's documents. */
+	kbAgentRefAllowed?: boolean
 }): Promise<MemongoBridgeSearchEnvelope> {
 	const m = await memongoBridgeGetManager(params.agentId)
 	let degradation: MemorySearchDegradation | undefined
@@ -220,6 +224,7 @@ export async function memongoBridgeSearchWithDegradation(params: {
 		scope: params.scope,
 		scopeRef: params.scopeRef,
 		kbRestricted: params.kbRestricted,
+		kbAgentRefAllowed: params.kbAgentRefAllowed,
 		onDegradation: (d) => {
 			degradation = d
 		},
@@ -254,6 +259,7 @@ export async function memongoBridgeSearchKBWithDegradation(params: {
 	minScore?: number
 	filter?: { tags?: string[]; category?: string; source?: string }
 	fusionMethod?: MemoryMongoDBFusionMethod
+	kbAgentRefAllowed?: boolean
 }): Promise<MemongoBridgeSearchEnvelope> {
 	const m = await memongoBridgeGetManager(params.agentId)
 	let outcomes: SearchOutcomeSummary | undefined
@@ -265,6 +271,7 @@ export async function memongoBridgeSearchKBWithDegradation(params: {
 		scope: params.scope,
 		sessionKey: params.sessionKey,
 		scopeRef: params.scopeRef,
+		kbAgentRefAllowed: params.kbAgentRefAllowed,
 		filter: params.filter,
 		fusionMethod: params.fusionMethod,
 		onOutcomes: (o) => {
@@ -401,6 +408,7 @@ export async function memongoBridgeWriteConversationEventsBatch(params: {
 		scopeRef?: string
 		idempotencyKey?: string
 		expiresAt?: string
+		batchAt?: number
 	}>
 }) {
 	const m = await memongoBridgeGetManager(params.agentId)
@@ -417,6 +425,7 @@ export async function memongoBridgeWriteConversationEventsBatch(params: {
 			scopeRef: event.scopeRef,
 			idempotencyKey: event.idempotencyKey,
 			expiresAt: event.expiresAt ? new Date(event.expiresAt) : undefined,
+			batchAt: event.batchAt,
 		})),
 	)
 }
@@ -579,6 +588,7 @@ export async function memongoBridgeBuildContextBundle(params: {
 	}
 	mode?: "full" | "wake-up"
 	kbRestricted?: boolean
+	kbAgentRefAllowed?: boolean
 }): Promise<MemoryContextBundle> {
 	const m = await memongoBridgeGetManager(params.agentId)
 	return m.buildContextBundle({
@@ -598,6 +608,7 @@ export async function memongoBridgeBuildContextBundle(params: {
 		timeRange: params.timeRange as MemorySearchTimeRange | undefined,
 		mode: params.mode,
 		kbRestricted: params.kbRestricted,
+		kbAgentRefAllowed: params.kbAgentRefAllowed,
 	})
 }
 
@@ -629,6 +640,37 @@ export async function memongoBridgeRecallConversation(params: {
 		timezone: params.timezone,
 		includeToolMessages: params.includeToolMessages,
 		limit: params.limit,
+	})
+}
+
+export async function memongoBridgeForget(params: {
+	agentId?: string
+	scope?: MemoryScope
+	scopeRef?: string
+	ids: string[]
+	/** The preview's token. Without it nothing is deleted. */
+	token?: string
+}) {
+	const m = await memongoBridgeGetManager(params.agentId)
+	return m.forget({
+		scope: params.scope,
+		scopeRef: params.scopeRef,
+		ids: params.ids,
+		token: params.token,
+	})
+}
+
+export async function memongoBridgeRetract(params: {
+	agentId?: string
+	scope?: MemoryScope
+	scopeRef?: string
+	ids: string[]
+}) {
+	const m = await memongoBridgeGetManager(params.agentId)
+	return m.retract({
+		scope: params.scope,
+		scopeRef: params.scopeRef,
+		ids: params.ids,
 	})
 }
 
@@ -735,9 +777,9 @@ export async function memongoBridgeSearchDetailed(params: {
 		numCandidates?: number
 		fusionMethod?: "scoreFusion" | "rankFusion"
 		hybridMode?: "hybrid" | "vector-only"
-		allowHybridBackstop?: boolean
 	}
 	kbRestricted?: boolean
+	kbAgentRefAllowed?: boolean
 }) {
 	const m = await memongoBridgeGetManager(params.agentId)
 	if (!m.searchDetailed) {
@@ -782,6 +824,7 @@ export async function memongoBridgeSearchDetailed(params: {
 		referenceScope: params.referenceScope,
 		proceduralScope: params.proceduralScope,
 		kbRestricted: params.kbRestricted,
+		kbAgentRefAllowed: params.kbAgentRefAllowed,
 		searchConfig: params.searchConfig as
 			| {
 					recipe?: "fast" | "hybrid" | "deep" | "temporal" | "chain-of-thought"
@@ -815,7 +858,6 @@ export async function memongoBridgeSearchDetailed(params: {
 					numCandidates?: number
 					fusionMethod?: "scoreFusion" | "rankFusion"
 					hybridMode?: "hybrid" | "vector-only"
-					allowHybridBackstop?: boolean
 			  }
 			| undefined,
 	})
@@ -1159,7 +1201,6 @@ export async function memongoBridgeConsolidate(params: {
 	agentId?: string
 	maxEvents?: number
 	minCombinedScore?: number
-	resolveContradictions?: boolean
 	llmDedup?: boolean
 	scope?: MemoryScope
 	scopeRef?: string
@@ -1168,7 +1209,6 @@ export async function memongoBridgeConsolidate(params: {
 	return m.consolidate({
 		maxEvents: params.maxEvents,
 		minCombinedScore: params.minCombinedScore,
-		resolveContradictions: params.resolveContradictions,
 		llmDedup: params.llmDedup,
 		scope: params.scope,
 		// Tenant isolation: forward the authorized scopeRef so consolidation only

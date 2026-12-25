@@ -6,17 +6,12 @@
 //   - projectEventChunk / projectEventChunksBatch propagate expiresAt onto
 //     the chunk (stateful fake IS the database) and HEAL chunks that an
 //     older path wrote without one (re-projection re-asserts via $set)
-//   - projectConversationWindows excludes expired events from window text
-//     and stamps each window with the LATEST expiry among its events (a
-//     window embedding any never-expiring event is permanent)
 //   - buildConversationChunkFilter / buildBridgeChunkFilter compose the
 //     unexpired clause and functionally hide expired chunks on a real
 //     find() against the fake
 //   - readConversationChunk / readBridgeChunk / repairExtractionOutbox —
 //     the direct-read and outbox-repair surfaces carry the same guard /
 //     propagation (round-1 refutation defects 1-5)
-//   - session-evidence docs (benchmark lanes) inherit the latest
-//     source-event expiry via resolveSessionEvidenceExpiresAt (defect 6)
 //   - CHUNKS_SCHEMA accepts the optional expiresAt on the traditional variant
 import { describe, expect, it, vi } from "vitest"
 import {
@@ -24,14 +19,9 @@ import {
 	projectEventChunksBatch,
 	type CanonicalEvent,
 } from "./mongodb-events.js"
-import { projectConversationWindows } from "./mongodb-conversation-windows.js"
 import { MongoDBManagerSearchOps } from "./mongodb-manager-search.js"
 import { MongoDBManagerReadOps } from "./mongodb-manager-read.js"
 import { MongoDBManagerSyncOps } from "./mongodb-manager-sync.js"
-import {
-	buildSessionEvidenceDocuments,
-	resolveSessionEvidenceExpiresAt,
-} from "./mongodb-session-evidence.js"
 import type { MongoDBManagerHost } from "./mongodb-manager-host.js"
 import { CHUNKS_SCHEMA } from "./mongodb-schema-validator-knowledge.js"
 import { createStatefulMongoFake } from "./test-helpers/stateful-mongo-fake.js"
@@ -303,123 +293,6 @@ describe("projectEventChunk — self-heal of expiry-less chunks (C-005 r1 defect
 	})
 })
 
-describe("projectConversationWindows — expiry propagation (C-005 r1 defect 4)", () => {
-	function seedEvents(
-		fake: ReturnType<typeof createStatefulMongoFake>,
-		events: Array<{ eventId: string; body: string; expiresAt?: Date }>,
-	) {
-		const base = new Date("2026-08-03T10:00:00.000Z")
-		return fake.collection("events").insertMany(
-			events.map((e, i) => ({
-				eventId: e.eventId,
-				agentId: AGENT,
-				sessionId: "s-win",
-				role: "user",
-				body: e.body,
-				scope: "session",
-				scopeRef: "session:s-win",
-				timestamp: new Date(base.getTime() + i * 60_000),
-				updatedAt: new Date(base.getTime() + i * 60_000),
-				...(e.expiresAt ? { expiresAt: e.expiresAt } : {}),
-			})),
-		)
-	}
-
-	it("stamps a window with the LATEST expiry among its events", async () => {
-		const fake = createStatefulMongoFake({ prefix: PREFIX })
-		// Dynamic future dates: the fetch composes the unexpired guard against
-		// the real clock, so static fixture dates would read as already expired.
-		const early = new Date(Date.now() + 86_400_000)
-		const late = new Date(Date.now() + 15 * 86_400_000)
-		await seedEvents(
-			fake,
-			[1, 2, 3, 4, 5, 6, 7].map((n) => ({
-				eventId: `evt-w${n}`,
-				body: `window body ${n}`,
-				expiresAt: n === 5 ? late : early,
-			})),
-		)
-
-		const { windowsCreated } = await projectConversationWindows({
-			db: fake.db,
-			prefix: PREFIX,
-			agentId: AGENT,
-			sessionId: "s-win",
-			scope: "session",
-			scopeRef: "session:s-win",
-		})
-
-		expect(windowsCreated).toBeGreaterThan(0)
-		const window = fake.findDoc("chunks", {
-			path: "windows/s-win/0",
-		})
-		expect(window?.expiresAt).toEqual(late)
-	})
-
-	it("keeps a window permanent when any of its events never expires", async () => {
-		const fake = createStatefulMongoFake({ prefix: PREFIX })
-		await seedEvents(
-			fake,
-			[1, 2, 3, 4, 5, 6, 7].map((n) => ({
-				eventId: `evt-m${n}`,
-				body: `mixed body ${n}`,
-				// Event 3 is permanent → the whole window is permanent.
-				expiresAt: n === 3 ? undefined : new Date(Date.now() + 86_400_000),
-			})),
-		)
-
-		await projectConversationWindows({
-			db: fake.db,
-			prefix: PREFIX,
-			agentId: AGENT,
-			sessionId: "s-win",
-			scope: "session",
-			scopeRef: "session:s-win",
-		})
-
-		const window = fake.findDoc("chunks", {
-			path: "windows/s-win/0",
-		})
-		expect("expiresAt" in (window ?? {})).toBe(false)
-	})
-
-	it("excludes already-expired events from window text", async () => {
-		const fake = createStatefulMongoFake({ prefix: PREFIX })
-		const now = new Date()
-		await seedEvents(fake, [
-			...[1, 2, 3, 4, 5, 6].map((n) => ({
-				eventId: `evt-x${n}`,
-				body: `live body ${n}`,
-				expiresAt: new Date(now.getTime() + 86_400_000),
-			})),
-			{
-				// Already expired: the events TTL sweep lags, so the doc is
-				// still there — the window fetch must exclude it anyway.
-				eventId: "evt-x-dead",
-				body: "dead body",
-				expiresAt: new Date(now.getTime() - 1_000),
-			},
-		])
-
-		const { windowsCreated } = await projectConversationWindows({
-			db: fake.db,
-			prefix: PREFIX,
-			agentId: AGENT,
-			sessionId: "s-win",
-			scope: "session",
-			scopeRef: "session:s-win",
-		})
-
-		expect(windowsCreated).toBeGreaterThan(0)
-		const window = fake.findDoc("chunks", {
-			path: "windows/s-win/0",
-		})
-		const text = typeof window?.text === "string" ? window.text : ""
-		expect(text).toContain("live body 1")
-		expect(text).not.toContain("dead body")
-	})
-})
-
 describe("buildBridgeChunkFilter — unexpired guard (C-005 r1 defect 5)", () => {
 	const WORKSPACE = "workspace:ws-1"
 	const searchOps = new MongoDBManagerSearchOps({
@@ -646,156 +519,5 @@ describe("repairExtractionOutbox — expiry propagation (C-005 r1 defect 3)", ()
 
 		const chunk = fake.findDoc("chunks", { path: "events/evt-outbox" })
 		expect(chunk?.expiresAt).toEqual(expiresAt)
-	})
-})
-
-describe("session evidence — expiry propagation (C-005 r1 defect 6)", () => {
-	const CONVERSATIONS = [
-		{
-			sessionId: "s-evi-a",
-			topic: "alpha",
-			turns: [
-				{
-					role: "user",
-					body: "session alpha user turn",
-					timestamp: "2026-08-03T10:00:00.000Z",
-				},
-			],
-		},
-		{
-			sessionId: "s-evi-b",
-			topic: "beta",
-			turns: [
-				{
-					role: "user",
-					body: "session beta user turn",
-					timestamp: "2026-08-03T11:00:00.000Z",
-				},
-			],
-		},
-	] as Parameters<typeof buildSessionEvidenceDocuments>[0]["conversations"]
-
-	it("resolveSessionEvidenceExpiresAt maps each session to its latest source-event expiry", async () => {
-		const fake = createStatefulMongoFake({ prefix: PREFIX })
-		const early = new Date("2026-09-01T00:00:00.000Z")
-		const late = new Date("2026-09-15T00:00:00.000Z")
-		const tenant = { scope: "agent", scopeRef: "agent:agent-1" } as const
-		await fake.collection("events").insertMany([
-			{
-				eventId: "ev-a1",
-				agentId: AGENT,
-				...tenant,
-				expiresAt: early,
-			},
-			{ eventId: "ev-a2", agentId: AGENT, ...tenant, expiresAt: late },
-			// Session B has one never-expiring event → no entry (permanent).
-			{ eventId: "ev-b1", agentId: AGENT, ...tenant },
-		])
-
-		const map = await resolveSessionEvidenceExpiresAt({
-			db: fake.db,
-			prefix: PREFIX,
-			agentId: AGENT,
-			...tenant,
-			sessionEventMap: new Map([
-				["s-evi-a", ["ev-a1", "ev-a2"]],
-				["s-evi-b", ["ev-b1"]],
-			]),
-		})
-
-		expect(map.get("s-evi-a")).toEqual(late)
-		expect(map.has("s-evi-b")).toBe(false)
-	})
-
-	it("resolveSessionEvidenceExpiresAt ignores a source event of another scopeRef (M2 T13)", async () => {
-		const fake = createStatefulMongoFake({ prefix: PREFIX })
-		const early = new Date("2026-09-01T00:00:00.000Z")
-		const late = new Date("2026-09-15T00:00:00.000Z")
-		await fake.collection("events").insertMany([
-			{
-				eventId: "ev-a1",
-				agentId: AGENT,
-				scope: "agent",
-				scopeRef: "agent:agent-1",
-				expiresAt: early,
-			},
-			{
-				eventId: "ev-a2",
-				agentId: AGENT,
-				scope: "agent",
-				scopeRef: "agent:other",
-				expiresAt: late,
-			},
-		])
-
-		const map = await resolveSessionEvidenceExpiresAt({
-			db: fake.db,
-			prefix: PREFIX,
-			agentId: AGENT,
-			scope: "agent",
-			scopeRef: "agent:agent-1",
-			sessionEventMap: new Map([["s-evi-a", ["ev-a1", "ev-a2"]]]),
-		})
-
-		expect(map.has("s-evi-a")).toBe(false)
-	})
-
-	it.each([
-		["no scope", { scopeRef: "agent:agent-1" }, ["scope"]],
-		["no scopeRef", { scope: "agent" }, ["scopeRef"]],
-	])("resolveSessionEvidenceExpiresAt fails typed before any read with %s (M2 T13)", async (_label, identity, missing) => {
-		const failure = await resolveSessionEvidenceExpiresAt({
-			db: {
-				collection: () => {
-					throw new Error("a collection was touched")
-				},
-			} as never,
-			prefix: PREFIX,
-			agentId: AGENT,
-			sessionEventMap: new Map([["s-evi-a", ["ev-a1"]]]),
-			...identity,
-		} as never).then(
-			() => undefined,
-			(error: unknown) => error,
-		)
-
-		expect(failure).toMatchObject({
-			name: "TenantIdentityRequiredError",
-			operation: "resolveSessionEvidenceExpiresAt",
-			missing,
-		})
-	})
-
-	it("carries the resolved expiry onto the session-evidence documents", () => {
-		const late = new Date("2026-09-15T00:00:00.000Z")
-		const docs = buildSessionEvidenceDocuments({
-			conversations: CONVERSATIONS,
-			agentId: AGENT,
-			scope: "agent",
-			scopeRef: "agent:agent-1",
-			eventIds: new Map([
-				["s-evi-a", ["ev-a1", "ev-a2"]],
-				["s-evi-b", ["ev-b1"]],
-			]),
-			sessionExpiresAt: new Map([["s-evi-a", late]]),
-		})
-
-		const alpha = docs.find((doc) => doc.sessionId === "s-evi-a")
-		const beta = docs.find((doc) => doc.sessionId === "s-evi-b")
-		expect(alpha?.expiresAt).toEqual(late)
-		expect("expiresAt" in (beta ?? {})).toBe(false)
-	})
-
-	it("omits expiresAt when no expiry map is provided (legacy callers)", () => {
-		const docs = buildSessionEvidenceDocuments({
-			conversations: CONVERSATIONS,
-			agentId: AGENT,
-			scope: "agent",
-			scopeRef: "agent:agent-1",
-			eventIds: new Map([["s-evi-a", ["ev-a1"]]]),
-		})
-		for (const doc of docs) {
-			expect("expiresAt" in doc).toBe(false)
-		}
 	})
 })

@@ -12,51 +12,27 @@ import {
 } from "./benchmark-run-configuration-schema.js"
 import { producedRunConfiguration } from "./benchmark-run-configuration.fixture.js"
 
-const FOUR_ARMS = "v1=custom-v1,v2=custom-v2,v3=custom-v3,v3r=custom-v3+recall"
+const FOUR_ARMS = "v1=custom-v1,v2=custom-v2,v3=custom-v3,v3r=custom-v4"
 
 describe("parseBenchmarkArms", () => {
-	it("reads named arms in order, recall off unless +recall", () => {
+	it("reads named arms in order and ignores whitespace around entries", () => {
 		expect(parseBenchmarkArms(FOUR_ARMS)).toEqual([
-			{ name: "v1", protocol: "custom-v1", sessionTurnRecall: false },
-			{ name: "v2", protocol: "custom-v2", sessionTurnRecall: false },
-			{ name: "v3", protocol: "custom-v3", sessionTurnRecall: false },
-			{ name: "v3r", protocol: "custom-v3", sessionTurnRecall: true },
+			{ name: "v1", protocol: "custom-v1" },
+			{ name: "v2", protocol: "custom-v2" },
+			{ name: "v3", protocol: "custom-v3" },
+			{ name: "v3r", protocol: "custom-v4" },
 		])
-	})
-
-	it("selects custom-v4 with and without recall", () => {
-		expect(
-			parseBenchmarkArms(
-				"v3r=custom-v3+recall,v4=custom-v4,v4r=custom-v4+recall",
-			),
-		).toEqual([
-			{ name: "v3r", protocol: "custom-v3", sessionTurnRecall: true },
-			{ name: "v4", protocol: "custom-v4", sessionTurnRecall: false },
-			{ name: "v4r", protocol: "custom-v4", sessionTurnRecall: true },
-		])
-	})
-
-	it("selects custom-v5 with and without recall", () => {
-		expect(parseBenchmarkArms("v5=custom-v5,v5r=custom-v5+recall")).toEqual([
-			{ name: "v5", protocol: "custom-v5", sessionTurnRecall: false },
-			{ name: "v5r", protocol: "custom-v5", sessionTurnRecall: true },
-		])
-	})
-
-	it("ignores whitespace around entries", () => {
-		expect(
-			parseBenchmarkArms(" a = custom-v1 , b = custom-v3 + recall "),
-		).toEqual([
-			{ name: "a", protocol: "custom-v1", sessionTurnRecall: false },
-			{ name: "b", protocol: "custom-v3", sessionTurnRecall: true },
+		expect(parseBenchmarkArms(" a = custom-v1 , b = custom-v5 ")).toEqual([
+			{ name: "a", protocol: "custom-v1" },
+			{ name: "b", protocol: "custom-v5" },
 		])
 	})
 
 	it.each([
 		["", "names no arms"],
 		["  ", "names no arms"],
-		["v1=custom-v1,,v2=custom-v2", 'entry "" is not name=protocol[+recall]'],
-		["v1", 'entry "v1" is not name=protocol[+recall]'],
+		["v1=custom-v1,,v2=custom-v2", 'entry "" is not name=protocol'],
+		["v1", 'entry "v1" is not name=protocol'],
 		["=custom-v1,v2=custom-v2", 'entry "=custom-v1" is not name=protocol'],
 		["v 1=custom-v1,v2=custom-v2", 'arm name "v 1" must match'],
 		["v1=custom-v1,v2=custom-v9", 'arm v2 has unknown protocol "custom-v9"'],
@@ -68,7 +44,10 @@ describe("parseBenchmarkArms", () => {
 			"v1=custom-v1,v2=custom-judge",
 			"arm v2 uses custom-judge: official and custom-judge cannot run as paired arms",
 		],
-		["v1=custom-v1,v2=custom-v3+turns", 'arm v2 has unknown modifier "turns"'],
+		[
+			"v1=custom-v1,v2=custom-v3+recall",
+			'arm v2 has unknown protocol "custom-v3+recall"',
+		],
 		["v1=custom-v1,v1=custom-v2", 'duplicate arm name "v1"'],
 		["v1=custom-v1", "a paired run needs at least two arms; got 1"],
 	])("refuses %j", (raw, message) => {
@@ -87,7 +66,7 @@ describe("resolveBenchmarkArms", () => {
 		)
 	})
 
-	it("refuses a QA protocol or turn recall flag the arms would override", () => {
+	it("refuses a QA protocol the arms would override", () => {
 		expect(() =>
 			resolveBenchmarkArms({
 				[BENCHMARK_ARMS_ENV]: FOUR_ARMS,
@@ -102,14 +81,6 @@ describe("resolveBenchmarkArms", () => {
 				MEMONGO_BENCHMARK_QA_PROTOCOL: "custom-v1",
 			}),
 		).toThrow("unset MEMONGO_BENCHMARK_QA_PROTOCOL")
-		expect(() =>
-			resolveBenchmarkArms({
-				[BENCHMARK_ARMS_ENV]: FOUR_ARMS,
-				MEMONGO_SESSION_TURN_RECALL: "enabled",
-			}),
-		).toThrow(
-			"MEMONGO_BENCHMARK_ARMS fixes session turn recall per arm: unset MEMONGO_SESSION_TURN_RECALL",
-		)
 	})
 })
 
@@ -161,7 +132,7 @@ describe("arm configuration identity", () => {
 		)
 	})
 
-	it("gives each arm its own covered identity naming its protocol and recall", () => {
+	it("gives each arm its own covered identity naming its protocol", () => {
 		const run = producedRunConfiguration({ [BENCHMARK_ARMS_ENV]: FOUR_ARMS })
 		const identities = parseBenchmarkArms(FOUR_ARMS).map((arm) =>
 			benchmarkArmConfiguration(run.configuration, arm),
@@ -178,13 +149,11 @@ describe("arm configuration identity", () => {
 		}
 		expect(identities[3]?.configuration.settings).toMatchObject({
 			benchmarkArm: "v3r",
-			benchmarkArmQaProtocol: "custom-v3",
-			effectiveSessionTurnRecall: true,
+			benchmarkArmQaProtocol: "custom-v4",
 		})
 		expect(identities[0]?.configuration.settings).toMatchObject({
 			benchmarkArm: "v1",
 			benchmarkArmQaProtocol: "custom-v1",
-			effectiveSessionTurnRecall: false,
 		})
 		expect(run.configuration.settings.benchmarkArm).toBeNull()
 	})

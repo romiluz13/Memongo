@@ -1,0 +1,90 @@
+import type { Db, Document } from "mongodb"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+vi.mock("./mongodb-telemetry.js", () => ({
+	emitTelemetry: vi.fn().mockResolvedValue(undefined),
+}))
+
+import { resetSearchAdmissionForTests } from "./mongodb-search-admission.js"
+import { DEFAULT_SEARCH_BUDGET } from "./mongodb-search-budget.js"
+import { searchV2 } from "./mongodb-search-v2.js"
+import { HEALTHY_TEST_CAPABILITIES } from "./test-helpers/search-capabilities.js"
+
+/** Every $vectorSearch is one server-side embedding of the query text. */
+function recordingDb(chunks: Document[] = []) {
+	const embeds: string[] = []
+	const db = {
+		collection: (name: string) => ({
+			findOne: async () => null,
+			countDocuments: async () => chunks.length,
+			aggregate: (pipeline: Document[]) => {
+				const inputs = JSON.stringify(pipeline).match(/"\$vectorSearch"/g) ?? []
+				embeds.push(...inputs.map(() => name))
+				const docs = name === "t_chunks" ? chunks : []
+				return { toArray: async () => docs }
+			},
+		}),
+	} as unknown as Db
+	return { db, embeds }
+}
+
+beforeEach(() => {
+	resetSearchAdmissionForTests(Date.now())
+})
+afterEach(() => {
+	vi.unstubAllEnvs()
+})
+
+describe("searchV2: query embeddings per search", () => {
+	const search = async (
+		query: string,
+		options: { chunks?: Document[] } = {},
+	) => {
+		const { db, embeds } = recordingDb(options.chunks)
+		const result = await searchV2(db, "t_", query, "agent-1", {
+			availablePaths: new Set([
+				"active-critical",
+				"procedural",
+				"structured",
+				"kb",
+				"raw-window",
+				"hybrid",
+				"graph",
+				"episodic",
+			]),
+			searchOptions: {
+				capabilities: HEALTHY_TEST_CAPABILITIES,
+				conversationEvidenceMode: "parallel",
+			},
+		})
+		return { embeds: embeds.toSorted(), result }
+	}
+
+	it("embeds the query once for each kind, never twice for one collection", async () => {
+		const { embeds, result } = await search(
+			"what is the current status of the deploy runbook",
+		)
+
+		expect(embeds).toEqual([
+			"t_chunks",
+			"t_kb_chunks",
+			"t_procedures",
+			"t_structured_mem",
+		])
+		expect(result.metadata.outcomeStatus).toBe("complete")
+	})
+
+	it("stays within the embed limit when the evidence lane also runs", async () => {
+		const { embeds, result } = await search("how many trips did we discuss")
+
+		expect(embeds).toEqual([
+			"t_chunks",
+			"t_events",
+			"t_kb_chunks",
+			"t_procedures",
+			"t_structured_mem",
+		])
+		expect(embeds.length).toBeLessThanOrEqual(DEFAULT_SEARCH_BUDGET.maxEmbeds)
+		expect(result.metadata.outcomeStatus).toBe("complete")
+	})
+})

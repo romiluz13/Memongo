@@ -1,21 +1,70 @@
 /**
- * Score helpers for the MongoDB backend: RRF rank scoring and the per-method
- * normalization of search scores onto [0, 1].
+ * Score helpers for the MongoDB backend: the similarity scale every search
+ * result is ordered on, RRF rank scoring, and the places the ordered list keeps
+ * for conversation turns.
  *
  * A collection's text and vector inputs are fused by the server
  * (`$rankFusion` / `$scoreFusion`); this module merges no result lists.
- * `rrfScore` only ranks results across different lanes.
+ * `rrfScore` rescales `$rankFusion` output and merges decomposed sub-queries.
  *
  * @module memory:mongodb:hybrid
  */
 
+import type { Document } from "mongodb"
+import { searchResultIdentityKey } from "./mongodb-search-ranking.js"
 import type { MemorySearchResult } from "./types.js"
 
 // ---------------------------------------------------------------------------
-// Search method classification for score normalization
+// The shared scale: raw vector similarity, plus for turns and documents a text
+// match that closes at most a share of the distance to 1
 // ---------------------------------------------------------------------------
 
-export type SearchMethod = "vector" | "text" | "hybrid" | "structured" | "kb"
+// Small enough that a weak double hit stays below a clearly stronger
+// semantic-only hit.
+const TEXT_BONUS_SHARE = 0.25
+// The BM25 score that earns half of the bonus.
+const TEXT_BONUS_MIDPOINT = 2
+// What an item with no vector score counts as: orthogonal to the query, which
+// Atlas scores 0.5 — not 0, or minScore would drop a text match that a deeper
+// vector pool pushed out, or that is not embedded yet.
+export const UNKNOWN_VECTOR_SCORE = 0.5
+
+/** `$scoreFusion` expression over one vector input and one text input. */
+export function similarityWithTextBonusExpression(
+	vectorInput: string,
+	textInput: string,
+): Document {
+	const vector = {
+		$cond: [
+			{ $gt: [`$$${vectorInput}`, 0] },
+			`$$${vectorInput}`,
+			UNKNOWN_VECTOR_SCORE,
+		],
+	}
+	const text = `$$${textInput}`
+	return {
+		$add: [
+			vector,
+			{
+				$multiply: [
+					TEXT_BONUS_SHARE,
+					{ $subtract: [1, vector] },
+					{ $divide: [text, { $add: [text, TEXT_BONUS_MIDPOINT] }] },
+				],
+			},
+		],
+	}
+}
+
+/** The same scale for a hit that only a text search found. */
+export function textOnlyScore(textScore: number): number {
+	return (
+		UNKNOWN_VECTOR_SCORE +
+		TEXT_BONUS_SHARE *
+			(1 - UNKNOWN_VECTOR_SCORE) *
+			(textScore / (textScore + TEXT_BONUS_MIDPOINT))
+	)
+}
 
 // ---------------------------------------------------------------------------
 // Reciprocal Rank Fusion (RRF) scoring
@@ -40,92 +89,110 @@ export function rrfScore(rank: number, k: number = DEFAULT_RRF_K): number {
 }
 
 // ---------------------------------------------------------------------------
-// Score normalization utilities
+// Turns keep their places
 // ---------------------------------------------------------------------------
 
-/**
- * Normalize a vector search score (cosine similarity).
- *
- * Cosine similarity from $vectorSearch is already in [0,1] range,
- * but we clamp to handle edge cases and non-finite values.
- */
-export function normalizeVectorScore(score: number): number {
-	if (!Number.isFinite(score)) {
-		return score > 0 ? 1.0 : 0.0
-	}
-	return Math.max(0, Math.min(1, score))
+const TOP_RESULTS = 10
+const MAX_TOP_NON_TURNS = 3
+
+function isConversationTurn(result: MemorySearchResult): boolean {
+	// Graph relations and episode summaries carry source "conversation" but
+	// are not turns.
+	return (
+		result.source === "conversation" &&
+		!result.path.startsWith("relation:") &&
+		!result.path.startsWith("episode:")
+	)
 }
 
 /**
- * Normalize a BM25/TF-IDF text search score from [0, inf) to [0, 1].
- *
- * Uses a sigmoid-like function: `score / (score + k)` where k controls
- * the midpoint. With k=5, a BM25 score of 5 maps to 0.5.
- *
- * This provides a smooth, monotonically increasing mapping that:
- * - Maps 0 to 0
- * - Approaches 1 for very high scores
- * - Has a reasonable midpoint for typical BM25 scores (range 1-20)
+ * At most 3 of the top 10 are not conversation turns. The rest are deferred,
+ * not dropped: they follow in score order, so places no turn can take are
+ * still filled and a list of one kind keeps its order.
  */
-export function normalizeBM25Score(score: number, k: number = 5): number {
-	if (!Number.isFinite(score) || score < 0) {
-		return 0
-	}
-	return score / (score + k)
-}
-
-// ---------------------------------------------------------------------------
-// Cross-source score normalization
-// ---------------------------------------------------------------------------
-
-/**
- * Normalize search results to [0,1] range based on the search method that
- * produced them.
- *
- * This is the key function for fixing the score normalization gap (F23).
- * Different search methods produce scores on different scales:
- * - vector ($vectorSearch): cosine similarity [0, 1]
- * - text ($search): BM25 [0, inf)
- * - hybrid ($rankFusion/$scoreFusion): depends on fusion method
- * - structured: same as vector
- * - kb: same as vector
- *
- * After normalization, results from all methods can be merged and sorted
- * on a common [0,1] scale.
- */
-export function normalizeSearchResults(
+export function limitNonTurns(
 	results: MemorySearchResult[],
-	method: SearchMethod,
 ): MemorySearchResult[] {
-	if (results.length === 0) {
-		return []
+	const top: MemorySearchResult[] = []
+	const deferred: MemorySearchResult[] = []
+	let nonTurns = 0
+	for (const result of results) {
+		const turn = isConversationTurn(result)
+		if (top.length < TOP_RESULTS && (turn || nonTurns < MAX_TOP_NON_TURNS)) {
+			top.push(result)
+			if (!turn) nonTurns++
+		} else {
+			deferred.push(result)
+		}
 	}
-
-	const normalizer = getNormalizer(method)
-
-	return results.map((r) => ({
-		...r,
-		score: normalizer(r.score),
-	}))
+	return [...top, ...deferred]
 }
 
-function getNormalizer(method: SearchMethod): (score: number) => number {
-	switch (method) {
-		case "vector":
-		case "structured":
-		case "kb":
-			// These use $vectorSearch or server-side fusion, scores are [0,1]-ish
-			return normalizeVectorScore
-		case "text":
-			// BM25 scores are unbounded [0, inf)
-			return normalizeBM25Score
-		case "hybrid":
-			// Every hybrid producer reports in ~[0,1] by the time results reach
-			// here: $scoreFusion normalizes with sigmoid and hybridSearchRankFusion
-			// divides raw $rankFusion output by sum(weights)/61 at the source.
-			// Rescaling again here would be a second, wrong division — clamp only.
-			return normalizeVectorScore
-		default:
-			return normalizeVectorScore
+const MAX_REQUESTED_PLACES = 3
+
+/** The requested lanes that returned a hit, by hit identity. */
+export type RequestedLanes = Map<string, Set<string>>
+
+/**
+ * Keyed by the results array of one search, so the executor can read it and no
+ * marker reaches a caller on a result.
+ */
+export const requestedLanesByResults = new WeakMap<
+	MemorySearchResult[],
+	RequestedLanes
+>()
+
+/**
+ * Gives each requested lane with no hit in the served list a place for its best
+ * hit, lane by lane, then second and third hits while places are left. Those
+ * hits stand outside the cap on non-turns, and a limit of 1 gives up nothing.
+ */
+export function keepRequestedPlaces(params: {
+	served: MemorySearchResult[]
+	ranked: MemorySearchResult[]
+	lanes: RequestedLanes
+	maxResults: number
+}): MemorySearchResult[] {
+	const places = Math.min(
+		MAX_REQUESTED_PLACES,
+		Math.max(1, Math.floor(params.maxResults / 3)),
+		params.maxResults - 1,
+	)
+	const lanesOf = (result: MemorySearchResult) =>
+		params.lanes.get(searchResultIdentityKey(result)) ?? []
+	const shown = new Set<string>()
+	// The first served hit of each lane, which the cut must not remove.
+	const only = new Set<MemorySearchResult>()
+	for (const result of params.served) {
+		for (const lane of lanesOf(result)) {
+			if (shown.has(lane)) continue
+			shown.add(lane)
+			only.add(result)
+		}
 	}
+	const waiting = new Map<string, MemorySearchResult[]>()
+	for (const result of params.ranked) {
+		for (const lane of lanesOf(result)) {
+			if (shown.has(lane)) continue
+			const hits = waiting.get(lane)
+			if (hits) hits.push(result)
+			else waiting.set(lane, [result])
+		}
+	}
+	const taken = new Set<MemorySearchResult>()
+	for (let turn = 0; turn < places; turn++) {
+		for (const hits of waiting.values()) {
+			const hit = hits[turn]
+			if (hit && taken.size < places) taken.add(hit)
+		}
+	}
+	if (taken.size === 0) return params.served
+	const room = params.maxResults - taken.size
+	// The first served hit always stays, ahead of any lane's only hit.
+	const kept = new Set([...params.served.slice(0, 1), ...only].slice(0, room))
+	for (const result of params.served) {
+		if (kept.size >= room) break
+		kept.add(result)
+	}
+	return [...params.served.filter((result) => kept.has(result)), ...taken]
 }

@@ -15,7 +15,6 @@ function _benchmarkCost(
 		operation:
 			| "rerank"
 			| "enrichment"
-			| "query-decomposition"
 			| "answer-generation"
 			| "answer-judge"
 			| "decoy-judge"
@@ -46,14 +45,10 @@ function _benchmarkCost(
 	}
 }
 
-function _benchmarkRunContext(
-	retrievalLane: "native" | "raw-session" = "native",
-) {
+function _benchmarkRunContext() {
 	return createBenchmarkRunContext({
-		runId: `run-${retrievalLane}`,
+		runId: "run-native",
 		configuration: {
-			executionProfile: "diagnostic",
-			retrievalLane,
 			maxResults: 50,
 			minScore: 0.01,
 			settings: { numCandidates: 500, fusionMethod: "rankFusion" },
@@ -857,7 +852,6 @@ describe("mongodb benchmark runner", () => {
 	it("labels the native lane canonical under the flattened attribution projection", () => {
 		const summary = summarizeBenchmarkExecutions({
 			datasetKind: "longmemeval",
-			retrievalLane: "native",
 			executions: [
 				evaluateRankingCase({
 					results: [makeResult({ path: "a", score: 0.9, sessionId: "s1" })],
@@ -876,28 +870,6 @@ describe("mongodb benchmark runner", () => {
 		})
 		expect(summary.officialMetrics?.longMemEval?.retrievalCases).toBe(1)
 		expect(summary.officialMetrics?.longMemEval?.projectionFailureCases).toBe(0)
-	})
-
-	it("keeps the raw-session lane on the one-document-one-label projection", () => {
-		const summary = summarizeBenchmarkExecutions({
-			datasetKind: "longmemeval",
-			retrievalLane: "raw-session",
-			executions: [
-				evaluateRankingCase({
-					results: [makeResult({ path: "a", score: 0.9, sessionId: "s1" })],
-					latencyMs: 1,
-					relevantSessionIds: ["s1"],
-					resolveSessionIds: (result) =>
-						result.sessionId ? [result.sessionId] : [],
-					datasetKind: "longmemeval",
-				}),
-			],
-		})
-
-		expect(summary.officialMetrics?.longMemEval?.evaluator).toMatchObject({
-			candidateProjection: "one-session-document-one-label",
-			comparability: "canonical",
-		})
 	})
 
 	it("summarizes executions with question-type breakdown", () => {

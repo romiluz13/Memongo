@@ -12,7 +12,6 @@ import {
 } from "./mongodb-benchmark-dataset.js"
 import { sameAdapterDiagnosticTotals } from "./benchmark-adapter-diagnostics.js"
 import {
-	endOfBenchmarkUtcDay,
 	normalizeBenchmarkConversationTimestamps,
 	requireBenchmarkTimestamp,
 } from "./benchmark-timestamp.js"
@@ -32,13 +31,9 @@ import {
 	assertBenchmarkRunConfiguration,
 	collectBenchmarkTenantStorage,
 	resolveDatasetSha256,
-	resolveBenchmarkRetrievalLane,
-	resolveBenchmarkExecutionProfile,
 	percentile50And95,
 } from "./benchmark-parity-envelope.js"
 import type {
-	BenchmarkExecutionProfile,
-	BenchmarkRetrievalLane,
 	BenchmarkRunContext,
 	BenchmarkRunConfiguration,
 } from "./benchmark-parity-envelope.js"
@@ -114,26 +109,10 @@ import {
 	summarizeOfficialBenchmarkQaRun,
 } from "./longmemeval-official-scoring.js"
 import type { OfficialQaContext } from "./longmemeval-official-scoring.js"
-import {
-	isExtractionLlmDisabled,
-	resolveEnrichmentMode,
-	resolveEnrichmentStrictMode,
-	resolveEnrichmentProvider,
-	enrichSessionsWithLLM,
-} from "../../packages/memory-engine/src/mongodb-llm-enrichment.js"
-import {
-	benchmarkAnswerModelName,
-	resolveBenchmarkAnswerProvider,
-} from "./benchmark-answer-provider.js"
 import { MongoDBManagerBenchmarkScenarioOps } from "./mongodb-manager-benchmark-scenario.js"
 import type { BenchmarkReadinessSkip } from "./mongodb-manager-benchmark-scenario.js"
 import type { MongoDBManagerHost } from "../../packages/memory-engine/src/mongodb-manager-host.js"
 import { MongoDBMemoryManager } from "../../packages/memory-engine/src/mongodb-manager.js"
-import {
-	resolveDecompositionMode,
-	decomposeQuery,
-	mergeMultiQueryResults,
-} from "../../packages/memory-engine/src/mongodb-query-decomposition.js"
 import type {
 	RelevanceReport,
 	RelevanceSampleState,
@@ -145,22 +124,7 @@ import {
 	summarizeBenchmarkCases,
 	type RelevanceBenchmarkResult,
 } from "./benchmark-relevance.js"
-import {
-	chunksCollection,
-	sessionChunksCollection,
-} from "../../packages/memory-engine/src/mongodb-schema.js"
-import { resolveScopeRef } from "../../packages/memory-engine/src/mongodb-scope.js"
 import { isBenchmarkStrictMode } from "../../packages/memory-engine/src/mongodb-search-ranking.js"
-import {
-	resolveSessionEvidenceMode,
-	resolveSessionEvidenceExpiresAt,
-	writeSessionEvidenceOptionA,
-	writeSessionEvidenceOptionB,
-} from "../../packages/memory-engine/src/mongodb-session-evidence.js"
-import {
-	resolveUserfactEvidenceMode,
-	writeUserfactEvidence,
-} from "../../packages/memory-engine/src/mongodb-userfact-evidence.js"
 import type {
 	BenchmarkE2eQaEnvelope,
 	BenchmarkQualityThresholds,
@@ -256,11 +220,6 @@ export function parseBenchmarkTurnTimestamp(
 				sessionIndex: null,
 				turnIndex: null,
 			})
-}
-
-/** Same-day sessions remain eligible; the cutoff uses the parser's UTC calendar. */
-export function endOfBenchmarkQuestionDay(date: Date): Date {
-	return endOfBenchmarkUtcDay(date)
 }
 
 export function buildBenchmarkReplayMetadata(params: {
@@ -390,7 +349,6 @@ export class MongoDBManagerBenchmarkOps {
 			version: string | null
 			stage: "post-fusion" | "pre-fusion" | "none"
 		}
-		retrievalLane?: BenchmarkRetrievalLane
 		qualityThresholds?: BenchmarkQualityThresholds
 		/**
 		 * #70: real outcome of the conversation-recall regression suite executed
@@ -401,13 +359,6 @@ export class MongoDBManagerBenchmarkOps {
 			status: "passed" | "failed"
 			evidence: string
 		}
-		/**
-		 * Defaults to "shipped". Pass "diagnostic" to opt into the augmented
-		 * corpus (evidence documents + LLM enrichment) that the shipped pipeline
-		 * never writes — a diagnostic number must never be published as a
-		 * product number.
-		 */
-		executionProfile?: BenchmarkExecutionProfile
 		checkpointPath?: string
 		resume?: boolean
 	}): Promise<RelevanceBenchmarkResult> {
@@ -438,14 +389,6 @@ export class MongoDBManagerBenchmarkOps {
 					datasetSha256,
 				})
 			: undefined
-		const retrievalLane = resolveBenchmarkRetrievalLane(
-			params?.retrievalLane ?? process.env.MEMONGO_BENCHMARK_RETRIEVAL_LANE,
-		)
-		if (qualityThresholds && retrievalLane !== "native") {
-			throw new Error(
-				"publication quality contracts require the shipped native retrieval lane",
-			)
-		}
 		if (qualityThresholds && maxResults < 50) {
 			throw new Error(
 				"publication quality contracts require maxResults >= 50 so @50 metrics use a complete candidate budget",
@@ -458,14 +401,7 @@ export class MongoDBManagerBenchmarkOps {
 				"publication quality contracts cannot run paired arms: unset MEMONGO_BENCHMARK_ARMS",
 			)
 		}
-		const executionProfile = resolveBenchmarkExecutionProfile({
-			requested: params?.executionProfile,
-			retrievalLane,
-			hasQualityContract: Boolean(qualityThresholds),
-		})
 		const runConfiguration = this.snapshotBenchmarkRunConfiguration({
-			executionProfile,
-			retrievalLane,
 			maxResults,
 			minScore,
 			qualityContractId: qualityThresholds?.contractId,
@@ -504,7 +440,6 @@ export class MongoDBManagerBenchmarkOps {
 			const parity = await this.buildBenchmarkParityBundle({
 				datasetPath: resolvedDatasetPath,
 				datasetKind: legacy.result.datasetKind,
-				retrievalLane,
 				datasetSha256Override: params?.datasetSha256,
 				latencySamples: legacy.latencySamples,
 				runContext,
@@ -548,7 +483,6 @@ export class MongoDBManagerBenchmarkOps {
 			const parity = await this.buildBenchmarkParityBundle({
 				datasetPath: resolvedDatasetPath,
 				datasetKind: legacy.result.datasetKind,
-				retrievalLane,
 				datasetSha256Override: params?.datasetSha256,
 				latencySamples: legacy.latencySamples,
 				runContext,
@@ -593,8 +527,6 @@ export class MongoDBManagerBenchmarkOps {
 			datasetVersion,
 			maxResults,
 			minScore,
-			retrievalLane,
-			executionProfile,
 			publicationRun: Boolean(qualityThresholds),
 			checkpointPath,
 			resumeCheckpoint,
@@ -606,7 +538,6 @@ export class MongoDBManagerBenchmarkOps {
 		const parity = await this.buildBenchmarkParityBundle({
 			datasetPath: resolvedDatasetPath,
 			datasetKind: scenario.result.datasetKind,
-			retrievalLane,
 			datasetSha256Override: params?.datasetSha256,
 			latencySamples: scenario.latencySamples,
 			runContext,
@@ -642,7 +573,6 @@ export class MongoDBManagerBenchmarkOps {
 	async buildBenchmarkParityBundle(params: {
 		datasetPath: string
 		datasetKind?: MemoryBenchmarkDatasetKind | "legacy-query"
-		retrievalLane?: BenchmarkRetrievalLane
 		datasetSha256Override?: string
 		latencySamples: number[]
 		runContext: BenchmarkRunContext
@@ -656,7 +586,6 @@ export class MongoDBManagerBenchmarkOps {
 		cost: import("../../packages/memory-engine/src/types.js").BenchmarkCostAccounting
 	}> {
 		const mongoCfg = this.host.config.mongodb!
-		const retrievalLane = params.retrievalLane ?? "native"
 		const qualityContractId =
 			typeof params.runContext.configuration.settings.qualityContractId ===
 			"string"
@@ -670,8 +599,6 @@ export class MongoDBManagerBenchmarkOps {
 		assertBenchmarkRunConfiguration(
 			params.runContext,
 			this.snapshotBenchmarkRunConfiguration({
-				executionProfile: params.runContext.configuration.executionProfile,
-				retrievalLane: params.runContext.configuration.retrievalLane,
 				maxResults: params.runContext.configuration.maxResults,
 				minScore: params.runContext.configuration.minScore,
 				qualityContractId,
@@ -680,16 +607,12 @@ export class MongoDBManagerBenchmarkOps {
 		)
 		return await projectBenchmarkParityFields({
 			db: this.host.db,
-			collectionName:
-				retrievalLane === "raw-session"
-					? `${this.host.prefix}session_chunks`
-					: `${this.host.prefix}events`,
+			collectionName: `${this.host.prefix}events`,
 			collectionNames: BENCHMARK_SCENARIO_COLLECTION_SUFFIXES.map(
 				(suffix) => `${this.host.prefix}${suffix}`,
 			),
 			datasetPath: params.datasetPath,
 			datasetKind: params.datasetKind,
-			retrievalLane,
 			datasetSha256Override: params.datasetSha256Override,
 			mongoEmbeddingConfig: {
 				numDimensions: mongoCfg.numDimensions,
@@ -834,8 +757,6 @@ export class MongoDBManagerBenchmarkOps {
 		datasetVersion: string
 		maxResults: number
 		minScore: number
-		retrievalLane?: BenchmarkRetrievalLane
-		executionProfile?: "shipped" | "diagnostic"
 		publicationRun?: boolean
 		checkpointPath?: string
 		resumeCheckpoint?: BenchmarkCheckpoint
@@ -856,28 +777,25 @@ export class MongoDBManagerBenchmarkOps {
 		storage: BenchmarkTenantStorageMeasurement
 	}> {
 		const scenarios = params.dataset.scenarios ?? []
-		const normalizedConversations = scenarios.map((scenario) =>
+		// Rejects a malformed turn timestamp before anything is ingested.
+		for (const scenario of scenarios) {
 			normalizeBenchmarkConversationTimestamps(
 				scenario.conversations,
 				params.dataset.datasetKind,
-			),
-		)
-		const questionDates = new WeakMap<object, Date>()
+			)
+		}
 		for (const [index, scenario] of scenarios.entries())
 			for (const evaluation of scenario.evaluations) {
 				if (evaluation.metadata?.questionDate !== undefined)
-					questionDates.set(
-						evaluation,
-						requireBenchmarkTimestamp(
-							params.dataset.datasetKind,
-							evaluation.metadata.questionDate,
-							{
-								field: "question_date",
-								conversationIndex: index,
-								sessionIndex: null,
-								turnIndex: null,
-							},
-						),
+					requireBenchmarkTimestamp(
+						params.dataset.datasetKind,
+						evaluation.metadata.questionDate,
+						{
+							field: "question_date",
+							conversationIndex: index,
+							sessionIndex: null,
+							turnIndex: null,
+						},
 					)
 			}
 		if (
@@ -932,13 +850,6 @@ export class MongoDBManagerBenchmarkOps {
 		if (armRuns) {
 			assertArmsRunnable({
 				datasetKind: params.dataset.datasetKind,
-				retrievalLane: params.retrievalLane,
-				queryDecomposition:
-					params.executionProfile !== "shipped" &&
-					resolveDecompositionMode(
-						process.env.MEMONGO_QUERY_DECOMPOSITION_MODE,
-					) === "enabled",
-				scenarios,
 			})
 			const setup = resolveJudgedAnswerSetup(process.env)
 			if ("reason" in setup) {
@@ -966,7 +877,6 @@ export class MongoDBManagerBenchmarkOps {
 			BenchmarkScenarioCleanupReport["scenarios"][number]
 		>()
 		const runToken = randomUUID().slice(0, 8)
-		const rawSessionLane = params.retrievalLane === "raw-session"
 		// C-039: QA material for LLM-judged answer accuracy, captured from the
 		// pass-0 (gate) retrieval loop — the same results the published
 		// retrieval metrics are computed from, so the answer half and the
@@ -1330,7 +1240,6 @@ export class MongoDBManagerBenchmarkOps {
 					totalScenarios: scenarios.length,
 					conversations: scenario.conversations.length,
 					evaluations: scenario.evaluations.length,
-					retrievalLane: params.retrievalLane ?? "native",
 				})
 				if (scenario.conversations.length > 0) {
 					const scenarioAgentId = `benchmark-${this.host.agentId}-${runToken}-${createHash("sha256").update(`${index}:${scenario.scenarioId}`).digest("hex").slice(0, 12)}`
@@ -1345,38 +1254,22 @@ export class MongoDBManagerBenchmarkOps {
 					scenarioManager = createdManager as unknown as MongoDBManagerHost
 					closeScenarioManager = () => createdManager.close()
 					scenarioOps = new MongoDBManagerBenchmarkOps(scenarioManager)
-					const scenarioIngest =
-						params.executionProfile !== "shipped" &&
-						scenarioOps.shouldUseBenchmarkFastIngest()
-							? await scenarioOps.fastIngestBenchmarkConversations({
-									datasetPath: params.datasetPath,
-									datasetName: params.dataset.name,
-									datasetKind: params.dataset.datasetKind,
-									conversations: scenario.conversations,
-									scope: "agent",
-									metadata: {
-										benchmarkDatasetKind:
-											params.dataset.datasetKind ?? "generic",
-										benchmarkScenarioId: scenario.scenarioId,
-									},
-								})
-							: await ingestBenchmarkConversations({
-									datasetPath: params.datasetPath,
-									datasetName: params.dataset.name,
-									datasetKind: params.dataset.datasetKind,
-									conversations: scenario.conversations,
-									scope: "agent",
-									metadata: {
-										benchmarkDatasetKind:
-											params.dataset.datasetKind ?? "generic",
-										benchmarkScenarioId: scenario.scenarioId,
-									},
-									writeTurns: async (turns) =>
-										scenarioManager.writeConversationEventsBatch(
-											turns,
-											params.runContext,
-										),
-								})
+					const scenarioIngest = await ingestBenchmarkConversations({
+						datasetPath: params.datasetPath,
+						datasetName: params.dataset.name,
+						datasetKind: params.dataset.datasetKind,
+						conversations: scenario.conversations,
+						scope: "agent",
+						metadata: {
+							benchmarkDatasetKind: params.dataset.datasetKind ?? "generic",
+							benchmarkScenarioId: scenario.scenarioId,
+						},
+						writeTurns: async (turns) =>
+							scenarioManager.writeConversationEventsBatch(
+								turns,
+								params.runContext,
+							),
+					})
 					ingest.conversationsIngested += scenarioIngest.conversationsIngested
 					ingest.turnsIngested += scenarioIngest.turnsIngested
 					ingest.skippedConversations += scenarioIngest.skippedConversations
@@ -1405,343 +1298,11 @@ export class MongoDBManagerBenchmarkOps {
 						() => this.listBenchmarkEventEvidence(scenarioManager.agentId),
 					)
 
-					// Session evidence: create session-level documents for retrieval
-					const sessionEvidenceMode = resolveSessionEvidenceMode(
-						process.env.MEMONGO_SESSION_EVIDENCE_MODE,
-					)
-					const effectiveSessionEvidenceMode =
-						params.executionProfile === "shipped"
-							? "none"
-							: rawSessionLane
-								? "B"
-								: sessionEvidenceMode
-					const userfactEvidenceMode =
-						params.executionProfile === "shipped"
-							? "none"
-							: resolveUserfactEvidenceMode(
-									process.env.MEMONGO_USERFACT_EVIDENCE_MODE,
-									process.env.MEMONGO_PREFERENCE_EVIDENCE_MODE,
-								)
-					const enrichmentMode =
-						params.executionProfile === "shipped"
-							? "none"
-							: resolveEnrichmentMode(process.env.MEMONGO_LLM_ENRICHMENT_MODE)
-					let sessionEvidenceDocsWritten = 0
-					let sessionEventCount = 0
-					if (
-						effectiveSessionEvidenceMode !== "none" ||
-						(!rawSessionLane &&
-							(userfactEvidenceMode === "enabled" || enrichmentMode !== "none"))
-					) {
-						try {
-							// Invert eventId->sessionId to sessionId->[eventIds]
-							const sessionEventMap = new Map<string, string[]>()
-							for (const [eventId, sessionId] of eventEvidence.sessionIds) {
-								const existing = sessionEventMap.get(sessionId)
-								if (existing) {
-									existing.push(eventId)
-								} else {
-									sessionEventMap.set(sessionId, [eventId])
-								}
-							}
-							sessionEventCount = sessionEventMap.size
-							const scopeRef = resolveScopeRef({
-								scope: "agent",
-								agentId: scenarioManager.agentId,
-							})
-							// C-005: session-evidence docs embed their source
-							// events, so they inherit the latest source-event
-							// expiry and expire with them (TTL index + read
-							// guard). Sessions with a never-expiring event stay
-							// permanent.
-							const sessionExpiresAt = await resolveSessionEvidenceExpiresAt({
-								db: this.host.db,
-								prefix: this.host.prefix,
-								agentId: scenarioManager.agentId,
-								scope: "agent",
-								scopeRef,
-								sessionEventMap,
-							})
-
-							if (effectiveSessionEvidenceMode === "A") {
-								await writeSessionEvidenceOptionA({
-									chunksCollection: chunksCollection(
-										this.host.db,
-										this.host.prefix,
-									),
-									conversations: normalizedConversations[index],
-									agentId: scenarioManager.agentId,
-									scope: "agent",
-									scopeRef,
-									eventIds: sessionEventMap,
-									sessionExpiresAt,
-								})
-							} else if (effectiveSessionEvidenceMode === "B") {
-								sessionEvidenceDocsWritten = await writeSessionEvidenceOptionB({
-									sessionChunksCollection: sessionChunksCollection(
-										this.host.db,
-										this.host.prefix,
-									),
-									conversations: normalizedConversations[index],
-									agentId: scenarioManager.agentId,
-									scope: "agent",
-									scopeRef,
-									eventIds: sessionEventMap,
-									sessionExpiresAt,
-								})
-							}
-
-							// LLM enrichment: replaces regex userfact when available.
-							// B1: MEMONGO_EXTRACTION_LLM=off skips ingest-time LLM
-							// extraction entirely (the B20 ablation) without
-							// unsetting the enrichment env the answerer may share.
-							const enrichmentProvider =
-								!rawSessionLane &&
-								enrichmentMode !== "none" &&
-								!isExtractionLlmDisabled(process.env)
-									? resolveEnrichmentProvider(process.env)
-									: null
-							const enrichmentStrict =
-								!rawSessionLane &&
-								resolveEnrichmentStrictMode(
-									process.env.MEMONGO_LLM_ENRICHMENT_STRICT,
-								)
-
-							if (
-								!rawSessionLane &&
-								enrichmentMode !== "none" &&
-								enrichmentStrict &&
-								!enrichmentProvider
-							) {
-								if (isExtractionLlmDisabled(process.env)) {
-									throw new Error(
-										"MEMONGO_LLM_ENRICHMENT_STRICT cannot be combined with MEMONGO_EXTRACTION_LLM=off: strict mode requires the extraction LLM",
-									)
-								}
-								throw new Error(
-									"MEMONGO_LLM_ENRICHMENT_STRICT requires a configured LLM enrichment provider",
-								)
-							}
-
-							if (enrichmentProvider && enrichmentMode !== "none") {
-								try {
-									const enrichmentModel =
-										process.env.MEMONGO_ENRICHMENT_MODEL?.trim() ?? ""
-									const enrichmentConcurrencyValue = Number(
-										process.env.MEMONGO_ENRICHMENT_CONCURRENCY,
-									)
-									const enrichmentConcurrency =
-										Number.isFinite(enrichmentConcurrencyValue) &&
-										enrichmentConcurrencyValue > 0
-											? Math.min(10, Math.floor(enrichmentConcurrencyValue))
-											: undefined
-									const enrichResult = await enrichSessionsWithLLM({
-										provider: enrichmentProvider,
-										model: enrichmentModel,
-										mode: enrichmentMode,
-										conversations: scenario.conversations,
-										agentId: scenarioManager.agentId,
-										scope: "agent",
-										scopeRef,
-										eventIds: sessionEventMap,
-										concurrency: enrichmentConcurrency,
-										onProviderCall: (outcome) => {
-											const accounting = params.runContext.accounting
-											const metadata = {
-												provider: enrichmentProvider.name,
-												model: enrichmentModel,
-											}
-											if (outcome === "attempted") {
-												accounting.recordAttempt("enrichment", metadata)
-											} else if (outcome === "succeeded") {
-												accounting.recordSuccess("enrichment", metadata)
-											} else {
-												accounting.recordFailure("enrichment", metadata)
-											}
-										},
-									})
-									// Write LLM-produced userfact docs (replace regex)
-									if (enrichResult.userfactDocs.length > 0) {
-										await chunksCollection(
-											this.host.db,
-											this.host.prefix,
-										).insertMany(enrichResult.userfactDocs)
-									}
-									// Write QA evidence docs
-									if (enrichResult.qaDocs.length > 0) {
-										await chunksCollection(
-											this.host.db,
-											this.host.prefix,
-										).insertMany(enrichResult.qaDocs)
-									}
-									// Fall back to regex for sessions where LLM failed
-									if (
-										enrichResult.failedSessionIds.length > 0 &&
-										enrichmentStrict
-									) {
-										throw new Error(
-											`LLM enrichment failed for ${enrichResult.sessionsFailed} sessions: ${JSON.stringify(enrichResult.failureSamples)}`,
-										)
-									}
-									if (
-										enrichResult.failedSessionIds.length > 0 &&
-										userfactEvidenceMode === "enabled"
-									) {
-										log.warn(
-											"LLM enrichment partial failure, falling back to regex for failed sessions",
-											{
-												scenarioId: scenario.scenarioId,
-												sessionsEnriched: enrichResult.sessionsEnriched,
-												sessionsFailed: enrichResult.sessionsFailed,
-												failedSessionIds: enrichResult.failedSessionIds,
-												failureSamples: enrichResult.failureSamples,
-											},
-										)
-										const failedSet = new Set(enrichResult.failedSessionIds)
-										const failedConversations = scenario.conversations.filter(
-											(c) => c.sessionId && failedSet.has(c.sessionId),
-										)
-										if (failedConversations.length > 0) {
-											await writeUserfactEvidence({
-												chunksCollection: chunksCollection(
-													this.host.db,
-													this.host.prefix,
-												),
-												conversations: failedConversations,
-												agentId: scenarioManager.agentId,
-												scope: "agent",
-												scopeRef,
-												eventIds: sessionEventMap,
-											})
-										}
-									}
-								} catch (err) {
-									if (enrichmentStrict) {
-										throw err
-									}
-									log.warn("LLM enrichment failed, falling back to regex", {
-										scenarioId: scenario.scenarioId,
-										error: err instanceof Error ? err.message : String(err),
-									})
-									// Full fallback to regex userfact extraction
-									if (userfactEvidenceMode === "enabled") {
-										await writeUserfactEvidence({
-											chunksCollection: chunksCollection(
-												this.host.db,
-												this.host.prefix,
-											),
-											conversations: scenario.conversations,
-											agentId: scenarioManager.agentId,
-											scope: "agent",
-											scopeRef,
-											eventIds: sessionEventMap,
-										})
-									}
-								}
-							} else if (
-								!rawSessionLane &&
-								userfactEvidenceMode === "enabled"
-							) {
-								// No LLM provider: use regex extraction
-								await writeUserfactEvidence({
-									chunksCollection: chunksCollection(
-										this.host.db,
-										this.host.prefix,
-									),
-									conversations: normalizedConversations[index],
-									agentId: scenarioManager.agentId,
-									scope: "agent",
-									scopeRef,
-									eventIds: sessionEventMap,
-								})
-							}
-						} catch (err) {
-							log.warn("benchmark evidence creation failed", {
-								sessionMode: effectiveSessionEvidenceMode,
-								userfactMode: userfactEvidenceMode,
-								scenarioId: scenario.scenarioId,
-								error: err instanceof Error ? err.message : String(err),
-							})
-							if (isBenchmarkStrictMode()) {
-								const message = err instanceof Error ? err.message : String(err)
-								throw new Error(
-									`benchmark evidence creation failed in strict mode: scenario=${scenario.scenarioId}: ${message}`,
-								)
-							}
-						}
-						// Allow auto-embed to index enrichment docs before evaluation.
-						// MongoDB auto-embed is eventually consistent — mongot processes
-						// docs async via change streams + Voyage API. Empirically 5-15s
-						// for ~40 docs on Atlas Local. Fixed delay + write queue settle.
-						await this.settleBenchmarkScenarioManager(scenarioManager)
-						const [chunkEvidenceCount, sessionEvidenceCount] =
-							await Promise.all([
-								chunksCollection(this.host.db, this.host.prefix).countDocuments(
-									{
-										agentId: scenarioManager.agentId,
-										source: {
-											$in: [
-												"session-evidence",
-												"userfact-evidence",
-												"qa-evidence",
-											],
-										},
-									},
-								),
-								sessionChunksCollection(
-									this.host.db,
-									this.host.prefix,
-								).countDocuments({
-									agentId: scenarioManager.agentId,
-									source: "session-evidence",
-								}),
-							])
-						const evidenceCount = chunkEvidenceCount + sessionEvidenceCount
-						if (rawSessionLane) {
-							const nonAbstentionEvaluations = scenario.evaluations.filter(
-								(evaluation) => !evaluation.abstention,
-							).length
-							if (
-								nonAbstentionEvaluations > 0 &&
-								sessionEvidenceDocsWritten === 0
-							) {
-								throw new Error(
-									`raw-session benchmark evidence creation produced zero session documents: scenario=${scenario.scenarioId} agentId=${scenarioManager.agentId} conversations=${scenario.conversations.length} nonAbstentionEvaluations=${nonAbstentionEvaluations}`,
-								)
-							}
-							if (sessionEvidenceCount < sessionEvidenceDocsWritten) {
-								throw new Error(
-									`raw-session benchmark session_chunks persistence mismatch: scenario=${scenario.scenarioId} agentId=${scenarioManager.agentId} written=${sessionEvidenceDocsWritten} persisted=${sessionEvidenceCount}`,
-								)
-							}
-							log.info("raw-session benchmark evidence ready", {
-								scenarioId: scenario.scenarioId,
-								agentId: scenarioManager.agentId,
-								writtenSessionDocs: sessionEvidenceDocsWritten,
-								persistedSessionDocs: sessionEvidenceCount,
-								sessionEventCount,
-								nonAbstentionEvaluations,
-							})
-						}
-						if (chunkEvidenceCount > 0 && !rawSessionLane) {
-							const settleMs =
-								Number(process.env.MEMONGO_EVIDENCE_SETTLE_MS) || 15_000
-							log.info(
-								`waiting ${settleMs}ms for auto-embed convergence (${chunkEvidenceCount} chunk evidence docs)`,
-								{
-									scenarioId: scenario.scenarioId,
-									evidenceCount: chunkEvidenceCount,
-								},
-							)
-							await new Promise((r) => setTimeout(r, settleMs))
-						}
-					}
 					await runForegroundRead(
 						`search convergence for ${scenario.scenarioId}`,
 						() =>
 							this.waitForBenchmarkSearchConvergence({
 								agentId: scenarioManager.agentId,
-								retrievalLane: params.retrievalLane,
 							}),
 					)
 				} else {
@@ -1766,172 +1327,22 @@ export class MongoDBManagerBenchmarkOps {
 						const passExecutions = armExecutionsByPass[pass]!
 						for (const evaluation of scenario.evaluations) {
 							const startedAt = Date.now()
-							const validQuestionDate = questionDates.get(evaluation)
-							// B3: search with the end of the question's calendar day (see
-							// endOfBenchmarkQuestionDay) so same-day answer sessions remain
-							// eligible under the engine's validAt guard.
-							const searchableQuestionDate = validQuestionDate
-								? endOfBenchmarkQuestionDay(validQuestionDate)
-								: undefined
 							try {
-								// Query decomposition: break preference-style queries into sub-queries
-								const decompositionMode = resolveDecompositionMode(
-									process.env.MEMONGO_QUERY_DECOMPOSITION_MODE,
-								)
-								const decompositionProvider =
-									decompositionMode === "enabled"
-										? resolveBenchmarkAnswerProvider(process.env)
-										: null
-
 								let results: MemorySearchResult[]
 								// #66: per-lane latency of the search that produced `results`.
 								// Only the plain search() path carries a lane breakdown.
 								let latencyByLane: Record<string, number> | undefined
-								let roundPartnerRequested = false
-
-								if (rawSessionLane) {
-									results = await runForegroundRead(
-										`raw-session search for ${evaluation.caseId}`,
-										() =>
-											scenarioOps.searchBenchmarkRawSession(evaluation.query, {
-												maxResults: params.maxResults,
-												minScore: params.minScore,
-											}),
-									)
-								} else if (
-									decompositionProvider &&
-									decompositionMode === "enabled" &&
-									params.executionProfile !== "shipped"
-								) {
-									// #66: decomposition sits outside search(), so its cost and the
-									// N sub-searches it fans out never reach the lane breakdown.
-									const decomposeStartedAt = Date.now()
-									const decomposed = await decomposeQuery({
-										provider: decompositionProvider,
-										// B1: decomposition is a query-side call in the answer
-										// pipeline, so it follows the benchmark answer provider,
-										// not the extraction provider.
-										model: benchmarkAnswerModelName(process.env),
-										query: evaluation.query,
-										questionType: evaluation.questionType,
-										onProviderCall: (outcome) => {
-											const accounting = params.runContext.accounting
-											const metadata = {
-												provider: decompositionProvider.name,
-												model: benchmarkAnswerModelName(process.env),
-											}
-											if (outcome === "attempted") {
-												accounting.recordAttempt(
-													"query-decomposition",
-													metadata,
-												)
-											} else if (outcome === "succeeded") {
-												accounting.recordSuccess(
-													"query-decomposition",
-													metadata,
-												)
-											} else {
-												accounting.recordFailure(
-													"query-decomposition",
-													metadata,
-												)
-											}
-										},
-									})
-									const decomposeMs = Date.now() - decomposeStartedAt
-									// Run each sub-query through the search pipeline
-									const subSearchStartedAt = Date.now()
-									const resultSets: MemorySearchResult[][] = []
-									for (const subQuery of decomposed.subQueries) {
-										const subResults = await runForegroundRead(
-											`decomposed search for ${evaluation.caseId}`,
-											() =>
-												scenarioManager.search(
-													subQuery,
-													{
-														maxResults: params.maxResults,
-														minScore: params.minScore,
-														questionDate: searchableQuestionDate,
-													},
-													params.runContext,
-												),
-										)
-										resultSets.push(subResults)
-									}
-									// Also run the original query to avoid losing good direct matches
-									const originalResults = await runForegroundRead(
-										`original decomposed search for ${evaluation.caseId}`,
-										() =>
-											scenarioManager.search(
-												evaluation.query,
-												{
-													maxResults: params.maxResults,
-													minScore: params.minScore,
-													questionDate: searchableQuestionDate,
-												},
-												params.runContext,
-											),
-									)
-									resultSets.push(originalResults)
-									latencyByLane = {
-										"phase:decompose": decomposeMs,
-										"phase:decompose-searches": Date.now() - subSearchStartedAt,
-									}
-									// Merge all result sets with RRF
-									results = mergeMultiQueryResults(
-										resultSets,
-										params.maxResults,
-									) as MemorySearchResult[]
-								} else {
-									const relevanceScope =
-										evaluation.sourceScope &&
-										scenarioManager.relevance &&
-										evaluation.sourceScope !== "all"
-											? evaluation.sourceScope
-											: undefined
-									roundPartnerRequested =
-										!relevanceScope && isReaderBudgetProtocol(qaProtocol)
-									results = relevanceScope
-										? (
-												await runForegroundRead(
-													`relevance search for ${evaluation.caseId}`,
-													() =>
-														scenarioManager.relevanceExplain({
-															query: evaluation.query,
-															sourceScope: relevanceScope,
-															maxResults: params.maxResults,
-															minScore: params.minScore,
-															deep: false,
-															questionDate: searchableQuestionDate,
-														}),
-												)
-											).results
-										: await runForegroundRead(
-												`search for ${evaluation.caseId}`,
-												() =>
-													scenarioManager.search(
-														evaluation.query,
-														{
-															maxResults: params.maxResults,
-															minScore: params.minScore,
-															questionDate: searchableQuestionDate,
-															onLaneLatency: (lanes) => {
-																latencyByLane = lanes
-															},
-															...(roundPartnerRequested
-																? { includeRoundPartner: true }
-																: {}),
-															...(armRun
-																? {
-																		sessionTurnRecall:
-																			armRun.arm.sessionTurnRecall,
-																	}
-																: {}),
-														},
-														params.runContext,
-													),
-											)
-								}
+								results = await runForegroundRead(
+									`search for ${evaluation.caseId}`,
+									() =>
+										scenarioManager.search(evaluation.query, {
+											maxResults: params.maxResults,
+											minScore: params.minScore,
+											onLaneLatency: (lanes) => {
+												latencyByLane = lanes
+											},
+										}),
+								)
 								passExecutions.push(
 									evaluateRankingCase({
 										caseId: evaluation.caseId,
@@ -2000,7 +1411,6 @@ export class MongoDBManagerBenchmarkOps {
 											? captureReaderUnits({
 													caseId: evaluation.caseId,
 													results,
-													roundPartnerRequested,
 													evidence: eventEvidence,
 													collectSourceEventIds: (result) =>
 														this.collectBenchmarkResultSourceEventIds(result),
@@ -2311,7 +1721,6 @@ export class MongoDBManagerBenchmarkOps {
 			summarizeBenchmarkExecutions({
 				datasetName: params.dataset.name,
 				datasetKind: params.dataset.datasetKind,
-				retrievalLane: params.retrievalLane,
 				scenarios: scenarios.length,
 				executions: passExecutions,
 				ingest,
@@ -2560,8 +1969,6 @@ export class MongoDBManagerBenchmarkOps {
 	// ---- Scenario-lifecycle delegations (P4.3 split) ----
 
 	snapshotBenchmarkRunConfiguration(params: {
-		executionProfile: "shipped" | "diagnostic"
-		retrievalLane: BenchmarkRetrievalLane
 		maxResults: number
 		minScore: number
 		qualityContractId?: string
@@ -2576,33 +1983,8 @@ export class MongoDBManagerBenchmarkOps {
 		return this.scenario.settleBenchmarkScenarioManager(manager)
 	}
 
-	shouldUseBenchmarkFastIngest(): boolean {
-		return this.scenario.shouldUseBenchmarkFastIngest()
-	}
-
-	async insertBenchmarkDocumentsInBatches(
-		collection: Collection<Document>,
-		docs: Document[],
-	): Promise<void> {
-		return this.scenario.insertBenchmarkDocumentsInBatches(collection, docs)
-	}
-
-	async fastIngestBenchmarkConversations(params: {
-		datasetPath: string
-		datasetName?: string
-		datasetKind?: MemoryBenchmarkDatasetKind
-		conversations: MemoryBenchmarkConversation[]
-		failedLines?: number
-		rejections?: MemoryConversationImportRejection[]
-		scope?: MemoryScope
-		metadata?: Record<string, unknown>
-	}): Promise<MemoryBenchmarkIngestResult> {
-		return this.scenario.fastIngestBenchmarkConversations(params)
-	}
-
 	async waitForBenchmarkSearchConvergence(params: {
 		agentId: string
-		retrievalLane?: BenchmarkRetrievalLane
 		scope?: MemoryScope
 		scopeRef?: string
 		sessionId?: string
@@ -2611,7 +1993,6 @@ export class MongoDBManagerBenchmarkOps {
 	}
 
 	async waitForBenchmarkSearchReadiness(params?: {
-		retrievalLane?: BenchmarkRetrievalLane
 		scope?: MemoryScope
 		scopeRef?: string
 		sessionId?: string
@@ -2765,15 +2146,5 @@ export class MongoDBManagerBenchmarkOps {
 
 	async buildBenchmarkDatasetVersion(datasetPath: string): Promise<string> {
 		return this.scenario.buildBenchmarkDatasetVersion(datasetPath)
-	}
-
-	async searchBenchmarkRawSession(
-		query: string,
-		opts: {
-			maxResults: number
-			minScore: number
-		},
-	): Promise<MemorySearchResult[]> {
-		return this.scenario.searchBenchmarkRawSession(query, opts)
 	}
 }

@@ -5,6 +5,7 @@ const manager = vi.hoisted(() => ({
 	searchDetailed: vi.fn(),
 	buildContextBundle: vi.fn(),
 	relevanceExplain: vi.fn(),
+	searchKB: vi.fn(),
 	synthesizeProfile: vi.fn(),
 	hydrateActiveSlate: vi.fn(),
 }))
@@ -34,6 +35,7 @@ import {
 	memongoBridgeGetState,
 	memongoBridgeRelevanceExplain,
 	memongoBridgeSearchDetailed,
+	memongoBridgeSearchKBWithDegradation,
 	memongoBridgeSearchWithDegradation,
 } from "./memongo-bridge.js"
 
@@ -49,6 +51,26 @@ describe("bridge KB authorization conduit", () => {
 		})
 		manager.synthesizeProfile.mockResolvedValue({})
 		manager.hydrateActiveSlate.mockResolvedValue(null)
+		manager.searchKB.mockResolvedValue([])
+	})
+
+	it("forwards the agent-documents decision to every document read", async () => {
+		const request = {
+			agentId: "agent-A",
+			query: "authorization probe",
+			kbAgentRefAllowed: true,
+		}
+
+		await memongoBridgeSearchWithDegradation(request)
+		await memongoBridgeSearchDetailed(request)
+		await memongoBridgeBuildContextBundle(request)
+		await memongoBridgeSearchKBWithDegradation(request)
+
+		const forwarded = expect.objectContaining({ kbAgentRefAllowed: true })
+		expect(manager.search).toHaveBeenCalledWith(request.query, forwarded)
+		expect(manager.searchDetailed).toHaveBeenCalledWith(forwarded)
+		expect(manager.buildContextBundle).toHaveBeenCalledWith(forwarded)
+		expect(manager.searchKB).toHaveBeenCalledWith(request.query, forwarded)
 	})
 
 	it("forwards the request-local restriction through every fresh literal", async () => {

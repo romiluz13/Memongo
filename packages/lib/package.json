@@ -1,6 +1,6 @@
 {
 	"name": "@memongo/lib",
-	"version": "3.0.2",
+	"version": "4.0.0",
 	"description": "Shared types and utilities for Memongo packages",
 	"type": "module",
 	"engines": {
@@ -38,6 +38,10 @@
 		"./types/memory": {
 			"types": "./dist/types.memory.d.ts",
 			"default": "./dist/types.memory.js"
+		},
+		"./user-identity": {
+			"types": "./dist/user-identity.d.ts",
+			"default": "./dist/user-identity.js"
 		}
 	},
 	"scripts": {

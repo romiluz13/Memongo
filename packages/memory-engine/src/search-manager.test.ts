@@ -77,11 +77,6 @@ function makeConfig(
 				timeoutMs: 5000,
 			},
 		},
-		queryRewriting: {
-			enabled: false,
-			method: "synonym-expansion" as const,
-			maxTokens: 128,
-		},
 		reranking: { temporalProximityBoost: 0.1 },
 		cache: {
 			enabled: true,

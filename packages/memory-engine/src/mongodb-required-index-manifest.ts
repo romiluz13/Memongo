@@ -12,12 +12,10 @@
 // under the improved strategies. Fields used by compound `equals`/`in`
 // filters stay `token`, because Search filter clauses require token fields.
 import type { Document } from "mongodb"
-import { isEvidenceMirrorEnabled } from "./mongodb-evidence-mirror.js"
 import {
 	autoEmbedVectorField,
 	buildAutoEmbedVectorDefinition,
 	isLongMemEvalSearchIndexProfile,
-	isRawSessionSearchIndexProfile,
 	withVectorStoredSource,
 } from "./mongodb-schema-search-definitions.js"
 import {
@@ -51,8 +49,6 @@ type Surface =
 	| "revisions"
 	| "procedures"
 	| "events"
-	| "session"
-	| "evidence"
 	| "entities"
 	| "episodes"
 
@@ -96,17 +92,6 @@ const textSearchableIdentifier = (
 	ctx.identifierField.type === "token"
 		? tokenAndString(ctx)
 		: ctx.identifierField
-
-const SESSION_CHUNKS_FILTER_PATHS = [
-	"agentId",
-	"scope",
-	"scopeRef",
-	"sessionId",
-	// C-005: the Option B lane filters unexpired docs in its $vectorSearch filter.
-	"expiresAt",
-	// RET-02: the Option B lane composes the explicit-range occurrence-time guard.
-	"timestamp",
-]
 
 const REQUIRED_INDEX_ROWS: RequiredIndexRow[] = [
 	{
@@ -395,87 +380,6 @@ const REQUIRED_INDEX_ROWS: RequiredIndexRow[] = [
 		}),
 	},
 	{
-		surface: "session",
-		collection: "session_chunks",
-		name: "{prefix}session_chunks_text",
-		type: "search",
-		label: "session_chunks text",
-		definition: (ctx) => ({
-			mappings: {
-				dynamic: false,
-				fields: {
-					text: { type: "string", analyzer: ctx.textAnalyzer },
-					agentId: { type: "token" },
-					scope: { type: "token" },
-					scopeRef: { type: "token" },
-					sessionId: { type: "token" },
-				},
-			},
-		}),
-	},
-	{
-		surface: "session",
-		collection: "session_chunks",
-		name: "{prefix}session_chunks_vector",
-		type: "vectorSearch",
-		label: "session_chunks vector",
-		definition: (ctx) =>
-			withVectorStoredSource(
-				{
-					fields: [
-						autoEmbedVectorField("text", ctx.quantization),
-						...filterFields(SESSION_CHUNKS_FILTER_PATHS),
-					],
-				},
-				"session_chunks",
-				ctx.serverVersionArray,
-				ctx.deployment,
-			),
-	},
-	{
-		surface: "evidence",
-		collection: "memory_evidence",
-		name: "{prefix}memory_evidence_text",
-		type: "search",
-		label: "memory_evidence text",
-		definition: (ctx) => ({
-			mappings: {
-				dynamic: false,
-				fields: {
-					text: { type: "string", analyzer: ctx.textAnalyzer },
-					agentId: { type: "token" },
-					scope: { type: "token" },
-					scopeRef: { type: "token" },
-					sessionId: { type: "token" },
-					unit: { type: "token" },
-					status: { type: "token" },
-					timestamp: { type: "date" },
-				},
-			},
-		}),
-	},
-	{
-		surface: "evidence",
-		collection: "memory_evidence",
-		name: "{prefix}memory_evidence_vector",
-		type: "vectorSearch",
-		label: "memory_evidence vector",
-		definition: (ctx) => ({
-			fields: [
-				autoEmbedVectorField("text", ctx.quantization),
-				...filterFields([
-					"agentId",
-					"scope",
-					"scopeRef",
-					"sessionId",
-					"unit",
-					"status",
-					"timestamp",
-				]),
-			],
-		}),
-	},
-	{
 		surface: "entities",
 		collection: "entities",
 		name: "entity_autocomplete",
@@ -533,15 +437,8 @@ const REQUIRED_INDEX_ROWS: RequiredIndexRow[] = [
 ]
 
 function enabledSurfaces(env: NodeJS.ProcessEnv): Set<Surface> {
-	const evidence: Surface[] = isEvidenceMirrorEnabled(env) ? ["evidence"] : []
 	if (isLongMemEvalSearchIndexProfile(env)) {
-		return new Set<Surface>([
-			"chunks",
-			"structured",
-			"procedures",
-			"events",
-			...evidence,
-		])
+		return new Set<Surface>(["chunks", "structured", "procedures", "events"])
 	}
 	return new Set<Surface>([
 		"chunks",
@@ -550,8 +447,6 @@ function enabledSurfaces(env: NodeJS.ProcessEnv): Set<Surface> {
 		"revisions",
 		"procedures",
 		"events",
-		"session",
-		...evidence,
 		"entities",
 		"episodes",
 	])
@@ -577,11 +472,9 @@ export function buildRequiredIndexManifest(
 		serverVersionArray: options.serverVersionArray,
 		deployment: options.deployment,
 	}
-	const rows = isRawSessionSearchIndexProfile(env)
-		? REQUIRED_INDEX_ROWS.filter(
-				(row) => row.name === "{prefix}session_chunks_vector",
-			)
-		: REQUIRED_INDEX_ROWS.filter((row) => enabledSurfaces(env).has(row.surface))
+	const rows = REQUIRED_INDEX_ROWS.filter((row) =>
+		enabledSurfaces(env).has(row.surface),
+	)
 	return rows.map((row) => ({
 		collectionName: `${options.prefix}${row.collection}`,
 		name: row.name.replace("{prefix}", options.prefix),

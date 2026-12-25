@@ -33,7 +33,7 @@ const capabilities = {
 	storedSource: false,
 	vectorIndexMethod: false,
 }
-const questionDate = new Date("2026-03-10T12:00:00Z")
+const now = new Date("2026-03-10T12:00:00Z")
 const OWNER = { agentId: "agent-1", scope: "agent", scopeRef: "agent:agent-1" }
 
 function matches(doc: Document, filter: Document): boolean {
@@ -124,21 +124,20 @@ function search(
 			capabilities,
 			scope: "agent",
 			scopeRef: "agent:agent-1",
-			questionDate,
-			allowHybridBackstop: false,
 			...(options.timeRange ? { timeRange: options.timeRange } : {}),
 		},
 	})
 }
 
 beforeEach(() => {
+	vi.useFakeTimers({ toFake: ["Date"] })
+	vi.setSystemTime(now)
 	vi.stubEnv("MEMONGO_BENCHMARK_STRICT", "false")
-	vi.stubEnv("MEMONGO_BENCHMARK_TURN_PRECISION_MODE", "disabled")
-	vi.stubEnv("MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE", "disabled")
 	vi.stubEnv("MEMONGO_CONVERSATION_EVIDENCE_MODE", "disabled")
 	resetSearchAdmissionForTests(Date.now())
 })
 afterEach(() => {
+	vi.useRealTimers()
 	vi.unstubAllEnvs()
 })
 
@@ -183,19 +182,19 @@ describe("raw-window selects through $search", () => {
 		})
 	})
 
-	it("defaults the window to the 24 h before the reference clock and checks validity at it", async () => {
+	it("defaults the window to the 24 h before the request clock and checks validity at it", async () => {
 		const { db, pipelines } = database([])
 		await search(db, "deploy rollback")
 		const range = pipelines[0]?.[0]?.$search?.compound?.filter?.[3]?.range
 		expect(range).toEqual({
 			path: "timestamp",
 			gte: new Date("2026-03-09T12:00:00Z"),
-			lte: questionDate,
+			lte: now,
 		})
 		const lifecycle = JSON.stringify(
 			pipelines[0]?.find((s) => JSON.stringify(s).includes("invalidAt")),
 		)
-		expect(lifecycle).toContain(JSON.stringify(questionDate))
+		expect(lifecycle).toContain(JSON.stringify(now))
 	})
 
 	it("excludes wrong-scope, out-of-window and lifecycle-changed stale admissions", async () => {
@@ -308,8 +307,6 @@ describe("raw-window selects through $search", () => {
 				capabilities: { ...capabilities, textSearch: false },
 				scope: "agent",
 				scopeRef: "agent:agent-1",
-				questionDate,
-				allowHybridBackstop: false,
 			},
 		})
 		expect(find).not.toHaveBeenCalled()

@@ -96,12 +96,6 @@ vi.mock("./mongodb-query-cache.js", async () =>
 	(await import("./test-helpers/manager-test-kit.js")).queryCacheModuleMock(),
 )
 
-vi.mock("./mongodb-query-rewriter.js", async () =>
-	(
-		await import("./test-helpers/manager-test-kit.js")
-	).queryRewriterModuleMock(),
-)
-
 vi.mock("./mongodb-lane-coverage.js", async () =>
 	(await import("./test-helpers/manager-test-kit.js")).laneCoverageModuleMock(),
 )
@@ -232,3 +226,67 @@ describe("manager detailed search forwards the resolved time range into V2 (RET-
 vi.mock("./mongodb-write-fence.js", async () =>
 	(await import("./test-helpers/manager-test-kit.js")).writeFenceModuleMock(),
 )
+
+describe("a stored fact or procedure is dated by when it became true", () => {
+	beforeEach(() => {
+		vi.clearAllMocks()
+		capture.calls.length = 0
+		scripted.length = 0
+	})
+
+	const became = new Date("2026-06-01T00:00:00.000Z")
+	const written = new Date("2026-08-05T00:00:00.000Z")
+	const fact: MemorySearchResult = {
+		path: "structured:fact:city",
+		canonicalId: "structured:fact:city",
+		startLine: 0,
+		endLine: 0,
+		snippet: "payment service runs in Paris",
+		score: 0.9,
+		source: "structured",
+		timestamp: written,
+		validFrom: became,
+	}
+	const undated: MemorySearchResult = {
+		...fact,
+		path: "procedure:deploy",
+		canonicalId: "procedure:deploy",
+		snippet: "payment service deploy steps",
+		validFrom: undefined,
+	}
+	const dates = (results: MemorySearchResult[]) =>
+		Object.fromEntries(
+			results.map((result) => [result.path, result.timestamp?.toISOString()]),
+		)
+
+	it("search shows validFrom, else the write date", async () => {
+		scripted.push([fact, undated])
+		const manager = buildMockManager({ recordSearchAccess: vi.fn() })
+
+		const results = await manager.search("payment service notes")
+
+		expect(dates(results)).toEqual({
+			"structured:fact:city": became.toISOString(),
+			"procedure:deploy": written.toISOString(),
+		})
+	})
+
+	it("searchDetailed shows validFrom and still filters a time range by write date", async () => {
+		scripted.push([fact])
+		const manager = buildMockManager()
+
+		const response = await manager.searchDetailed({
+			query: "payment service notes",
+			searchMode: "direct",
+			maxPasses: 1,
+			timeRange: {
+				start: "2026-08-01T00:00:00.000Z",
+				end: "2026-08-10T00:00:00.000Z",
+			},
+		})
+
+		expect(dates(response.results)).toEqual({
+			"structured:fact:city": became.toISOString(),
+		})
+	})
+})

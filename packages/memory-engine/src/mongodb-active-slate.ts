@@ -9,6 +9,7 @@ import {
 	buildCurrentValidityClause,
 	buildEventLifecycleClause,
 	buildUnexpiredClause,
+	factDate,
 	mergeQueryClauses,
 } from "./mongodb-temporal.js"
 import { emitTelemetry, type TelemetryDocument } from "./mongodb-telemetry.js"
@@ -25,6 +26,7 @@ import type {
 	MemoryBlockLabel,
 	MemoryBlocks,
 } from "./types.js"
+import { readNearest } from "./mongodb-turn-order.js"
 
 const log = createSubsystemLogger("memory:mongodb:active-slate")
 function emitReadTelemetry(
@@ -135,7 +137,7 @@ function toStructuredItem(
 		title: typeof doc.key === "string" ? doc.key : String(doc.type ?? "memory"),
 		summary: typeof doc.value === "string" ? doc.value.slice(0, 700) : "",
 		path: getStructuredLocator(doc),
-		...(doc.updatedAt instanceof Date ? { timestamp: doc.updatedAt } : {}),
+		...(factDate(doc) ? { timestamp: factDate(doc) } : {}),
 		...(typeof doc.scope === "string"
 			? { scope: doc.scope as MemoryScope }
 			: {}),
@@ -162,7 +164,7 @@ function toProcedureItem(doc: Document): MemoryActiveSlateItem {
 		summary: summarizeProcedure(doc),
 		path: `procedure:${String(doc.procedureId ?? "")}`,
 		canonicalId: `procedure:${String(doc.procedureId ?? "")}`,
-		...(doc.updatedAt instanceof Date ? { timestamp: doc.updatedAt } : {}),
+		...(factDate(doc) ? { timestamp: factDate(doc) } : {}),
 		...(typeof doc.scope === "string"
 			? { scope: doc.scope as MemoryScope }
 			: {}),
@@ -199,6 +201,7 @@ function toAnchorItem(doc: Document): MemoryActiveSlateItem {
 		provenance: {
 			lane: "recent-anchor",
 			...(typeof doc.eventId === "string" ? { eventId: doc.eventId } : {}),
+			...(typeof doc.role === "string" ? { role: doc.role } : {}),
 		},
 	}
 }
@@ -292,6 +295,7 @@ export async function hydrateActiveSlate(params: {
 							salience: 1,
 							state: 1,
 							updatedAt: 1,
+							validFrom: 1,
 							scope: 1,
 							scopeRef: 1,
 							provenance: 1,
@@ -318,6 +322,7 @@ export async function hydrateActiveSlate(params: {
 							searchText: 1,
 							state: 1,
 							updatedAt: 1,
+							validFrom: 1,
 							scope: 1,
 							scopeRef: 1,
 							provenance: 1,
@@ -358,6 +363,7 @@ export async function hydrateActiveSlate(params: {
 							salience: 1,
 							state: 1,
 							updatedAt: 1,
+							validFrom: 1,
 							scope: 1,
 							scopeRef: 1,
 							provenance: 1,
@@ -369,22 +375,21 @@ export async function hydrateActiveSlate(params: {
 			settled(
 				"recent-anchors",
 				() =>
-					eventsCollection(db, prefix)
-						.find({
-							...scopeFilter,
-							...anchorLifecycleFilter,
-						})
-						.sort({ timestamp: -1 })
-						.limit(sourceLimit)
-						.project({
+					readNearest(
+						eventsCollection(db, prefix),
+						{ ...scopeFilter, ...anchorLifecycleFilter },
+						-1,
+						sourceLimit,
+						{
 							eventId: 1,
 							role: 1,
 							body: 1,
 							timestamp: 1,
 							scope: 1,
 							scopeRef: 1,
-						})
-						.toArray(),
+							batch: 1,
+						},
+					),
 				"raw-window",
 			),
 		])

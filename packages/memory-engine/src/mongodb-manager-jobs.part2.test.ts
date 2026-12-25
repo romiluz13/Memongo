@@ -6,6 +6,15 @@ import {
 	testOperationRunContext,
 } from "./test-helpers/manager-test-kit.js"
 
+// These tests mock the data layer: every source row is still there. The recheck
+// itself is tested in mongodb-forget-late-writers.test.ts.
+vi.mock("./mongodb-source-events.js", () => ({
+	readSourceEvents: vi.fn(
+		async ({ eventIds }: { eventIds: string[] }) =>
+			new Map(eventIds.map((id) => [id, {}])),
+	),
+}))
+
 vi.mock("./mongodb-events.js", async () =>
 	(await import("./test-helpers/manager-test-kit.js")).eventsModuleMock(),
 )
@@ -40,12 +49,6 @@ vi.mock("./mongodb-schema.js", async () =>
 
 vi.mock("./mongodb-query-cache.js", async () =>
 	(await import("./test-helpers/manager-test-kit.js")).queryCacheModuleMock(),
-)
-
-vi.mock("./mongodb-query-rewriter.js", async () =>
-	(
-		await import("./test-helpers/manager-test-kit.js")
-	).queryRewriterModuleMock(),
 )
 
 vi.mock("./mongodb-lane-coverage.js", async () =>
@@ -141,7 +144,6 @@ describe("MongoDBMemoryManager background extraction", () => {
 		} as unknown as import("mongodb").Collection)
 		mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 			structuredCreated: 1,
-			proceduresCreated: 0,
 			skipped: false,
 		})
 		mocked(extractAndUpsertEntities).mockResolvedValue({
@@ -506,7 +508,7 @@ describe("MongoDBMemoryManager background extraction", () => {
 				},
 				ok: true,
 			}),
-			{ session: diagnosticSession },
+			{ admission },
 		)
 	})
 
@@ -678,7 +680,6 @@ describe("MongoDBMemoryManager background extraction", () => {
 		} as unknown as import("mongodb").Collection)
 		mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 			structuredCreated: 1,
-			proceduresCreated: 0,
 			skipped: false,
 		})
 
@@ -760,7 +761,6 @@ describe("MongoDBMemoryManager background extraction", () => {
 		} as unknown as import("mongodb").Collection)
 		mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 			structuredCreated: 1,
-			proceduresCreated: 0,
 			skipped: false,
 		})
 
@@ -864,7 +864,6 @@ describe("MongoDBMemoryManager background extraction", () => {
 						resolvePromotion = () =>
 							resolve({
 								structuredCreated: 1,
-								proceduresCreated: 0,
 								skipped: false,
 							})
 					}),
@@ -973,7 +972,6 @@ describe("MongoDBMemoryManager background extraction", () => {
 						resolvePromotion = () =>
 							resolve({
 								structuredCreated: 1,
-								proceduresCreated: 0,
 								skipped: false,
 							})
 					}),
@@ -1367,7 +1365,6 @@ describe("MongoDBMemoryManager background extraction", () => {
 			})
 			mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 				structuredCreated: 0,
-				proceduresCreated: 0,
 				skipped: false,
 			})
 			mocked(completeClaimedMemoryJob).mockResolvedValue(true)
@@ -1534,7 +1531,8 @@ describe("MongoDBMemoryManager background extraction", () => {
 		lifecycle.wakeMemoryJobWorker.call(manager)
 		await manager.memoryJobWorkerPromise
 
-		// The run replays the stored options verbatim...
+		// The run replays the stored options (a job queued before an upgrade may
+		// still carry the retired resolveContradictions, which is dropped)...
 		expect(consolidateMemory).toHaveBeenCalledWith(
 			expect.objectContaining({
 				prefix: "test_",
@@ -1544,7 +1542,6 @@ describe("MongoDBMemoryManager background extraction", () => {
 					scopeRef: "workspace:ws-9",
 					maxEvents: 5,
 					minCombinedScore: 0.4,
-					resolveContradictions: false,
 					llmDedup: true,
 				},
 			}),
@@ -1819,7 +1816,6 @@ describe("MongoDBMemoryManager background extraction", () => {
 		} as unknown as import("mongodb").Collection)
 		mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 			structuredCreated: 1,
-			proceduresCreated: 0,
 			skipped: false,
 		})
 
@@ -1920,7 +1916,6 @@ describe("MongoDBMemoryManager background extraction", () => {
 		} as unknown as import("mongodb").Collection)
 		mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 			structuredCreated: 1,
-			proceduresCreated: 0,
 			skipped: false,
 		})
 

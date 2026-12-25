@@ -7,6 +7,7 @@ import {
 	projectEventChunk,
 	projectEventChunksBatch,
 } from "./mongodb-events.js"
+import { readSourceEvents } from "./mongodb-source-events.js"
 import { extractAndUpsertEntities } from "./mongodb-graph.js"
 import {
 	createMemoryJob,
@@ -148,21 +149,6 @@ export class MongoDBManagerSyncOps {
 						},
 						session,
 					})
-					await emitTelemetry(
-						this.host.db,
-						this.host.prefix,
-						{
-							meta: {
-								agentId: this.host.agentId,
-								operation: "entity-extraction",
-							},
-							durationMs: diagnostics.durationMs,
-							ok: diagnostics.status === "ok",
-							extractionMethod: diagnostics.extractionMethod,
-							entitiesExtracted: diagnostics.entitiesExtracted,
-						},
-						{ session },
-					)
 					await recordProjectionRun({
 						db: this.host.db,
 						prefix: this.host.prefix,
@@ -189,6 +175,21 @@ export class MongoDBManagerSyncOps {
 					})
 				},
 			})
+			await emitTelemetry(
+				this.host.db,
+				this.host.prefix,
+				{
+					meta: {
+						agentId: this.host.agentId,
+						operation: "entity-extraction",
+					},
+					durationMs: diagnostics.durationMs,
+					ok: diagnostics.status === "ok",
+					extractionMethod: diagnostics.extractionMethod,
+					entitiesExtracted: diagnostics.entitiesExtracted,
+				},
+				{ admission },
+			)
 		} catch {
 			log.warn(
 				`deferred extraction repair diagnostics were not recorded for ${eventId}`,
@@ -393,6 +394,22 @@ export class MongoDBManagerSyncOps {
 						let released = 0
 						let chunkCreated = false
 						let diagnostics: RepairDiagnostics | undefined
+						// Read before this transaction: a forgotten message gets no
+						// job, chunk or graph rows back.
+						const source = await readSourceEvents({
+							db: this.host.db,
+							prefix: this.host.prefix,
+							agentId: this.host.agentId,
+							eventIds: [event.eventId],
+							session,
+						})
+						if (source.size === 0)
+							return {
+								jobsCreated: 0,
+								jobsReleased: 0,
+								chunkCreated,
+								diagnostics,
+							}
 						let existing = await getMemoryJob({
 							db: this.host.db,
 							prefix: this.host.prefix,

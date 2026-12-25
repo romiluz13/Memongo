@@ -246,14 +246,13 @@ export const adminTools: readonly McpToolDefinition[] = [
 	{
 		name: "memongo_consolidate",
 		description:
-			"Run the consolidation pipeline to promote high-value events to structured facts",
+			"Run consolidation over new events: injection screening, inference from stored facts, deduplication and pruning",
 		inputSchema: {
 			type: "object",
 			properties: {
 				agentId: { type: "string" },
 				maxEvents: { type: "number" },
 				minCombinedScore: { type: "number" },
-				resolveContradictions: { type: "boolean" },
 				llmDedup: { type: "boolean" },
 				scope: {
 					type: "string",

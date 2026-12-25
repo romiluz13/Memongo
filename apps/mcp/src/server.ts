@@ -39,6 +39,10 @@ import { MEMONGO_SERVER_VERSION } from "./version.js"
 const memongo = new MemongoClient({
 	baseUrl: process.env.MEMONGO_API_URL,
 	apiKey: process.env.MEMONGO_API_KEY,
+	// Set but blank throws here, so the server never starts unpinned by mistake.
+	...(process.env.MEMONGO_USER_ID === undefined
+		? {}
+		: { userId: process.env.MEMONGO_USER_ID }),
 })
 
 type MemongoMcpClient = typeof memongo
@@ -85,6 +89,50 @@ export const MEMONGO_SERVER_INSTRUCTIONS = `Memongo memory policy — when to SA
 - SEARCH before answering questions about prior work, user preferences, or earlier decisions — and at every session start.
 - Tool choice: memongo_search for quick semantic lookup; memongo_search_detailed when you need scores/provenance; memongo_recall_conversation for exact past messages with citations; memongo_build_context_bundle (mode wake-up) or memongo_profile at session start.`
 
+const OWNER_ARGS = ["agentId", "scope", "scopeRef", "containerTag"]
+
+/**
+ * An argument the pinned server did not offer is refused, not dropped. Without
+ * a pin, a `userId` argument would be dropped and reach the shared memory.
+ */
+function refuseOwnerArgs(args: Record<string, unknown>, pinned: boolean): void {
+	if (!pinned) {
+		if (args.userId !== undefined) {
+			throw new Error(
+				"userId is not a tool argument; pin the server with MEMONGO_USER_ID",
+			)
+		}
+		return
+	}
+	const containers = [args, args.entry].filter(isPlainRecord)
+	const field = ["userId", ...OWNER_ARGS].find((name) =>
+		containers.some((container) => container[name] !== undefined),
+	)
+	if (field) {
+		throw new Error(
+			`this server is pinned to one user (MEMONGO_USER_ID) and does not take ${field}`,
+		)
+	}
+}
+
+function withoutOwnerProperties(
+	schema: Record<string, unknown>,
+): Record<string, unknown> {
+	const properties = {
+		...(schema.properties as Record<string, Record<string, unknown>>),
+	}
+	for (const name of OWNER_ARGS) {
+		delete properties[name]
+	}
+	if (properties.entry?.properties) {
+		properties.entry = withoutOwnerProperties(properties.entry)
+	}
+	const required = (schema.required as string[] | undefined)?.filter(
+		(name) => !OWNER_ARGS.includes(name),
+	)
+	return { ...schema, properties, ...(required ? { required } : {}) }
+}
+
 /**
  * P2.8: validate a raw `scope` argument against the canonical 6-value enum
  * (single contract source, @memongo/lib) BEFORE it reaches a typed position.
@@ -109,10 +157,17 @@ function readScopeArg(
  * M2 T13: tenant-confined reads take the full tenant identity from the tool
  * arguments; an absent part is a tool error, never a read across every scope.
  */
-function readTenantArgs(args: Record<string, unknown>): {
-	scope: MemoryScopeValue
-	scopeRef: string
+function readTenantArgs(
+	args: Record<string, unknown>,
+	pinned: boolean,
+): {
+	scope?: MemoryScopeValue
+	scopeRef?: string
 } {
+	// A pinned client supplies the tenant itself.
+	if (pinned) {
+		return {}
+	}
 	const scope = readScopeArg(args)
 	const scopeRef = typeof args.scopeRef === "string" ? args.scopeRef.trim() : ""
 	if (!scope || !scopeRef) {
@@ -384,6 +439,18 @@ function readFusionMethodArg(
 	throw new McpArgumentError("fusionMethod must be scoreFusion|rankFusion")
 }
 
+function readIdsArg(args: Record<string, unknown>): string[] {
+	const ids = args.ids
+	if (
+		!Array.isArray(ids) ||
+		ids.length === 0 ||
+		!ids.every((id): id is string => typeof id === "string")
+	) {
+		throw new McpArgumentError("ids must be a non-empty array of memory ids")
+	}
+	return ids
+}
+
 function readSearchConfigArg(
 	args: Record<string, unknown>,
 ): Parameters<MemongoMcpClient["searchDetailed"]>[0]["searchConfig"] {
@@ -472,15 +539,27 @@ export function createMemongoServer(scope: McpAuthScope = "local"): Server {
 		},
 	)
 
-	server.setRequestHandler(ListToolsRequestSchema, async () => ({
-		tools: enabledTools.map(toWireTool),
-	}))
+	server.setRequestHandler(ListToolsRequestSchema, async () => {
+		const tools = enabledTools.map(toWireTool)
+		if (memongo.userId === undefined) {
+			return { tools }
+		}
+		return {
+			tools: tools.map((tool) => ({
+				...tool,
+				inputSchema: {
+					...withoutOwnerProperties(tool.inputSchema),
+					type: "object" as const,
+				},
+			})),
+		}
+	})
 
 	server.setRequestHandler(CallToolRequestSchema, async (request) => {
 		if (!enabledNames.has(request.params.name)) {
 			return jsonResult(
 				{
-					error: `tool "${request.params.name}" is not enabled by this server (admin tools require MEMONGO_MCP_ADMIN=1 and the admin credential scope, semantic aliases require MEMONGO_MCP_ALIASES=1)`,
+					error: `tool "${request.params.name}" is not enabled by this server (admin tools require MEMONGO_MCP_ADMIN=1 and the admin credential scope, semantic aliases require MEMONGO_MCP_ALIASES=1, memongo_forget requires MEMONGO_MCP_ALLOW_FORGET=1)`,
 				},
 				true,
 			)
@@ -501,6 +580,8 @@ export async function handleToolCall(
 ) {
 	try {
 		const memongo = client
+		const pinned = typeof memongo.userId === "string"
+		refuseOwnerArgs(args, pinned)
 		if (name === "memongo_search") {
 			const out = await memongo.search({
 				query: typeof args.query === "string" ? args.query : "",
@@ -719,7 +800,7 @@ export async function handleToolCall(
 			const out = await memongo.recallConversation({
 				query: typeof args.query === "string" ? args.query : undefined,
 				agentId: typeof args.agentId === "string" ? args.agentId : undefined,
-				...readTenantArgs(args),
+				...readTenantArgs(args, pinned),
 				sessionId:
 					typeof args.sessionId === "string" ? args.sessionId : undefined,
 				roles,
@@ -877,7 +958,7 @@ export async function handleToolCall(
 			const out = await memongo.traceChain({
 				factId: args.factId,
 				collection: readChainCollectionArg(args),
-				...readTenantArgs(args),
+				...readTenantArgs(args, pinned),
 				agentId: typeof args.agentId === "string" ? args.agentId : undefined,
 				maxDepth: typeof args.maxDepth === "number" ? args.maxDepth : undefined,
 			})
@@ -893,10 +974,8 @@ export async function handleToolCall(
 			return jsonResult(out)
 		}
 		if (name === "memongo_consolidate") {
-			for (const field of ["resolveContradictions", "llmDedup"] as const) {
-				if (field in args && typeof args[field] !== "boolean") {
-					throw new Error(`${field} must be a boolean when provided`)
-				}
+			if ("llmDedup" in args && typeof args.llmDedup !== "boolean") {
+				throw new Error("llmDedup must be a boolean when provided")
 			}
 			const out = await memongo.consolidate({
 				agentId: typeof args.agentId === "string" ? args.agentId : undefined,
@@ -905,10 +984,6 @@ export async function handleToolCall(
 				minCombinedScore:
 					typeof args.minCombinedScore === "number"
 						? args.minCombinedScore
-						: undefined,
-				resolveContradictions:
-					typeof args.resolveContradictions === "boolean"
-						? args.resolveContradictions
 						: undefined,
 				llmDedup:
 					typeof args.llmDedup === "boolean" ? args.llmDedup : undefined,
@@ -941,6 +1016,24 @@ export async function handleToolCall(
 				agentId: typeof args.agentId === "string" ? args.agentId : undefined,
 			})
 			return jsonResult(out)
+		}
+		if (name === "memongo_retract" || name === "memongo_forget") {
+			const input = {
+				ids: readIdsArg(args),
+				agentId: typeof args.agentId === "string" ? args.agentId : undefined,
+				scope: readScopeArg(args),
+				scopeRef: typeof args.scopeRef === "string" ? args.scopeRef : undefined,
+			}
+			if (name === "memongo_retract") {
+				return jsonResult(await memongo.retract(input))
+			}
+			if (args.token !== undefined && typeof args.token !== "string") {
+				throw new McpArgumentError("token must be a string")
+			}
+			// A preview quotes stored memory.
+			return jsonMemoryResult(
+				await memongo.forget({ ...input, token: args.token }),
+			)
 		}
 		if (name === "memongo_search_detailed") {
 			const out = await memongo.searchDetailed({
@@ -1073,7 +1166,7 @@ export async function handleToolCall(
 				)
 			}
 			const out = await memongo.listQuarantined({
-				...readTenantArgs(args),
+				...readTenantArgs(args, pinned),
 				agentId: typeof args.agentId === "string" ? args.agentId : undefined,
 				status:
 					args.status === "pending-review" ||

@@ -11,7 +11,7 @@ Memongo reads configuration from environment variables and an optional JSON conf
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `MEMONGO_MONGODB_URI` | Required MongoDB connection string for managed Atlas cloud or Atlas Local | (none) |
-| `MEMONGO_AGENT_ID` | Agent identifier for memory isolation | `default` |
+| `MEMONGO_AGENT_ID` | Agent identifier for memory isolation | `main` |
 | `MEMONGO_API_KEY` | Bearer token for the HTTP server; recommended outside trusted local dev | (none) |
 | `MEMONGO_API_PORT` | API listen port | `3847` |
 | `MEMONGO_API_HOST` | API bind address | `127.0.0.1` |
@@ -23,6 +23,34 @@ Memongo reads configuration from environment variables and an optional JSON conf
 | `MEMONGO_ENRICHMENT_BASE_URL` | Optional OpenAI-compatible or Anthropic endpoint for LLM enrichment | (none) |
 | `MEMONGO_ENRICHMENT_API_KEY` | API key for LLM enrichment | (none) |
 | `MEMONGO_ENRICHMENT_MODEL` | Model used by LLM enrichment when enabled | (none) |
+| `MEMONGO_EXTRACTION_LLM` | Set to `off` to make no extraction model call, even when a model is configured | (unset) |
+| `MEMONGO_JOB_WORKER_CONCURRENCY` | Extraction jobs run side by side. Has no effect without a model | `3` |
+| `MEMONGO_USER_ID` | MCP server only: pins it to one user's memory | (none) |
+| `MEMONGO_MCP_ALLOW_FORGET` | MCP server only: set to `1` to offer `memongo_forget` | off |
+
+Without an extraction model, Memongo stores a fact from a message only for a
+"remember" instruction.
+
+## Settings and modes removed in 4.0
+
+`memory.mongodb.queryRewriting.enabled: true` now fails the boot with
+`config-removed`.
+
+These environment variables do nothing now, and nothing warns when one is still
+set:
+
+- `MEMONGO_SESSION_EVIDENCE_MODE`, `MEMONGO_EVIDENCE_MIRROR_MODE`,
+  `MEMONGO_USERFACT_EVIDENCE_MODE`, and `MEMONGO_PREFERENCE_EVIDENCE_MODE`
+- `MEMONGO_LLM_ENRICHMENT_MODE`, `MEMONGO_LLM_ENRICHMENT_STRICT`, and
+  `MEMONGO_ENRICHMENT_CONCURRENCY`
+- `MEMONGO_QUERY_DECOMPOSITION_MODE`, `MEMONGO_SESSION_TURN_RECALL`, and
+  `MEMONGO_TEMPORAL_COVERAGE_MODE`
+
+The search modes they switched on are gone: session chunks, the evidence mirror,
+query decomposition, query rewriting, session turn recall, and temporal
+coverage. The API also ignores `allowHybridBackstop` in a search and
+`resolveContradictions` in a consolidation. For the full list, see
+[removed retrieval modes](https://github.com/romiluz13/memongo/blob/main/BEHAVIOR-CHANGES.md#retrieval-modes-that-only-the-benchmark-used-are-gone).
 
 ## Config file
 

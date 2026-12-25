@@ -62,7 +62,6 @@ function run(db: Db, paths: RetrievalPath[]) {
 		hasGraphData: true,
 		hasEpisodes: true,
 		searchOptions: {
-			allowHybridBackstop: false,
 			scope: "agent",
 			scopeRef: "agent:agent-1",
 			capabilities: {
@@ -83,9 +82,6 @@ function run(db: Db, paths: RetrievalPath[]) {
 beforeEach(() => {
 	vi.clearAllMocks()
 	vi.stubEnv("MEMONGO_BENCHMARK_STRICT", "false")
-	vi.stubEnv("MEMONGO_BENCHMARK_TURN_PRECISION_MODE", "disabled")
-	vi.stubEnv("MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE", "disabled")
-	vi.stubEnv("MEMONGO_TEMPORAL_COVERAGE_MODE", "disabled")
 	vi.stubEnv("MEMONGO_EVIDENCE_MIRROR_MODE", "disabled")
 	resetSearchAdmissionForTests(Date.now())
 	vi.spyOn(console, "warn").mockImplementation(() => {})

@@ -1,6 +1,6 @@
 /**
  * Search ranking helpers extracted from `mongodb-manager.ts` (P4.3 god-file
- * split): lane fusion and merge utilities, the preference-grounding boost,
+ * split): the preference-grounding boost,
  * result identity/dedupe, heuristic reranking, source resolution, and search-request
  * normalization. Internal seam module — the manager re-exports the public
  * contract; nothing here is added to the package barrels.
@@ -11,7 +11,6 @@ import type { MemoryScope } from "@memongo/lib"
 import { createSubsystemLogger } from "@memongo/lib"
 import type { ResolvedMongoDBConfig } from "./backend-config.js"
 import { derivationFromRole, parseResultRole } from "./memory-derivation.js"
-import { rrfScore } from "./mongodb-hybrid.js"
 import type { ProcedureState } from "./mongodb-procedures.js"
 import type {
 	RelevanceArtifact,
@@ -22,6 +21,7 @@ import {
 	MAX_RESULT_TEXT_CHARS,
 	MONGODB_MAX_NUM_CANDIDATES,
 } from "./mongodb-search.js"
+import { sharedDocumentOrigin } from "./mongodb-scope.js"
 import type {
 	StructuredMemorySalience,
 	StructuredMemoryState,
@@ -99,23 +99,12 @@ export type RelevanceExplainResult = {
 	results: MemorySearchResult[]
 }
 
-export function isBenchmarkTurnPrecisionMode(): boolean {
-	return process.env.MEMONGO_BENCHMARK_TURN_PRECISION_MODE === "enabled"
-}
-
 /**
  * #66: how many times the measurement (evaluation) loop runs over one
  * already-ingested scenario corpus. Ingest costs ~48 minutes and dominates a
  * run, so extra passes are the cheap way to get n>1 samples of the same
  * condition. Default 1 reproduces single-sample behavior exactly.
  */
-
-export function isTemporalCoverageMode(): boolean {
-	return (
-		process.env.MEMONGO_TEMPORAL_COVERAGE_MODE === "enabled" ||
-		process.env.MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE === "enabled"
-	)
-}
 
 export function buildSearchFilterEquals(
 	path: string,
@@ -178,110 +167,8 @@ export function mapEventSearchDocToResult(
 	}
 }
 
-export function mergeRankedResultSets(
-	resultSets: MemorySearchResult[][],
-): MemorySearchResult[] {
-	const activeSets = resultSets.filter((results) => results.length > 0)
-	if (activeSets.length <= 1) {
-		return activeSets[0]?.map((result) => ({ ...result })) ?? []
-	}
-	const byIdentity = new Map<
-		string,
-		MemorySearchResult & { originalScore: number; rrfScore: number }
-	>()
-	for (const results of resultSets) {
-		for (let index = 0; index < results.length; index++) {
-			const result = results[index]
-			const key = searchResultIdentityKey(result)
-			const score = rrfScore(index + 1)
-			const existing = byIdentity.get(key)
-			if (existing) {
-				existing.rrfScore += score
-				existing.score = existing.rrfScore
-				if (result.score > existing.originalScore) {
-					Object.assign(existing, {
-						...result,
-						originalScore: result.score,
-						rrfScore: existing.rrfScore,
-						score: existing.rrfScore,
-					})
-				}
-			} else {
-				byIdentity.set(key, {
-					...result,
-					originalScore: result.score,
-					rrfScore: score,
-					score,
-				})
-			}
-		}
-	}
-	return Array.from(byIdentity.values())
-		.toSorted((left, right) => right.rrfScore - left.rrfScore)
-		.map(
-			({ originalScore: _originalScore, rrfScore: _rrfScore, ...result }) =>
-				result,
-		)
-}
-
 export const RECOMMENDATION_MEMORY_QUERY_RE =
 	/\b(?:advice|tips?|suggest(?:ion)?s?|recommend(?:ation)?s?|accessor(?:y|ies)|complement|setup|prefer|preference)\b|(?:\bwhat\s+should\s+i\b|\bany\s+(?:tips?|suggestions?|recommendations?)\b)/i
-
-const FIRST_PERSON_MEMORY_SIGNAL_RE =
-	/\b(?:i(?:'m| am|'ve| have|'d| would)?|my|we(?:'re| are|'ve| have|'d| would)?|our)\b/i
-const PREFERENCE_CONTEXT_SIGNAL_RE =
-	/\b(?:like|love|prefer|favorite|enjoy|use|using|used|have|own|bought|purchased|consider(?:ing)?|try(?:ing)?|attend(?:ed|ing)?|learn(?:ed|ing)?|made|make|harvest(?:ed|ing)?|grew|grow(?:n|ing)?|garden(?:ing)?|class|course|travel|accessor(?:y|ies)|ingredient(?:s)?|setup|routine|habit)\b/i
-const FIRST_PERSON_ACTIVITY_SIGNAL_RE =
-	/\b(?:i(?:'ve| have| am|'m)?|we(?:'ve| have| are|'re)?|my|our)\b.{0,96}\b(?:like|love|prefer|enjoy|use|using|used|have|own|bought|purchased|consider(?:ing)?|try(?:ing)?|attend(?:ed|ing)?|learn(?:ed|ing)?|made|make|harvest(?:ed|ing)?|grew|grow(?:n|ing)?|garden(?:ing)?|class|course|travel|setup|routine|habit)\b/i
-
-export function scorePreferenceGroundingSignalBoost(
-	query: string,
-	result: MemorySearchResult,
-): number {
-	if (!RECOMMENDATION_MEMORY_QUERY_RE.test(query)) {
-		return 0
-	}
-	if (result.provenance?.eventRole !== "user") {
-		return 0
-	}
-	const snippet = result.snippet.toLowerCase()
-	let boost = 0.04
-	if (
-		FIRST_PERSON_MEMORY_SIGNAL_RE.test(snippet) &&
-		PREFERENCE_CONTEXT_SIGNAL_RE.test(snippet)
-	) {
-		boost += 0.16
-	}
-	if (FIRST_PERSON_ACTIVITY_SIGNAL_RE.test(snippet)) {
-		boost += 0.08
-	}
-	if (
-		/\b(?:compatible|specifically designed|designed for|as a .* user)\b/i.test(
-			snippet,
-		)
-	) {
-		boost += 0.08
-	}
-	return Math.min(boost, 0.32)
-}
-
-export function stripSessionSummaryTurnProvenance(
-	results: MemorySearchResult[],
-): MemorySearchResult[] {
-	return results.map((result) => {
-		if (!result.canonicalId?.startsWith("session-chunk/")) {
-			return result
-		}
-		const { sourceEventIds: _sourceEventIds, ...rest } = result
-		return {
-			...rest,
-			provenance: {
-				...(result.provenance ?? {}),
-				turnPrecisionSourceEventIdsSuppressed: true,
-			},
-		}
-	})
-}
 
 // Result dedup utility — exported for testing and reuse
 // ---------------------------------------------------------------------------
@@ -301,6 +188,10 @@ export function searchResultIdentityKey(result: MemorySearchResult): string {
 		result.startLine ?? "",
 		result.endLine ?? "",
 		result.sessionId ?? "",
+		// Two refs can hold different documents at one path.
+		...(sharedDocumentOrigin(result)
+			? [sharedDocumentOrigin(result)?.scopeRef]
+			: []),
 	]
 		.map(String)
 		.join(":")
@@ -332,99 +223,6 @@ export function deduplicateSearchResults(
 	}
 
 	return Array.from(seen.values())
-}
-
-// ---------------------------------------------------------------------------
-// Heuristic reranker
-// ---------------------------------------------------------------------------
-
-/**
- * Configurable weights for the heuristic reranker.
- */
-export type RerankWeights = {
-	/** Penalty per excess result from same source (default 0.15) */
-	diversityWeight?: number
-	/** Bonus for episode results (default 0.12) */
-	episodeBoost?: number
-}
-
-/**
- * Heuristic reranker for v2 search results.
- * - Source diversity penalty: no more than 2 results from the same source at the top
- *   (multiplicative: a 3rd+ result from one source is scaled by
- *   `1 - diversityWeight * (count - 2)`, floored at 0.5, so small RRF scores
- *   are dampened proportionally instead of being subtracted to zero)
- * - Episode priority boost: episode results get a score boost
- *
- * Does not mutate the original array. Returned results carry their adjusted
- * scores (with the applied delta stamped as
- * `provenance.heuristicRerankAdjustment`), so the next scoring stage composes
- * on top of the heuristic instead of re-sorting it away (RET-07).
- * Recency boost deferred (needs timestamp in MemorySearchResult interface).
- */
-export function rerankResults(
-	results: MemorySearchResult[],
-	_query: string,
-	weights?: RerankWeights,
-): MemorySearchResult[] {
-	if (results.length === 0) {
-		return []
-	}
-
-	const diversityWeight = weights?.diversityWeight ?? 0.15
-	const episodeBoost = weights?.episodeBoost ?? 0.12
-
-	// Score each result (copy, don't mutate)
-	const scored = results.map((r) => ({
-		result: r,
-		adjustedScore: r.score,
-	}))
-
-	// 1. Episode priority boost
-	for (const entry of scored) {
-		if (entry.result.path.startsWith("episode:")) {
-			entry.adjustedScore += episodeBoost
-		}
-	}
-
-	// 2. Sort by adjusted score descending
-	scored.sort((a, b) => b.adjustedScore - a.adjustedScore)
-
-	// 3. Source diversity penalty: penalize 3rd+ result from same source.
-	// Multiplicative with a 0.5 floor so every score stays positive: an
-	// additive penalty of 0.15 would zero out RRF-scale scores (~0.016).
-	const sourceCounts = new Map<string, number>()
-	for (const entry of scored) {
-		const source = entry.result.source
-		const count = (sourceCounts.get(source) ?? 0) + 1
-		sourceCounts.set(source, count)
-		if (count > 2) {
-			const factor = Math.max(0.5, 1 - diversityWeight * (count - 2))
-			entry.adjustedScore *= factor
-		}
-	}
-
-	// 4. Re-sort after diversity penalty
-	scored.sort((a, b) => b.adjustedScore - a.adjustedScore)
-
-	// 5. RET-07: propagate the adjusted score onto the returned results so
-	// downstream sorts keep the heuristic order. Stamp the applied delta in
-	// provenance only when nonzero, so untouched results stay identical.
-	return scored.map(({ result, adjustedScore }) => {
-		const score = Math.max(0, adjustedScore)
-		const adjustment = score - result.score
-		if (adjustment === 0) {
-			return result
-		}
-		return {
-			...result,
-			score,
-			provenance: {
-				...(result.provenance ?? {}),
-				heuristicRerankAdjustment: adjustment,
-			},
-		}
-	})
 }
 
 // ---------------------------------------------------------------------------
@@ -558,7 +356,6 @@ export function resolveRuntimeSearchConfig(
 			}) ?? recommendedNumCandidates,
 		fusionMethod: resolved.fusionMethod ?? mongoCfg.fusionMethod,
 		hybridMode: resolved.hybridMode,
-		allowHybridBackstop: resolved.allowHybridBackstop,
 	}
 }
 

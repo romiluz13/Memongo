@@ -226,6 +226,28 @@ describe("mongodb-discovery-projections", () => {
 		])
 	})
 
+	it("lists turns that share a time newest first, at the limit too", async () => {
+		const timestamp = new Date(Date.now() - 3_600_000)
+		await model.seed(
+			"events",
+			Array.from({ length: 30 }, (_, n) => ({
+				...TENANT,
+				eventId: `evt-${n}`,
+				role: "user",
+				body: `turn ${n}`,
+				timestamp,
+			})),
+		)
+
+		const projection = await run("what-changed", { maxItems: 4 })
+
+		expect(
+			projection.sections.flatMap((section) =>
+				section.evidence.map((item) => item.path),
+			),
+		).toEqual([29, 28, 27, 26].map((n) => `events/evt-${n}`))
+	})
+
 	it("builds structured change evidence with previous and current durable truth", async () => {
 		await model.seed("structured_mem_revisions", [
 			{

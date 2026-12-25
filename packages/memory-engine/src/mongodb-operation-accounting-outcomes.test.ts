@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest"
 import { createOperationRunContext } from "./mongodb-operation-accounting.js"
 
 const RUN_CONFIGURATION = {
-	executionProfile: "diagnostic",
-	retrievalLane: "native",
 	maxResults: 20,
 	minScore: 0,
 	settings: {},

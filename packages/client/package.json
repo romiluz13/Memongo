@@ -1,6 +1,6 @@
 {
 	"name": "@memongo/client",
-	"version": "3.0.2",
+	"version": "4.0.0",
 	"description": "TypeScript client SDK for the Memongo HTTP API",
 	"type": "module",
 	"engines": {
@@ -40,8 +40,10 @@
 		"test": "vitest run",
 		"prepublishOnly": "bun run build"
 	},
+	"dependencies": {
+		"@memongo/lib": "^4.0.0"
+	},
 	"devDependencies": {
-		"@memongo/lib": "^3.0.2",
 		"typescript": "^5.8.0"
 	},
 	"homepage": "https://github.com/romiluz13/memongo#readme",

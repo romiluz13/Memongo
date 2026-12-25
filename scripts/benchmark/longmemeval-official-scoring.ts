@@ -94,7 +94,7 @@ export type BenchmarkQaProtocol =
  * Resolve the QA protocol from env. Only the exact values "official" and
  * "custom-judge" opt into a durable-protocol run; undefined and "custom-v1"
  * keep the legacy harness, "custom-v2" runs the legacy harness with dated,
- * role-labeled passages, "custom-v3" runs it with budgeted round units in
+ * role-labeled passages, "custom-v3" runs it with budgeted reader units in
  * official session form, "custom-v4" sends custom-v3's content under the v4
  * reader contract, "custom-v5" adds custom-v4's fixed abstention sentence
  * after the answer call, and anything else fails preflight before any paid

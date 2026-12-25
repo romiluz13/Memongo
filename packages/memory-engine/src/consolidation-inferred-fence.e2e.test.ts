@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { writeFileSync } from "node:fs"
 import { Collection, type Document, MongoClient } from "mongodb"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
-import { consolidateMemory, matchPatterns } from "./mongodb-consolidator.js"
+import { consolidateMemory } from "./mongodb-consolidator.js"
 import { deleteAllForAgent } from "./mongodb-erasure.js"
 import type { EnrichmentProvider } from "./mongodb-llm-enrichment.js"
 import { ensureCollections } from "./mongodb-schema.js"
@@ -23,19 +23,6 @@ const values = [
 const inferred = "Cycling between home and office occurs within London."
 vi.mock("./mongodb-novelty.js", () => ({
 	scanNovelty: vi.fn(async () => ({ events: [], scannedCount: 0 })),
-}))
-vi.mock("./mongodb-graph.js", async (importOriginal) => ({
-	...(await importOriginal<typeof import("./mongodb-graph.js")>()),
-	extractAndUpsertEntities: vi.fn(async () => ({
-		entities: [],
-		relationsCreated: 0,
-		diagnostics: {
-			durationMs: 0,
-			extractionMethod: "regex",
-			entitiesExtracted: 0,
-			relationsCreated: 0,
-		},
-	})),
 }))
 vi.mock("./mongodb-llm-enrichment.js", async (importOriginal) => ({
 	...(await importOriginal<typeof import("./mongodb-llm-enrichment.js")>()),
@@ -99,7 +86,6 @@ function evidence(label: string, value: unknown) {
 }
 beforeAll(async () => {
 	evidence("fixture-worker", { fixturePid: process.pid })
-	expect(matchPatterns(body)).toBeNull()
 	vi.stubEnv("MEMONGO_TELEMETRY_ENABLED", "true")
 	vi.stubEnv("MEMONGO_TELEMETRY_SAMPLE_RATE", "1")
 	await client.connect()
@@ -153,7 +139,7 @@ async function seed(agentId: string) {
 		scope: "agent",
 		scopeRef: `agent:${agentId}`,
 		body,
-		role: "user",
+		role: "assistant",
 		timestamp: now,
 		importance: 1,
 		createdAt: now,
@@ -343,7 +329,7 @@ describe("inferred consolidation writes on the owned real database", () => {
 				?.dreamerProcessedAt,
 		).toBeInstanceOf(Date)
 		// Gate serial: +1 over the candidate writes for that probe spend.
-		expect(gate).toMatchObject({ epoch: 0, state: "open", serial: 6 })
+		expect(gate).toMatchObject({ epoch: 0, state: "open", serial: 4 })
 	})
 	it("rolls back a failed inline side effect and leaves the event for retry", async () => {
 		const agentId = `agent-${randomUUID()}`
@@ -408,7 +394,7 @@ describe("inferred consolidation writes on the owned real database", () => {
 				actual.events.find((event) => event.eventId === eventId),
 			).not.toHaveProperty("dreamerProcessedAt")
 			// No event acknowledgement (one write fewer), plus the probe spend.
-			expect(gate).toMatchObject({ epoch: 0, state: "open", serial: 4 })
+			expect(gate).toMatchObject({ epoch: 0, state: "open", serial: 2 })
 		} finally {
 			spy.mockRestore()
 		}

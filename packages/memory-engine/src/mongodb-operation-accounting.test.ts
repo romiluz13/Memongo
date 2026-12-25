@@ -5,8 +5,6 @@ import {
 } from "./mongodb-operation-accounting.js"
 
 const RUN_CONFIGURATION = {
-	executionProfile: "shipped",
-	retrievalLane: "native",
 	maxResults: 50,
 	minScore: 0.01,
 	settings: {},
@@ -17,8 +15,6 @@ describe("operation run accounting", () => {
 		const context = createOperationRunContext({
 			runId: "run-resumed",
 			configuration: {
-				executionProfile: "shipped",
-				retrievalLane: "native",
 				maxResults: 50,
 				minScore: 0.01,
 				settings: {},
@@ -496,8 +492,6 @@ describe("operation run accounting", () => {
 		Number.POSITIVE_INFINITY,
 	])("refuses a non-finite setting that would hash like null (%s)", (value) => {
 		const configuration = {
-			executionProfile: "shipped" as const,
-			retrievalLane: "native" as const,
 			maxResults: 10,
 			minScore: 0.01,
 			settings: { knob: value },

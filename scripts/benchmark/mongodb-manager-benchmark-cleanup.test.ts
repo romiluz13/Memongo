@@ -121,16 +121,6 @@ vi.mock("../../packages/memory-engine/src/mongodb-query-cache.js", async () =>
 	).queryCacheModuleMock(),
 )
 
-vi.mock(
-	"../../packages/memory-engine/src/mongodb-query-rewriter.js",
-	async () =>
-		(
-			await import(
-				"../../packages/memory-engine/src/test-helpers/manager-test-kit.js"
-			)
-		).queryRewriterModuleMock(),
-)
-
 vi.mock("../../packages/memory-engine/src/mongodb-lane-coverage.js", async () =>
 	(
 		await import(
@@ -304,8 +294,6 @@ async function harness(params: {
 			datasetVersion: "dataset-v1",
 			maxResults: 50,
 			minScore: 0.01,
-			retrievalLane: "native",
-			executionProfile: "shipped",
 			runContext: testOperationRunContext(RUN_ID),
 			checkpointPath,
 			datasetSha256: "a".repeat(64),

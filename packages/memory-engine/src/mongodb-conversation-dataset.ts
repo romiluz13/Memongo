@@ -8,6 +8,8 @@ export type ConversationDatasetTurn = {
 	body: string
 	timestamp?: string
 	metadata?: Record<string, unknown>
+	/** Place in the input, rejected turns counted. */
+	turnIndex?: number
 }
 
 export type ConversationDatasetConversation = {
@@ -159,7 +161,7 @@ export function normalizeConversation(
 	const turns: ConversationDatasetTurn[] = []
 	for (const [turnIndex, turn] of record.turns.entries()) {
 		const result = normalizeTurn(turn, turnIndex, at)
-		if (result.ok) turns.push(result.value)
+		if (result.ok) turns.push({ ...result.value, turnIndex })
 		else rejections.push(result.rejection)
 	}
 	if (turns.length === 0) return reject("no-valid-turns")

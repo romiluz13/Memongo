@@ -5,7 +5,6 @@ import {
 	applyHardConstraintRejections,
 	applyMMRReranking,
 	buildExecutorPasses,
-	buildMemorySearchRequestSignature,
 	classifyExecutorSearch,
 	computeEvidenceCoverage,
 	executeMongoSearchPlan,
@@ -74,7 +73,6 @@ describe("search recipes", () => {
 				maxPasses: 1,
 				numCandidates: 20,
 				hybridMode: "vector-only",
-				allowHybridBackstop: false,
 			}),
 		)
 	})
@@ -520,32 +518,6 @@ describe("requestHasHardConstraints", () => {
 				structuredScope: { type: "decision" },
 			}),
 		).toBe(true)
-	})
-})
-
-describe("buildMemorySearchRequestSignature", () => {
-	it("is stable across object key ordering", () => {
-		const left = buildMemorySearchRequestSignature({
-			query: "hello",
-			referenceScope: { category: "docs", tags: ["a", "b"] },
-		})
-		const right = buildMemorySearchRequestSignature({
-			query: "hello",
-			referenceScope: { tags: ["a", "b"], category: "docs" },
-		})
-		expect(left).toBe(right)
-	})
-
-	it("distinguishes requests with different KB authorization", () => {
-		const unrestricted = buildMemorySearchRequestSignature({
-			query: "shared reference",
-		})
-		const restricted = buildMemorySearchRequestSignature({
-			query: "shared reference",
-			kbRestricted: true,
-		})
-
-		expect(restricted).not.toBe(unrestricted)
 	})
 })
 
@@ -1415,6 +1387,45 @@ describe("executeMongoSearchPlan", () => {
 // ---------------------------------------------------------------------------
 // analyzeCorrectionNeeded unit tests
 // ---------------------------------------------------------------------------
+
+describe("executeMongoSearchPlan: turns keep their places after the trust rerank", () => {
+	it("serves at most 3 results that are not turns in the top 10", async () => {
+		const turns = Array.from({ length: 10 }, (_, index) =>
+			makeResult({
+				canonicalId: `event:t${index}`,
+				path: `events/t${index}`,
+				score: 0.6,
+				source: "conversation",
+				snippet: `turn ${index} words ${index}`,
+			}),
+		)
+		// Trusted, well-scored facts that the trust rerank lifts above the turns.
+		const facts = Array.from({ length: 6 }, (_, index) =>
+			makeResult({
+				canonicalId: `structured:fact:f${index}`,
+				path: `structured:fact:f${index}`,
+				score: 0.9,
+				source: "structured",
+				snippet: `fact ${index} value ${index}`,
+				sourceReliability: 1,
+				confidence: 1,
+				reinforcementCount: 7,
+				timestamp: new Date(),
+			}),
+		)
+
+		const response = await executeMongoSearchPlan({
+			request: { query: "billing", searchMode: "direct", maxResults: 10 },
+			availablePaths: new Set(["hybrid", "structured"] as const),
+			executePass: makeMockExecutePass([[...facts, ...turns]]),
+		})
+
+		expect(response.results).toHaveLength(10)
+		expect(
+			response.results.filter((result) => result.source !== "conversation"),
+		).toHaveLength(3)
+	})
+})
 
 describe("analyzeCorrectionNeeded", () => {
 	it("returns needed:false when coverage is direct", () => {

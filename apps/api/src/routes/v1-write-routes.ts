@@ -16,7 +16,13 @@ import {
 	validateMetadata,
 	validateWithSchema,
 } from "../lib/validation.js"
-import { type ApiScope, VALID_SCOPE_VALUES } from "../scope-identity.js"
+import { UserIdentityError } from "@memongo/lib"
+import {
+	type ApiScope,
+	bindEventUserId,
+	resolveScopeInput,
+	VALID_SCOPE_VALUES,
+} from "../scope-identity.js"
 
 import {
 	MAX_WRITE_EVENTS_BATCH,
@@ -291,6 +297,30 @@ export function registerWriteRoutes(v1: Hono<V1RouterEnv>): void {
 		type BatchReceipt =
 			| { ok: true; eventId: string; chunkCreated: boolean; replayed?: boolean }
 			| { ok: false; code: string; message: string }
+		// Every item's userId is settled before any item is written.
+		const { userId } = await resolveScopeInput(c)
+		const events: unknown[] = []
+		for (const [index, raw] of rawEvents.entries()) {
+			try {
+				events.push(
+					bindEventUserId(raw, {
+						userId,
+						scope: authorizedScope,
+						scopeRef: authorizedScopeRef,
+					}),
+				)
+			} catch (error) {
+				if (!(error instanceof UserIdentityError)) {
+					throw error
+				}
+				return jsonError(
+					c,
+					400,
+					"VALIDATION_ERROR",
+					`events[${index}]: ${error.message}`,
+				)
+			}
+		}
 		const receipts: Array<BatchReceipt | undefined> = rawEvents.map(
 			() => undefined,
 		)
@@ -308,10 +338,20 @@ export function registerWriteRoutes(v1: Hono<V1RouterEnv>): void {
 				scopeRef?: string
 				idempotencyKey?: string
 				expiresAt?: string
+				batchAt?: number
 			}
 		}
 		const validItems: ValidItem[] = []
-		for (const [index, raw] of rawEvents.entries()) {
+		// The engine orders a session's turns by their place as sent, so a
+		// refused item keeps its place.
+		const sent = new Map<string | undefined, number>()
+		for (const [index, raw] of events.entries()) {
+			const session =
+				(isRecord(raw) && typeof raw.sessionId === "string"
+					? raw.sessionId.trim()
+					: "") || authorizedSessionId
+			const batchAt = sent.get(session) ?? 0
+			sent.set(session, batchAt + 1)
 			const fail = (message: string) => {
 				receipts[index] = { ok: false, code: "VALIDATION_ERROR", message }
 			}
@@ -426,6 +466,7 @@ export function registerWriteRoutes(v1: Hono<V1RouterEnv>): void {
 							? raw.customId.trim()
 							: undefined,
 					expiresAt: expiresAt?.toISOString(),
+					batchAt,
 				},
 			})
 		}

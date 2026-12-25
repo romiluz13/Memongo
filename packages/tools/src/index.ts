@@ -1,4 +1,8 @@
-import type { MemongoClient } from "@memongo/client"
+import {
+	type MemongoClient,
+	type MemongoUserId,
+	UserIdentityError,
+} from "@memongo/client"
 /**
  * Vercel AI SDK–compatible tool definitions that call the Memongo HTTP API
  * (same integration role as @supermemory/tools).
@@ -277,6 +281,17 @@ const memoryFeedbackSchema = z.union([
 	}),
 ])
 
+const memoryIdsSchema = z.object({
+	ids: z.array(z.string().min(1)).min(1).max(100),
+	agentId: z.string().optional(),
+	scope: memoryScopeSchema.optional(),
+	scopeRef: z.string().optional(),
+})
+
+const forgetSchema = memoryIdsSchema.extend({
+	token: z.string().min(1).optional(),
+})
+
 const statusSchema = z.object({
 	agentId: z.string().optional(),
 })
@@ -323,7 +338,139 @@ const accessSummariesSchema = z.object({
 
 export type MemongoToolSet = Record<string, Tool>
 
-export function createMemongoTools(client: MemongoClient): MemongoToolSet {
+const OWNER_FIELDS = ["agentId", "scope", "scopeRef"]
+
+type ObjectSchema = z.ZodObject<z.ZodRawShape>
+
+function eachObject(
+	schema: z.ZodTypeAny,
+	change: (object: ObjectSchema) => z.ZodTypeAny,
+): z.ZodTypeAny {
+	if (schema instanceof z.ZodObject) return change(schema)
+	const { options } = schema as z.ZodUnion<[ObjectSchema, ObjectSchema]>
+	return z.union(
+		options.map(change) as [z.ZodTypeAny, z.ZodTypeAny, ...z.ZodTypeAny[]],
+	)
+}
+
+function ownerless(object: ObjectSchema): z.ZodTypeAny {
+	const owned = OWNER_FIELDS.filter((field) => field in object.shape)
+	return object
+		.omit(Object.fromEntries(owned.map((field) => [field, true])))
+		.strict()
+}
+
+const USER_ID_REFUSED =
+	"userId is not a tool argument; pin the tools with createMemongoTools(client, { userId })"
+
+/**
+ * Refuses a `userId` before the schema would strip it. A preprocess step leaves
+ * the JSON schema sent to the model exactly as the declared one.
+ */
+function refusingUserId(declared: z.ZodTypeAny): z.ZodTypeAny {
+	return z.preprocess((input, ctx) => {
+		if ((input as { userId?: unknown } | undefined)?.userId !== undefined) {
+			ctx.addIssue({ code: "custom", message: USER_ID_REFUSED })
+		}
+		return input
+	}, declared)
+}
+
+/**
+ * A `userId` argument is refused, never dropped: dropping it would reach shared
+ * memory. A pinned model is also offered no owner to choose, and an argument it
+ * was not offered is refused. Handles are checked by the client.
+ */
+function guardOwner(tools: MemongoToolSet, pinned: boolean): MemongoToolSet {
+	return Object.fromEntries(
+		Object.entries(tools).map(([name, definition]) => {
+			const execute = definition.execute
+			if (!execute) return [name, definition]
+			const declared = definition.inputSchema as z.ZodTypeAny
+			const accepted = pinned ? eachObject(declared, ownerless) : declared
+			return [
+				name,
+				{
+					...definition,
+					inputSchema: pinned ? accepted : refusingUserId(declared),
+					execute: async (
+						input: Record<string, unknown>,
+						options: Parameters<typeof execute>[1],
+					) => {
+						if (input.userId !== undefined) {
+							throw new UserIdentityError(USER_ID_REFUSED)
+						}
+						// Unpinned, an input the schema rejects is passed on as before.
+						const parsed = accepted.safeParse(input)
+						if (pinned && !parsed.success) throw parsed.error
+						return execute(parsed.success ? parsed.data : input, options)
+					},
+				} as Tool,
+			]
+		}),
+	)
+}
+
+// JavaScript callers pass what the type forbids, and anything read as "no id"
+// would leave the tools unpinned.
+function assertKnownOptions(options: unknown): void {
+	if (options === undefined) return
+	const prototype =
+		options === null || typeof options !== "object"
+			? undefined
+			: Object.getPrototypeOf(options)
+	if (prototype !== Object.prototype && prototype !== null) {
+		throw new Error(
+			"createMemongoTools: options must be a plain object or left out",
+		)
+	}
+	const unknown = Reflect.ownKeys(options as object).find(
+		(key) => key !== "userId" && key !== "allowForget",
+	)
+	if (unknown !== undefined) {
+		throw new Error(
+			`createMemongoTools: unknown option ${String(unknown)}; the options are userId and allowForget`,
+		)
+	}
+}
+
+/**
+ * `userId` pins the tools to one user's memory, as does a client that is
+ * already pinned. A missing or blank id throws; it is never an unpinned set.
+ * `allowForget` adds the tool that deletes memories for good.
+ */
+export function createMemongoTools(
+	client: MemongoClient,
+	options?:
+		| { userId: MemongoUserId; allowForget?: boolean }
+		| { userId?: never; allowForget: boolean },
+): MemongoToolSet {
+	assertKnownOptions(options)
+	// Options that name no switch are a lost or misspelled id.
+	const pins = options && ("userId" in options || !("allowForget" in options))
+	const bound = pins ? client.withUser(options.userId as MemongoUserId) : client
+	return guardOwner(
+		{
+			...memoryTools(bound),
+			...(options?.allowForget === true ? forgetTool(bound) : {}),
+		},
+		bound.userId !== undefined,
+	)
+}
+
+function forgetTool(client: MemongoClient): MemongoToolSet {
+	return {
+		memongo_forget: tool({
+			description:
+				'Delete memories for good. Use only when the user asks to delete or erase ("delete that", "forget my address"); when something merely changed, use memongo_retract. Two calls: without token it deletes nothing and returns a preview (items, related, missing, token). Show it to the user, then call again with the ids to delete and the token. Name the scope and scopeRef you searched with, or the ids come back as missing. A fact can come back while its message stays, so check related for that message. Documents and memory files are not checked; remove the text at its source. Backups and files on disk are not touched.',
+			inputSchema: forgetSchema,
+			execute: async (input) =>
+				withUntrustedMemoryProvenance(await client.forget(input)),
+		}),
+	}
+}
+
+function memoryTools(client: MemongoClient): MemongoToolSet {
 	return {
 		memongo_search: tool({
 			description: "Search Memongo memory (MongoDB-backed hybrid retrieval).",
@@ -371,6 +518,12 @@ export function createMemongoTools(client: MemongoClient): MemongoToolSet {
 			description: "Write a full conversation event (any role).",
 			inputSchema: writeEventSchema,
 			execute: async (input) => client.writeEvent(input),
+		}),
+		memongo_retract: tool({
+			description:
+				'Mark memories as no longer true; their history stays. Use when the user says something changed or was wrong ("that is no longer true", "I moved", "not anymore"), then write the new fact. Takes message, fact and procedure ids as search results and context lines show them. Name the scope and scopeRef you searched with, or the ids come back as missing. Nothing is deleted: when the user asks you to delete something, retracting is not enough, so tell them.',
+			inputSchema: memoryIdsSchema,
+			execute: async (input) => client.retract(input),
 		}),
 		memongo_profile: tool({
 			description: "Synthesize a profile from Memongo memory.",
@@ -460,12 +613,11 @@ export function createMemongoTools(client: MemongoClient): MemongoToolSet {
 		}),
 		memongo_consolidate: tool({
 			description:
-				"Run consolidation pipeline to promote high-value events to structured facts.",
+				"Run consolidation over new events: injection screening, inference from stored facts, deduplication and pruning.",
 			inputSchema: z.object({
 				agentId: z.string().optional(),
 				maxEvents: z.number().optional(),
 				minCombinedScore: z.number().optional(),
-				resolveContradictions: z.boolean().optional(),
 				llmDedup: z.boolean().optional(),
 				scope: memoryScopeSchema.optional(),
 				scopeRef: z.string().optional(),

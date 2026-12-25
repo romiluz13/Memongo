@@ -96,57 +96,57 @@ async function erase(agentId: string) {
 	).toBe("complete")
 	return readErasureGate({ db: otherDb, prefix, agentId })
 }
-function pauseBeforeTail(agentId: string, tail: "coverage" | "ingest") {
+function eraseBeforeBatchIngestRun(agentId: string) {
 	let done = false,
 		explicit = 0
 	let erasedGate: Awaited<ReturnType<typeof erase>>
-	const start = client.startSession.bind(client),
-		update = Collection.prototype.updateOne,
-		insert = Collection.prototype.insertOne
-	const trigger = async () => {
-		if (!done) {
-			done = true
-			erasedGate = await erase(agentId)
-		}
-	}
+	const start = client.startSession.bind(client)
 	vi.spyOn(client, "startSession").mockImplementation((...args) => {
 		const session = start(...args)
-		if (session.explicit && ++explicit === (tail === "coverage" ? 4 : 5)) {
+		if (session.explicit && ++explicit === 2) {
 			const txn = session.withTransaction.bind(session)
 			session.withTransaction = ((
 				fn: Parameters<typeof txn>[0],
 				options?: Parameters<typeof txn>[1],
 			) =>
 				txn(async (s) => {
-					await trigger()
+					if (!done) {
+						done = true
+						erasedGate = await erase(agentId)
+					}
 					return fn(s)
 				}, options)) as typeof session.withTransaction
 		}
 		return session
 	})
-	vi.spyOn(Collection.prototype, "updateOne").mockImplementation(
-		async function (this: Collection, filter, changes, options) {
-			if (
-				tail === "coverage" &&
-				this.collectionName === `${prefix}lane_coverage` &&
-				!options?.session
-			)
-				await trigger()
-			return update.call(this, filter, changes, options)
-		},
-	)
-	vi.spyOn(Collection.prototype, "insertOne").mockImplementation(
-		async function (this: Collection, doc, options) {
-			if (
-				tail === "ingest" &&
-				this.collectionName === `${prefix}ingest_runs` &&
-				!options?.session
-			)
-				await trigger()
-			return insert.call(this, doc, options)
-		},
-	)
 	return { wasPaused: () => done, erasedGate: () => erasedGate }
+}
+function failRunRow(tail: "coverage" | "ingest") {
+	const update = Collection.prototype.updateOne,
+		insert = Collection.prototype.insertOne,
+		error = new Error("E125 diagnostic failed")
+	vi.spyOn(Collection.prototype, "updateOne").mockImplementation(function (
+		this: Collection,
+		filter,
+		changes,
+		options,
+	) {
+		if (tail === "coverage" && this.collectionName === `${prefix}lane_coverage`)
+			return Promise.reject(error)
+		return update.call(this, filter, changes, options)
+	})
+	vi.spyOn(Collection.prototype, "insertOne").mockImplementation(function (
+		this: Collection,
+		doc,
+		options,
+	) {
+		if (tail === "ingest" && this.collectionName === `${prefix}ingest_runs`)
+			return Promise.reject(error)
+		return insert.call(this, doc, options)
+	})
+}
+async function eventCount(agentId: string) {
+	return db.collection(`${prefix}events`).countDocuments({ agentId })
 }
 beforeAll(async () => {
 	evidence("fixture-worker", { fixturePid: process.pid })
@@ -174,7 +174,7 @@ afterAll(async () => {
 it.each([
 	false,
 	true,
-])("fresh event diagnostic tails commit same counts batch=%s", async (batch) => {
+])("fresh event run rows commit same counts batch=%s", async (batch) => {
 	const e = entry()
 	await write(e, batch)
 	const actual = await rows(e.agentId),
@@ -188,78 +188,76 @@ it.each([
 		itemsProcessed: batch ? 2 : 1,
 		itemsFailed: 0,
 	})
-	expect(gate?.serial).toBe(5)
+	expect(gate?.serial).toBe(batch ? 2 : 1)
 })
-it.each(
-	[false, true].flatMap((batch) =>
-		["coverage", "ingest"].map((tail) => [batch, tail] as const),
-	),
-)("erasure before %s event tail %s prevents resurrection and preserves receipt", async (batch, tail) => {
+it("erasure before the batch ingest run prevents resurrection and preserves receipts", async () => {
 	const e = entry(),
-		barrier = pauseBeforeTail(e.agentId, tail as "coverage" | "ingest")
-	await write(e, batch)
+		barrier = eraseBeforeBatchIngestRun(e.agentId)
+	await write(e, true)
 	expect(barrier.wasPaused()).toBe(true)
 	expect(await rows(e.agentId)).toEqual({ coverage: [], ingest: [] })
 	expect(await readErasureGate({ db, prefix, agentId: e.agentId })).toEqual(
 		barrier.erasedGate(),
 	)
+	expect(await eventCount(e.agentId)).toBe(0)
+})
+it.each([
+	"coverage",
+	"ingest",
+] as const)("a failed %s row fails the single write and stores nothing", async (tail) => {
+	const e = entry()
+	failRunRow(tail)
+	await expect(
+		e.ops.writeConversationEvent({
+			role: "user",
+			body: "Original durable event",
+			scope: "agent",
+		}),
+	).rejects.toThrow("E125 diagnostic failed")
+	expect(await rows(e.agentId)).toEqual({ coverage: [], ingest: [] })
+	expect(await eventCount(e.agentId)).toBe(0)
 	expect(
-		await db
-			.collection(`${prefix}events`)
-			.countDocuments({ agentId: e.agentId }),
+		(await readErasureGate({ db, prefix, agentId: e.agentId }))?.serial,
 	).toBe(0)
 })
-it.each(
-	[false, true].flatMap((batch) =>
-		["coverage", "ingest"].map((tail) => [batch, tail] as const),
-	),
-)("failed %s event tail %s rolls back its serial while preserving canonical receipt", async (batch, tail) => {
-	const e = entry(),
-		update = Collection.prototype.updateOne,
-		insert = Collection.prototype.insertOne,
-		error = new Error("E125 diagnostic failed")
-	vi.spyOn(Collection.prototype, "updateOne").mockImplementation(function (
-		this: Collection,
-		filter,
-		changes,
-		options,
-	) {
-		if (tail === "coverage" && this.collectionName === `${prefix}lane_coverage`)
-			return Promise.reject(error)
-		return update.call(this, filter, changes, options)
+it("a failed coverage row fails the batch, which records a failed ingest run", async () => {
+	const e = entry()
+	failRunRow("coverage")
+	const receipts = await e.ops.writeConversationEventsBatch([
+		{ role: "user", body: "Original durable event", scope: "agent" },
+	])
+	expect(receipts).toEqual([
+		expect.objectContaining({ ok: false, code: "WRITE_ERROR" }),
+	])
+	expect(await rows(e.agentId)).toEqual({
+		coverage: [],
+		ingest: [expect.objectContaining({ status: "failed", itemsFailed: 1 })],
 	})
-	vi.spyOn(Collection.prototype, "insertOne").mockImplementation(function (
-		this: Collection,
-		doc,
-		options,
-	) {
-		if (tail === "ingest" && this.collectionName === `${prefix}ingest_runs`)
-			return Promise.reject(error)
-		return insert.call(this, doc, options)
-	})
-	await write(e, batch)
-	const actual = await rows(e.agentId),
-		gate = await readErasureGate({ db, prefix, agentId: e.agentId })
-	expect(actual.coverage).toHaveLength(tail === "coverage" ? 0 : 1)
-	expect(actual.ingest).toHaveLength(tail === "ingest" ? 0 : 1)
-	expect(gate?.serial).toBe(4)
+	expect(await eventCount(e.agentId)).toBe(0)
+})
+it("a failed batch ingest run rolls back its serial and preserves receipts", async () => {
+	const e = entry()
+	failRunRow("ingest")
+	await write(e, true)
+	const actual = await rows(e.agentId)
+	expect(actual.coverage).toHaveLength(1)
+	expect(actual.ingest).toHaveLength(0)
 	expect(
-		await db
-			.collection(`${prefix}events`)
-			.countDocuments({ agentId: e.agentId }),
-	).toBe(batch ? 2 : 1)
+		(await readErasureGate({ db, prefix, agentId: e.agentId }))?.serial,
+	).toBe(1)
+	expect(await eventCount(e.agentId)).toBe(2)
 })
 it.each([
 	false,
 	true,
-])("diagnostic replay does not double counters or runs erased=%s", async (erased) => {
+])("write replay does not double counters or runs erased=%s", async (erased) => {
 	const e = entry(),
 		start = client.startSession.bind(client)
 	let explicit = 0,
 		attempts = 0
 	vi.spyOn(client, "startSession").mockImplementation((...args) => {
 		const session = start(...args)
-		if (session.explicit && ++explicit === 4) {
+		if (session.explicit && ++explicit === 1) {
 			const commit = session.commitTransaction.bind(session)
 			vi.spyOn(session, "commitTransaction").mockImplementation(
 				async (...args) => {
@@ -278,17 +276,19 @@ it.each([
 		}
 		return session
 	})
-	await write(e, false)
+	if (erased) await expect(write(e, false)).rejects.toThrow()
+	else await write(e, false)
 	const actual = await rows(e.agentId),
 		gate = await readErasureGate({ db, prefix, agentId: e.agentId })
 	if (erased) {
 		expect(actual).toEqual({ coverage: [], ingest: [] })
+		expect(await eventCount(e.agentId)).toBe(0)
 		expect(gate?.epoch).toBe(1)
 		expect(attempts).toBe(1)
 	} else {
 		expect(actual.coverage[0]?.lanes["raw-window"].count).toBe(1)
 		expect(actual.ingest).toHaveLength(1)
-		expect(gate?.serial).toBe(5)
+		expect(gate?.serial).toBe(1)
 		expect(attempts).toBe(2)
 	}
 })

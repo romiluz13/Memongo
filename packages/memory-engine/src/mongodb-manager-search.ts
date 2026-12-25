@@ -13,7 +13,6 @@ import {
 import { accessTargetFromSearchResult } from "./mongodb-access-tracker.js"
 import { resolveDefaultScope } from "./backend-config.js"
 import type { ResolvedMongoDBConfig } from "./backend-config.js"
-import type { OperationRunContext } from "./mongodb-operation-accounting.js"
 import { assertLaneIndexesHealthy } from "./mongodb-index-health.js"
 import { searchKB } from "./mongodb-kb-search.js"
 import {
@@ -25,18 +24,20 @@ import {
 import { kbLaneCost } from "./search-lane-cost.js"
 import { tryConsumeSearchAdmission } from "./mongodb-search-admission.js"
 import { recordRecallTrace } from "./mongodb-recall-traces.js"
-import { resolveSessionEvidenceMode } from "./mongodb-session-evidence.js"
-import { resolveUserfactEvidenceMode } from "./mongodb-userfact-evidence.js"
-import { resolveEnrichmentMode } from "./mongodb-llm-enrichment.js"
 import { recordEmbeddingSpend } from "./mongodb-cost-ledger.js"
 import type { RetrievalPath } from "./mongodb-retrieval-planner.js"
 import { kbCollection, kbChunksCollection } from "./mongodb-schema.js"
-import { resolveScopeIdentity } from "./mongodb-scope.js"
-import { buildUnexpiredClause, mergeQueryClauses } from "./mongodb-temporal.js"
+import { sharedKBScopeRef, resolveScopeIdentity } from "./mongodb-scope.js"
+import {
+	buildUnexpiredClause,
+	dateByValidFrom,
+	mergeQueryClauses,
+} from "./mongodb-temporal.js"
 import { emitTelemetry } from "./mongodb-telemetry.js"
 import {
 	buildConstraintSummaries,
 	executeMongoSearchPlan,
+	namedSourcePreference,
 	normalizeMemorySearchRequest,
 	requestHasHardConstraints,
 } from "./mongodb-search-executor.js"
@@ -152,32 +153,6 @@ export class MongoDBManagerSearchOps {
 		scopeRef: string
 	}): Document {
 		const sources = ["conversation", "sessions"]
-		const sessionMode = resolveSessionEvidenceMode(
-			process.env.MEMONGO_SESSION_EVIDENCE_MODE,
-		)
-		if (sessionMode === "A") {
-			sources.push("session-evidence")
-		}
-		const userfactMode = resolveUserfactEvidenceMode(
-			process.env.MEMONGO_USERFACT_EVIDENCE_MODE,
-			process.env.MEMONGO_PREFERENCE_EVIDENCE_MODE,
-		)
-		if (userfactMode === "enabled") {
-			sources.push("userfact-evidence", "preference-evidence")
-		}
-		const enrichmentMode = resolveEnrichmentMode(
-			process.env.MEMONGO_LLM_ENRICHMENT_MODE,
-		)
-		if (enrichmentMode === "enabled") {
-			if (!sources.includes("userfact-evidence")) {
-				sources.push("userfact-evidence")
-			}
-			sources.push("qa-evidence")
-		} else if (enrichmentMode === "facts-only") {
-			if (!sources.includes("userfact-evidence")) {
-				sources.push("userfact-evidence")
-			}
-		}
 		// C-005: hide expired chunks immediately. The chunks TTL index
 		// (idx_chunks_ttl_expires_at) only sweeps about every 60s, so an
 		// expired chunk can still surface in reads until the sweep deletes
@@ -415,11 +390,8 @@ export class MongoDBManagerSearchOps {
 			scope?: MemoryScope
 			scopeRef?: string
 			kbRestricted?: boolean
-			questionDate?: Date
-			/** C-2: attach each conversation turn's round partner (opt-in). */
-			includeRoundPartner?: boolean
-			/** C-1 stage 2 for this search; absent, MEMONGO_SESSION_TURN_RECALL decides. */
-			sessionTurnRecall?: boolean
+			/** Trusted boundary decision: this request may read the agent's documents. */
+			kbAgentRefAllowed?: boolean
 			/**
 			 * #66: receives the per-lane latency breakdown of this call. A sink
 			 * rather than instance state so concurrent searches (#67 scenario
@@ -443,7 +415,6 @@ export class MongoDBManagerSearchOps {
 			 */
 			onOutcomes?: (outcomes: SearchOutcomeSummary) => void
 		},
-		operationRunContext?: OperationRunContext,
 	): Promise<MemorySearchResult[]> {
 		const trimmed = query.trim()
 		// WS-16 (C-030): clamp before the hot path consumes the query —
@@ -507,7 +478,6 @@ export class MongoDBManagerSearchOps {
 			availablePaths,
 			searchScope,
 			searchScopeRef,
-			operationRunContext,
 			readAdmission,
 		})
 	}
@@ -522,7 +492,6 @@ export class MongoDBManagerSearchOps {
 		availablePaths: Set<RetrievalPath>
 		searchScope: MemoryScope
 		searchScopeRef: string
-		operationRunContext?: OperationRunContext
 		readAdmission?: AdmissionToken
 	}): Promise<MemorySearchResult[]> {
 		const {
@@ -535,7 +504,6 @@ export class MongoDBManagerSearchOps {
 			availablePaths,
 			searchScope,
 			searchScopeRef,
-			operationRunContext,
 			readAdmission: priorAdmission,
 		} = params
 
@@ -600,17 +568,9 @@ export class MongoDBManagerSearchOps {
 						bridgeMaxResults: this.host.getBridgeChunkBudget(maxResults),
 						scope: searchScope,
 						scopeRef: searchScopeRef,
+						kbAgentRefAllowed: opts?.kbAgentRefAllowed,
 						rerankConfig: mongoCfg.reranking,
-						queryRewriteConfig: mongoCfg.queryRewriting,
-						questionDate: opts?.questionDate,
-						...(opts?.includeRoundPartner === true
-							? { includeRoundPartner: true }
-							: {}),
-						...(opts?.sessionTurnRecall !== undefined
-							? { sessionTurnRecall: opts.sessionTurnRecall }
-							: {}),
 						budget: mongoCfg.searchBudget,
-						...(operationRunContext ? { operationRunContext } : {}),
 					},
 				}),
 			)
@@ -705,7 +665,7 @@ export class MongoDBManagerSearchOps {
 					latencyMs,
 					maxResults,
 				})
-				return v2.results
+				return v2.results.map(dateByValidFrom)
 			}
 
 			// WS-11 change 2: a throttled response is NOT a retrieval verdict.
@@ -804,14 +764,8 @@ export class MongoDBManagerSearchOps {
 			const measuredInsideTotal = [
 				"phase:plan",
 				"phase:lanes",
-				"phase:rewrite",
 				"phase:result-normalization",
-				"phase:heuristic-rerank",
-				"phase:post-retrieval-scoring",
 				"phase:conversation-evidence",
-				"phase:temporal-coverage",
-				"phase:temporal-candidate-merge",
-				"phase:turn-precision",
 				"phase:precision-merge",
 				"phase:final-normalize",
 				"phase:projection",
@@ -829,7 +783,6 @@ export class MongoDBManagerSearchOps {
 
 	async searchDetailed(
 		request: MemorySearchRequest,
-		operationRunContext?: OperationRunContext,
 	): Promise<MemorySearchResponse> {
 		if (request.searchConfig?.rerank === true) {
 			throw new SearchLaneError({
@@ -982,8 +935,8 @@ export class MongoDBManagerSearchOps {
 								),
 								scope: searchScope,
 								scopeRef: searchScopeRef,
-								allowHybridBackstop: resolvedSearchConfig.allowHybridBackstop,
-								sourcePreference: normalized.sourcePreference,
+								kbAgentRefAllowed: normalized.kbAgentRefAllowed,
+								sourcePreference: namedSourcePreference(request),
 								needExactEvidence: normalized.needExactEvidence,
 								timeRange: normalized.timeRange,
 								// RET-02 (wave 3b): forward the PASS-level resolved range
@@ -999,14 +952,8 @@ export class MongoDBManagerSearchOps {
 								referenceScope: normalized.referenceScope,
 								proceduralScope: normalized.proceduralScope,
 								rerankConfig: mongoCfg.reranking,
-								queryRewriteConfig: mongoCfg.queryRewriting,
 								searchConfig: resolvedSearchConfig,
 								budget: mongoCfg.searchBudget,
-								// RET-16: one run context threads through EVERY pass so
-								// provider operations (rerank, enrichment) account
-								// against one request ledger when a diagnostic caller
-								// supplied one.
-								...(operationRunContext ? { operationRunContext } : {}),
 							},
 						},
 					),
@@ -1023,6 +970,7 @@ export class MongoDBManagerSearchOps {
 			resolveSearchBudgetLimits(mongoCfg.searchBudget),
 		)
 		const response = await requestLedger.run(executeRequest)
+		response.results = response.results.map(dateByValidFrom)
 		response.metadata.resolvedSearchConfig = resolvedSearchConfig
 		// RET-16: the request-level snapshot (limits + consumed totals
 		// across ALL passes) rides on the response metadata.
@@ -1155,6 +1103,8 @@ export class MongoDBManagerSearchOps {
 			scope?: MemoryScope
 			sessionKey?: string
 			scopeRef?: string
+			/** Trusted boundary decision: this request may read the agent's documents. */
+			kbAgentRefAllowed?: boolean
 			filter?: { tags?: string[]; category?: string; source?: string }
 			/** Per-call override; defaults to the resolved config fusionMethod. */
 			fusionMethod?: MemoryMongoDBFusionMethod
@@ -1236,6 +1186,11 @@ export class MongoDBManagerSearchOps {
 						maxResults,
 						minScore,
 						scopeRef,
+						sharedScopeRef: sharedKBScopeRef({
+							allowed: opts?.kbAgentRefAllowed,
+							scope: opts?.scope,
+							agentId: this.host.agentId,
+						}),
 						filter: opts?.filter,
 						numCandidates: mongoCfg.numCandidates,
 						vectorIndexName: `${this.host.prefix}kb_chunks_vector`,

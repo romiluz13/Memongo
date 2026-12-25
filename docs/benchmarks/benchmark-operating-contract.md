@@ -80,6 +80,25 @@ bunx vitest run packages/memory-engine/src/mongodb-manager.test.ts
 bunx vitest run scripts/benchmark/mongodb-conversation-recall-benchmark.test.ts
 ```
 
+## Bundle mode (`--bundle`)
+
+The reader gets exactly `rendered` from the default context-bundle call; a plain
+vector search over the same turns is a second arm under the same token budget.
+Each run loads through the normal run, keeping the data, then asks both arms:
+
+```bash
+bun run benchmark --bundle --questions benchmarks/data/longmemeval_b2_frozen50_dataset.json
+```
+
+- `--search-only` loads nothing and reuses kept data; a question whose data is
+  missing or partial stops the run. The context-bundle call itself still records
+  its recall trace and read telemetry.
+- `--token-budget N` sets the bundle call's budget.
+- Reader and judge use `MEMONGO_BENCHMARK_ANSWER_*` and
+  `MEMONGO_BENCHMARK_JUDGE_*` (Gemini through its OpenAI-compatible URL).
+- One row per question and arm (text, tokens, answer, judge reply) is saved as
+  `*.bundle-<time>.jsonl` beside the checkpoint. Bundle runs are not publishable.
+
 ## Report envelope
 
 Every standalone benchmark run through `bun run benchmark` includes a
@@ -189,7 +208,7 @@ provider work.
 |---|---|---|---|
 | unset or `custom-v1` | Legacy harness | `QUESTION:` line, up to 20 passages as `[n] text` in rank order | `judgeVersion: "v1"` |
 | `custom-v2` | Legacy harness | custom-v1 plus the question date and each passage's date(s) and role | `judgeVersion: "v2"` |
-| `custom-v3` | Legacy harness | Round units admitted under a 16,000 estimated-token budget, rendered as official dated sessions | `judgeVersion: "v3"`, `readerBudget` per case, `readerBudgetCalibration` |
+| `custom-v3` | Legacy harness | Reader units admitted under a 16,000 estimated-token budget, rendered as official dated sessions | `judgeVersion: "v3"`, `readerBudget` per case, `readerBudgetCalibration` |
 | `custom-v4` | Legacy harness | custom-v3's reader content under the v4 reader contract (system prompt and return line) | `judgeVersion: "v4"` (judge request identical to custom-v1 to v3), `readerBudget` per case, `readerBudgetCalibration` |
 | `custom-v5` | Legacy harness | custom-v4's answer requests; a chosen abstention (`empty-answer` attempt, no failure) is rendered as `I don't know` after the answer call | `judgeVersion: "v5"`, `readerBudget` per case, `readerBudgetCalibration` |
 | `official` | Durable sidecar path | Dated, chronological chain-of-note prompt; pinned judge | `official` block |
@@ -220,18 +239,11 @@ system prompt, judge prompt and flow, answer and judge token caps and
 `answerAttempt` classification stay those of custom-v1. There is no
 20-passage cap: the token budget replaces it.
 
-- **Retrieval.** The benchmark search passes `includeRoundPartner: true`, so a
-  user turn comes back with the next turn of its session and an assistant turn
-  with the previous one. `buildRoundUnits` merges them into round units; a turn
-  without a partner stays a single-turn unit and keeps the engine's
-  `roundPartnerMissing` reason. A case searched another way (a scoped
-  `relevanceExplain` search, query decomposition or the raw-session lane) asks
-  for no partners, so each of its units is marked
-  `roundPartnerMissing: "not-requested"` rather than passing as an ordinary
-  single turn. Each unit carries its best
-  stage-1 rank, its benchmark session and that session's dates, and its first
-  turn index. A unit that resolves to no session is its own undated session.
-  `MEMONGO_SESSION_TURN_RECALL` stays an independent flag.
+- **Retrieval.** The benchmark search sends only what an HTTP caller can send.
+  Each result is one reader unit, a turn or a passage; a result returned twice
+  is one unit. Each unit carries its best stage-1 rank, its benchmark session
+  and that session's dates, and its turn index. A unit that resolves to no
+  session is its own undated session.
 - **Budget.** 16,000 estimated tokens of the whole serialized user content,
   session headers, question lines and return line included. Tokens are counted
   with `js-tiktoken` 1.0.21 `o200k_base`, which is not the answer provider's
@@ -286,8 +298,7 @@ answer call's provider-reported input tokens (`null` with
 `providerUsageReported: false` when usage is missing, never zero), and for each
 gold turn present in the context its position as a percentile of the estimated
 context tokens, measured at the start of the first admitted unit that holds
-or maps to it, and `admittedRoundPartnerMissing`, the admitted units counted by
-`roundPartnerMissing` reason. Context diagnostics describe the admitted units in presentation
+or maps to it. Context diagnostics describe the admitted units in presentation
 order. The envelope's `readerBudgetCalibration` divides the summed provider
 input tokens by the summed `estimatedRequestTokens` over answer calls that
 reported usage, and is `complete: false` when any answer call lacked usage.
@@ -530,28 +541,22 @@ each question. Ingestion and enrichment are slow and nondeterministic, so
 separate runs would compare different stores; paired arms compare the same one.
 
 ```text
-MEMONGO_BENCHMARK_ARMS=v1=custom-v1,v2=custom-v2,v3=custom-v3,v3r=custom-v3+recall
+MEMONGO_BENCHMARK_ARMS=v1=custom-v1,v2=custom-v2,v3=custom-v3,v4=custom-v4
 ```
 
-Each comma-separated entry is `name=protocol[+recall]`. The name matches
+Each comma-separated entry is `name=protocol`. The name matches
 `[A-Za-z0-9][A-Za-z0-9_-]{0,31}`; the protocol is `custom-v1`, `custom-v2`,
-`custom-v3`, `custom-v4` or `custom-v5` (for example
-`v3r=custom-v3+recall,v4r=custom-v4+recall,v5r=custom-v5+recall`);
-`+recall` turns session turn recall on for that arm's searches,
-and its absence turns it off. The first arm is the baseline. Unset, the run
-behaves exactly as before. The CLI refuses, before it reads the dataset: an
+`custom-v3`, `custom-v4` or `custom-v5`. The first arm is the baseline. Unset,
+the run behaves exactly as before. The CLI refuses, before it reads the dataset: an
 empty or blank value, a malformed entry, an invalid or duplicate name, an
-unknown protocol or modifier, `official` or `custom-judge` (they score through
+unknown protocol, `official` or `custom-judge` (they score through
 the durable sidecar path, which pairs nothing), fewer than two arms, a set
-`MEMONGO_BENCHMARK_QA_PROTOCOL` or `MEMONGO_SESSION_TURN_RECALL` (the arms fix
-both), and the publishable full500 run (use `--questions` or `--sample`). The
-runner then refuses, before the first scenario: quality thresholds, a dataset
-other than LongMemEval, the raw-session lane, query decomposition, and a
-scoped relevance search.
+`MEMONGO_BENCHMARK_QA_PROTOCOL` (the arms fix it), and the publishable full500 run (use `--questions` or `--sample`). The
+runner then refuses, before the first scenario: quality thresholds and a
+dataset other than LongMemEval.
 
 Per question, in this order: ingest and settle once; then for each arm in the
-listed order, every measurement pass searches with that arm's turn recall
-(`sessionTurnRecall` per search, see below), builds that arm's reader input,
+listed order, every measurement pass searches, builds that arm's reader input,
 answers and judges; cleanup runs only after the last arm. Search access
 bookkeeping does not enter ranking, so an earlier arm's searches do not change
 a later arm's results. Because each question is judged as soon as its arms
@@ -561,7 +566,7 @@ run, as the unpaired harness does after the run.
 Each arm keeps its own case results, retrieval metrics (pass 0), miss ledger,
 case diagnostics, reader-cut metrics, reader-budget calibration and terciles
 (custom-v3 to custom-v5), and configuration identity: `benchmarkArmConfiguration` sets
-`benchmarkArm`, `benchmarkArmQaProtocol` and `effectiveSessionTurnRecall` on
+`benchmarkArm` and `benchmarkArmQaProtocol` on
 the run settings and hashes them, so no two arms share a hash. The run's
 top-level result and `e2eQa` are the baseline arm's. A question is
 checkpointed only when every arm has a verdict; resume restores a question
@@ -569,7 +574,7 @@ only when every arm is in its checkpoint entry, and re-ingests any other.
 
 `result.pairedArms` is the paired report:
 
-- `arms[]`: name, protocol, `sessionTurnRecall`, `configurationHash`,
+- `arms[]`: name, protocol, `configurationHash`,
   `questions`, `verdicts`, `correct`, `accuracy`, `parseFailures`,
   `missingVerdicts`, `lengthFinishAnswers`, and `tokens.answer` and
   `tokens.judge` (judge includes decoy calls), each `{inputTokens,
@@ -594,11 +599,6 @@ failure is `missing`: it is not scored, its question is unpaired, and the
 question is not checkpointed, so a resume retries it. The CLI prints one line per comparison and one per
 arm after the run.
 
-Turn recall per search: `MongoDBMemoryManager.search` accepts
-`sessionTurnRecall?: boolean`. When given, it overrides
-`MEMONGO_SESSION_TURN_RECALL` for that search only; when omitted, the flag
-decides as before.
-
 ### Held-out LongMemEval 25
 
 `scripts/benchmark/longmemeval-held25.ids.json` pins 25 LongMemEval_S
@@ -612,7 +612,7 @@ dataset:
 
 ```bash
 bun scripts/benchmark/longmemeval-held25.ts
-MEMONGO_BENCHMARK_ARMS=v1=custom-v1,v2=custom-v2,v3=custom-v3,v3r=custom-v3+recall \
+MEMONGO_BENCHMARK_ARMS=v1=custom-v1,v2=custom-v2,v3=custom-v3,v4=custom-v4 \
   bun run benchmark --questions benchmarks/data/lme_s_held25.json
 ```
 
@@ -737,21 +737,20 @@ QA protocol only with a judge model, key and endpoint. A self-consistent hash
 over an incomplete or malformed manifest is refused, and schema validity says
 nothing about whether the values are authentic. `-0` counts as `0`, as it
 hashes. The marker sits inside the hash, so a manifest copied from an older
-run cannot verify. Coverage (`b02-keyed-v10`) includes the judge model, auth
+run cannot verify. Coverage (`b02-keyed-v12`) includes the judge model, auth
 style, token parameter and QA protocol, keyed fingerprints of every supported
 credential, the configured MongoDB connection inputs described below, the
 extraction-job drain stall window (`MEMONGO_BENCHMARK_JOB_DRAIN_STALL_MS`, raw
 and resolved; unset resolves to 1200000 ms, and a set value that is blank or not
 a positive, finite number of milliseconds fails the run naming the variable and
-the rule, without echoing the value), and session turn recall (`MEMONGO_SESSION_TURN_RECALL` raw,
-`effectiveSessionTurnRecall`, and its frozen seed-result, seed-session and
-turns-per-session bounds), and the custom-v3 reader budget
+the rule, without echoing the value), and the custom-v3 reader budget
 (`readerBudgetEstimatedTokens`, `readerBudgetTokenizer`), and paired arms
 (`MEMONGO_BENCHMARK_ARMS` raw, `benchmarkArm`, `benchmarkArmQaProtocol`), and
 the custom QA answer and judge token caps (`customQaAnswerMaxTokens`,
 `customQaJudgeMaxTokens`), and the custom answer temperature
-(`MEMONGO_BENCHMARK_ANSWER_TEMPERATURE` raw), so a `b02-keyed-v9` manifest does
-not resume.
+(`MEMONGO_BENCHMARK_ANSWER_TEMPERATURE` raw). `b02-keyed-v12` dropped the
+temporal-coverage keys and made each reader unit one turn or passage, so a
+`b02-keyed-v11` manifest does not resume.
 Checkpoints without a valid manifest, including every earlier run, every
 `b02-keyed-v1` run without connection inputs and every `b02-judge-v1` run with
 plain sha256 fingerprints, stay descriptive and are refused for resume: equal hashes alone once missed a

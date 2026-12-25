@@ -31,14 +31,21 @@ import {
 	consolidationSearchBudgetLimits,
 } from "./mongodb-consolidator.js"
 import {
-	extractAndUpsertEntities,
 	extractAndUpsertTypedRelations,
 	prepareTypedRelations,
 } from "./mongodb-graph.js"
+import { updateLaneCoverage } from "./mongodb-lane-coverage.js"
 import {
-	markLaneAvailable,
-	updateLaneCoverage,
-} from "./mongodb-lane-coverage.js"
+	EXTRACTION_JOB_SEARCH_BUDGET,
+	extractionCompletion,
+	extractionRunsInGroups,
+	MEMORY_JOB_GROUP_SIZE,
+	oneGroupAtATime,
+	runExtractionJobGroups,
+	unchangedEventFilter,
+	writeEventGraph,
+	type ExtractionEvent,
+} from "./mongodb-manager-jobs-group.js"
 import {
 	EnrichmentResponseError,
 	isExtractionLlmDisabled,
@@ -168,7 +175,8 @@ export function resolveMemoryJobSweepMs(): number {
 
 /**
  * P3.9: how many extraction jobs the durable memory-job worker processes
- * concurrently per drain round (MEMONGO_JOB_WORKER_CONCURRENCY, default 3).
+ * concurrently per drain round (MEMONGO_JOB_WORKER_CONCURRENCY, default 3)
+ * when a model is configured; without one they commit in groups.
  * CAS claims (findOneAndUpdate) make concurrent claiming safe; lease fencing
  * inside the job runner is per-job and unchanged.
  */
@@ -259,12 +267,6 @@ export async function countPendingMemoryJobs(params: {
 	}
 	return memoryJobsCollection(params.db, params.prefix).countDocuments(filter)
 }
-
-/**
- * Search-ledger limits for one extraction job. The ledger is accounting with
- * a runaway cap: one event's extraction runs a handful of Search lookups.
- */
-const EXTRACTION_JOB_SEARCH_BUDGET = { maxAggregations: 50, maxEmbeds: 50 }
 
 /**
  * Non-retryable provider failure class (lead decision): a policy refusal,
@@ -529,18 +531,7 @@ export class MongoDBManagerJobsOps {
 		const runContext = this.host.memoryJobOperationContexts?.get(job.jobId)
 		const bufferedEffects = newBufferedWorkerEffects()
 		appendBufferedWorkerEffects(bufferedEffects, prefetchedEffects)
-		let eventSnapshot:
-			| {
-					eventId: string
-					agentId: string
-					role: "user" | "assistant" | "system" | "tool"
-					body: string
-					timestamp: Date
-					sessionId?: string
-					scope: MemoryScope
-					scopeRef: string
-			  }
-			| undefined
+		let eventSnapshot: ExtractionEvent | undefined
 		let heartbeatInFlight = Promise.resolve()
 		let leaseFailure: MemoryJobOwnershipLostError | undefined
 		const heartbeat = () => {
@@ -600,22 +591,10 @@ export class MongoDBManagerJobsOps {
 						const currentEvent = await eventsCollection(
 							this.host.db,
 							this.host.prefix,
-						).findOne(
-							{
-								eventId,
-								agentId: eventSnapshot.agentId,
-								role: eventSnapshot.role,
-								body: eventSnapshot.body,
-								timestamp: eventSnapshot.timestamp,
-								scope: eventSnapshot.scope,
-								scopeRef: eventSnapshot.scopeRef,
-								...(eventSnapshot.sessionId
-									? { sessionId: eventSnapshot.sessionId }
-									: { sessionId: { $exists: false } }),
-								...buildEventLifecycleClause(),
-							},
-							{ session, projection: { _id: 1 } },
-						)
+						).findOne(unchangedEventFilter(eventSnapshot), {
+							session,
+							projection: { _id: 1 },
+						})
 						if (!currentEvent) {
 							throw new Error(
 								`event changed before ${stage}: ${eventSnapshot.eventId}`,
@@ -657,69 +636,20 @@ export class MongoDBManagerJobsOps {
 				...(scope !== undefined ? { scope } : {}),
 				...(scopeRef !== undefined ? { scopeRef } : {}),
 				...buildEventLifecycleClause(),
-			})) as {
-				eventId: string
-				agentId: string
-				role: "user" | "assistant" | "system" | "tool"
-				body: string
-				timestamp: Date
-				sessionId?: string
-				scope: MemoryScope
-				scopeRef: string
-			} | null
+			})) as ExtractionEvent | null
 			if (!eventDoc) {
 				throw new Error(`event not found: ${eventId}`)
 			}
 			eventSnapshot = eventDoc
-			await commitBatch("entity extraction", async (session) => {
-				const extracted = await extractAndUpsertEntities({
+			await commitBatch("entity extraction", (session) =>
+				writeEventGraph({
 					db: this.host.db,
 					prefix: this.host.prefix,
 					agentId: this.host.agentId,
-					eventContent: eventDoc.body,
-					scope: eventDoc.scope,
-					scopeRef: eventDoc.scopeRef,
-					sourceEventId: eventDoc.eventId,
-					role: eventDoc.role,
+					event: eventDoc,
 					session,
-					recordRun: false,
-				})
-				if (extracted.entities.length > 0) {
-					await markLaneAvailable({
-						db: this.host.db,
-						prefix: this.host.prefix,
-						agentId: this.host.agentId,
-						lane: "graph",
-						session,
-					})
-				}
-				const durationMs = extracted.diagnostics?.durationMs ?? 0
-				await recordProjectionRun({
-					db: this.host.db,
-					prefix: this.host.prefix,
-					session,
-					run: {
-						agentId: this.host.agentId,
-						projectionType: "entities",
-						status: "ok",
-						itemsProjected: extracted.entities.length,
-						durationMs,
-					},
-				})
-				await recordProjectionRun({
-					db: this.host.db,
-					prefix: this.host.prefix,
-					session,
-					run: {
-						agentId: this.host.agentId,
-						projectionType: "relations",
-						status: "ok",
-						itemsProjected: extracted.relationsCreated,
-						durationMs,
-					},
-				})
-				return extracted
-			})
+				}),
+			)
 
 			// LLM fact extraction (issue #30). With no provider configured, or an
 			// explicit MEMONGO_EXTRACTION_LLM=off (the B20 ablation switch, zero
@@ -949,19 +879,12 @@ export class MongoDBManagerJobsOps {
 					agentId: this.host.agentId,
 					leaseOwner: job.leaseOwner,
 					leaseToken: job.leaseToken,
-					completedAt: new Date(),
-					durationMs: elapsedMsSince(startedAt),
-					inputCount: 1,
-					outputCount: result.structuredCreated + result.proceduresCreated,
-					metadata: {
+					...extractionCompletion({
 						eventId,
-						structuredCreated: result.structuredCreated,
-						proceduresCreated: result.proceduresCreated,
-						...(result.skipped
-							? { skipped: true, skipReason: result.skipReason }
-							: {}),
+						startedAt,
+						result,
 						searchBudget: getSearchBudgetSnapshot(),
-					},
+					}),
 				}),
 			)
 			if (!completed) {
@@ -1023,6 +946,142 @@ export class MongoDBManagerJobsOps {
 			}
 			this.host.memoryJobOperationContexts?.delete(job.jobId)
 		}
+	}
+
+	/**
+	 * Claims up to `claimLimit` due extraction jobs and runs them. Returns false
+	 * when there is nothing left to claim.
+	 */
+	private async runExtractionRound(params: {
+		admission: AdmissionToken
+		claimLimit: number
+		grouped: boolean
+	}): Promise<boolean> {
+		const { admission, claimLimit, grouped } = params
+		if (this.host.memoryJobWorkerStopped) return false
+		const jobs: ClaimedMemoryJob[] = []
+		for (let claimed = 0; claimed < claimLimit; claimed++) {
+			const job = await claimMemoryJob({
+				db: this.host.db,
+				prefix: this.host.prefix,
+				agentId: this.host.agentId,
+				jobType: "extraction",
+				workerId: this.host.memoryJobWorkerId,
+				leaseMs: MEMORY_JOB_LEASE_MS,
+				admissionEpoch: admission.epoch,
+			})
+			if (!job) {
+				break
+			}
+			// The storage helper preserves an older stored epoch and only
+			// fills legacy missing values. Test doubles may omit that
+			// returned field, so mirror the claimed default locally.
+			job.admissionEpoch ??= admission.epoch
+			jobs.push(job)
+		}
+		if (jobs.length === 0) {
+			return false
+		}
+		// W18: heartbeat from claim until the runner takes over. The batched
+		// session-fact prefetch can outlast the lease (its provider timeout
+		// is configurable); renewing every claimed job's lease during it
+		// keeps ownership instead of paying for the prefetch and losing the
+		// claim to another worker. Cleared after the post-prefetch ownership
+		// revalidation — each dispatched runner starts its own heartbeat.
+		const prefetchHeartbeat = setInterval(() => {
+			for (const job of jobs) {
+				void renewMemoryJobLease({
+					db: this.host.db,
+					prefix: this.host.prefix,
+					jobId: job.jobId,
+					agentId: this.host.agentId,
+					leaseOwner: job.leaseOwner,
+					leaseToken: job.leaseToken,
+					leaseMs: MEMORY_JOB_LEASE_MS,
+				}).catch((err: unknown) => {
+					log.warn(
+						`prefetch heartbeat failed for ${job.jobId}: ${err instanceof Error ? err.message : String(err)}`,
+					)
+				})
+			}
+		}, MEMORY_JOB_HEARTBEAT_MS)
+		prefetchHeartbeat.unref?.()
+		let sessionFacts: PrefetchedFactsMap = new Map()
+		let stillOwned: boolean[]
+		try {
+			// Grouped rounds run without a model: there is nothing to prefetch.
+			if (!grouped) {
+				sessionFacts = (await this.host.prefetchExtractionSessionFacts(
+					jobs,
+				)) as PrefetchedFactsMap
+			}
+			stillOwned = await Promise.all(
+				jobs.map(async (job) => {
+					try {
+						const renewed = await renewMemoryJobLease({
+							db: this.host.db,
+							prefix: this.host.prefix,
+							jobId: job.jobId,
+							agentId: this.host.agentId,
+							leaseOwner: job.leaseOwner,
+							leaseToken: job.leaseToken,
+							leaseMs: MEMORY_JOB_LEASE_MS,
+						})
+						if (!renewed) {
+							log.warn(
+								`extraction job lease lost during session prefetch: ${job.jobId}`,
+							)
+						}
+						return renewed
+					} catch (err) {
+						log.warn(
+							`extraction job ownership check failed after session prefetch: ${job.jobId}: ${String(err)}`,
+						)
+						return false
+					}
+				}),
+			)
+			if (grouped) {
+				// The heartbeat stays on until the last claimed job is done.
+				await runExtractionJobGroups({
+					host: this.host,
+					admission,
+					jobs: jobs.filter((_, index) => stillOwned[index]),
+				})
+				return true
+			}
+		} finally {
+			clearInterval(prefetchHeartbeat)
+		}
+		await Promise.all(
+			jobs.map((job, index) => {
+				if (!stillOwned[index]) {
+					return Promise.resolve()
+				}
+				const eventId =
+					job.payload?.eventId?.trim() ||
+					(typeof job.metadata?.eventId === "string"
+						? job.metadata.eventId.trim()
+						: "")
+				const prefetchFailures = sessionFacts[PREFETCH_FAILURES]
+				if (eventId && prefetchFailures?.has(eventId)) {
+					const failure = prefetchFailures.get(eventId)
+					this.host.memoryJobOperationContexts?.delete(job.jobId)
+					return this.recordClaimedJobFailure(
+						job,
+						job.startedAt ?? new Date(),
+						failure,
+						{ terminal: isTerminalProviderFailure(failure) },
+					)
+				}
+				return this.host.runClaimedBackgroundExtractionJob(
+					job,
+					eventId ? sessionFacts.get(eventId) : undefined,
+					eventId ? sessionFacts[PREFETCH_EFFECTS]?.get(eventId) : undefined,
+				)
+			}),
+		)
+		return true
 	}
 
 	async drainMemoryJobQueue(params?: {
@@ -1105,7 +1164,7 @@ export class MongoDBManagerJobsOps {
 		// rounds/workers can never claim the same job; lease fencing inside
 		// the job runner is per-job and unchanged (P2.5). Within a round, LLM
 		// fact extraction is batched per session (one provider call for every
-		// claimed event sharing a session, mirroring enrichSessionsWithLLM).
+		// claimed event sharing a session).
 		//
 		// WS-11 change 3: K is backlog-aware. One depth read per drain call
 		// feeds the alert gauge (telemetry when depth crosses the threshold)
@@ -1149,117 +1208,18 @@ export class MongoDBManagerJobsOps {
 			base: resolveMemoryJobWorkerConcurrency(),
 			threshold: backlogThreshold,
 		})
-		while (!this.host.memoryJobWorkerStopped && extractionAdmission) {
-			const jobs: ClaimedMemoryJob[] = []
-			for (let claimed = 0; claimed < concurrency; claimed++) {
-				const job = await claimMemoryJob({
-					db: this.host.db,
-					prefix: this.host.prefix,
-					agentId: this.host.agentId,
-					jobType: "extraction",
-					workerId: this.host.memoryJobWorkerId,
-					leaseMs: MEMORY_JOB_LEASE_MS,
-					admissionEpoch: extractionAdmission.epoch,
-				})
-				if (!job) {
-					break
-				}
-				// The storage helper preserves an older stored epoch and only
-				// fills legacy missing values. Test doubles may omit that
-				// returned field, so mirror the claimed default locally.
-				job.admissionEpoch ??= extractionAdmission.epoch
-				jobs.push(job)
-			}
-			if (jobs.length === 0) {
-				break
-			}
-			// W18: heartbeat from claim until the runner takes over. The batched
-			// session-fact prefetch can outlast the lease (its provider timeout
-			// is configurable); renewing every claimed job's lease during it
-			// keeps ownership instead of paying for the prefetch and losing the
-			// claim to another worker. Cleared after the post-prefetch ownership
-			// revalidation — each dispatched runner starts its own heartbeat.
-			const prefetchHeartbeat = setInterval(() => {
-				for (const job of jobs) {
-					void renewMemoryJobLease({
-						db: this.host.db,
-						prefix: this.host.prefix,
-						jobId: job.jobId,
-						agentId: this.host.agentId,
-						leaseOwner: job.leaseOwner,
-						leaseToken: job.leaseToken,
-						leaseMs: MEMORY_JOB_LEASE_MS,
-					}).catch((err: unknown) => {
-						log.warn(
-							`prefetch heartbeat failed for ${job.jobId}: ${err instanceof Error ? err.message : String(err)}`,
-						)
-					})
-				}
-			}, MEMORY_JOB_HEARTBEAT_MS)
-			prefetchHeartbeat.unref?.()
-			let sessionFacts: PrefetchedFactsMap
-			let stillOwned: boolean[]
-			try {
-				sessionFacts = (await this.host.prefetchExtractionSessionFacts(
-					jobs,
-				)) as PrefetchedFactsMap
-				stillOwned = await Promise.all(
-					jobs.map(async (job) => {
-						try {
-							const renewed = await renewMemoryJobLease({
-								db: this.host.db,
-								prefix: this.host.prefix,
-								jobId: job.jobId,
-								agentId: this.host.agentId,
-								leaseOwner: job.leaseOwner,
-								leaseToken: job.leaseToken,
-								leaseMs: MEMORY_JOB_LEASE_MS,
-							})
-							if (!renewed) {
-								log.warn(
-									`extraction job lease lost during session prefetch: ${job.jobId}`,
-								)
-							}
-							return renewed
-						} catch (err) {
-							log.warn(
-								`extraction job ownership check failed after session prefetch: ${job.jobId}: ${String(err)}`,
-							)
-							return false
-						}
-					}),
-				)
-			} finally {
-				clearInterval(prefetchHeartbeat)
-			}
-			await Promise.all(
-				jobs.map((job, index) => {
-					if (!stillOwned[index]) {
-						return Promise.resolve()
-					}
-					const eventId =
-						job.payload?.eventId?.trim() ||
-						(typeof job.metadata?.eventId === "string"
-							? job.metadata.eventId.trim()
-							: "")
-					const prefetchFailures = sessionFacts[PREFETCH_FAILURES]
-					if (eventId && prefetchFailures?.has(eventId)) {
-						const failure = prefetchFailures.get(eventId)
-						this.host.memoryJobOperationContexts?.delete(job.jobId)
-						return this.recordClaimedJobFailure(
-							job,
-							job.startedAt ?? new Date(),
-							failure,
-							{ terminal: isTerminalProviderFailure(failure) },
-						)
-					}
-					return this.host.runClaimedBackgroundExtractionJob(
-						job,
-						eventId ? sessionFacts.get(eventId) : undefined,
-						eventId ? sessionFacts[PREFETCH_EFFECTS]?.get(eventId) : undefined,
-					)
-				}),
-			)
+		// Without a model the jobs of one agent commit in groups; with one they
+		// run side by side up to the configured concurrency.
+		const grouped = extractionRunsInGroups()
+		const round = () =>
+			this.runExtractionRound({
+				admission: extractionAdmission,
+				claimLimit: grouped ? MEMORY_JOB_GROUP_SIZE : concurrency,
+				grouped,
+			})
+		const agentKey = `${this.host.db.databaseName}\0${this.host.prefix}\0${this.host.agentId}`
+		while (!this.host.memoryJobWorkerStopped) {
+			if (!(await (grouped ? oneGroupAtATime(agentKey, round) : round()))) break
 		}
 		// One consolidation job per drain round. Staging (above) is
 		// cadence-gated; the gate inside consolidateMemory rate-limits and
@@ -1388,9 +1348,6 @@ export class MongoDBManagerJobsOps {
 		if (typeof metadata.minCombinedScore === "number") {
 			options.minCombinedScore = metadata.minCombinedScore
 		}
-		if (typeof metadata.resolveContradictions === "boolean") {
-			options.resolveContradictions = metadata.resolveContradictions
-		}
 		if (typeof metadata.llmDedup === "boolean") {
 			options.llmDedup = metadata.llmDedup
 		}
@@ -1506,7 +1463,7 @@ export class MongoDBManagerJobsOps {
 				completedAt: new Date(),
 				durationMs: result.durationMs,
 				inputCount: result.eventsProcessed,
-				outputCount: result.factsPromoted,
+				outputCount: result.factsInferred,
 				jobType: job.jobType,
 				metadata: {
 					auto: true,

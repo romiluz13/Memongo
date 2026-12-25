@@ -47,8 +47,6 @@ function produce(env: Record<string, string>) {
 		const configuration = new MongoDBManagerBenchmarkScenarioOps(
 			host as never,
 		).snapshotBenchmarkRunConfiguration({
-			executionProfile: "shipped",
-			retrievalLane: "native",
 			maxResults: 10,
 			minScore: 0.01,
 		})

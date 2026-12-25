@@ -23,6 +23,36 @@ import {
 	searchBarrierResultSchema,
 } from "./openapi-schemas.js"
 
+const memoryIdsProperties = {
+	ids: {
+		type: "array",
+		items: { type: "string" },
+		minItems: 1,
+		maxItems: 100,
+		description:
+			"Memory ids as search results and context lines show them: messages (events/, event:), facts (structured:type:key), procedures (procedure:), and for forget also quarantine: and episode:. A write returns the bare event id: put events/ in front of it. Documents (kb:), conversation: locators, graph ids and memory files are refused",
+	},
+	agentId: { type: "string" },
+	scope: {
+		type: "string",
+		enum: memoryScopeEnum,
+		description:
+			"Without it the default write scope is used. A named session, workspace, user or tenant scope also needs scopeRef here (userId stands for the user scope and its ref)",
+	},
+	scopeRef: { type: "string" },
+}
+
+const forgetItemSchema = {
+	type: "object",
+	required: ["id", "kind", "text", "reason"],
+	properties: {
+		id: { type: "string" },
+		kind: { type: "string" },
+		text: { type: "string" },
+		reason: { type: "string" },
+	},
+}
+
 export const writePaths = {
 	"/v1/add": {
 		post: {
@@ -248,6 +278,124 @@ export const writePaths = {
 					description:
 						"Per-item receipts mirroring the single-write receipt shape",
 				},
+			},
+		},
+	},
+	"/v1/forget": {
+		post: {
+			summary:
+				"Delete memories by id. Without a token nothing is deleted and the answer is a preview; the same ids with the preview's token delete them. A fact can come back while its message stays; documents and memory files are not checked (remove the text at its source); backups and files on disk are not touched",
+			requestBody: {
+				required: true,
+				content: {
+					"application/json": {
+						schema: {
+							type: "object",
+							required: ["ids"],
+							properties: {
+								...memoryIdsProperties,
+								token: {
+									type: "string",
+									description: "The preview's token. Omit to preview.",
+								},
+							},
+						},
+					},
+				},
+			},
+			responses: {
+				"200": {
+					description:
+						"kind 'preview' (items, related, moreRelated, unverified, missing, token) or kind 'forgotten' (forgotten, missing, related, moreRelated, unverified). An id of another scope is listed as missing",
+					content: {
+						"application/json": {
+							schema: {
+								type: "object",
+								required: ["kind", "missing", "related"],
+								properties: {
+									kind: { type: "string", enum: ["preview", "forgotten"] },
+									items: { type: "array", items: forgetItemSchema },
+									related: { type: "array", items: forgetItemSchema },
+									moreRelated: { type: "boolean" },
+									unverified: { type: "array", items: { type: "object" } },
+									missing: { type: "array", items: { type: "string" } },
+									forgotten: { type: "array", items: { type: "string" } },
+									token: { type: "string" },
+								},
+							},
+						},
+					},
+				},
+				"400": {
+					description:
+						"Validation error, an unsupported id, or a scope whose scopeRef is missing",
+				},
+				"409": {
+					description:
+						"FORGET_PREVIEW_STALE: error.ids holds the ids to preview again; ERASURE_GATE_CONFLICT",
+					content: {
+						"application/json": {
+							schema: {
+								type: "object",
+								required: ["error"],
+								properties: {
+									error: {
+										type: "object",
+										required: ["code", "message"],
+										properties: {
+											code: { type: "string" },
+											message: { type: "string" },
+											ids: { type: "array", items: { type: "string" } },
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+				"500": { description: "Forget failed" },
+			},
+		},
+	},
+	"/v1/retract": {
+		post: {
+			summary:
+				"Mark messages, facts and procedures as no longer true. History stays; nothing is deleted",
+			requestBody: {
+				required: true,
+				content: {
+					"application/json": {
+						schema: {
+							type: "object",
+							required: ["ids"],
+							properties: memoryIdsProperties,
+						},
+					},
+				},
+			},
+			responses: {
+				"200": {
+					description:
+						"What was retracted. An id of another scope is listed as missing",
+					content: {
+						"application/json": {
+							schema: {
+								type: "object",
+								required: ["retracted", "missing"],
+								properties: {
+									retracted: { type: "array", items: { type: "string" } },
+									missing: { type: "array", items: { type: "string" } },
+								},
+							},
+						},
+					},
+				},
+				"400": {
+					description:
+						"Validation error, an unsupported id, or a scope whose scopeRef is missing",
+				},
+				"409": { description: "ERASURE_GATE_CONFLICT" },
+				"500": { description: "Retract failed" },
 			},
 		},
 	},

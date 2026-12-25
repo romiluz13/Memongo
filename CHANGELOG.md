@@ -2,6 +2,35 @@
 
 All notable changes to Memongo will be documented in this file.
 
+## 4.0.0 — 2026-12-25
+
+A major version: whose memory a `userId` means, what is stored without a language
+model, and how results are ordered all changed. Read
+[Upgrading to 4.0](BEHAVIOR-CHANGES.md#upgrading-to-40) first. Stop every 3.0.2
+process before the first forget.
+
+- **Breaking:** a `userId` means that user's memory in the API, client, MCP
+  server, tools and middleware. Upgrade clients together with the server.
+- **Breaking:** without a language model, only "remember" instructions are stored
+  as facts. Consolidation stores none from messages.
+- **Breaking:** search reads turns, facts, procedures and documents every time and
+  orders them on one score. Retune a `minScore` you set.
+- **Breaking:** `queryRewriting.enabled: true` fails startup by name. Retrieval modes, options
+  and indexes that only the benchmark used are gone.
+- Add `POST /v1/forget`: a preview, then permanent deletion of a message and what
+  was built from it.
+- Add `POST /v1/retract`: a message, fact or procedure is no longer true, and its
+  history stays.
+- Add a pinned user: `new MemongoClient({ userId })`, `MEMONGO_USER_ID` and
+  `createMemongoTools(client, { userId })`.
+- A document stored once for an agent is found by searches of its users, when the
+  key allows it.
+- Fix: messages that share a time come back in the order they were sent, each
+  reply under its question. An imported conversation came back shuffled.
+- Fix: a larger `tokenBudget` no longer delivers less evidence.
+- Fix: a message, its search chunk and its extraction job commit together.
+- Extraction jobs run in groups, so saving from many agents at once is faster.
+
 ## 3.0.2 — 2026-12-25
 
 - **Security:** in the AI SDK and OpenAI middleware, one user's text could still

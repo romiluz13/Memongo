@@ -97,7 +97,7 @@ describe("runBootPreflight", () => {
 				},
 			}),
 			existingCollections: collections.filter(
-				(name) => name !== "t_session_chunks",
+				(name) => name !== "t_structured_mem_revisions",
 			),
 		})
 		const report = await runBootPreflight(db, {

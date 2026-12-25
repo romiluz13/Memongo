@@ -12,6 +12,10 @@ vi.mock("./mongodb-conversation-recall.js", async () =>
 		await import("./test-helpers/manager-test-kit.js")
 	).conversationRecallModuleMock(),
 )
+vi.mock("./mongodb-cost-ledger.js", async (importOriginal) => ({
+	...(await importOriginal<typeof import("./mongodb-cost-ledger.js")>()),
+	recordEmbeddingSpendInSession: vi.fn(async () => {}),
+}))
 vi.mock("./mongodb-ops.js", async () =>
 	(await import("./test-helpers/manager-test-kit.js")).opsModuleMock(),
 )
@@ -32,11 +36,6 @@ vi.mock("./mongodb-schema.js", async () =>
 )
 vi.mock("./mongodb-query-cache.js", async () =>
 	(await import("./test-helpers/manager-test-kit.js")).queryCacheModuleMock(),
-)
-vi.mock("./mongodb-query-rewriter.js", async () =>
-	(
-		await import("./test-helpers/manager-test-kit.js")
-	).queryRewriterModuleMock(),
 )
 vi.mock("./mongodb-lane-coverage.js", async () =>
 	(await import("./test-helpers/manager-test-kit.js")).laneCoverageModuleMock(),
@@ -231,27 +230,19 @@ describe("event write with a search barrier", () => {
 		expect(barrier.awaitSearchBarrier).not.toHaveBeenCalled()
 	})
 
-	it("returns committed projection-failed when the chunk projection fails", async () => {
+	it("fails the write and never starts the barrier when the chunk write fails", async () => {
 		const { barrier, events } = await barrierMocks()
 		mocked(events.projectEventChunk).mockRejectedValueOnce(
 			new Error("chunk write failed"),
 		)
-		const projectionFailed = {
-			committed: true as const,
-			status: "not-yet-searchable" as const,
-			reason: "projection-failed" as const,
-			targets: [],
-		}
-		mocked(barrier.awaitSearchBarrier).mockResolvedValueOnce(projectionFailed)
-		const result = await makeManager().writeConversationEvent(
-			{ role: "user", body: "barrier", scope: "agent" },
-			undefined,
-			{ searchBarrier: {} },
-		)
-		expect(result.searchBarrier).toEqual(projectionFailed)
-		expect(barrier.awaitSearchBarrier).toHaveBeenCalledWith(
-			expect.objectContaining({ projectionFailed: true }),
-		)
+		await expect(
+			makeManager().writeConversationEvent(
+				{ role: "user", body: "barrier", scope: "agent" },
+				undefined,
+				{ searchBarrier: {} },
+			),
+		).rejects.toThrow("chunk write failed")
+		expect(barrier.awaitSearchBarrier).not.toHaveBeenCalled()
 	})
 
 	it("annotates an uncertain commit and never starts the barrier", async () => {
@@ -272,7 +263,7 @@ describe("event write with a search barrier", () => {
 		expect(barrier.awaitSearchBarrier).not.toHaveBeenCalled()
 	})
 
-	it("does not annotate the same failure on an ordinary write", async () => {
+	it("annotates the same failure on an ordinary write", async () => {
 		const { events } = await barrierMocks()
 		const lost = Object.assign(new Error("connection reset"), {
 			name: "MongoNetworkError",
@@ -282,7 +273,7 @@ describe("event write with a search barrier", () => {
 			.writeConversationEvent({ role: "user", body: "plain", scope: "agent" })
 			.catch((err: unknown) => err)
 		expect(failure).toBe(lost)
-		expect(failure).not.toHaveProperty("commitState")
+		expect(failure).toHaveProperty("commitState", "unknown")
 	})
 })
 

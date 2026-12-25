@@ -4,16 +4,18 @@ import type { Document } from "mongodb"
 import {
 	MongoDBMemoryManager,
 	searchV2 as searchV2Core,
-	rerankResults,
 } from "./mongodb-manager.js"
-import { withHealthyCapabilities } from "./test-helpers/search-capabilities.js"
+import {
+	HEALTHY_TEST_CAPABILITIES,
+	withHealthyCapabilities,
+} from "./test-helpers/search-capabilities.js"
 import {
 	DEFAULT_SEARCH_ADMISSION_BURST,
 	resetSearchAdmissionForTests,
 	tryConsumeSearchAdmission,
 } from "./mongodb-search-admission.js"
 import { SearchBudgetDeniedError } from "./search-outcomes.js"
-import type { MemorySearchResult } from "./types.js"
+import type { MemorySearchRequest, MemorySearchResult } from "./types.js"
 import { SearchLaneError } from "./search-outcomes.js"
 import {
 	mocked,
@@ -64,12 +66,6 @@ vi.mock("./mongodb-query-cache.js", async () =>
 	(await import("./test-helpers/manager-test-kit.js")).queryCacheModuleMock(),
 )
 
-vi.mock("./mongodb-query-rewriter.js", async () =>
-	(
-		await import("./test-helpers/manager-test-kit.js")
-	).queryRewriterModuleMock(),
-)
-
 vi.mock("./mongodb-lane-coverage.js", async () =>
 	(await import("./test-helpers/manager-test-kit.js")).laneCoverageModuleMock(),
 )
@@ -101,6 +97,16 @@ vi.mock("./mongodb-write-fence.js", async () =>
 	(await import("./test-helpers/manager-test-kit.js")).writeFenceModuleMock(),
 )
 
+vi.mock("./mongodb-search-executor.js", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("./mongodb-search-executor.js")>()
+	return {
+		...actual,
+		executeMongoSearchPlan: vi.fn(actual.executeMongoSearchPlan),
+	}
+})
+
+const { executeMongoSearchPlan } = await import("./mongodb-search-executor.js")
 const { planRetrieval, resolveTimeRangePreset, extractTemporalWindow } =
 	await import("./mongodb-retrieval-planner.js")
 const { searchEpisodes } = await import("./mongodb-episodes.js")
@@ -112,8 +118,6 @@ const {
 	proceduresCollection,
 	chunksCollection,
 	structuredMemCollection,
-	sessionChunksCollection,
-	memoryEvidenceCollection,
 } = await import("./mongodb-schema.js")
 const { getLaneCoverage } = await import("./mongodb-lane-coverage.js")
 // M2 T6: raw-window candidates come from its $search aggregate.
@@ -195,7 +199,6 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 					fusionMethod: "rankFusion",
 					embeddingMode: "automated",
 					queryEmbeddingModel: "voyage-4-large",
-					allowHybridBackstop: false,
 				},
 			},
 		)
@@ -245,7 +248,6 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 		const evidenceAggregate = vi.fn().mockReturnValue({
 			toArray: vi.fn().mockResolvedValue([]),
 		})
-		const questionDate = new Date("2026-08-12T12:00:00.000Z")
 		mocked(chunksCollection).mockReturnValue({
 			aggregate: chunkAggregate,
 		} as never)
@@ -280,8 +282,6 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 					embeddingMode: "automated",
 					queryEmbeddingModel: "voyage-4-lite",
 					conversationEvidenceMode: "parallel",
-					questionDate,
-					allowHybridBackstop: false,
 				},
 			},
 		)
@@ -300,13 +300,13 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 							{
 								$or: [
 									{ validAt: { $exists: false } },
-									{ validAt: { $lte: questionDate } },
+									{ validAt: { $lte: expect.any(Date) } },
 								],
 							},
 							{
 								$or: [
 									{ invalidAt: null },
-									{ invalidAt: { $gt: questionDate } },
+									{ invalidAt: { $gt: expect.any(Date) } },
 								],
 							},
 							{
@@ -338,7 +338,6 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 				scope: "agent",
 				scopeRef: "agent:agent-1",
 				fusionMethod: "rankFusion",
-				allowHybridBackstop: false,
 			},
 		})
 
@@ -376,7 +375,6 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 					scope: "agent",
 					scopeRef: "agent:agent-1",
 					conversationEvidenceMode: "parallel",
-					allowHybridBackstop: false,
 				},
 			},
 		)
@@ -416,7 +414,6 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 					// be merged into one filter that would widen or narrow either read;
 					// it keeps its own filter inside the same aggregate.
 					bridgeFilter: { agentId: "agent-1", source: { $in: ["files"] } },
-					allowHybridBackstop: false,
 				},
 			},
 		)
@@ -440,20 +437,19 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 		expect(result.metadata.budget?.embeds).toBe(2)
 	})
 
-	it("does not fire the recursive hybrid backstop when lane coverage says no data (P3.2)", async () => {
+	it.each([
+		["says no data", { hybrid: { count: 0, hasData: false } }],
+		["says data exists", { hybrid: { count: 3, hasData: true } }],
+		["has no document", null],
+	])("reads the turns once when lane coverage %s, though the plan omits them", async (_name, lanes) => {
 		mocked(planRetrieval).mockReturnValue({
 			paths: ["episodic"],
 			confidence: "low",
-			reasoning: "sparse query",
+			reasoning: "plan without turns",
 		})
-		mocked(searchEpisodes).mockResolvedValue([])
-		mocked(getLaneCoverage).mockResolvedValue({
-			agentId: "agent-1",
-			lanes: {
-				hybrid: { count: 0, lastUpdated: null, hasData: false },
-			},
-			updatedAt: new Date(),
-		} as never)
+		mocked(getLaneCoverage).mockResolvedValue(
+			lanes && ({ agentId: "agent-1", lanes } as never),
+		)
 		const aggregate = vi.fn().mockReturnValue({
 			toArray: vi.fn().mockResolvedValue([]),
 		})
@@ -471,84 +467,8 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 			},
 		)
 
-		// Empty ≠ error: with lane coverage reporting no hybrid data, the
-		// recursive hybrid backstop must not re-run the search.
-		expect(result.results).toEqual([])
-		expect(aggregate).not.toHaveBeenCalled()
-		expect(result.metadata.pathsExecuted).not.toContain("hybrid")
-	})
-
-	it("does not fire the recursive hybrid backstop when no coverage document exists", async () => {
-		mocked(planRetrieval).mockReturnValue({
-			paths: ["episodic"],
-			confidence: "low",
-			reasoning: "cold tenant",
-		})
-		mocked(searchEpisodes).mockResolvedValue([])
-		mocked(getLaneCoverage).mockResolvedValue(null)
-		const aggregate = vi.fn().mockReturnValue({
-			toArray: vi.fn().mockResolvedValue([]),
-		})
-		mocked(chunksCollection).mockReturnValue({ aggregate } as never)
-
-		const result = await searchV2(
-			fakeDb,
-			fakePrefix,
-			"qzx cold tenant marker",
-			"agent-1",
-			{
-				availablePaths: new Set(["episodic", "hybrid"]),
-				maxResults: 10,
-				searchOptions: {},
-			},
-		)
-
-		expect(result.results).toEqual([])
-		expect(aggregate).not.toHaveBeenCalled()
-	})
-
-	it("fires the recursive hybrid backstop when lane coverage says data exists", async () => {
-		mocked(planRetrieval).mockReturnValue({
-			paths: ["episodic"],
-			confidence: "low",
-			reasoning: "sparse but populated",
-		})
-		mocked(searchEpisodes).mockResolvedValue([])
-		mocked(getLaneCoverage).mockResolvedValue({
-			agentId: "agent-1",
-			lanes: {
-				hybrid: { count: 3, lastUpdated: new Date(), hasData: true },
-			},
-			updatedAt: new Date(),
-		} as never)
-		const chunkDoc = {
-			path: "events/evt-backstop",
-			startLine: 0,
-			endLine: 0,
-			text: "backstop hit",
-			source: "conversation",
-			score: 0.9,
-		}
-		const aggregate = vi.fn().mockReturnValue({
-			toArray: vi.fn().mockResolvedValue([chunkDoc]),
-		})
-		mocked(chunksCollection).mockReturnValue({ aggregate } as never)
-
-		const result = await searchV2(
-			fakeDb,
-			fakePrefix,
-			"qzx backstop marker",
-			"agent-1",
-			{
-				availablePaths: new Set(["episodic", "hybrid"]),
-				maxResults: 10,
-				searchOptions: {},
-			},
-		)
-
-		expect(aggregate).toHaveBeenCalled()
-		expect(result.results.length).toBeGreaterThan(0)
-		expect(result.metadata.pathsExecuted).toContain("hybrid")
+		expect(aggregate).toHaveBeenCalledOnce()
+		expect(result.metadata.pathsExecuted).toEqual(["hybrid"])
 	})
 
 	it("keeps an empty-corpus sparse query within the aggregation budget (P3.2)", async () => {
@@ -630,104 +550,12 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 			"agent-1",
 			{
 				availablePaths: new Set(["raw-window"]),
-				searchOptions: { allowHybridBackstop: false },
+				searchOptions: {},
 			},
 		)
 
 		expect(result.results[0]?.path).toBe("events/evt-hot")
 		expect(result.results[0]?.accessCount).toBe(7)
-	})
-
-	it("projects accessCount in the turn-precision events lane", async () => {
-		const previousMode = process.env.MEMONGO_BENCHMARK_TURN_PRECISION_MODE
-		process.env.MEMONGO_BENCHMARK_TURN_PRECISION_MODE = "enabled"
-		try {
-			mocked(planRetrieval).mockReturnValue({
-				paths: ["raw-window"],
-				confidence: "high",
-				reasoning: "accessCount projection probe",
-			})
-			const seed = [
-				{
-					_id: "evt-seed",
-					eventId: "evt-seed",
-					body: "seed event for session expansion",
-					role: "user",
-					timestamp: new Date("2023-05-30T10:00:00Z"),
-					agentId: "agent-1",
-					scope: "agent",
-					scopeRef: "agent:agent-1",
-					sessionId: "sess-projection",
-					channel: "default",
-				},
-			]
-			const fused = [
-				{
-					eventId: "evt-turn",
-					body: "turn precision hit with reinforcement",
-					role: "user",
-					sessionId: "sess-projection",
-					timestamp: new Date("2023-05-30T10:01:00Z"),
-					scope: "agent",
-					scopeRef: "agent:agent-1",
-					score: 0.9,
-					accessCount: 11,
-				},
-			]
-			const aggregate = vi.fn((pipeline: Array<Record<string, unknown>>) => ({
-				toArray: vi.fn(async () =>
-					pipeline[0]?.$rankFusion
-						? fused
-						: rawWindowEventsCollection(seed).aggregate(pipeline).toArray(),
-				),
-			}))
-			mocked(eventsCollection).mockReturnValue({ aggregate } as never)
-
-			const result = await searchV2(
-				fakeDb,
-				fakePrefix,
-				"turn precision accessCount probe",
-				"agent-1",
-				{
-					availablePaths: new Set(["raw-window"]),
-					searchOptions: {
-						allowHybridBackstop: false,
-						capabilities: {
-							vectorSearch: true,
-							textSearch: true,
-							scoreFusion: false,
-							rankFusion: true,
-							storedSource: false,
-							vectorIndexMethod: false,
-						},
-					},
-				},
-			)
-
-			expect(aggregate.mock.calls.some((call) => call[0][0]?.$rankFusion)).toBe(
-				true,
-			)
-			const pipelines = aggregate.mock.calls.map(
-				(call) => call[0] as Record<string, any>[],
-			)
-			const projectStages = pipelines
-				.map((pipeline) => pipeline.find((stage) => stage.$project))
-				.filter(Boolean)
-			expect(projectStages.length).toBeGreaterThan(0)
-			for (const project of projectStages) {
-				expect(project.$project.accessCount).toBe(1)
-			}
-			const turnHit = result.results.find(
-				(entry) => entry.path === "events/evt-turn",
-			)
-			expect(turnHit?.accessCount).toBe(11)
-		} finally {
-			if (previousMode === undefined) {
-				delete process.env.MEMONGO_BENCHMARK_TURN_PRECISION_MODE
-			} else {
-				process.env.MEMONGO_BENCHMARK_TURN_PRECISION_MODE = previousMode
-			}
-		}
 	})
 })
 
@@ -765,15 +593,19 @@ describe("no legacy re-run (a complete empty answer is final)", () => {
 			toArray: vi.fn().mockResolvedValue([]),
 		})
 		vi.mocked(chunksCollection).mockReturnValue({ aggregate } as never)
-		// The exact procedural backstop runs on this query; a healthy empty
-		// keeps the v2 answer `complete`.
-		mocked(proceduresCollection).mockReturnValue({
+		// Facts and procedures are read on every search; healthy empties keep
+		// the v2 answer `complete`.
+		const emptyCollection = {
 			aggregate: vi.fn().mockReturnValue({
 				toArray: vi.fn().mockResolvedValue([]),
 			}),
-		} as never)
+		} as never
+		mocked(structuredMemCollection).mockReturnValue(emptyCollection)
+		mocked(proceduresCollection).mockReturnValue(emptyCollection)
 
-		const response = await buildMockManager().searchDetailed({
+		const response = await buildMockManager({
+			requestCapabilities: async () => HEALTHY_TEST_CAPABILITIES,
+		}).searchDetailed({
 			query: "authorization probe",
 			kbRestricted: true,
 		})
@@ -800,13 +632,26 @@ describe("no legacy re-run (a complete empty answer is final)", () => {
 				.fn()
 				.mockReturnValue({ toArray: vi.fn().mockResolvedValue([]) }),
 		} as never)
-		mocked(proceduresCollection).mockReturnValue({
+		mocked(structuredMemCollection).mockReturnValue({
 			aggregate: vi.fn().mockReturnValue({
-				toArray: vi.fn().mockRejectedValue(new Error("procedures down")),
+				toArray: vi.fn().mockResolvedValue([]),
 			}),
 		} as never)
+		mocked(proceduresCollection).mockReturnValue({
+			aggregate: vi.fn((pipeline: Document[]) => ({
+				toArray: async () => {
+					// Only the exact-match backstop's compound `should` fails.
+					if (pipeline[0]?.$search?.compound?.should) {
+						throw new Error("procedures down")
+					}
+					return []
+				},
+			})),
+		} as never)
 
-		const response = await buildMockManager().searchDetailed({
+		const response = await buildMockManager({
+			requestCapabilities: async () => HEALTHY_TEST_CAPABILITIES,
+		}).searchDetailed({
 			query: "authorization probe",
 		})
 		// Later suites in this file rely on a healthy procedures mock.
@@ -824,144 +669,6 @@ describe("no legacy re-run (a complete empty answer is final)", () => {
 				outcome: "failed",
 			}),
 		)
-	})
-})
-
-// ---------------------------------------------------------------------------
-// Tests: rerankResults
-// ---------------------------------------------------------------------------
-
-describe("rerankResults", () => {
-	const makeResult = (
-		path: string,
-		snippet: string,
-		score: number,
-		source: MemorySearchResult["source"],
-	): MemorySearchResult => ({
-		path,
-		filePath: path,
-		startLine: 0,
-		endLine: 0,
-		snippet,
-		score,
-		source,
-	})
-
-	it("returns empty array for empty input", () => {
-		const result = rerankResults([], "query")
-		expect(result).toHaveLength(0)
-	})
-
-	it("applies source diversity penalty (no >2 from same source at top)", () => {
-		const results = [
-			makeResult("event:1", "text1", 0.95, "conversation"),
-			makeResult("event:2", "text2", 0.9, "conversation"),
-			makeResult("event:3", "text3", 0.85, "conversation"),
-			makeResult("struct:1", "text4", 0.8, "structured"),
-		]
-		const reranked = rerankResults(results, "query")
-		// The 3rd conversation result should be penalized below structured
-		const top3Sources = reranked.slice(0, 3).map((r) => r.source)
-		expect(top3Sources).toContain("structured")
-	})
-
-	it("boosts episode results", () => {
-		const results = [
-			makeResult("event:1", "text1", 0.9, "conversation"),
-			makeResult("episode:ep1", "Episode: summary", 0.8, "conversation"),
-		]
-		const reranked = rerankResults(results, "query")
-		// Episode should be boosted above the event (0.80 + 0.12 = 0.92 > 0.90)
-		expect(reranked[0].path).toBe("episode:ep1")
-	})
-
-	it("respects custom weights", () => {
-		const results = [
-			makeResult("event:1", "text1", 0.9, "conversation"),
-			makeResult("episode:ep1", "text2", 0.8, "conversation"),
-		]
-		// With zero episode boost, original order preserved
-		const reranked = rerankResults(results, "query", { episodeBoost: 0 })
-		expect(reranked[0].path).toBe("event:1")
-	})
-
-	it("does not mutate original array", () => {
-		const results = [
-			makeResult("event:1", "text1", 0.9, "conversation"),
-			makeResult("event:2", "text2", 0.85, "conversation"),
-		]
-		const originalOrder = results.map((r) => r.path)
-		rerankResults(results, "query")
-		expect(results.map((r) => r.path)).toEqual(originalOrder)
-	})
-
-	it("propagates diversity-adjusted scores with provenance stamps (RET-07)", () => {
-		const results = [
-			makeResult("event:1", "text1", 0.9, "conversation"),
-			makeResult("event:2", "text2", 0.8, "conversation"),
-			makeResult("event:3", "text3", 0.7, "conversation"),
-			makeResult("struct:1", "text4", 0.6, "reference"),
-		]
-		const reranked = rerankResults(results, "query")
-		// Audit proof: the 3rd conversation result (0.7) drops below the
-		// reference (0.6) under the diversity penalty.
-		expect(reranked.map((r) => r.path)).toEqual([
-			"event:1",
-			"event:2",
-			"struct:1",
-			"event:3",
-		])
-		// RET-07: the adjusted scores now travel on the returned results, so
-		// the next scoring stage composes on top of the heuristic instead of
-		// re-sorting it away.
-		expect(reranked[0].score).toBeCloseTo(0.9)
-		expect(reranked[0].provenance).toBeUndefined()
-		expect(reranked[2].score).toBeCloseTo(0.6)
-		expect(reranked[2].provenance).toBeUndefined()
-		// Multiplicative penalty: 0.7 * (1 - 0.15 * 1) = 0.595 (B6)
-		expect(reranked[3].score).toBeCloseTo(0.595)
-		expect(reranked[3].provenance?.heuristicRerankAdjustment).toBeCloseTo(
-			-0.105,
-		)
-	})
-
-	it("keeps RRF-scale scores positive under the diversity penalty (B6)", () => {
-		// Regression: an additive 0.15 penalty zeroed every RRF-scale score
-		// (~0.016), collapsing the evidence lane after the first two chunks.
-		const results = [
-			makeResult("chunk:1", "chunk1", 0.016, "reference"),
-			makeResult("chunk:2", "chunk2", 0.015, "reference"),
-			makeResult("chunk:3", "chunk3", 0.014, "reference"),
-			makeResult("struct:1", "entity1", 0.013, "structured"),
-		]
-		const reranked = rerankResults(results, "query")
-		expect(reranked).toHaveLength(4)
-		// All four results keep a strictly positive score.
-		for (const r of reranked) {
-			expect(r.score).toBeGreaterThan(0)
-		}
-		// Relative order among the penalized chunks is preserved.
-		const chunkScores = reranked
-			.filter((r) => r.path.startsWith("chunk:"))
-			.map((r) => r.score)
-		expect(chunkScores).toEqual([...chunkScores].sort((a, b) => b - a))
-		// The 3rd reference chunk is dampened proportionally, not zeroed:
-		// 0.014 * 0.85 = 0.0119.
-		const thirdChunk = reranked.find((r) => r.path === "chunk:3")
-		expect(thirdChunk?.score).toBeCloseTo(0.0119, 5)
-	})
-
-	it("propagates episode boost scores (RET-07)", () => {
-		const results = [
-			makeResult("event:1", "text1", 0.9, "conversation"),
-			makeResult("episode:ep1", "Episode: summary", 0.8, "conversation"),
-		]
-		const reranked = rerankResults(results, "query")
-		expect(reranked[0].path).toBe("episode:ep1")
-		expect(reranked[0].score).toBeCloseTo(0.92)
-		expect(reranked[0].provenance?.heuristicRerankAdjustment).toBeCloseTo(0.12)
-		expect(reranked[1].score).toBeCloseTo(0.9)
-		expect(reranked[1].provenance).toBeUndefined()
 	})
 })
 
@@ -1006,7 +713,6 @@ describe("P3.9 lane-coverage counting is regex-only (no per-candidate findOne)",
 		)
 		const {
 			extractStructuredCandidatesFromEvent,
-			extractProcedureCandidatesFromEvent,
 			resolveStructuredCandidatesForPromotion,
 		} = await import("./mongodb-derived-memory.js")
 		const { eventsCollection, structuredMemCollection } = await import(
@@ -1051,9 +757,6 @@ describe("P3.9 lane-coverage counting is regex-only (no per-candidate findOne)",
 				promotionPolicy: "requires-reinforcement",
 			},
 		] as never)
-		mocked(extractProcedureCandidatesFromEvent).mockReturnValue([
-			{ procedureId: "procedure-a" },
-		] as never)
 
 		const manager = makeManager()
 		await manager.writeConversationEvent({
@@ -1075,7 +778,6 @@ describe("P3.9 lane-coverage counting is regex-only (no per-candidate findOne)",
 					"raw-window": 1,
 					hybrid: 0,
 					structured: 2,
-					procedural: 1,
 				},
 			}),
 		)
@@ -1256,129 +958,6 @@ describe("scope-safe cache writes", () => {
 			]),
 		)
 	})
-
-	it("never queries session_chunks unless the lane is explicitly enabled", async () => {
-		// The session_chunks lane is written only by benchmark ingest, so for a
-		// real user it is an empty collection whose results the scorer then
-		// boosts 1.24x. A query-shape regex must not be able to enable it.
-		const previousMode = process.env.MEMONGO_SESSION_EVIDENCE_MODE
-		delete process.env.MEMONGO_SESSION_EVIDENCE_MODE
-		try {
-			mocked(planRetrieval).mockReturnValue({
-				paths: ["hybrid"],
-				confidence: "high",
-				reasoning: "test session lane opt-in",
-			})
-			mocked(chunksCollection).mockReturnValue({
-				aggregate: vi.fn().mockReturnValue({
-					toArray: vi.fn().mockResolvedValue([]),
-				}),
-			} as never)
-			const sessionAggregate = vi.fn().mockReturnValue({
-				toArray: vi.fn().mockResolvedValue([]),
-			})
-			mocked(sessionChunksCollection).mockReturnValue({
-				aggregate: sessionAggregate,
-			} as never)
-
-			await searchV2(
-				fakeDb,
-				fakePrefix,
-				"any tips or recommendations for my espresso setup?",
-				"agent-1",
-				{
-					availablePaths: new Set(["hybrid"]),
-					searchOptions: {
-						scope: "agent",
-						scopeRef: "agent:agent-1",
-						capabilities: {
-							vectorSearch: false,
-							textSearch: true,
-							rankFusion: false,
-							storedSource: false,
-							vectorIndexMethod: false,
-							scoreFusion: false,
-						},
-						fusionMethod: "rankFusion",
-						embeddingMode: "automated",
-						allowHybridBackstop: false,
-					},
-				},
-			)
-
-			expect(sessionAggregate).not.toHaveBeenCalled()
-		} finally {
-			if (previousMode === undefined) {
-				delete process.env.MEMONGO_SESSION_EVIDENCE_MODE
-			} else {
-				process.env.MEMONGO_SESSION_EVIDENCE_MODE = previousMode
-			}
-		}
-	})
-
-	it("filters session_chunks by scope and scopeRef even for agent scope", async () => {
-		const previousMode = process.env.MEMONGO_SESSION_EVIDENCE_MODE
-		process.env.MEMONGO_SESSION_EVIDENCE_MODE = "B"
-		try {
-			mocked(planRetrieval).mockReturnValue({
-				paths: ["hybrid"],
-				confidence: "high",
-				reasoning: "test session chunk isolation",
-			})
-			mocked(chunksCollection).mockReturnValue({
-				aggregate: vi.fn().mockReturnValue({
-					toArray: vi.fn().mockResolvedValue([]),
-				}),
-			} as never)
-			const sessionAggregate = vi.fn().mockReturnValue({
-				toArray: vi.fn().mockResolvedValue([]),
-			})
-			mocked(sessionChunksCollection).mockReturnValue({
-				aggregate: sessionAggregate,
-			} as never)
-
-			await searchV2(fakeDb, fakePrefix, "agent scoped answer", "agent-1", {
-				availablePaths: new Set(["hybrid"]),
-				searchOptions: {
-					scope: "agent",
-					scopeRef: "agent:agent-1",
-					capabilities: {
-						vectorSearch: false,
-						textSearch: true,
-						rankFusion: false,
-						storedSource: false,
-						vectorIndexMethod: false,
-						scoreFusion: false,
-					},
-					fusionMethod: "rankFusion",
-					embeddingMode: "automated",
-					allowHybridBackstop: false,
-				},
-			})
-
-			expect(sessionAggregate).toHaveBeenCalled()
-			const pipeline = sessionAggregate.mock.calls
-				.map((call) => call[0] as Record<string, any>[])
-				.find((candidate) => candidate[0]?.$rankFusion)
-			expect(pipeline).toBeDefined()
-			expect(
-				pipeline?.[0]?.$rankFusion?.input?.pipelines?.text?.[0]?.$search
-					?.compound?.filter,
-			).toEqual(
-				expect.arrayContaining([
-					{ equals: { path: "agentId", value: "agent-1" } },
-					{ equals: { path: "scope", value: "agent" } },
-					{ equals: { path: "scopeRef", value: "agent:agent-1" } },
-				]),
-			)
-		} finally {
-			if (previousMode === undefined) {
-				delete process.env.MEMONGO_SESSION_EVIDENCE_MODE
-			} else {
-				process.env.MEMONGO_SESSION_EVIDENCE_MODE = previousMode
-			}
-		}
-	})
 })
 
 describe("searchV2 lane latency instrumentation", () => {
@@ -1402,7 +981,7 @@ describe("searchV2 lane latency instrumentation", () => {
 			"agent-1",
 			{
 				availablePaths: new Set(["episodic", "raw-window"]),
-				searchOptions: { allowHybridBackstop: false },
+				searchOptions: {},
 			},
 		)
 
@@ -1415,66 +994,6 @@ describe("searchV2 lane latency instrumentation", () => {
 		expect(
 			result.metadata.latencyByPath?.["raw-window"],
 		).toBeGreaterThanOrEqual(0)
-	})
-
-	it("records a latency sample for each enabled hybrid sub-lane, with the bridge folded into the chunks lane", async () => {
-		const previousSessionMode = process.env.MEMONGO_SESSION_EVIDENCE_MODE
-		const previousMirrorMode = process.env.MEMONGO_EVIDENCE_MIRROR_MODE
-		process.env.MEMONGO_SESSION_EVIDENCE_MODE = "B"
-		process.env.MEMONGO_EVIDENCE_MIRROR_MODE = "enabled"
-		try {
-			mocked(planRetrieval).mockReturnValue({
-				paths: ["hybrid"],
-				confidence: "high",
-				reasoning: "hybrid sub-lane latency probe",
-			})
-			const emptyAggregate = () =>
-				({
-					aggregate: vi.fn().mockReturnValue({
-						toArray: vi.fn().mockResolvedValue([]),
-					}),
-				}) as never
-			mocked(chunksCollection).mockReturnValue(emptyAggregate())
-			mocked(sessionChunksCollection).mockReturnValue(emptyAggregate())
-			mocked(memoryEvidenceCollection).mockReturnValue(emptyAggregate())
-
-			const result = await searchV2(fakeDb, fakePrefix, "espresso", "agent-1", {
-				availablePaths: new Set(["hybrid"]),
-				searchOptions: {
-					scope: "agent",
-					scopeRef: "agent:agent-1",
-					bridgeFilter: { agentId: "agent-1", source: { $in: ["files"] } },
-					capabilities: {
-						vectorSearch: false,
-						textSearch: true,
-						rankFusion: false,
-						storedSource: false,
-						vectorIndexMethod: false,
-						scoreFusion: false,
-					},
-					fusionMethod: "rankFusion",
-					embeddingMode: "automated",
-					allowHybridBackstop: false,
-				},
-			})
-
-			const laneKeys = Object.keys(result.metadata.latencyByPath ?? {})
-			expect(laneKeys).toContain("hybrid:chunks")
-			expect(laneKeys).not.toContain("hybrid:bridge")
-			expect(laneKeys).toContain("hybrid:session_chunks")
-			expect(laneKeys).toContain("hybrid:memory_evidence")
-		} finally {
-			if (previousSessionMode === undefined) {
-				delete process.env.MEMONGO_SESSION_EVIDENCE_MODE
-			} else {
-				process.env.MEMONGO_SESSION_EVIDENCE_MODE = previousSessionMode
-			}
-			if (previousMirrorMode === undefined) {
-				delete process.env.MEMONGO_EVIDENCE_MIRROR_MODE
-			} else {
-				process.env.MEMONGO_EVIDENCE_MIRROR_MODE = previousMirrorMode
-			}
-		}
 	})
 
 	it("search() hands the lane breakdown to the caller's onLaneLatency sink", async () => {
@@ -1494,7 +1013,7 @@ describe("searchV2 lane latency instrumentation", () => {
 		})
 
 		expect(seen).toHaveLength(1)
-		expect(seen[0].episodic).toBeGreaterThanOrEqual(0)
+		expect(seen[0].hybrid).toBeGreaterThanOrEqual(0)
 	})
 })
 
@@ -1955,7 +1474,6 @@ describe("search query clamp (C-030)", () => {
 describe("searchV2 resolved time range and chunk identity guards (RET-02/RET-06)", () => {
 	const RANGE_START = new Date("2026-08-01T00:00:00.000Z")
 	const RANGE_END = new Date("2026-08-10T00:00:00.000Z")
-	const FIXED_CLOCK = new Date("2026-08-12T00:00:00.000Z")
 
 	/** One conversation chunk doc so the fused lane returns a result. */
 	function primeChunkAggregate(): ReturnType<typeof vi.fn> {
@@ -1986,7 +1504,6 @@ describe("searchV2 resolved time range and chunk identity guards (RET-02/RET-06)
 			searchOptions: {
 				embeddingMode: "automated",
 				queryEmbeddingModel: "voyage-4-large",
-				allowHybridBackstop: false,
 				...searchOptions,
 			} as never,
 		})
@@ -2159,7 +1676,6 @@ describe("searchV2 resolved time range and chunk identity guards (RET-02/RET-06)
 
 		const callStart = new Date()
 		await searchWithRange({
-			questionDate: FIXED_CLOCK,
 			capabilities: {
 				vectorSearch: true,
 				textSearch: false,
@@ -2173,9 +1689,8 @@ describe("searchV2 resolved time range and chunk identity guards (RET-02/RET-06)
 		const callEnd = new Date()
 
 		const pipeline = aggregate.mock.calls[0]?.[0] as Document[]
-		// Clock split invariant: retention (expiresAt) is pruned at wall-now;
-		// validity (validAt/invalidAt) keeps the caller's question clock. The
-		// same merged filter rides the $vectorSearch prefilter and the
+		// One request clock decides retention (expiresAt) and validity
+		// (validAt/invalidAt). The same merged filter rides the $vectorSearch prefilter and the
 		// post-stage revalidation $match — assert both copies.
 		const filters = [
 			pipeline[0]?.$vectorSearch?.filter,
@@ -2196,12 +1711,11 @@ describe("searchV2 resolved time range and chunk identity guards (RET-02/RET-06)
 			expect(expiryGt).toBeInstanceOf(Date)
 			expect(expiryGt.getTime()).toBeGreaterThanOrEqual(callStart.getTime())
 			expect(expiryGt.getTime()).toBeLessThanOrEqual(callEnd.getTime())
-			expect(expiryGt.getTime()).not.toBe(FIXED_CLOCK.getTime())
 			expect(filter.$and[2]).toEqual({
-				$or: [{ validAt: null }, { validAt: { $lte: FIXED_CLOCK } }],
+				$or: [{ validAt: null }, { validAt: { $lte: expiryGt } }],
 			})
 			expect(filter.$and[3]).toEqual({
-				$or: [{ invalidAt: null }, { invalidAt: { $gt: FIXED_CLOCK } }],
+				$or: [{ invalidAt: null }, { invalidAt: { $gt: expiryGt } }],
 			})
 		}
 	})
@@ -2216,7 +1730,6 @@ describe("searchV2 resolved time range and chunk identity guards (RET-02/RET-06)
 
 		await searchWithRange({
 			sessionKey: "sess-9",
-			questionDate: FIXED_CLOCK,
 			capabilities: {
 				vectorSearch: true,
 				textSearch: false,
@@ -2363,7 +1876,6 @@ describe("searchV2 resolved time range and chunk identity guards (RET-02/RET-06)
 				availablePaths: new Set(["graph"]),
 				knownEntityNames: ["Alice"],
 				searchOptions: {
-					allowHybridBackstop: false,
 					timeRange: { start: RANGE_START, end: RANGE_END },
 				},
 			},
@@ -2426,9 +1938,7 @@ describe("searchV2 resolved time range and chunk identity guards (RET-02/RET-06)
 					queryEmbeddingModel: "voyage-4-lite",
 					conversationEvidenceMode: "parallel",
 					// AFTER the range end — the range bounds the window.
-					questionDate: new Date("2026-08-15T00:00:00.000Z"),
 					timeRange: { start: RANGE_START, end: RANGE_END },
-					allowHybridBackstop: false,
 				},
 			},
 		)
@@ -2443,198 +1953,6 @@ describe("searchV2 resolved time range and chunk identity guards (RET-02/RET-06)
 			$gte: RANGE_START,
 			$lte: RANGE_END,
 		})
-	})
-
-	it("caps the conversation-evidence window at questionDate when it precedes the range end (RET-02)", async () => {
-		mocked(planRetrieval).mockReturnValue({
-			paths: ["hybrid"],
-			confidence: "high",
-			reasoning: "evidence probe",
-		})
-		mocked(chunksCollection).mockReturnValue({
-			aggregate: vi.fn().mockReturnValue({
-				toArray: vi.fn().mockResolvedValue([]),
-			}),
-		} as never)
-		const evidenceAggregate = vi.fn().mockReturnValue({
-			toArray: vi.fn().mockResolvedValue([]),
-		})
-		mocked(eventsCollection).mockReturnValue({
-			aggregate: evidenceAggregate,
-		} as never)
-		const questionDate = new Date("2026-08-05T00:00:00.000Z")
-
-		await searchV2(
-			fakeDb,
-			fakePrefix,
-			"What did I say about espresso?",
-			"agent-1",
-			{
-				availablePaths: new Set(["hybrid"]),
-				searchOptions: {
-					scope: "agent",
-					scopeRef: "agent:agent-1",
-					conversationFilter: {
-						source: { $in: ["conversation"] },
-						agentId: "agent-1",
-						scope: "agent",
-						scopeRef: "agent:agent-1",
-					},
-					capabilities: {
-						vectorSearch: true,
-						textSearch: true,
-						scoreFusion: false,
-						rankFusion: true,
-						storedSource: true,
-						vectorIndexMethod: false,
-					},
-					embeddingMode: "automated",
-					queryEmbeddingModel: "voyage-4-lite",
-					conversationEvidenceMode: "parallel",
-					// BEFORE the range end — no future leakage past what the
-					// user had seen when asking.
-					questionDate,
-					timeRange: { start: RANGE_START, end: RANGE_END },
-					allowHybridBackstop: false,
-				},
-			},
-		)
-
-		expect(evidenceAggregate).toHaveBeenCalledOnce()
-		const pipeline = evidenceAggregate.mock.calls[0]?.[0] as Document[]
-		const evidenceFilter =
-			pipeline[0]?.$rankFusion?.input?.pipelines?.vector?.[0]?.$vectorSearch
-				?.filter
-		expect(evidenceFilter.timestamp).toEqual({
-			$gte: RANGE_START,
-			$lte: questionDate,
-		})
-	})
-
-	it("arms the Option B session-evidence lane timestamp guard (RET-02)", async () => {
-		const previousMode = process.env.MEMONGO_SESSION_EVIDENCE_MODE
-		process.env.MEMONGO_SESSION_EVIDENCE_MODE = "B"
-		try {
-			mocked(planRetrieval).mockReturnValue({
-				paths: ["hybrid"],
-				confidence: "high",
-				reasoning: "session lane probe",
-			})
-			mocked(chunksCollection).mockReturnValue({
-				aggregate: vi.fn().mockReturnValue({
-					toArray: vi.fn().mockResolvedValue([]),
-				}),
-			} as never)
-			const sessionAggregate = vi.fn().mockReturnValue({
-				toArray: vi.fn().mockResolvedValue([]),
-			})
-			mocked(sessionChunksCollection).mockReturnValue({
-				aggregate: sessionAggregate,
-			} as never)
-
-			await searchWithRange({
-				timeRange: { start: RANGE_START, end: RANGE_END },
-				capabilities: {
-					vectorSearch: true,
-					textSearch: false,
-					scoreFusion: false,
-					rankFusion: false,
-					storedSource: false,
-					vectorIndexMethod: false,
-				},
-				searchConfig: { hybridMode: "vector-only" },
-			})
-
-			expect(sessionAggregate).toHaveBeenCalled()
-			const pipelines = sessionAggregate.mock.calls.map(
-				(call) => call[0] as Document[],
-			)
-			const vectorPipeline = pipelines.find(
-				(candidate) => candidate[0]?.$vectorSearch,
-			)
-			expect(vectorPipeline).toBeDefined()
-			const filter = vectorPipeline?.[0]?.$vectorSearch?.filter
-			expect(filter.agentId).toBe("agent-1")
-			expect(filter.scope).toBe("agent")
-			expect(filter.scopeRef).toBe("agent:agent-1")
-			// Occurrence-time guard on session evidence docs (first user
-			// turn time), same explicit-range semantics as the chunk lanes.
-			expect(filter.timestamp).toEqual({
-				$gte: RANGE_START,
-				$lte: RANGE_END,
-			})
-		} finally {
-			if (previousMode === undefined) {
-				delete process.env.MEMONGO_SESSION_EVIDENCE_MODE
-			} else {
-				process.env.MEMONGO_SESSION_EVIDENCE_MODE = previousMode
-			}
-		}
-	})
-
-	it("arms the memory-evidence lane timestamp guard (RET-02)", async () => {
-		const previousSessionMode = process.env.MEMONGO_SESSION_EVIDENCE_MODE
-		const previousMirrorMode = process.env.MEMONGO_EVIDENCE_MIRROR_MODE
-		delete process.env.MEMONGO_SESSION_EVIDENCE_MODE
-		process.env.MEMONGO_EVIDENCE_MIRROR_MODE = "enabled"
-		try {
-			mocked(planRetrieval).mockReturnValue({
-				paths: ["hybrid"],
-				confidence: "high",
-				reasoning: "mirror lane probe",
-			})
-			mocked(chunksCollection).mockReturnValue({
-				aggregate: vi.fn().mockReturnValue({
-					toArray: vi.fn().mockResolvedValue([]),
-				}),
-			} as never)
-			const mirrorAggregate = vi.fn().mockReturnValue({
-				toArray: vi.fn().mockResolvedValue([]),
-			})
-			mocked(memoryEvidenceCollection).mockReturnValue({
-				aggregate: mirrorAggregate,
-			} as never)
-
-			await searchWithRange({
-				timeRange: { start: RANGE_START, end: RANGE_END },
-				capabilities: {
-					vectorSearch: true,
-					textSearch: false,
-					scoreFusion: false,
-					rankFusion: false,
-					storedSource: false,
-					vectorIndexMethod: false,
-				},
-				searchConfig: { hybridMode: "vector-only" },
-			})
-
-			expect(mirrorAggregate).toHaveBeenCalled()
-			const pipelines = mirrorAggregate.mock.calls.map(
-				(call) => call[0] as Document[],
-			)
-			const vectorPipeline = pipelines.find(
-				(candidate) => candidate[0]?.$vectorSearch,
-			)
-			expect(vectorPipeline).toBeDefined()
-			const filter = vectorPipeline?.[0]?.$vectorSearch?.filter
-			expect(filter.agentId).toBe("agent-1")
-			expect(filter.status).toBe("active")
-			expect(filter.timestamp).toEqual({
-				$gte: RANGE_START,
-				$lte: RANGE_END,
-			})
-		} finally {
-			if (previousSessionMode === undefined) {
-				delete process.env.MEMONGO_SESSION_EVIDENCE_MODE
-			} else {
-				process.env.MEMONGO_SESSION_EVIDENCE_MODE = previousSessionMode
-			}
-			if (previousMirrorMode === undefined) {
-				delete process.env.MEMONGO_EVIDENCE_MIRROR_MODE
-			} else {
-				process.env.MEMONGO_EVIDENCE_MIRROR_MODE = previousMirrorMode
-			}
-		}
 	})
 })
 
@@ -2662,5 +1980,104 @@ describe("removed searchConfig.lexicalPrefilter (#112)", () => {
 			"lexicalPrefilter",
 		)
 		expect(aggregate).not.toHaveBeenCalled()
+	})
+})
+
+describe("searchDetailed reads episodes only for a caller that asks", () => {
+	beforeEach(() => {
+		vi.clearAllMocks()
+		mocked(planRetrieval).mockReturnValue({
+			paths: ["episodic"],
+			confidence: "high",
+			reasoning: "episode keywords",
+		})
+		mocked(searchEpisodes).mockResolvedValue([])
+		mocked(chunksCollection).mockReturnValue({
+			aggregate: vi.fn().mockReturnValue({
+				toArray: vi.fn().mockResolvedValue([]),
+			}),
+		} as never)
+	})
+
+	const search = (extra: Partial<MemorySearchRequest>) =>
+		buildMockManager().searchDetailed({
+			query: "summarize today",
+			searchMode: "direct",
+			...extra,
+		})
+
+	it("leaves them out of a request that names no source", async () => {
+		await search({})
+
+		expect(searchEpisodes).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		["a source preference", { sourcePreference: ["episodic" as const] }],
+		[
+			"a recipe that names them",
+			{ searchConfig: { recipe: "temporal" as const } },
+		],
+	])("reads them for %s", async (_name, extra) => {
+		await search(extra)
+
+		expect(searchEpisodes).toHaveBeenCalled()
+	})
+})
+
+// The requested lanes travel beside each pass's results array, so a copy of
+// that array between a pass and the executor loses them without an error.
+describe("searchDetailed: a requested hit survives the executor's cut", () => {
+	it("serves a named episode from a pool wider than maxResults", async () => {
+		const actual = await vi.importActual<
+			typeof import("./mongodb-search-executor.js")
+		>("./mongodb-search-executor.js")
+		// Stronger turns added to the pass's own array, as a second pass would.
+		mocked(executeMongoSearchPlan).mockImplementationOnce((params) =>
+			actual.executeMongoSearchPlan({
+				...params,
+				executePass: async (input) => {
+					const executed = await params.executePass(input)
+					executed.results.unshift(
+						...Array.from({ length: 6 }, (_, i) => ({
+							path: `events/strong-${i}`,
+							canonicalId: `event:strong-${i}`,
+							startLine: 0,
+							endLine: 0,
+							score: 0.9,
+							snippet: "billing",
+							source: "conversation" as const,
+						})),
+					)
+					return executed
+				},
+			}),
+		)
+		mocked(planRetrieval).mockReturnValue({
+			paths: ["hybrid", "episodic"],
+			confidence: "high",
+			reasoning: "planned",
+		})
+		mocked(searchEpisodes).mockResolvedValueOnce([
+			{
+				episodeId: "e1",
+				title: "Billing week",
+				summary: "Billing was rebuilt",
+				timeRange: { start: new Date(), end: new Date() },
+				sourceEventCount: 4,
+				sourceEventIds: ["a"],
+			},
+		] as never)
+
+		const response = await buildMockManager({
+			requestCapabilities: async () => HEALTHY_TEST_CAPABILITIES,
+		}).searchDetailed({
+			query: "summarize the billing work",
+			sourcePreference: ["conversation", "episodic"],
+			maxResults: 6,
+		})
+
+		expect(response.results).toHaveLength(6)
+		expect(response.results.at(-1)?.path).toBe("episode:e1")
 	})
 })

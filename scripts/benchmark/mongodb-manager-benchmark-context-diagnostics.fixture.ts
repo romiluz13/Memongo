@@ -430,8 +430,6 @@ export async function runFixture(
 		datasetVersion: "context-diagnostics-v1",
 		maxResults: 50,
 		minScore: 0.01,
-		retrievalLane: "native",
-		executionProfile: "shipped",
 		runContext: testOperationRunContext("context-diagnostics"),
 	})
 	if (!outcome.e2eQa) throw new Error("expected a judged answer envelope")

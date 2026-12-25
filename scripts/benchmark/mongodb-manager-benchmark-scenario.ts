@@ -13,10 +13,7 @@ import {
 import { createHash, randomUUID } from "node:crypto"
 import { createReadStream } from "node:fs"
 import path from "node:path"
-import type {
-	BenchmarkRetrievalLane,
-	BenchmarkRunConfiguration,
-} from "./benchmark-parity-envelope.js"
+import type { BenchmarkRunConfiguration } from "./benchmark-parity-envelope.js"
 import { benchmarkAnswerProviderSource } from "./benchmark-answer-provider.js"
 import {
 	benchmarkCredentialFingerprint,
@@ -47,17 +44,7 @@ import {
 } from "./benchmark-scenario-cleanup.js"
 import { mongodbDeploymentIdentity } from "../../packages/memory-engine/src/mongodb-capability-registry.js"
 import { renderEventChunkText } from "../../packages/memory-engine/src/mongodb-events.js"
-import {
-	isEvidenceMirrorEnabled,
-	writeMemoryEvidenceDocuments,
-} from "../../packages/memory-engine/src/mongodb-evidence-mirror.js"
 import { updateLaneCoverage } from "../../packages/memory-engine/src/mongodb-lane-coverage.js"
-import {
-	SESSION_TURN_RECALL_SEED_RESULTS,
-	SESSION_TURN_RECALL_SEED_SESSIONS,
-	SESSION_TURN_RECALL_TURNS_PER_SESSION,
-	isSessionTurnRecallEnabled,
-} from "../../packages/memory-engine/src/mongodb-session-turn-recall.js"
 import {
 	READER_BUDGET_ESTIMATED_TOKENS,
 	READER_BUDGET_TOKENIZER,
@@ -82,9 +69,7 @@ import { recordProjectionRun } from "../../packages/memory-engine/src/mongodb-op
 import {
 	chunksCollection,
 	eventsCollection,
-	memoryEvidenceCollection,
 	memoryJobsCollection,
-	sessionChunksCollection,
 } from "../../packages/memory-engine/src/mongodb-schema.js"
 import { resolveScopeRef } from "../../packages/memory-engine/src/mongodb-scope.js"
 import { isBenchmarkStrictMode } from "../../packages/memory-engine/src/mongodb-search-ranking.js"
@@ -92,10 +77,7 @@ import {
 	DEFAULT_SEARCH_BUDGET,
 	resolveUserSearchMaxTimeMs,
 } from "../../packages/memory-engine/src/mongodb-search-budget.js"
-import {
-	buildVectorSearchStage,
-	vectorSearch,
-} from "../../packages/memory-engine/src/mongodb-search.js"
+import { buildVectorSearchStage } from "../../packages/memory-engine/src/mongodb-search.js"
 import type {
 	BenchmarkCleanupCollectionResult,
 	BenchmarkScenarioCleanupAttempt,
@@ -207,8 +189,6 @@ export class MongoDBManagerBenchmarkScenarioOps {
 	}
 
 	snapshotBenchmarkRunConfiguration(params: {
-		executionProfile: "shipped" | "diagnostic"
-		retrievalLane: BenchmarkRetrievalLane
 		maxResults: number
 		minScore: number
 		qualityContractId?: string
@@ -252,9 +232,6 @@ export class MongoDBManagerBenchmarkScenarioOps {
 			rerankerInstructionSha256: null,
 			rerankerApiKeyHmac: null,
 			credentialFingerprintKeyId: benchmarkCredentialKeyId(fingerprintKey),
-			queryRewritingEnabled: mongoCfg.queryRewriting.enabled,
-			queryRewritingMethod: mongoCfg.queryRewriting.method,
-			queryRewritingMaxTokens: mongoCfg.queryRewriting.maxTokens,
 			conversationSourceEnabled: mongoCfg.sources.conversation.enabled,
 			referenceSourceEnabled: mongoCfg.sources.reference.enabled,
 			structuredSourceEnabled: mongoCfg.sources.structured.enabled,
@@ -288,10 +265,6 @@ export class MongoDBManagerBenchmarkScenarioOps {
 				300_000,
 			),
 			effectiveJobDrainStallMs: resolveJobDrainStallMs(),
-			effectiveSessionTurnRecall: isSessionTurnRecallEnabled(),
-			sessionTurnRecallSeedResults: SESSION_TURN_RECALL_SEED_RESULTS,
-			sessionTurnRecallSeedSessions: SESSION_TURN_RECALL_SEED_SESSIONS,
-			sessionTurnRecallTurnsPerSession: SESSION_TURN_RECALL_TURNS_PER_SESSION,
 			readerBudgetEstimatedTokens: READER_BUDGET_ESTIMATED_TOKENS,
 			readerBudgetTokenizer: READER_BUDGET_TOKENIZER,
 			customQaAnswerMaxTokens: CUSTOM_QA_ANSWER_MAX_TOKENS,
@@ -317,8 +290,6 @@ export class MongoDBManagerBenchmarkScenarioOps {
 		// an enrichment-fallback run is never mistaken for a dedicated one.
 		settings.answerProviderSource = benchmarkAnswerProviderSource(process.env)
 		return {
-			executionProfile: params.executionProfile,
-			retrievalLane: params.retrievalLane,
 			maxResults: params.maxResults,
 			minScore: params.minScore,
 			settings,
@@ -407,231 +378,12 @@ export class MongoDBManagerBenchmarkScenarioOps {
 		)
 	}
 
-	shouldUseBenchmarkFastIngest(): boolean {
-		const mode = process.env.MEMONGO_BENCHMARK_FAST_INGEST?.trim().toLowerCase()
-		if (mode === "0" || mode === "false" || mode === "off" || mode === "none") {
-			return false
-		}
-		if (
-			mode === "1" ||
-			mode === "true" ||
-			mode === "on" ||
-			mode === "enabled"
-		) {
-			return true
-		}
-		return !this.host.shouldRunPostWriteDerivedWork()
-	}
-
-	async insertBenchmarkDocumentsInBatches(
-		collection: Collection<Document>,
-		docs: Document[],
-	): Promise<void> {
-		if (docs.length === 0) return
-		const configuredBatchSize = Number(
-			process.env.MEMONGO_BENCHMARK_FAST_INGEST_BATCH_SIZE,
-		)
-		const batchSize =
-			Number.isFinite(configuredBatchSize) && configuredBatchSize > 0
-				? Math.min(1000, Math.floor(configuredBatchSize))
-				: 200
-		for (let offset = 0; offset < docs.length; offset += batchSize) {
-			await collection.insertMany(docs.slice(offset, offset + batchSize), {
-				ordered: false,
-			})
-		}
-	}
-
-	async fastIngestBenchmarkConversations(params: {
-		datasetPath: string
-		datasetName?: string
-		datasetKind?: MemoryBenchmarkDatasetKind
-		conversations: MemoryBenchmarkConversation[]
-		failedLines?: number
-		rejections?: MemoryConversationImportRejection[]
-		scope?: MemoryScope
-		metadata?: Record<string, unknown>
-	}): Promise<MemoryBenchmarkIngestResult> {
-		const conversations = normalizeBenchmarkConversationTimestamps(
-			params.conversations,
-			params.datasetKind,
-		)
-		const startedAt = new Date()
-		const eventDocs: Document[] = []
-		const chunkDocs: Document[] = []
-		const eventIdsBySession = new Map<string, string[]>()
-		let conversationsIngested = 0
-		let turnsIngested = 0
-		let skippedConversations = 0
-		let failedTurns = 0
-
-		for (const [index, conversation] of conversations.entries()) {
-			const turns = conversation.turns
-			if (turns.length === 0) {
-				skippedConversations++
-				continue
-			}
-			const sessionId =
-				conversation.sessionId ??
-				conversation.conversationId ??
-				`conversation-${index + 1}`
-			const scope =
-				conversation.scope ?? params.scope ?? ("agent" as MemoryScope)
-			const scopeRef = resolveScopeRef({
-				scope,
-				agentId: this.host.agentId,
-				sessionId,
-			})
-			const conversationId = conversation.conversationId ?? sessionId
-
-			for (const turn of turns) {
-				try {
-					const eventId = randomUUID()
-					const timestamp =
-						parseBenchmarkTurnTimestamp(turn.timestamp, params.datasetKind) ??
-						new Date()
-					const metadata = buildBenchmarkReplayMetadata({
-						baseMetadata: params.metadata,
-						turnMetadata: turn.metadata,
-						datasetName: params.datasetName,
-						datasetKind: params.datasetKind,
-						conversationId,
-					})
-					const eventDoc = {
-						eventId,
-						agentId: this.host.agentId,
-						sessionId,
-						role: turn.role,
-						body: turn.body,
-						scope,
-						scopeRef,
-						timestamp,
-						projectedAt: startedAt,
-						metadata,
-					}
-					const sessionEventIds = eventIdsBySession.get(sessionId) ?? []
-					sessionEventIds.push(eventId)
-					eventIdsBySession.set(sessionId, sessionEventIds)
-					const text = renderEventChunkText({
-						role: turn.role,
-						body: turn.body,
-					})
-					const path = `events/${eventId}`
-					chunkDocs.push({
-						path,
-						text,
-						hash: createHash("sha256").update(text).digest("hex"),
-						source: "conversation",
-						agentId: this.host.agentId,
-						scope,
-						scopeRef,
-						sessionId,
-						updatedAt: startedAt,
-					})
-					eventDocs.push(eventDoc)
-					turnsIngested++
-				} catch (err) {
-					failedTurns++
-					log.warn("benchmark fast ingest turn failed", {
-						datasetPath: params.datasetPath,
-						datasetName: params.datasetName,
-						sessionId,
-						role: (turn as MemoryBenchmarkTurn).role,
-						error: err instanceof Error ? err.message : String(err),
-					})
-				}
-			}
-			conversationsIngested++
-		}
-
-		await this.insertBenchmarkDocumentsInBatches(
-			eventsCollection(this.host.db, this.host.prefix),
-			eventDocs,
-		)
-		await this.insertBenchmarkDocumentsInBatches(
-			chunksCollection(this.host.db, this.host.prefix),
-			chunkDocs,
-		)
-		let memoryEvidenceCount = 0
-		if (isEvidenceMirrorEnabled()) {
-			const evidenceScope = params.scope ?? ("agent" as MemoryScope)
-			const evidenceScopeRef = resolveScopeRef({
-				scope: evidenceScope,
-				agentId: this.host.agentId,
-			})
-			memoryEvidenceCount = await writeMemoryEvidenceDocuments({
-				collection: memoryEvidenceCollection(this.host.db, this.host.prefix),
-				conversations: params.conversations,
-				agentId: this.host.agentId,
-				scope: evidenceScope,
-				scopeRef: evidenceScopeRef,
-				eventIds: eventIdsBySession,
-			})
-		}
-		if (turnsIngested > 0) {
-			await updateLaneCoverage({
-				db: this.host.db,
-				prefix: this.host.prefix,
-				agentId: this.host.agentId,
-				increments: {
-					"raw-window": turnsIngested,
-					hybrid: chunkDocs.length,
-					...(memoryEvidenceCount > 0
-						? { "memory-evidence": memoryEvidenceCount }
-						: {}),
-				},
-			})
-		}
-		await recordProjectionRun({
-			db: this.host.db,
-			prefix: this.host.prefix,
-			run: {
-				agentId: this.host.agentId,
-				projectionType: "chunks",
-				status: "ok",
-				itemsProjected: chunkDocs.length,
-				durationMs: Date.now() - startedAt.getTime(),
-			},
-		}).catch(() => {})
-		this.host.chunkCount += chunkDocs.length
-		this.host.dirty = false
-
-		return {
-			datasetPath: params.datasetPath,
-			datasetName: params.datasetName,
-			conversationsIngested,
-			turnsIngested,
-			skippedConversations,
-			failedLines: params.failedLines ?? 0,
-			failedTurns,
-			...countBenchmarkRejections(params.rejections),
-			startedAt,
-			completedAt: new Date(),
-		}
-	}
-
 	async waitForBenchmarkSearchConvergence(params: {
 		agentId: string
-		retrievalLane?: BenchmarkRetrievalLane
 		scope?: MemoryScope
 		scopeRef?: string
 		sessionId?: string
 	}): Promise<void> {
-		if (params.retrievalLane === "raw-session") {
-			await this.waitForBenchmarkVectorSearchCollectionConvergence({
-				agentId: params.agentId,
-				scope: params.scope,
-				scopeRef: params.scopeRef,
-				sessionId: params.sessionId,
-				label: "session_chunks",
-				collection: sessionChunksCollection(this.host.db, this.host.prefix),
-				collectionName: `${this.host.prefix}session_chunks`,
-				indexName: `${this.host.prefix}session_chunks_vector`,
-				textPath: "text",
-				requireSearchableDocuments: true,
-			})
-			return
-		}
 		await this.waitForBenchmarkSearchCollectionConvergence({
 			agentId: params.agentId,
 			scope: params.scope,
@@ -682,52 +434,15 @@ export class MongoDBManagerBenchmarkScenarioOps {
 			textPath: "text",
 			requireSearchableDocuments: true,
 		})
-		await this.waitForBenchmarkSearchCollectionConvergence({
-			agentId: params.agentId,
-			scope: params.scope,
-			scopeRef: params.scopeRef,
-			sessionId: params.sessionId,
-			label: "session_chunks",
-			collection: sessionChunksCollection(this.host.db, this.host.prefix),
-			collectionName: `${this.host.prefix}session_chunks`,
-			indexName: `${this.host.prefix}session_chunks_text`,
-			textPath: "text",
-		})
-		await this.waitForBenchmarkVectorSearchCollectionConvergence({
-			agentId: params.agentId,
-			scope: params.scope,
-			scopeRef: params.scopeRef,
-			sessionId: params.sessionId,
-			label: "session_chunks",
-			collection: sessionChunksCollection(this.host.db, this.host.prefix),
-			collectionName: `${this.host.prefix}session_chunks`,
-			indexName: `${this.host.prefix}session_chunks_vector`,
-			textPath: "text",
-		})
-		if (isEvidenceMirrorEnabled()) {
-			await this.waitForBenchmarkSearchCollectionConvergence({
-				agentId: params.agentId,
-				scope: params.scope,
-				scopeRef: params.scopeRef,
-				sessionId: params.sessionId,
-				label: "memory_evidence",
-				collection: memoryEvidenceCollection(this.host.db, this.host.prefix),
-				collectionName: `${this.host.prefix}memory_evidence`,
-				indexName: `${this.host.prefix}memory_evidence_text`,
-				textPath: "text",
-			})
-		}
 	}
 
 	async waitForBenchmarkSearchReadiness(params?: {
-		retrievalLane?: BenchmarkRetrievalLane
 		scope?: MemoryScope
 		scopeRef?: string
 		sessionId?: string
 	}): Promise<void> {
 		await this.waitForBenchmarkSearchConvergence({
 			agentId: this.host.agentId,
-			retrievalLane: params?.retrievalLane,
 			scope: params?.scope,
 			scopeRef: params?.scopeRef,
 			sessionId: params?.sessionId,
@@ -799,10 +514,9 @@ export class MongoDBManagerBenchmarkScenarioOps {
 		if (expectedCount === 0) {
 			const message = `benchmark ${label} vector convergence has no searchable documents: collection=${collectionName} agentId=${agentId} textPath=${textPath}`
 			// B4: for lanes whose documents the shipped profile just ingested
-			// (events, chunks, raw-session session_chunks), zero searchable
-			// documents means ingest failed — throw in every mode, not only
-			// strict. Lanes that can legitimately be empty (default-lane
-			// session_chunks, unmirrored memory_evidence) record the skip.
+			// (events, chunks), zero searchable documents means ingest failed —
+			// throw in every mode, not only strict. Lanes that can legitimately
+			// be empty record the skip.
 			if (requireSearchableDocuments) {
 				throw new Error(message)
 			}
@@ -1051,8 +765,7 @@ export class MongoDBManagerBenchmarkScenarioOps {
 		if (expectedCount === 0) {
 			// B4: same empty-policy contract as the vector lane — throw when
 			// the caller's lane must have documents (events, chunks), record
-			// the skip when empty is legitimate (session_chunks, unmirrored
-			// memory_evidence).
+			// the skip when empty is legitimate.
 			if (requireSearchableDocuments) {
 				throw new Error(
 					`benchmark ${label} text convergence has no searchable documents: collection=${collectionName} agentId=${agentId} textPath=${textPath}`,
@@ -1418,16 +1131,6 @@ export class MongoDBManagerBenchmarkScenarioOps {
 		) {
 			sessionIds.push(result.sessionId.trim())
 		}
-		// Recognize session-chunk canonical IDs (from session evidence documents)
-		if (
-			typeof result.canonicalId === "string" &&
-			result.canonicalId.startsWith("session-chunk/")
-		) {
-			const sessionId = result.canonicalId.slice("session-chunk/".length).trim()
-			if (sessionId.length > 0) {
-				sessionIds.push(sessionId)
-			}
-		}
 		const eventSessions =
 			evidence instanceof Map ? evidence : evidence.sessionIds
 		for (const eventId of this.collectBenchmarkResultSourceEventIds(result)) {
@@ -1478,41 +1181,5 @@ export class MongoDBManagerBenchmarkScenarioOps {
 			stream.on("error", (err) => reject(err))
 		})
 		return hash.digest("hex")
-	}
-
-	async searchBenchmarkRawSession(
-		query: string,
-		opts: {
-			maxResults: number
-			minScore: number
-		},
-	): Promise<MemorySearchResult[]> {
-		const mongoCfg = this.host.config.mongodb!
-		if (
-			mongoCfg.embeddingMode !== "automated" ||
-			!(await this.host.requestCapabilities()).vectorSearch
-		) {
-			throw new Error(
-				"raw-session benchmark lane requires MongoDB Vector Search auto-embed",
-			)
-		}
-		const scopeRef = resolveScopeRef({
-			scope: "agent",
-			agentId: this.host.agentId,
-		})
-		const collection = sessionChunksCollection(this.host.db, this.host.prefix)
-		return vectorSearch(collection, null, {
-			maxResults: opts.maxResults,
-			minScore: opts.minScore,
-			numCandidates: mongoCfg.numCandidates,
-			filter: {
-				agentId: this.host.agentId,
-				scope: "agent",
-				scopeRef,
-			},
-			indexName: `${this.host.prefix}session_chunks_vector`,
-			queryText: query,
-			embeddingMode: mongoCfg.embeddingMode,
-		})
 	}
 }

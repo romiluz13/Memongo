@@ -111,8 +111,6 @@ async function produceRun(
 	const runContext = createOperationRunContext({
 		runId: `run-${label}`,
 		configuration: ops.snapshotBenchmarkRunConfiguration({
-			executionProfile: "shipped",
-			retrievalLane: "native",
 			maxResults: 10,
 			minScore: 0.01,
 		}),
@@ -457,8 +455,8 @@ describe("b2-join configuration identity from the real producer", () => {
 				Object.entries(settings).reverse(),
 			)
 			return JSON.stringify(cp).replace(
-				'"queryRewritingMaxTokens":0',
-				'"queryRewritingMaxTokens":-0',
+				'"episodesMinEvents":0',
+				'"episodesMinEvents":-0',
 			)
 		})
 		expectEligible(result)

@@ -366,16 +366,15 @@ describe("ensureCollections", () => {
 	it("creates all collections when none exist, including both ordinary diagnostic sinks", async () => {
 		const db = mockDb([])
 		await ensureCollections(db, "test_")
-		// 30 = 28 baseline + 1 memory_quarantine (embedding_cache removed, #13)
+		// 28 = 26 baseline + 1 memory_quarantine (embedding_cache removed, #13)
 		// + 1 memory_cost_ledger (C-017)
-		expect(db.createCollection).toHaveBeenCalledTimes(30)
+		expect(db.createCollection).toHaveBeenCalledTimes(28)
 		// Non-validated collections: called with name only
 		expect(db.createCollection).toHaveBeenCalledWith(
 			"test_files",
 			expect.objectContaining({ validator: expect.any(Object) }),
 		)
 		expect(db.createCollection).toHaveBeenCalledWith("test_meta")
-		expect(db.createCollection).toHaveBeenCalledWith("test_session_chunks")
 		// Validated collections: called with name + validator options (F15: chunks now validated)
 		expect(db.createCollection).toHaveBeenCalledWith(
 			"test_chunks",
@@ -407,25 +406,6 @@ describe("ensureCollections", () => {
 		)
 	})
 
-	it("creates memory_evidence only when the evidence mirror is enabled", async () => {
-		const previous = process.env.MEMONGO_EVIDENCE_MIRROR_MODE
-		process.env.MEMONGO_EVIDENCE_MIRROR_MODE = "enabled"
-		try {
-			const db = mockDb([])
-			await ensureCollections(db, "test_")
-			expect(db.createCollection).toHaveBeenCalledWith(
-				"test_memory_evidence",
-				expect.objectContaining({ validationAction: "error" }),
-			)
-		} finally {
-			if (previous === undefined) {
-				delete process.env.MEMONGO_EVIDENCE_MIRROR_MODE
-			} else {
-				process.env.MEMONGO_EVIDENCE_MIRROR_MODE = previous
-			}
-		}
-	})
-
 	it("does not refresh memory_evidence validation when the evidence mirror is disabled", async () => {
 		const previous = process.env.MEMONGO_EVIDENCE_MIRROR_MODE
 		delete process.env.MEMONGO_EVIDENCE_MIRROR_MODE
@@ -448,7 +428,7 @@ describe("ensureCollections", () => {
 		const db = mockDb(["test_chunks", "test_files"])
 		await ensureCollections(db, "test_")
 		// 28 = 30 new total - 2 skipped (embedding_cache removed, #13).
-		expect(db.createCollection).toHaveBeenCalledTimes(28)
+		expect(db.createCollection).toHaveBeenCalledTimes(26)
 		expect(db.createCollection).toHaveBeenCalledWith("test_meta")
 		expect(db.createCollection).toHaveBeenCalledWith(
 			"test_knowledge_base",
@@ -494,7 +474,6 @@ describe("ensureCollections", () => {
 			"oc_episodes",
 			"oc_ingest_runs",
 			"oc_projection_runs",
-			"oc_query_cache",
 			"oc_memory_mutations",
 			"oc_memory_telemetry",
 			"oc_access_events",
@@ -502,7 +481,6 @@ describe("ensureCollections", () => {
 			"oc_consolidation_runs",
 			"oc_recall_traces",
 			"oc_memory_jobs",
-			"oc_session_chunks",
 			"oc_memory_quarantine",
 			"oc_memory_cost_ledger",
 		])
@@ -556,27 +534,27 @@ describe("ensureStandardIndexes", () => {
 		// 1 structured revisions + 3 relevance_runs + 2 relevance_artifacts +
 		// 2 relevance_regressions + 9 events (6 + 1 dreamerProcessedAt + 1 bi-temporal SE-1 + 1 idempotency) + 6 entities (3 + 2 Phase 3.4 + 1 P3.8 agent/updatedAt ESR) + 4 relations +
 		// 2 entity links + 7 episodes (6 base + 1 promotion) + 1 ingest_runs + 1 projection_runs +
-		// 4 procedures + 1 procedure_revisions + 1 legacy query_cache TTL + 2 telemetry + 3 access_events (2 + 1 W11 batchId)
+		// 4 procedures + 1 procedure_revisions + 2 telemetry + 3 access_events (2 + 1 W11 batchId)
 		// + 3 memory_mutations (compound + TTL + per-document)
 		// + 1 lane_coverage (unique agentId)
 		// + 2 consolidation_runs (agent_time + gate lease)
 		// + 1 events idempotency key (unique partial)
 		// + 3 sourceRef dedup (events, structured, procedures)
 		// + 1 partial index (structured active facts) + 2 sourceEvent dedup indexes
-		// + 3 session_chunks + 1 bi-temporal valid-time (#32)
+		// + 1 bi-temporal valid-time (#32)
 		// + 1 durable memory-job claim index + 1 extraction outbox partial index
 		// + 1 unique relation identity index
 		// P3.8: −3 retired redundant indexes (idx_chunks_path, idx_structured_agentid,
 		// idx_relations_agent_scope_scoperef), +1 chunk ESR, +1 episode ESR,
 		// +1 entity ESR, +1 relationId locator
 		// P4.4.1: +2 partial TTL indexes (events, structured_mem)
-		// C-005: +2 partial TTL indexes (chunks + session_chunks expiresAt)
+		// C-005: +1 partial TTL index (chunks expiresAt)
 		// C-004: +3 memory_quarantine (unique id, queue listing, pending TTL)
 		// C-017 (WS-10): +2 cost ledger (unique agent/day/kind + TTL)
 		// #101 R7: −2 structured/procedure $text indexes
 		// M2 T1: −4 $text creations (chunks, kb_chunks, entities, episodes)
 		// Total = 95
-		expect(count).toBe(95)
+		expect(count).toBe(90)
 		expect(chunks.createIndex).toHaveBeenCalledTimes(4)
 		// C-005: per-document chunk TTL, mirroring idx_events_ttl_expires_at.
 		expect(chunks.createIndex).toHaveBeenCalledWith(
@@ -663,36 +641,17 @@ describe("ensureStandardIndexes", () => {
 		expect(procedures.createIndex).toHaveBeenCalledTimes(5)
 		expect(procedureRevisions.createIndex).toHaveBeenCalledTimes(1)
 
-		// Legacy query-cache retention and telemetry
-		const queryCache = db.collection("test_query_cache") as unknown as {
-			createIndex: ReturnType<typeof vi.fn>
-		}
+		// Telemetry and access events
 		const telemetry = db.collection("test_memory_telemetry") as unknown as {
 			createIndex: ReturnType<typeof vi.fn>
 		}
 		const accessEvents = db.collection("test_access_events") as unknown as {
 			createIndex: ReturnType<typeof vi.fn>
 		}
-		expect(queryCache.createIndex).toHaveBeenCalledTimes(1)
 		expect(telemetry.createIndex).toHaveBeenCalledTimes(2)
 		// W11: 3 = 2 base + batchId read-reconcile index.
 		expect(accessEvents.createIndex).toHaveBeenCalledTimes(3)
 
-		// Session chunks (Option B)
-		const sessionChunks = db.collection("test_session_chunks") as unknown as {
-			createIndex: ReturnType<typeof vi.fn>
-		}
-		expect(sessionChunks.createIndex).toHaveBeenCalledTimes(4)
-		// C-005: session-evidence docs inherit source-event expiry, so the
-		// collection gets the same partial TTL index as chunks.
-		expect(sessionChunks.createIndex).toHaveBeenCalledWith(
-			{ expiresAt: 1 },
-			{
-				name: "idx_session_chunks_ttl_expires_at",
-				expireAfterSeconds: 0,
-				partialFilterExpression: { expiresAt: { $exists: true } },
-			},
-		)
 		const memoryJobs = db.collection("test_memory_jobs") as unknown as {
 			createIndex: ReturnType<typeof vi.fn>
 		}
@@ -708,42 +667,6 @@ describe("ensureStandardIndexes", () => {
 			{ name: "idx_memory_jobs_claim_v2" },
 		)
 		expect(memoryJobs.dropIndex).toHaveBeenCalledWith("idx_memory_jobs_claim")
-	})
-
-	it("creates memory_evidence indexes only when the evidence mirror is enabled", async () => {
-		const previous = process.env.MEMONGO_EVIDENCE_MIRROR_MODE
-		process.env.MEMONGO_EVIDENCE_MIRROR_MODE = "enabled"
-		try {
-			const db = mockDb()
-			const count = await ensureStandardIndexes(db, "test_")
-			const memoryEvidence = db.collection(
-				"test_memory_evidence",
-			) as unknown as {
-				createIndex: ReturnType<typeof vi.fn>
-			}
-			// 101 base (incl. 2 consolidation_runs + events idempotency key,
-			// 2 P4.4.1 partial TTL indexes, the 2 C-005 chunks/session_chunks
-			// TTL indexes, the 3 C-004 memory_quarantine indexes, the
-			// 2 C-017 cost-ledger indexes, and the W11 access_events batchId
-			// read-reconcile index), less the 2 #101 R7 $text indexes and the
-			// 4 M2 T1 $text creations, + 4 evidence mirror indexes
-			expect(count).toBe(99)
-			expect(memoryEvidence.createIndex).toHaveBeenCalledTimes(4)
-			expect(memoryEvidence.createIndex).toHaveBeenCalledWith(
-				{ canonicalId: 1 },
-				{ name: "uq_memory_evidence_canonical", unique: true },
-			)
-			expect(memoryEvidence.createIndex).toHaveBeenCalledWith(
-				{ agentId: 1, scope: 1, scopeRef: 1, unit: 1, status: 1 },
-				{ name: "idx_memory_evidence_scope_unit_status" },
-			)
-		} finally {
-			if (previous === undefined) {
-				delete process.env.MEMONGO_EVIDENCE_MIRROR_MODE
-			} else {
-				process.env.MEMONGO_EVIDENCE_MIRROR_MODE = previous
-			}
-		}
 	})
 
 	it("creates bi-temporal compound index on events ()", async () => {
@@ -832,19 +755,19 @@ describe("ensureStandardIndexes", () => {
 		// 25 (v1 base, embedding_cache removed #13) + 9 events (6 + 1 dreamerProcessedAt + 1 bi-temporal SE-1 + 1 idempotency) + 3 entities + 4 relations +
 		// 2 entity links + 7 episodes (6 base + 1 promotion) + 1 ingest_runs + 1 projection_runs +
 		// 1 structured scope + 1 structured revisions + 4 procedures + 1 procedure_revisions +
-		// 1 legacy query_cache TTL + 2 telemetry + 3 access_events (2 + 1 W11 batchId) + 3 memory_mutations
-		// + 1 lane_coverage + 2 consolidation_runs + 3 session_chunks
+		// 2 telemetry + 3 access_events (2 + 1 W11 batchId) + 3 memory_mutations
+		// + 1 lane_coverage + 2 consolidation_runs
 		// + 1 bi-temporal valid-time (#32) + 2 durable job claim/TTL indexes
 		// + 1 extraction outbox partial index + 1 unique relation identity
 		// P3.8: −3 retired redundant indexes + 3 ESR compounds + 1 relationId locator
 		// P4.4.1: +2 partial TTL indexes (events, structured_mem)
-		// C-005: +2 partial TTL indexes (chunks + session_chunks expiresAt)
+		// C-005: +1 partial TTL index (chunks expiresAt)
 		// C-004: +3 memory_quarantine (unique id, queue listing, pending TTL)
 		// C-017 (WS-10): +2 cost ledger (unique agent/day/kind + TTL)
 		// #101 R7: −2 structured/procedure $text indexes
 		// M2 T1: −4 $text creations (chunks, kb_chunks, entities, episodes)
 		// Total = 95
-		expect(count).toBe(95)
+		expect(count).toBe(90)
 	})
 
 	it("creates relevance TTL indexes when relevanceRetentionDays is set", async () => {

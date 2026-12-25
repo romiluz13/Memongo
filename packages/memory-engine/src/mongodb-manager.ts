@@ -1,3 +1,5 @@
+import type { ForgetPreview, ForgetReceipt } from "./mongodb-forget.js"
+import type { RetractReceipt } from "./mongodb-retract.js"
 import { randomUUID } from "node:crypto"
 import path from "node:path"
 import type { FSWatcher } from "chokidar"
@@ -23,7 +25,7 @@ import type {
 } from "./backend-config.js"
 import { normalizeExtraMemoryPaths } from "./internal.js"
 import type { AdmissionToken } from "./mongodb-erasure-epoch.js"
-import { type MemoryStats } from "./mongodb-analytics.js"
+import type { MemoryStats } from "./mongodb-analytics.js"
 import { MongoDBChangeStreamWatcher } from "./mongodb-change-stream.js"
 import {
 	importConversationDataset,
@@ -38,7 +40,7 @@ import type {
 	SearchBarrierRequest,
 	SearchBarrierResult,
 } from "./mongodb-search-barrier.js"
-import { type ProfileSynthesis } from "./mongodb-profile.js"
+import type { ProfileSynthesis } from "./mongodb-profile.js"
 import type { QueryCacheInvalidationCoalescer } from "./mongodb-query-cache-invalidation.js"
 import {
 	MongoDBRelevanceRuntime,
@@ -46,7 +48,7 @@ import {
 	type RelevanceSampleState,
 	type RelevanceSourceScope,
 } from "./mongodb-relevance.js"
-import { type RetrievalPath } from "./mongodb-retrieval-planner.js"
+import type { RetrievalPath } from "./mongodb-retrieval-planner.js"
 import {
 	type DeploymentFacts,
 	capabilitiesFromActiveHealth,
@@ -123,15 +125,15 @@ import type {
 import type { SearchOutcomeSummary } from "./search-outcomes.js"
 
 // v2 validation constants
-import {
-	type ActiveSources,
-	type RelevanceExplainResult,
+import type {
+	ActiveSources,
+	RelevanceExplainResult,
 } from "./mongodb-search-ranking.js"
 import type {
 	WriteConversationEventInput,
 	WriteConversationEventReceipt,
 } from "./mongodb-manager-write.js"
-import { type V2Status } from "./mongodb-manager-admin.js"
+import type { V2Status } from "./mongodb-manager-admin.js"
 import type { TenantErasureReceipt } from "./mongodb-erasure.js"
 import type { MongoDBManagerHost } from "./mongodb-manager-host.js"
 import { MongoDBManagerLifecycleOps } from "./mongodb-manager-lifecycle.js"
@@ -161,16 +163,10 @@ export {
 	getActiveSourcesForStatus,
 	hasRelevanceCapability,
 	hasWriteCapability,
-	mergeRankedResultSets,
-	rerankResults,
 	resolveExplainSources,
-	scorePreferenceGroundingSignalBoost,
 	searchResultIdentityKey,
 } from "./mongodb-search-ranking.js"
-export type {
-	RerankWeights,
-	RelevanceExplainResult,
-} from "./mongodb-search-ranking.js"
+export type { RelevanceExplainResult } from "./mongodb-search-ranking.js"
 export { isConversationEvidenceQuery } from "./mongodb-search-temporal.js"
 export { searchV2 } from "./mongodb-search-v2.js"
 export type {
@@ -772,11 +768,8 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 			scope?: MemoryScope
 			scopeRef?: string
 			kbRestricted?: boolean
-			questionDate?: Date
-			/** C-2: attach each conversation turn's round partner (opt-in). */
-			includeRoundPartner?: boolean
-			/** C-1 stage 2 for this search; absent, MEMONGO_SESSION_TURN_RECALL decides. */
-			sessionTurnRecall?: boolean
+			/** Trusted boundary decision: this request may read the agent's documents. */
+			kbAgentRefAllowed?: boolean
 			/**
 			 * #66: receives the per-lane latency breakdown of this call. A sink
 			 * rather than instance state so concurrent searches (#67 scenario
@@ -795,10 +788,9 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 			 */
 			onOutcomes?: (outcomes: SearchOutcomeSummary) => void
 		},
-		operationRunContext?: OperationRunContext,
 	): Promise<MemorySearchResult[]> {
 		return this.runIndexHealthRequest(() =>
-			searchOpsOf(this).search(query, opts, operationRunContext),
+			searchOpsOf(this).search(query, opts),
 		)
 	}
 
@@ -812,7 +804,6 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 		availablePaths: Set<RetrievalPath>
 		searchScope: MemoryScope
 		searchScopeRef: string
-		operationRunContext?: OperationRunContext
 		readAdmission?: AdmissionToken
 	}): Promise<MemorySearchResult[]> {
 		return searchOpsOf(this).executeSearchUncoalesced(params)
@@ -820,10 +811,9 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 
 	async searchDetailed(
 		request: MemorySearchRequest,
-		operationRunContext?: OperationRunContext,
 	): Promise<MemorySearchResponse> {
 		return this.runIndexHealthRequest(() =>
-			searchOpsOf(this).searchDetailed(request, operationRunContext),
+			searchOpsOf(this).searchDetailed(request),
 		)
 	}
 
@@ -834,7 +824,6 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 		maxResults?: number
 		minScore?: number
 		deep?: boolean
-		questionDate?: Date
 		kbRestricted?: boolean
 	}): Promise<RelevanceExplainResult> {
 		return this.runIndexHealthRequest(() =>
@@ -938,6 +927,8 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 			scope?: MemoryScope
 			sessionKey?: string
 			scopeRef?: string
+			/** Trusted boundary decision: this request may read the agent's documents. */
+			kbAgentRefAllowed?: boolean
 			filter?: { tags?: string[]; category?: string; source?: string }
 			/** Per-call override; defaults to the resolved config fusionMethod. */
 			fusionMethod?: MemoryMongoDBFusionMethod
@@ -1224,6 +1215,28 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 		return lifecycleOpsOf(this).invalidateLifecycleItem(handle, invalidatedBy)
 	}
 
+	/**
+	 * Without a token, deletes nothing and returns what would go. With that
+	 * preview's token, deletes the passed ids and their copies.
+	 */
+	async forget(params: {
+		scope?: MemoryScope
+		scopeRef?: string
+		ids: string[]
+		token?: string
+	}): Promise<ForgetPreview | ForgetReceipt> {
+		return lifecycleOpsOf(this).forget(params)
+	}
+
+	/** The ids stop being true; their history stays. */
+	async retract(params: {
+		scope?: MemoryScope
+		scopeRef?: string
+		ids: string[]
+	}): Promise<RetractReceipt> {
+		return lifecycleOpsOf(this).retract(params)
+	}
+
 	async getLifecycleHistory(params: {
 		handle: MemoryStableHandle
 		limit?: number
@@ -1410,7 +1423,6 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 	async consolidate(params?: {
 		maxEvents?: number
 		minCombinedScore?: number
-		resolveContradictions?: boolean
 		llmDedup?: boolean
 		scope?: MemoryScope
 		scopeRef?: string

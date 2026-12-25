@@ -1,13 +1,12 @@
 /**
  * Paired benchmark arms: one ingest per question, then every arm searches,
  * answers and judges against the same stored data before cleanup. An arm
- * fixes the two query-time settings under test, the QA protocol and session
- * turn recall, so ingestion and enrichment noise cannot differ between arms.
+ * fixes the query-time setting under test, the QA protocol, so ingestion noise
+ * cannot differ between arms.
  *
- * Syntax: MEMONGO_BENCHMARK_ARMS=name=protocol[+recall],... in run order;
+ * Syntax: MEMONGO_BENCHMARK_ARMS=name=protocol,... in run order;
  * the first arm is the paired report's baseline. Example:
- *   v1=custom-v1,v2=custom-v2,v3=custom-v3,v3r=custom-v3+recall
- * or, for the reader contract, v3r=custom-v3+recall,v4r=custom-v4+recall,v5r=custom-v5+recall
+ *   v1=custom-v1,v2=custom-v2,v3=custom-v3
  */
 import {
 	type OperationRunConfiguration,
@@ -20,7 +19,6 @@ export const BENCHMARK_ARMS_ENV = "MEMONGO_BENCHMARK_ARMS"
 export type BenchmarkArm = {
 	name: string
 	protocol: E2eQaProtocol
-	sessionTurnRecall: boolean
 }
 
 const ARM_PROTOCOLS: readonly E2eQaProtocol[] = [
@@ -38,7 +36,7 @@ function parseArm(entry: string): BenchmarkArm {
 	const name = entry.slice(0, separator).trim()
 	if (separator < 0 || name === "") {
 		throw new Error(
-			`${BENCHMARK_ARMS_ENV} entry "${entry}" is not name=protocol[+recall]`,
+			`${BENCHMARK_ARMS_ENV} entry "${entry}" is not name=protocol`,
 		)
 	}
 	if (!ARM_NAME.test(name)) {
@@ -46,10 +44,7 @@ function parseArm(entry: string): BenchmarkArm {
 			`arm name "${name}" must match ${ARM_NAME.source} (letters, digits, _ or -)`,
 		)
 	}
-	const [protocol = "", ...modifiers] = entry
-		.slice(separator + 1)
-		.split("+")
-		.map((part) => part.trim())
+	const protocol = entry.slice(separator + 1).trim()
 	if (DURABLE_PROTOCOLS.has(protocol)) {
 		throw new Error(
 			`arm ${name} uses ${protocol}: official and custom-judge cannot run as paired arms`,
@@ -60,16 +55,9 @@ function parseArm(entry: string): BenchmarkArm {
 			`arm ${name} has unknown protocol "${protocol}"; arms take ${ARM_PROTOCOLS.join(", ")}`,
 		)
 	}
-	const unknown = modifiers.find((modifier) => modifier !== "recall")
-	if (unknown !== undefined || modifiers.length > 1) {
-		throw new Error(
-			`arm ${name} has unknown modifier "${unknown ?? modifiers.join("+")}"; the only modifier is +recall`,
-		)
-	}
 	return {
 		name,
 		protocol: protocol as E2eQaProtocol,
-		sessionTurnRecall: modifiers.length === 1,
 	}
 }
 
@@ -106,11 +94,6 @@ export function resolveBenchmarkArms(
 			`${BENCHMARK_ARMS_ENV} fixes each arm's QA protocol: unset MEMONGO_BENCHMARK_QA_PROTOCOL`,
 		)
 	}
-	if (env.MEMONGO_SESSION_TURN_RECALL?.trim()) {
-		throw new Error(
-			`${BENCHMARK_ARMS_ENV} fixes session turn recall per arm: unset MEMONGO_SESSION_TURN_RECALL`,
-		)
-	}
 	return arms
 }
 
@@ -133,7 +116,7 @@ export function benchmarkArmsRunError(
 
 /**
  * The arm's own configuration identity: the run's, naming the arm and its
- * QA protocol, with the turn recall mode the arm's searches use.
+ * QA protocol.
  */
 export function benchmarkArmConfiguration(
 	run: OperationRunConfiguration,
@@ -145,7 +128,6 @@ export function benchmarkArmConfiguration(
 			...run.settings,
 			benchmarkArm: arm.name,
 			benchmarkArmQaProtocol: arm.protocol,
-			effectiveSessionTurnRecall: arm.sessionTurnRecall,
 		},
 	}
 	return {

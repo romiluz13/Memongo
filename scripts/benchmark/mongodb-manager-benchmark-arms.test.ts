@@ -103,10 +103,6 @@ vi.mock("../../packages/memory-engine/src/mongodb-schema.js", async () =>
 vi.mock("../../packages/memory-engine/src/mongodb-query-cache.js", async () =>
 	(await kit()).queryCacheModuleMock(),
 )
-vi.mock(
-	"../../packages/memory-engine/src/mongodb-query-rewriter.js",
-	async () => (await kit()).queryRewriterModuleMock(),
-)
 vi.mock("../../packages/memory-engine/src/mongodb-lane-coverage.js", async () =>
 	(await kit()).laneCoverageModuleMock(),
 )
@@ -127,7 +123,7 @@ vi.mock("../../packages/memory-engine/src/mongodb-telemetry.js", async () =>
 	(await kit()).telemetryModuleMock(),
 )
 
-const ARMS = "a=custom-v1,b=custom-v3+recall,c=custom-v2"
+const ARMS = "a=custom-v1,b=custom-v3,c=custom-v2"
 
 beforeEach(() => {
 	probe.state.log = []
@@ -152,43 +148,20 @@ function run(options: {
 describe("paired benchmark arms", () => {
 	it("ingests each question once, then searches, answers and judges every arm in order before cleanup", async () => {
 		await run({})
-		const arm = (recall: boolean, scenarioId: string) => [
-			`search:question ${scenarioId}:recall=${recall}`,
+		const arm = (scenarioId: string) => [
+			`search:question ${scenarioId}`,
 			"answer",
 			"judge",
 			"judge",
 		]
 		const scenario = (scenarioId: string) => [
 			`ingest:${scenarioId}`,
-			...arm(false, scenarioId),
-			...arm(true, scenarioId),
-			...arm(false, scenarioId),
+			...arm(scenarioId),
+			...arm(scenarioId),
+			...arm(scenarioId),
 			"cleanup",
 		]
 		expect(probe.state.log).toEqual([...scenario("s1"), ...scenario("s2")])
-	})
-
-	it("hands each search its arm's turn recall mode and nothing else leaks between arms", async () => {
-		const { search } = await run({})
-		const options = search.mock.calls.map(
-			(call) => call[1] as Record<string, unknown>,
-		)
-		expect(options.map((entry) => entry.sessionTurnRecall)).toEqual([
-			false,
-			true,
-			false,
-			false,
-			true,
-			false,
-		])
-		expect(options.map((entry) => entry.includeRoundPartner)).toEqual([
-			undefined,
-			true,
-			undefined,
-			undefined,
-			true,
-			undefined,
-		])
 	})
 
 	it("keeps each arm's metrics, ledgers and answers separate and reports the pairs", async () => {
@@ -269,26 +242,6 @@ describe("paired benchmark arms", () => {
 			(entry) => entry.operation === "answer-generation",
 		)
 		expect(answerCalls?.succeeded).toBe(6)
-	})
-
-	it("refuses arms on the raw-session lane and on a dataset without judged answers before any work", async () => {
-		await expect(
-			runArmsFixture({
-				arms: parseBenchmarkArms(ARMS),
-				log: probe.state.log,
-				runContext: armsRunContext(ARMS),
-				retrievalLane: "raw-session",
-			}),
-		).rejects.toThrow("paired arms require the native retrieval lane")
-		await expect(
-			runArmsFixture({
-				arms: parseBenchmarkArms(ARMS),
-				log: probe.state.log,
-				runContext: armsRunContext(ARMS),
-				datasetKind: "locomo",
-			}),
-		).rejects.toThrow("paired arms require a LongMemEval dataset")
-		expect(probe.state.log).toEqual([])
 	})
 })
 

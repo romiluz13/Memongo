@@ -31,7 +31,9 @@ Use the smallest operation that matches the user's intent:
 | Save a stable fact | Remember fact | `writeStructured`, `/v1/write-structured`, `memongo_write_structured` |
 | Save a playbook | Remember procedure | `writeProcedure`, `/v1/write-procedure`, `memongo_write_procedure` |
 | Correct memory | Update or feedback | Lifecycle update, `applyMemoryFeedback`, MCP lifecycle tools |
-| Remove stale memory | Forget | Lifecycle delete or invalidation |
+| Stop using a memory that is no longer true | Retract | `retract`, `/v1/retract`, `memongo_retract` |
+| End one fact or procedure by handle | Lifecycle delete | `/v1/lifecycle/delete` |
+| Erase a memory for good | Forget | `forget`, `/v1/forget`, `memongo_forget` (opt-in) |
 | Explain why memory appeared | Trace provenance | `traceChain`, detailed search metadata, admin trace tools |
 
 ## Retrieval lanes
@@ -65,7 +67,7 @@ Provenance is part of the framework contract:
 | Product concept | Use this scope | Example `scopeRef` |
 |---|---|---|
 | One chat thread | `session` | `support-ticket-314` |
-| One person | `user` | `user_123` |
+| One person | `user` | `user:dana` (send `userId: "dana"`) |
 | One named agent | `agent` | `research-agent` |
 | One repo, app, or work area | `workspace` | `memongo` |
 | One company or customer tenant | `tenant` | `acme-corp` |

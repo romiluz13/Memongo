@@ -45,12 +45,6 @@ vi.mock("./mongodb-query-cache.js", async () =>
 	(await import("./test-helpers/manager-test-kit.js")).queryCacheModuleMock(),
 )
 
-vi.mock("./mongodb-query-rewriter.js", async () =>
-	(
-		await import("./test-helpers/manager-test-kit.js")
-	).queryRewriterModuleMock(),
-)
-
 vi.mock("./mongodb-lane-coverage.js", async () =>
 	(await import("./test-helpers/manager-test-kit.js")).laneCoverageModuleMock(),
 )
@@ -81,9 +75,18 @@ vi.mock("./mongodb-erasure.js", () => ({
 	deleteAllForAgent: vi.fn(),
 }))
 
+// Facts are read on every search, so this lane is the probe for what a plain
+// search() queried with and returned.
+vi.mock("./mongodb-structured-memory.js", async (original) => ({
+	...(await original<typeof import("./mongodb-structured-memory.js")>()),
+	searchStructuredMemory: vi.fn(),
+}))
+
+const { searchStructuredMemory } = await import(
+	"./mongodb-structured-memory.js"
+)
 const { projectEventChunk } = await import("./mongodb-events.js")
 const { planRetrieval } = await import("./mongodb-retrieval-planner.js")
-const { searchEpisodes } = await import("./mongodb-episodes.js")
 const { chunksCollection } = await import("./mongodb-schema.js")
 const { deleteAllForAgent } = await import("./mongodb-erasure.js")
 
@@ -140,38 +143,24 @@ describe("P2.3 scope identity unification", () => {
 		return { writeEvent, invalidateQueryCache }
 	}
 
-	// The identity a search actually queried with, observed at the episodic
+	// The identity a search actually queried with, observed at the facts
 	// retrieval lane after manager scope resolution.
 	async function searchIdentityViaLane(
 		opts?: Parameters<MongoDBMemoryManager["search"]>[1],
 	): Promise<{ scope: string; scopeRef: string }> {
 		mocked(planRetrieval).mockReturnValue({
-			paths: ["episodic"],
+			paths: ["structured"],
 			confidence: "high",
 			reasoning: "p2.3 identity probe",
 		})
-		mocked(searchEpisodes).mockResolvedValue([
-			{
-				episodeId: "ep-p23",
-				title: "probe",
-				summary: "evidence so the legacy fallback is skipped",
-				type: "daily",
-				agentId: "agent-1",
-				scope: "agent",
-				scopeRef: "agent:agent-1",
-				timeRange: { start: new Date(), end: new Date() },
-				sourceEventCount: 1,
-				updatedAt: new Date(),
-			},
-		] as never)
+		mocked(searchStructuredMemory).mockResolvedValue([])
 		const manager = buildMockManager()
 		await manager.search("identity probe", opts)
-		const calls = mocked(searchEpisodes).mock.calls
-		const call = calls[calls.length - 1]?.[0] as unknown as {
-			scope: string
-			scopeRef: string
+		const filter = mocked(searchStructuredMemory).mock.lastCall?.[3].filter
+		return {
+			scope: filter?.scope as string,
+			scopeRef: filter?.scopeRef as string,
 		}
-		return { scope: call.scope, scopeRef: call.scopeRef }
 	}
 
 	it("write: sessionId with no explicit scope lands in the session scope", async () => {
@@ -420,7 +409,7 @@ describe("P2.3 scope identity unification", () => {
 })
 
 describe("result-cache removal regressions", () => {
-	type EpisodeSearchResult = Awaited<ReturnType<typeof searchEpisodes>>
+	type FactSearchResult = Awaited<ReturnType<typeof searchStructuredMemory>>
 
 	function deferred<T>() {
 		let resolve!: (value: T) => void
@@ -430,36 +419,29 @@ describe("result-cache removal regressions", () => {
 		return { promise, resolve }
 	}
 
-	function configureEpisodicSearch(): void {
+	function configureSearch(): void {
 		mocked(planRetrieval).mockReturnValue({
-			paths: ["episodic"],
+			paths: ["structured"],
 			confidence: "high",
 			reasoning: "cache-removal regression",
 		})
 	}
 
-	function episode(
-		episodeId: string,
-		summary: string,
-		scopeRef = "agent:agent-1",
-	): EpisodeSearchResult[number] {
+	function fact(key: string, snippet: string): FactSearchResult[number] {
 		return {
-			episodeId,
-			title: "live retrieval",
-			summary,
-			type: "daily",
-			agentId: "agent-1",
-			scope: scopeRef.startsWith("session:") ? "session" : "agent",
-			scopeRef,
-			timeRange: { start: new Date(), end: new Date() },
-			sourceEventCount: 1,
-			updatedAt: new Date(),
-		} as EpisodeSearchResult[number]
+			path: `structured:fact:${key}`,
+			canonicalId: `structured:fact:${key}`,
+			startLine: 0,
+			endLine: 0,
+			score: 0.8,
+			snippet,
+			source: "structured",
+		}
 	}
 
 	beforeEach(() => {
 		vi.clearAllMocks()
-		configureEpisodicSearch()
+		configureSearch()
 	})
 
 	it("never reads a stale persisted query-cache row", async () => {
@@ -469,8 +451,8 @@ describe("result-cache removal regressions", () => {
 				results: [{ snippet: "stale persisted result" }],
 			})),
 		}))
-		mocked(searchEpisodes).mockResolvedValue([
-			episode("ep-live", "live result"),
+		mocked(searchStructuredMemory).mockResolvedValue([
+			fact("live", "live result"),
 		])
 		const manager = buildMockManager({
 			db: { collection } as unknown as import("mongodb").Db,
@@ -499,11 +481,11 @@ describe("result-cache removal regressions", () => {
 		// calls below must therefore be parameter-identical, and per-caller
 		// separation rests entirely on each caller getting its own
 		// execution — the guarantee this test pins.
-		const first = deferred<EpisodeSearchResult>()
-		const second = deferred<EpisodeSearchResult>()
+		const first = deferred<FactSearchResult>()
+		const second = deferred<FactSearchResult>()
 		// Call-order sequencing: with a constant namespace the scopeRef can
 		// no longer distinguish the calls.
-		mocked(searchEpisodes)
+		mocked(searchStructuredMemory)
 			.mockImplementationOnce(() => first.promise)
 			.mockImplementationOnce(() => second.promise)
 		const manager = buildMockManager()
@@ -518,33 +500,35 @@ describe("result-cache removal regressions", () => {
 			sessionKey: "s2",
 		})
 
-		await vi.waitFor(() => expect(searchEpisodes).toHaveBeenCalledTimes(2))
+		await vi.waitFor(() =>
+			expect(searchStructuredMemory).toHaveBeenCalledTimes(2),
+		)
 		// Constant identity at the lane = the old flight key would have
 		// collided; two executions prove no caller joined the other.
 		expect(
-			mocked(searchEpisodes).mock.calls.map(([params]) => [
-				params.scope,
-				params.scopeRef,
+			mocked(searchStructuredMemory).mock.calls.map(([, , , opts]) => [
+				opts.filter?.scope,
+				opts.filter?.scopeRef,
 			]),
 		).toEqual([
 			["agent", "agent:agent-1"],
 			["agent", "agent:agent-1"],
 		])
 
-		first.resolve([episode("ep-s1", "session one")])
-		second.resolve([episode("ep-s2", "session two")])
+		first.resolve([fact("s1", "session one")])
+		second.resolve([fact("s2", "session two")])
 
 		await expect(firstSearch).resolves.toEqual([
-			expect.objectContaining({ snippet: "live retrieval: session one" }),
+			expect.objectContaining({ snippet: "session one" }),
 		])
 		await expect(secondSearch).resolves.toEqual([
-			expect.objectContaining({ snippet: "live retrieval: session two" }),
+			expect.objectContaining({ snippet: "session two" }),
 		])
 	})
 
 	it("starts a fresh search after erasure instead of joining an earlier result", async () => {
-		const beforeErasure = deferred<EpisodeSearchResult>()
-		mocked(searchEpisodes)
+		const beforeErasure = deferred<FactSearchResult>()
+		mocked(searchStructuredMemory)
 			.mockImplementationOnce(() => beforeErasure.promise)
 			.mockResolvedValueOnce([])
 		mocked(deleteAllForAgent).mockResolvedValue({} as never)
@@ -553,18 +537,18 @@ describe("result-cache removal regressions", () => {
 		})
 
 		const earlierSearch = manager.search("erasure boundary")
-		await vi.waitFor(() => expect(searchEpisodes).toHaveBeenCalledTimes(1))
+		await vi.waitFor(() =>
+			expect(searchStructuredMemory).toHaveBeenCalledTimes(1),
+		)
 
 		await manager.deleteAllForAgent()
 		const postErasureSearch = manager.search("erasure boundary")
 		await expect(postErasureSearch).resolves.toEqual([])
-		expect(searchEpisodes).toHaveBeenCalledTimes(2)
+		expect(searchStructuredMemory).toHaveBeenCalledTimes(2)
 
-		beforeErasure.resolve([episode("ep-stale", "pre-erasure result")])
+		beforeErasure.resolve([fact("stale", "pre-erasure result")])
 		await expect(earlierSearch).resolves.toEqual([
-			expect.objectContaining({
-				snippet: "live retrieval: pre-erasure result",
-			}),
+			expect.objectContaining({ snippet: "pre-erasure result" }),
 		])
 	})
 })

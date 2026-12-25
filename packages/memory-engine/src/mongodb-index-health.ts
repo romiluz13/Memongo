@@ -400,19 +400,12 @@ const LANE_COLLECTIONS: Partial<Record<SearchLane, readonly string[]>> = {
 	structured: ["structured_mem", "chunks"],
 	procedural: ["procedures", "chunks"],
 	"backstop:procedural-exact": ["procedures", "chunks"],
-	"backstop:procedural": ["procedures", "chunks"],
 	graph: ["entities"],
 	episodic: ["episodes"],
 	kb: ["kb_chunks"],
 	"raw-window": ["events"],
 	"hybrid:chunks": ["chunks"],
-	"hybrid:session_chunks": ["session_chunks", "chunks"],
-	"hybrid:memory_evidence": ["memory_evidence", "chunks"],
-	"backstop:hybrid": ["chunks"],
 	"conversation-evidence": ["events", "chunks"],
-	"temporal-coverage": ["events", "chunks"],
-	"turn-precision": ["events", "chunks"],
-	"session-turn-recall": ["events"],
 }
 
 /**

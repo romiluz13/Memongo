@@ -41,9 +41,7 @@ export type {
 	MemorySearchManager,
 	RejectedResultSummary,
 } from "./types.js"
-export { sortObject } from "./search-utils.js"
 export {
-	buildMemorySearchRequestSignature,
 	normalizeMemorySearchRequest,
 	applySearchConfig,
 	resolveSearchConfig,
@@ -68,7 +66,6 @@ export {
 	writeEvent,
 	writeEventsBatch,
 	projectEventChunksBatch,
-	clearEventExtractionJobPendingBatch,
 	getEventsByTimeRange,
 	getEventsBySession,
 	getUnprojectedEvents,
@@ -81,15 +78,6 @@ export {
 	type CanonicalEvent,
 	type EventBatchItemResult,
 } from "./mongodb-events.js"
-export {
-	buildMemoryEvidenceDocuments,
-	isEvidenceMirrorEnabled,
-	resolveEvidenceMirrorMode,
-	writeMemoryEvidenceDocuments,
-	type EvidenceMirrorMode,
-	type MemoryEvidenceDocument,
-	type MemoryEvidenceUnit,
-} from "./mongodb-evidence-mirror.js"
 export {
 	upsertEntity,
 	upsertRelation,
@@ -172,10 +160,7 @@ export {
 	type ProcedureState,
 } from "./mongodb-procedures.js"
 export { backfillEventsFromChunks } from "./mongodb-migration.js"
-export {
-	rerankResults,
-	resolveMemoryJobWorkerConcurrency,
-} from "./mongodb-manager.js"
+export { resolveMemoryJobWorkerConcurrency } from "./mongodb-manager.js"
 export type { ManagerReadResult } from "./mongodb-manager-read.js"
 export {
 	AccessTracker,
@@ -224,41 +209,14 @@ export {
 	type CapabilityGateContext,
 } from "./mongodb-capability-registry.js"
 export {
-	resolveSessionEvidenceMode,
-	buildSessionEvidenceDocuments,
-	truncateAtSentenceBoundary,
-	writeSessionEvidenceOptionA,
-	writeSessionEvidenceOptionB,
-	extractSessionIdFromCanonicalId,
-	type SessionEvidenceMode,
-	type SessionEvidenceDocument,
-} from "./mongodb-session-evidence.js"
-export {
-	resolveUserfactEvidenceMode,
-	extractUserfactFacts,
-	buildUserfactEvidenceDocuments,
-	writeUserfactEvidence,
-	extractSessionIdFromUserfactCanonicalId,
-	type UserfactEvidenceMode,
-	type UserfactEvidenceDocument,
-} from "./mongodb-userfact-evidence.js"
-export {
-	resolveEnrichmentMode,
 	resolveEnrichmentProvider,
 	createHttpProvider,
 	extractSessionEnrichment,
-	buildEnrichedUserfactDocument,
-	buildQaEvidenceDocument,
-	enrichSessionsWithLLM,
 	EnrichmentHttpError,
 	ENRICHMENT_SYSTEM_PROMPT,
-	type EnrichmentMode,
 	type EnrichmentProvider,
 	type EnrichmentProviderConfig,
 	type EnrichmentResult,
-	type UserfactEvidenceEnrichedDocument,
-	type QaEvidenceDocument,
-	type EnrichSessionsResult,
 } from "./mongodb-llm-enrichment.js"
 export {
 	updateLaneCoverage,
@@ -339,12 +297,6 @@ export type {
 	RelevanceSampleState,
 } from "./mongodb-relevance.js"
 export {
-	rewriteQuery,
-	expandSynonyms,
-	type QueryRewriteConfig,
-	type QueryRewriteResult,
-} from "./mongodb-query-rewriter.js"
-export {
 	getStructuredMemoryByHandle,
 	applyStructuredMemoryFeedbackByHandle,
 	updateStructuredMemoryByHandle,
@@ -365,11 +317,6 @@ export {
 } from "./mongodb-entity-extractor.js"
 export { expandSearchContext } from "./mongodb-context-expansion.js"
 export { mergeContiguousChunks } from "./mongodb-contiguous-merge.js"
-export {
-	buildConversationWindows,
-	projectConversationWindows,
-	type ConversationWindow,
-} from "./mongodb-conversation-windows.js"
 export {
 	ReasoningChainCollectionError,
 	traceReasoningChain,

@@ -78,9 +78,8 @@ import { type Collection, type Db, type Document, MongoClient } from "mongodb"
 // Discovery suffixes: every persisted collection the schema initializer
 // creates (ensureCollections in packages/memory-engine
 // mongodb-schema-validators.ts), the two diagnostics time-series it
-// maintains, and the optional feature-gated memory_evidence so a
-// mirror-enabled deployment's per-agent evidence collections are
-// discovered too. The unit oracle in migrate-to-shared-prefix.test.ts
+// maintains, and collections only older releases filled (session_chunks,
+// memory_evidence, query_cache) so their rows move too. The unit oracle in migrate-to-shared-prefix.test.ts
 // drives the real ensureCollections against a recording mock and proves
 // every name it creates is discoverable here, so this list cannot drift
 // silently. Matching is endsWith-based over `_`-suffixed candidates: a

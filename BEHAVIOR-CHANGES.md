@@ -1,6 +1,26 @@
-# Behavior changes (M2)
+# Behavior changes
 
-Each M2 ticket lists the behavior it removed or changed, under its own heading. Read the upgrade section first. The tickets follow in order, T1 to T11, then T13.
+This file lists what each release removed or changed. Read the upgrade section for your version first:
+
+- From 3.0.2 to 4.0: [Upgrading to 4.0](#upgrading-to-40). The changes themselves start at [4.0 changes](#40-changes).
+- From 2.x: [Upgrading to M2](#upgrading-to-m2), then [Upgrading to 4.0](#upgrading-to-40).
+
+## Upgrading to 4.0
+
+These steps take a 3.0.2 installation to 4.0. Do them in order.
+
+1. **Remove the setting that now fails the boot.** `memory.mongodb.queryRewriting.enabled: true` is `config-removed`, so delete `memory.mongodb.queryRewriting`. Other removed settings and options do nothing and raise no warning. Do not rely on them: see [removed retrieval modes](#retrieval-modes-that-only-the-benchmark-used-are-gone), [the temporal-coverage lane](#the-question-date-round-partners-and-the-temporal-coverage-lane-are-gone), `resolveContradictions` in [consolidation](#consolidation-takes-no-fact-from-a-message) and `allowHybridBackstop` in [search](#search-reads-four-kinds-and-orders-them-on-one-score).
+2. **Check who reads with a `userId`.** 4.0 reads and writes that user's memory, so rows that 3.0.2 stored elsewhere drop out of those reads. See [who loses sight of which rows](#a-userid-means-that-users-memory). In the middleware, `userId: session.user?.id` for a visitor who is not logged in now sends nothing.
+3. **Choose what gets stored from messages.** Without an extraction model, 4.0 stores a fact from a message only for a "remember" instruction. See [the rule](#without-an-llm-only-remember-instructions-are-stored).
+4. **Upgrade the server and every client together.** A 3.x client drops `userId` before it sends, so a 4.0 server cannot refuse the call. The call then reads and writes shared memory.
+5. **Stop every 3.0.2 process before the first forget.** 3.0.2 knows nothing about forget, and it brings a forgotten text back in two ways:
+   - A client retries a write with the same idempotency key through 3.0.2, which stores the message and its fact again. 4.0 refuses that retry.
+   - A 3.0.2 consolidation or episode build that is already running writes the forgotten text back.
+6. **Retune a `minScore` that you set.** Search scores are on a new scale. See [score range and `minScore`](#search-reads-four-kinds-and-orders-them-on-one-score).
+7. **Check status.** It reads `degraded` if the database already holds dead extraction jobs. To clear it, do this for each agent, with its `agentId` in both calls: list `GET /v1/jobs?status=failed&jobType=extraction` (`limit` raises the page size) and take the jobs that have `deadLetterAt`. Then send each `payload.eventId` to `POST /v1/extract`, with `payload.scope` and `payload.scopeRef`. Middleware that got only a `userId` used that id as the agent. See [status](#status-reads-the-extraction-jobs) for a job that keeps failing.
+8. **Optional: drop the unused Search indexes** to free memory. See [indexes you can drop](#retrieval-modes-that-only-the-benchmark-used-are-gone).
+
+If you roll back to 3.0.2, forget is not there, and a retry of a forgotten write stores the message again. Before the first forget after you upgrade again, stop every 3.0.2 process.
 
 ## Upgrading to M2
 
@@ -335,16 +355,10 @@ M2 ticket #115: recall, raw-window and temporal expansion run through Search, an
 
 - **Raw-window selects through `$search`.** It used to `find` the 50 earliest events in the window and score them in JS. It now runs one `$search` on `events_text`. Identity and the window are a `range` on `timestamp` in `compound.filter`, and the query terms are a `must` text clause on `body`. The candidates are the top 50 Search hits. The existing term scoring, the temporal-proximity boost and the ordering stay as composition over them.
 - **A window with no term match returns zero.** Before, it returned the window's earliest events scored near zero. A query with no extractable terms is `not-applicable` (`query-shape`, stage `atlas-search`).
-- **Validity is checked at the reference clock.** After the Search stage, each candidate is re-checked for identity, the window, and the lifecycle clause at the reference clock (`questionDate`, else now). Before, only expiry was checked, so a retracted or not-yet-valid event could appear.
+- **Validity is checked at the reference clock.** After the Search stage, each candidate is re-checked for identity, the window, and the lifecycle clause at the reference clock. Before, only expiry was checked, so a retracted or not-yet-valid event could appear.
 - **The order is deterministic.** Equal score, proximity and timestamp now break ties by `eventId`.
 - **A failure is typed.** A Search failure is a typed failed row (stage `atlas-search`), never an empty success. The lane no longer reads the `textSearch` capability flag (T11): it reads `events_text`, so only the `events` index health gates it.
 - **The lane is charged.** Raw-window now reserves and counts one aggregation. The find it replaced was not counted.
-
-### Temporal-coverage session expansion
-
-- **The expansion selects through `$search`.** The lane used to expand its hit sessions with an uncharged `find` sorted by time. It now uses one `$search` with these clauses in `compound.filter`: the session ids, `role: "user"`, identity, and `timestamp <= questionDate`. The lane terms are an optional `should` clause. After the Search stage, each candidate is re-checked for identity, role, time and lifecycle.
-- **The bound now keeps the most relevant turns.** The per-session pick still sorts its candidates by time and takes the earliest. Under the bound (`max(maxEvents × 4, sessions × 6)`), the candidates are now the most relevant turns rather than the earliest ones.
-- **The expansion is charged and typed.** It counts one aggregation, and a failure throws typed (stage `atlas-search`) instead of the driver error.
 
 ## T7: store lanes on Search (#116)
 
@@ -458,7 +472,7 @@ Write decisions, LLM extraction, background jobs, transactions and the change st
 
 ### Write decisions never default
 
-- Consolidator similarity probe: a failed `$vectorSearch` similarity probe used to read as "nothing similar" and the candidate was ADDed. It now throws a typed `SearchLaneError` and the run fails.
+- Consolidator similarity probes: a failed `$vectorSearch` probe used to read as "nothing similar". It now throws a typed `SearchLaneError` and the run fails.
 - Contradiction detection (`detectContradictions`, `invalidateContradictedFacts`): a provider failure, malformed JSON or a response with no `contradictions` list used to return "no conflict" (`[]` / `0`). It now throws the provider's typed error or `EnrichmentParseError`. An empty list is a verdict only when the model returned one.
 - Conflicted-candidate adjudication: with no admission token, failures used to log and return "unresolved" (the old skip). They now throw with or without admission.
 - Dedup adjudication: a provider failure, malformed JSON, an unknown verdict or a MERGE without union text used to become `NO_MERGE`. Each now throws `EnrichmentParseError` or the provider error. `NO_MERGE` is a verdict only when the model said so.
@@ -675,7 +689,7 @@ Review 1242 found two gaps left by the R7 and R8 fixes: a configured KB source t
 ### D3: a typed failure after committed work reports what committed
 
 - **One state, three meanings.** An engine failure that comes after a write committed now carries `commitState`: `none` (no data write committed and none is uncertain; a consolidation run's own run-record row is bookkeeping and is not counted, and `commit.runId` names it), `committed` (known committed effects) or `unknown` (at least one write's commit outcome is uncertain, so neither a commit nor a rollback is claimed). `committed` and `unknown` come with a `commit` detail of the work known to be committed. The error keeps its class, name, message, code, status and outcome rows; the report is added to the same error object. An error that already states its own `commitState` keeps it. An error with no `commitState` makes no claim, which is not the same as `none`.
-- **Consolidation.** A consolidation run that fails after it claimed the gate (a typed Search failure after an earlier candidate was promoted, for example) carries `commit: { operation: "consolidate", runId, eventsProcessed, factsPromoted, factsInferred, factsMerged, factsPruned }`: the run identity and the work the run acknowledged before it failed. The state comes from every committed write of the run, graph and quarantine rows included, so `none` is never inferred from zero counters.
+- **Consolidation.** A consolidation run that fails after it claimed the gate (a typed Search failure after an earlier duplicate was pruned, for example) carries `commit: { operation: "consolidate", runId, eventsProcessed, factsPromoted, factsInferred, factsMerged, factsPruned }`: the run identity and the work the run acknowledged before it failed. The state comes from every committed write of the run, graph and quarantine rows included, so `none` is never inferred from zero counters.
 - **Sync.** A failed KB refresh runs after the file sync committed. The `KBRefreshError` (and any other error the refresh throws) now carries `commitState: "committed"`, or `"unknown"` when the refresh failed on a write whose commit outcome is uncertain (a marker or import transaction with an unknown commit result), and `commit: { operation: "sync", fileSync: { filesFailed, enumerationComplete }, kbImport?: { documentsProcessed, chunksCreated, skipped } }`. `kbImport` is present only when the import produced those counts; a rejected import has none, and absent means not known, never zero. A failure of the file sync itself carries no state.
 - **`POST /v1/sync` and `POST /v1/consolidate`.** Status, code, `outcomes` rows and `Retry-After` are unchanged: `KB_REFRESH_FAILED` stays 500, and the typed Search failures stay 503 `SEARCH_LANES_UNAVAILABLE`, 503 `SEARCH_BUDGET_EXHAUSTED` or 500 `SEARCH_LANES_FAILED`. The body adds `error.commitState` and `error.commit`. The `KB_REFRESH_FAILED` message also says "the file sync committed" when the engine reported it. Both fields are rebuilt at the route from the documented fields only: an unrecognized state is dropped, a malformed or extended detail is dropped or cut to the documented fields, and no message, cause or driver text is forwarded. The generic `SYNC_FAILED`, `CONSOLIDATE_FAILED` and other route-coded 500 and 503 bodies carry the state the same way when the error states one; this also replaces the earlier handling that carried only `commitState: "unknown"`.
 - **SDK, MCP and OpenAPI.** `MemongoClientError` gains `commitState` and `commit` (types `MemongoCommitState`, `MemongoSyncCommit`, `MemongoConsolidateCommit` and `MemongoCommitDetail`), parsed strictly and dropped when malformed. The MCP tool error payload and `structuredContent` carry both for `memongo_sync` and `memongo_consolidate`. The shared `ApiError` OpenAPI schema declares `commitState` and a `commit` union by `operation`, and the `/v1/sync` 500 and `/v1/consolidate` 500 and 503 descriptions say so.
@@ -779,3 +793,179 @@ A bundle with a query changes. A wake-up bundle is unchanged, at 250 tokens. A b
 - **`maxEvidenceItems`** caps the search hits shown, at most 50 (was 8); above 20 that many are searched. A hit's partner does not count against it.
 - **Trust summary and hit totals** count hits, not their partners.
 - **Middleware.** `withMemongo` and `createOpenAIMiddleware` accept `tokenBudget`.
+
+## 4.0 changes
+
+Every section from here to the end of the file is new in 4.0. The sections from "Upgrading to M2" down to here describe 3.0.
+
+## Without an LLM, only "remember" instructions are stored
+
+- Automatic extraction without an LLM stores one thing: the statement of a "remember", "note" or "keep in mind" instruction in a user message, as a fact. This replaces what "Fewer facts are stored from conversations" says about patterns and procedures.
+- "I prefer tea", "We decided to use Bun" and "Project: Memongo" no longer store anything. The preference, project and decision patterns are removed.
+- Assistant lists no longer become procedures. Write procedures with `writeProcedure`, `/v1/write-procedure` or `memongo_write_procedure`.
+- Unchanged: facts and procedures written through the API or the tools, the optional LLM fact extraction, and rows already stored.
+- Consolidation follows the same rule: see the next section.
+- Extraction job metadata no longer carries `proceduresCreated`, and the `procedures` projection in status records no new runs.
+- **Limit.** Only the removed extraction marked an agent as having procedures. For a new agent, the follow-up procedure search after a sparse result no longer runs. The exact name or trigger match still does.
+
+## Consolidation takes no fact from a message
+
+- Consolidation (`POST /v1/consolidate`, and by default every 6 hours) stores no fact from a message, with or without a language model. The eight patterns that turned "I like ...", "should ..." or "we decided ..." into facts are removed. The extraction job behind each saved message is the one that asks the model for facts, and it stores a model fact only when it is repeated.
+- Without that step, consolidation no longer resolves contradictions, compares a new statement with stored ones, or filters statements. The extraction job checks contradictions for the facts it stores.
+- Unchanged: injection screening and quarantine, event acknowledgement, inference from stored facts, deduplication, pruning, expiry and the profile.
+- **Removed setting.** `resolveContradictions` is gone from `POST /v1/consolidate`, `memongo_consolidate`, the client, the bridge and the engine options. The HTTP API and the MCP server ignore it if it is still sent.
+- **Kept for the contract.** `factsPromoted` and `conflictsResolved` stay in the response and are always 0. `candidates` still lists the scored events, and `minCombinedScore` now decides only which events are screened.
+- **Cost.** Consolidation makes no extraction call and no similarity probe for messages.
+- **No second entity extraction.** Consolidation writes no entity or relation, and no projection run for them: the extraction job behind each saved message does. `mentionCount` was raised twice only for an entity with more than 200 newer source events, and no longer is. The `entity-extraction` telemetry operation now comes from the sync repair pass only. If a job failed, run it again with `POST /v1/extract` and the `eventId` (`memongo_extract`); consolidation no longer fills the gap, nor the graph of events that got no job. Status shows a late or dead job (see "Status reads the extraction jobs").
+- **Not covered.** A message saved while no model was configured, or with `MEMONGO_EXTRACTION_LLM=off`, is not read by a model later. Events that `backfillEventsFromChunks` (`@memongo/memory-engine/internal`) creates get no extraction job.
+- Promoting a quarantined text that has no stored entry writes the text verbatim as a `fact`. Before, it needed a pattern match and failed without one.
+- **Existing installations.** Facts already stored stay, including those the patterns created. Remove the ones you do not want with the usual delete or invalidate calls.
+
+## Facts and procedures show when they became true
+
+- The date shown for a fact or procedure is `validFrom` when it has one, else the write date as before: `timestamp` in search results, and the dates in the context bundle, the Active Slate and discovery projections.
+- Profile items also return `validFrom`. Their `updatedAt` is unchanged.
+- Ordering, ranking, trust and time-range filtering still use the write date. A time-range search can therefore return a fact whose shown date is outside the range.
+## Conversation evidence is packed hits first, on compact lines
+
+A query bundle changes how it fills the budget with conversation turns, and every bundle changes how it writes a turn. The default budget and the share of the other sections are unchanged.
+
+- **A larger budget only adds.** Turns are packed in one order that does not depend on the budget, up to the first that does not fit. Each turn takes the earlier of two places: its place in search order, or its place by rank times length. So a long answer ranked high still comes in, and many short turns are not pushed out by it. For the same search result, a turn shown in full stays in full at every budget at least a third larger, and at every larger one when nothing but evidence is in the bundle. Before, a long hit that did not fit a small budget could fit a larger one and displace several short hits.
+- **The room left is filled.** After the first turn that does not fit, the remaining hits fill the room, cut to 400 characters. These are not promised at a larger budget.
+- **Hits before replies.** The reply to a user hit ranks after all hits. A reply that does not fit is left out and its user turn stays. Before, each hit brought its reply before the next hit was considered.
+- **`maxEvidenceItems` counts search positions.** It takes the first that many hits. Before, it counted the hits that fitted.
+- **No reply without its question.** An assistant hit is shown only together with the user turn it answers: the nearest user turn before it in the session, so a second or third assistant message comes with that turn too. It was shown alone when the two did not fit; now both are left out.
+- **No reply under another question.** The question is looked for among the 8 turns before the reply. A reply is shown alone when none of those is a user turn, when the nearest user turn is expired, invalid or not yet valid, when a user turn from another write shares the timestamp of either, when it has no session, or when the read fails (`metadata.failures` reports it). A user hit takes its reply from the 8 turns after it, never past another user turn, hidden or not, and not when their timestamps leave the order open.
+- **Turns that share a time keep the order they were sent in.** This holds for the messages of one `POST /v1/write-events` or import call, with or without timestamps, in evidence, neighbors, recent events, the Active Slate, consolidation and the forget report. A batch write stores `batch: { id, at }` on each event for it; the timestamp stays as sent. Question and reply from one batch are paired although their times are equal. In an import, put a whole conversation in one record: turns in different records are not paired. Rows from 3.0.2 are shown in the order they were stored, but are not paired when their times are equal. A turn missing from inside a batch leaves its reply alone; so does a batch resent after a partial failure. A turn written on its own, or last in its batch, leaves no trace when it is deleted: a later reply can then appear under the question before it. Before, turns of one time were ordered by their random event id, so an imported conversation came back shuffled.
+- **A long question is cut, not its reply.** A question over 400 characters comes in cut to its first 400 characters, with its reply in full, when the reply takes no more room than the cut saves. When the question is itself a hit, its full text comes directly after its exchange; otherwise after everything else. A cut line carries `{cut}` and its item `metadata.cut: true`.
+- **One compact line per turn** in `Conversation Evidence`, and for the turns in the Active Slate and recent events, wake-up and query-less bundles included:
+
+  ```text
+  - [user] [2026-03-02 09:00] "User: I live in Haifa and work as a nurse." ("events/<event id>")
+  ```
+
+  The event path is the only id (the `event:<id>`, `"user event"` and `"user anchor"` titles are gone). The time is UTC to the minute. `{trust:medium}` or `{trust:low}` appears before the id; `{trust:high}` is no longer written for a turn. `sections[]` still carries each item's title, full timestamp and trust. An Active Slate anchor now carries its `role`, so its line says `[user]` or `[agent]` where it said `[unattributed]`. Lines that are not turns, turns with no recorded author and discovery projection lines are unchanged.
+
+## Search reads four kinds and orders them on one score
+
+- **All four, every time.** A search reads conversation turns, facts, procedures and documents in parallel, within the caller's scope and source filters. The keyword planner no longer chooses among them, and no longer narrows facts by type or documents by source or category. `structuredScope` and `referenceScope` still apply.
+- **One score.** Turns and documents score `v + 0.25 × (1 − v) × t / (t + 2)`, where `v` is the raw vector similarity (0.5 when only text found the item) and `t` the text score. Facts and procedures keep their raw vector similarity; when only text search found them they score `0.5 + 0.125 × t / (t + 2)`. Rank fusion across lanes, the heuristic re-rank, the keyword, date, entity and quote boosts, and the second read for high-salience facts are gone.
+- **Turns keep their places.** At most 3 of the top 10 results are not conversation turns. The others follow, so a request for one kind, or a memory with few turns, is still filled. Because of this the list is not always in score order.
+- **`searchDetailed` still re-orders.** Its duplicate and trust re-rank runs after this order, and the cap is applied again afterward. A hit found by two passes keeps its higher score.
+- **Graph and episodes only when named.** A request reads them when it lists `graph` or `episodic` in `sourcePreference`, or uses a recipe that does (`temporal`), and a follow-up pass does not add them on its own. Plain `search()` and `/v1/search` take no source preference, so they no longer return them.
+- **Hits with no similarity score.** Recent-event, graph, episode and conversation-evidence hits are scaled to at most 0.5, so they follow the measured hits.
+- **What you ask for appears.** You ask for such a lane by naming graph or episodes in `sourcePreference` (or using a recipe that does), by a time range, stated or read from the query (recent events), or by `needExactEvidence` (any of them that ran, and conversation evidence). When none of its hits is in the results, its best hit takes a place: one lane at a time, then second and third hits while places are left, up to 3, a third of `maxResults` when that is smaller and at least one, but never the only place. The results are cut from the end to make room, keeping the first result and then a served hit of each lane already there; the added hits come last and do not count against the cap of 3 non-turns. A search that asks for none of this is unchanged.
+- **Score range and `minScore`.** Merged scores are now mostly between 0.5 and 1. Before, a search over several lanes returned rank scores near 0.02 to 0.05, so the relevance report called it degraded (top score under 0.2); it no longer does. The defaults (0.01 for `search()`, 0.1 for `searchDetailed`) filtered nothing before and filter nothing now. A `minScore` you set now applies to the new scale for turns; retune it. It applies to scored kinds, not to a hit with no similarity score that the request asked for.
+- **`rankFusion` is unchanged.** With `fusionMethod: "rankFusion"`, turns and documents keep rank-based scores, which do not compare with the similarity of facts and procedures.
+- **Backstops.** `backstop:hybrid` and `backstop:procedural` are gone. `backstop:procedural-exact` stays. `allowHybridBackstop` left `SearchConfig`, `resolvedSearchConfig` and the MCP tool schema; the HTTP API still accepts it and ignores it, so a request that sends it gets the same answer.
+- **No constraint that chooses nothing.** A plan no longer carries `constraints.structured` or `constraints.kb`, so `planConstraints` in relevance explain and `metadata.plan.constraints` no longer list them. Their reasons in `reasoning` are now "structured-memory keywords detected" and "documentation keywords detected". The words still raise those path scores.
+- **Unused search code is gone.** The engine no longer exports `rerankResults` or `RerankWeights`, the lane names `backstop:hybrid` and `backstop:procedural` left the `SearchLane` type, and `search()` and `searchDetailed()` no longer take an operation run context, which no search read. `buildMemorySearchRequestSignature`, left over from request coalescing, and its helper `sortObject` are gone from the internal entry point.
+- **Cost.** A search makes four reads and four query embeddings, five with the conversation-evidence lane, against a limit of five per request (`memory.mongodb.searchBudget.maxEmbeds`).
+
+## Retrieval modes that only the benchmark used are gone
+
+No product path wrote the documents these modes read, or switched them on, unless one of the settings below was set.
+
+- **Removed modes.** Session chunks (`hybrid:session_chunks`, the `session_chunks_text` and `session_chunks_vector` Search indexes), the evidence mirror (`hybrid:memory_evidence`, `memory_evidence_text` and `memory_evidence_vector`), user-fact and preference evidence documents, the LLM userfact and QA documents, query decomposition, query rewriting, session turn recall, the conversation-window projector and benchmark turn precision (`turn-precision`). Their `not-applicable` rows no longer appear in `metadata.laneOutcomes`.
+- **Environment variables that no longer do anything.** `MEMONGO_SESSION_EVIDENCE_MODE`, `MEMONGO_EVIDENCE_MIRROR_MODE`, `MEMONGO_USERFACT_EVIDENCE_MODE`, `MEMONGO_PREFERENCE_EVIDENCE_MODE`, `MEMONGO_LLM_ENRICHMENT_MODE`, `MEMONGO_LLM_ENRICHMENT_STRICT`, `MEMONGO_ENRICHMENT_CONCURRENCY`, `MEMONGO_QUERY_DECOMPOSITION_MODE`, `MEMONGO_SESSION_TURN_RECALL` and `MEMONGO_BENCHMARK_TURN_PRECISION_MODE`. Nothing warns when one is still set.
+- **Config that now fails boot.** `memory.mongodb.queryRewriting.enabled: true` is `config-removed`. `queryRewritten` stays in responses and is always `false`.
+- **Engine API.** `search()` no longer takes `sessionTurnRecall`, and the internal entry point no longer exports the removed modules.
+- **Your data stays.** Nothing drops a collection. Erasure and forget still sweep `session_chunks`, `memory_evidence` and `query_cache`.
+- **Indexes you can drop.** An existing database keeps them and boot does not require them. Each costs memory until you drop it; with your collection prefix:
+
+  ```js
+  db.getCollection("<prefix>session_chunks").dropSearchIndex("<prefix>session_chunks_text")
+  db.getCollection("<prefix>session_chunks").dropSearchIndex("<prefix>session_chunks_vector")
+  db.getCollection("<prefix>memory_evidence").dropSearchIndex("<prefix>memory_evidence_text")
+  db.getCollection("<prefix>memory_evidence").dropSearchIndex("<prefix>memory_evidence_vector")
+  ```
+
+- **`query_cache`.** Boot no longer creates the collection or its TTL index. Writes still delete rows an older release left, and an existing TTL index still expires them.
+- **Migrating to a shared prefix.** The script refuses a collection with a TTL index, on the source or the target, and exits nonzero. 3.0.2 puts such an index on `events`, `chunks`, `structured_mem`, `memory_mutations`, `memory_jobs` and `memory_cost_ledger`. Follow the [shared-prefix migration guide](apps/docs/guides/mongodb-shared-prefix-migration.mdx): it pauses the TTL indexes, runs the script and restores them, so those collections move. 4.0 creates no shared `session_chunks`, `query_cache` or `memory_evidence` collection and does not search them. Drop the per-agent ones after your backup and before the dry run, because the guide stops on a missing target.
+- **Benchmark.** One path: ordinary ingest, then the product's search or bundle. The `diagnostic` execution profile, the `raw-session` retrieval lane, fast ingest (`MEMONGO_BENCHMARK_FAST_INGEST`, `MEMONGO_BENCHMARK_FAST_INGEST_BATCH_SIZE`, `MEMONGO_BENCHMARK_RETRIEVAL_LANE`), the `+recall` arm modifier and the scoped `relevanceExplain` search of a case with `sourceScope` are gone. Manifests are now coverage `b02-keyed-v12`, so earlier runs do not resume. `MEMONGO_BENCHMARK_SEARCH_INDEX_PROFILE=raw-session` (or `raw_session`, `session`) is now ignored, so boot on such a database creates the full set of Search indexes.
+
+## The question date, round partners and the temporal-coverage lane are gone
+
+The HTTP API, MCP and the client could not send any of the three. Their searches return the same results from the same database queries. The one difference: `outcomes` and `metadata.laneOutcomes` no longer carry the `temporal-coverage` row, which was always `not-applicable` for them.
+
+For people who embed `@memongo/memory-engine`:
+
+- **`questionDate`** (option of `search()` and `relevanceExplain()`) ran a search as of that date. It set the clock for time presets, the raw window and validity, capped the conversation-evidence and round-partner events at that date, ranked evidence nearer to it higher, and let time-worded queries start the conversation-evidence and temporal-coverage lanes. Searches now run on the current time.
+- **`includeRoundPartner`** (option of `search()`) added the other turn of a turn's round as `roundPartner`, or the reason as `roundPartnerMissing`. Both fields, the types `MemoryRoundPartner` and `MemoryRoundPartnerMissingReason` and the lane `round-partner` are gone.
+- **`MEMONGO_TEMPORAL_COVERAGE_MODE`** (or `MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE`) set to `enabled` added a lane that, with a `questionDate`, returned more turns of the sessions it hit and a timeline of them. Nothing warns when it is still set.
+- **Benchmark.** It searches with what an HTTP caller can send. A custom-v3 to custom-v5 reader unit is one turn or passage, not a round, so compare no numbers with earlier runs.
+
+## A `userId` means that user's memory
+
+A `userId` without an explicit scope or ref now means scope `user`, ref `user:<userId>`, through the HTTP API, `@memongo/client`, MCP, the tools and the middleware. A session id stays a label. Nothing is moved or merged.
+
+- **HTTP API.** `userId` is read on every route that reads a scope, in batch items and in structured or procedure entries, and a key is checked against the address it means. It answers 400 when the id is blank, `null` or not an exact integer, when it contradicts the scope or ref (`containerTag` counts as a ref), when two ids differ, when a lifecycle handle belongs to another agent than the request's (or the server's default), or when the route has no scope (status, erasure, self edit, `read-file`, jobs and the other admin routes). One batch item that contradicts it, by its own `userId`, scope, ref or `containerTag`, rejects the whole batch and nothing is written.
+- **A shared scope stays shared.** With an explicit `scope` of `session`, `agent`, `workspace`, `tenant` or `global`, the `userId` is only a label.
+- **Client.** Scoped calls take `userId`. `new MemongoClient({ userId })` pins one user: a call naming another user, any agent, a shared scope or another ref is refused before it is sent, as are calls no scope can limit (self edit, erasure, sync, jobs, traces, quarantine promotion) and conversation import, which reads a shared workspace file. A `userId` key set to `undefined` throws. Lifecycle calls with a `userId` send it, so their handle must be of the server's default agent; an application with its own `agentId` leaves `userId` out of them. A refusal throws `UserIdentityError`, also with `silent`. `@memongo/lib` is now a runtime dependency. `scope` and `scopeRef` are optional in the recall, chain trace and quarantine list types.
+- **MCP and tools.** `MEMONGO_USER_ID` and `createMemongoTools(client, { userId })` pin the user. A pinned model is offered no `agentId`, `scope` or `scopeRef`. A blank value fails at startup. An unpinned MCP server or tool set refuses a `userId` argument. The JSON schema a model is sent for the unpinned tools is unchanged, but their `inputSchema` is now a zod preprocess around the object or union, no longer a `ZodObject`: code that reads `.shape` or calls `.extend` or `.omit` on it breaks. Nothing else in this repository does (the Pi extension imports only `@memongo/tools/memory-context`, MCP declares its own schemas, and no guide or example reads it). Pinned tools keep `ZodObject`.
+- **Middleware.** A `userId` without an `agentId` keeps its address (the user id is the agent id) and warns once. The user id `main` is refused there. A blank, `null` or unusable `userId` sends nothing, and so does a `userId` key set to `undefined`, in the options or in `providerOptions.memongo`; before, it meant no user. This is the usual `userId: session.user?.id` for a visitor who is not logged in: leave the key out (`...(id ? { userId: id } : {})`), which means no user and so the memory the other options name, or give the visitor an id of their own. Beside a `userId`, user scope takes only `user:<userId>`, and `user:<someone else>` is refused under any scope; before, an explicit ref won. Other refs under other scopes are kept. A refusal warns once per reason when there is no `onError`.
+- **Mixed versions.** A 3.x client drops `userId` before sending, so a 4.0 server cannot refuse it: upgrade the client. A 3.x server does not check a handle's agent.
+
+**Who loses sight of which rows**
+
+- **A caller that sent `userId` over HTTP** had it ignored: the rows are in the agent's shared memory, or in `session:<id>`. Reads that keep sending `userId` no longer see them. Read them with the scope and ref they were written under and no `userId`. They were shared by every user, so decide yourself which belong to whom.
+- **A structured or procedure entry with `userId` and no scope** was stored in agent scope. Writing the same key again creates a row in the user's scope and leaves the old one.
+- **Shared rows other than documents.** A `userId` request does not see them. The agent's documents it can read when its key allows it (next section).
+- **A pinned client, tool set or MCP server** changes only the memory of `user:<userId>`. It reads that memory, plus the agent's documents if its key allows them (next section). It reads no other memory outside `user:<userId>`, even what the same application wrote before it pinned.
+
+
+## User and session searches find the agent's documents
+
+- A search, detailed search, context bundle with a query, and document search (`/v1/search-kb`) in `user` or `session` scope read documents of the caller's ref and of the same agent's `agent:<agentId>` ref. Store a handbook once for the agent, not once per user.
+- Over HTTP, the admin key and the explicitly unauthenticated server get this. A scoped key gets it only if its policy would let it ask for `agent:<agentId>` itself: the ref is in `scopeRefs`, and `agent` is in `scopes` when the policy lists scopes. A request that names no `agentId` means the server's default agent (`MEMONGO_AGENT_ID`, else `main`). A key limited to `user:dana` does not get it, and a key with `agentIds` must still name one.
+- A direct engine or bridge caller passes `kbAgentRefAllowed: true`. Without it, only the caller's ref is read.
+- A result from the agent's documents has `provenance.scope` and `provenance.scopeRef`; its context bundle item has `scope` and `scopeRef`. The agent's documents compete with the caller's own for the same `maxResults`.
+- A text stored under both refs appears once, as the caller's own. Different texts at one path both appear.
+- A detailed search with `conversationScope` returns no documents, in any scope.
+- Turns, facts, procedures, episodes and graph are unchanged, as are the other scopes, a document search that names no `scope`, relevance explain, and writing, listing, updating and deleting documents.
+
+## Forget and retract
+
+Two new operations, in the bridge, over HTTP (`POST /v1/forget`, `POST /v1/retract`), in `@memongo/client`, MCP and `@memongo/tools`. Nothing changes until you call them.
+
+- **Retract** marks a message, fact or procedure as no longer true. It stops being read and its history stays. Only the ids you name change: summaries and graph rows made from a retracted message stay.
+- **Forget** deletes for good, in two calls. Without a token nothing is deleted and the answer is a preview. The same ids with the preview's token delete them and what the preview marked as going with them. If something changed in between, the call answers 409 and `error.ids` holds the ids to preview again (`ids` on the client's error).
+- **What goes with a message.** Every fact, procedure, summary and pending entry built from it, whole and with its history, even when other messages support it too, and every fact inferred from one of those, and so on. The preview shows each one (without its text: a pending entry, which only reviewers may read, and a fact or procedure that had already ended), and those other messages stay. People and things in the graph that other messages also mention keep only their name, type and links.
+- **Which to use.** `/v1/lifecycle/delete` ends one fact or procedure you hold a stable handle for, `/v1/retract` does the same by the ids search shows and also takes messages, and `/v1/forget` erases.
+- **Ids.** Pass them as search results and context lines show them: `events/…`, `event:…`, `structured:type:key`, `procedure:…` (with or without `?scope=…`), and for forget also `quarantine:…` and `episode:…`. A write returns the bare event id: put `events/` in front of it. Documents (`kb:`), `conversation:` locators, graph ids (`relation:`, `entity:`), `session_chunks/`, `temporal-coverage/` and memory files are refused with a 400, and nothing in that call changes. At most 100 ids.
+- **Owner.** A call acts in one scope and ref. Without a scope it uses `MEMONGO_DEFAULT_SCOPE`, else `agent`, and derives the ref as a write that names none does. A named session or workspace scope needs `scopeRef`, and user and tenant scope always do: without it the call answers 400. An id of another scope is listed as `missing`. A pinned client, tool set or MCP server reaches only its user's memory.
+- **MCP** offers `memongo_retract` by default and `memongo_forget` only with `MEMONGO_MCP_ALLOW_FORGET=1`: one agent can make both calls, so a preview protects nobody from it. **Tools** have forget only with `allowForget: true`. MCP tools now carry annotations (read only, destructive, idempotent).
+- **The middleware can refuse a repeated sentence.** Without a `requestId`, `withMemongo` and `createOpenAIMiddleware` build the write key from the user, session, scope and the last 200 characters of the message. The forget receipt keeps a hash of that key for 90 days. In that time the same sentence in the same session gets 422 `IDEMPOTENCY_CONFLICT` and is not stored. Only `onError`, or one warning per middleware instance, tells you. The middleware still sends the reply, under the reply key of the first turn. The reply is therefore stored only if the first turn stored none. A different reply gets 422 while the first one exists, and any reply gets 422 if you forgot the first. To avoid this, give each model call its own `requestId`.
+- **Limits of forget.** A fact can come back while the message it came from stays, so forget the message too (see `related`). Documents and memory files are not checked; remove the text at its source. Backups and files on disk are not touched. Copies that could not be settled are listed in `unverified`. An inference stored by an earlier version can carry a citation that matches no fact, and then stays: such rows are in `structured_mem` with `provenance.origin: "llm-inference"`, their citations in `provenance.derivedFrom`. A value that revision retention and the audit TTL have both removed can no longer be matched, so an inference from it stays. An entity keeps its last 200 source messages, so an alias given by an older one can stay. `relevance_runs`, `relevance_artifacts` and `relevance_regressions` carry no scope and can hold query text in raw mode: forget does not cover them.
+
+## A saved message commits in one transaction
+
+`writeConversationEvent` commits the message, its search chunk, its extraction job and its run rows together. The batch write does the same for its events.
+
+- **A write that fails leaves nothing behind.** Before, a failed chunk write left the message stored without its chunk, answered `chunkCreated: false`, and the repair pass added the chunk later. Now the write fails and nothing is stored. Retry it; with an idempotency key the retry stores it once.
+- **A failed run row, lane count or indexing cost row fails the write too.** Before, the message stayed and the row was lost.
+- **A batch with a failing chunk, job or run row** reports every event of that attempt as `WRITE_ERROR` and stores none of them. The ingest run is still recorded after the commit, and its failure does not fail the batch.
+- **A new extraction job is claimable as soon as it is committed.** New writes set no `stagedAt` on the job and no `extractionJobPendingAt` on the event. The repair pass still releases what an older version staged. Status reads the jobs, not that marker.
+- **Internal entry point.** `clearEventExtractionJobPendingBatch` is gone: writes no longer set the marker it cleared.
+- **`projection_runs`.** A write records an `ok` chunks run only. `failed` chunks runs come from the repair pass.
+- **Telemetry.** Nothing written in a transaction adds telemetry any more, so writes and discovery projections add no `projection-run` document to `memory_telemetry`: a retained time-series sink refuses writes inside a transaction. The `projection_runs` row holds the same figures.
+- **A search barrier** can no longer report `projection-failed` for a new write, only for the replay of a message stored without its chunk.
+
+## Extraction jobs run in groups
+
+When no extraction model is configured (the default, or `MEMONGO_EXTRACTION_LLM=off`), the worker claims up to 20 due extraction jobs of one agent and commits their graph rows, derived memory and completion in one transaction. Stored rows match those of jobs run one by one in claim order, except where transactions are counted: a job's `effectFenceSerial` is 1 in a group and 3 alone, and the write gate's `serial` grows once per group.
+
+- **One transaction takes at most 64 KiB of message text.** Twenty messages of 3 KB commit together; more text starts another transaction, in claim order, and a larger message runs alone.
+- **A job that waits alone runs at once.** Nothing waits for a group to fill.
+- **A group that fails stores nothing**, and its jobs then run one by one, so one bad message does not hold back the others. A job on its second or later attempt always runs alone.
+- **One group of an agent at a time** in one process. Groups of different agents run side by side.
+- **`MEMONGO_JOB_WORKER_CONCURRENCY`** (default 3) has no effect without a model. With a model configured, jobs run as before: each in its own transactions, that many side by side, because a job there reads what earlier jobs stored (duplicate facts, contradictions, typed relations).
+- **A live write of the same agent** can wait until a group commits. A group makes its database calls one after another (about 230 for 20 short messages), so the wait grows with the distance to the database: about 2.3 s at 10 ms per call.
+- **A stopped worker** starts no further group or job. Jobs it claimed and did not start go back to `pending`, claimable at once, with that attempt not counted. If handing them back fails, or the process dies instead, they are claimed again when their 60 s lease expires and the attempt counts.
+
+## Status reads the extraction jobs
+
+- **Lag.** For `entities`, `relations`, `structured-promotion` and `procedures` it is the age of the oldest extraction job not completed, counted from when the job was created, not from the date of the message. A message an older version saved that still waits for its job counts from when the job was owed.
+- **Dead jobs.** One makes those four lanes `derived-product-unavailable` (overall `degraded`) at any age, until you run it again with `POST /v1/extract` or its message is forgotten, expired or invalidated. A message the model refuses fails again on every rerun: forget it, or rerun it with `MEMONGO_EXTRACTION_LLM=off`. An installation that already holds dead jobs reads `degraded` after the upgrade.
+- **Run rows.** A `failed` row no longer decides these lanes, so one an older version left cannot hold an idle agent `degraded`.
+- A consolidation job's `outputCount` counts the facts it inferred.

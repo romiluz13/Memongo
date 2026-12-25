@@ -184,11 +184,8 @@ export interface MongoDBManagerHost {
 			scope?: MemoryScope
 			scopeRef?: string
 			kbRestricted?: boolean
-			questionDate?: Date
-			/** C-2: attach each conversation turn's round partner (opt-in). */
-			includeRoundPartner?: boolean
-			/** C-1 stage 2 for this search; absent, MEMONGO_SESSION_TURN_RECALL decides. */
-			sessionTurnRecall?: boolean
+			/** Trusted boundary decision: this request may read the agent's documents. */
+			kbAgentRefAllowed?: boolean
 			/**
 			 * #66: receives the per-lane latency breakdown of this call. A sink
 			 * rather than instance state so concurrent searches (#67 scenario
@@ -206,7 +203,6 @@ export interface MongoDBManagerHost {
 			 */
 			onOutcomes?: (outcomes: SearchOutcomeSummary) => void
 		},
-		operationRunContext?: OperationRunContext,
 	): Promise<MemorySearchResult[]>
 	executeSearchUncoalesced(params: {
 		cleaned: string
@@ -218,13 +214,9 @@ export interface MongoDBManagerHost {
 		availablePaths: Set<RetrievalPath>
 		searchScope: MemoryScope
 		searchScopeRef: string
-		operationRunContext?: OperationRunContext
 		readAdmission?: AdmissionToken
 	}): Promise<MemorySearchResult[]>
-	searchDetailed(
-		request: MemorySearchRequest,
-		operationRunContext?: OperationRunContext,
-	): Promise<MemorySearchResponse>
+	searchDetailed(request: MemorySearchRequest): Promise<MemorySearchResponse>
 	searchKB(
 		query: string,
 		opts?: {
@@ -233,6 +225,8 @@ export interface MongoDBManagerHost {
 			scope?: MemoryScope
 			sessionKey?: string
 			scopeRef?: string
+			/** Trusted boundary decision: this request may read the agent's documents. */
+			kbAgentRefAllowed?: boolean
 			filter?: { tags?: string[]; category?: string; source?: string }
 			/** Per-call override; defaults to the resolved config fusionMethod. */
 			fusionMethod?: MemoryMongoDBFusionMethod
@@ -250,7 +244,6 @@ export interface MongoDBManagerHost {
 		maxResults?: number
 		minScore?: number
 		deep?: boolean
-		questionDate?: Date
 		kbRestricted?: boolean
 	}): Promise<RelevanceExplainResult>
 	relevanceReport(params?: { windowMs?: number }): Promise<RelevanceReport>

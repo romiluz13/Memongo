@@ -5,6 +5,7 @@ import { createApp } from "./app.js"
 import { createV1Router } from "./routes/v1.js"
 
 const bridge = vi.hoisted(() => ({
+	memongoBridgeResolveAgentId: (explicit?: string) => explicit ?? "main",
 	memongoBridgeSync: vi.fn(async () => ({ ok: true })),
 	memongoBridgeWriteConversationEvent: vi.fn(async () => ({
 		eventId: "event1",

@@ -14,8 +14,8 @@ import { MongoDBManagerBenchmarkOps } from "./mongodb-manager-benchmark.js"
 
 /**
  * Offline paired-arms harness: every scenario has one stored conversation
- * and one question. A search with turn recall on finds the gold session and
- * its answer; with recall off it finds a distractor that says "grey".
+ * and one question. The second arm's search of a question finds the gold
+ * session and its answer; any other finds a distractor that says "grey".
  */
 export const GOLD: Record<string, string> = { s1: "violet", s2: "amber" }
 export const queryFor = (scenarioId: string) => `question ${scenarioId}`
@@ -27,9 +27,9 @@ const ACKNOWLEDGED_CLEANUP = {
 	collections: [],
 }
 
-function hit(scenarioId: string, recall: boolean): MemorySearchResult {
-	const sessionId = `${scenarioId}::${recall ? "gold" : "other"}`
-	const text = `the answer is ${recall ? GOLD[scenarioId] : "grey"}`
+function hit(scenarioId: string, gold: boolean): MemorySearchResult {
+	const sessionId = `${scenarioId}::${gold ? "gold" : "other"}`
+	const text = `the answer is ${gold ? GOLD[scenarioId] : "grey"}`
 	return {
 		path: `events/${sessionId}`,
 		startLine: 1,
@@ -92,7 +92,6 @@ export async function runArmsFixture(options: {
 	runContext: ReturnType<typeof armsRunContext>
 	checkpointPath?: string
 	resumeCheckpoint?: BenchmarkCheckpoint
-	retrievalLane?: "native" | "raw-session"
 	datasetKind?: "longmemeval" | "locomo"
 }) {
 	vi.stubEnv("MEMONGO_ENRICHMENT_API_KEY", "synthetic")
@@ -117,13 +116,14 @@ export async function runArmsFixture(options: {
 			completedAt: new Date("2026-04-09T12:00:01.000Z"),
 		}
 	})
-	const search = vi.fn(
-		async (query: string, opts?: { sessionTurnRecall?: boolean }) => {
-			options.log.push(`search:${query}:recall=${opts?.sessionTurnRecall}`)
-			const scenarioId = query.replace("question ", "")
-			return [hit(scenarioId, opts?.sessionTurnRecall === true)]
-		},
-	)
+	const searches = new Map<string, number>()
+	const search = vi.fn(async (query: string) => {
+		const nth = (searches.get(query) ?? 0) + 1
+		searches.set(query, nth)
+		options.log.push(`search:${query}`)
+		const scenarioId = query.replace("question ", "")
+		return [hit(scenarioId, nth === 2)]
+	})
 	const scenarioManager = {
 		agentId: "benchmark-arms-agent",
 		search,
@@ -165,8 +165,6 @@ export async function runArmsFixture(options: {
 		datasetSha256: "a".repeat(64),
 		maxResults: 10,
 		minScore: 0.01,
-		retrievalLane: options.retrievalLane ?? "native",
-		executionProfile: "shipped",
 		runContext: options.runContext,
 		arms: options.arms,
 		...(options.checkpointPath

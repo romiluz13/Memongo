@@ -106,7 +106,6 @@ describe("rows stored by the critical-word rule", () => {
 					agentScopeRef: tenant.scopeRef,
 					searchOptions: {
 						conversationEvidenceMode: "disabled",
-						allowHybridBackstop: false,
 						capabilities,
 					},
 				},
@@ -133,7 +132,7 @@ describe("derived memory from a message past the 1,024-clause limit", () => {
 		}
 	}
 
-	it("completes for a rule candidate and still finds its support", async () => {
+	it("completes for a long fact and still finds its support", async () => {
 		await db.collection(`${prefix}events`).insertOne(event())
 		await expect
 			.poll(
@@ -143,11 +142,12 @@ describe("derived memory from a message past the 1,024-clause limit", () => {
 							db,
 							prefix,
 							event: event(),
+							prefetchedLlmFacts: [words],
 						})
 					).structuredCandidates.map((candidate) => candidate.type),
 				{ timeout: 90_000, interval: 2_000 },
 			)
-			.toEqual(["preference"])
+			.toEqual(["fact"])
 	})
 
 	it.each([

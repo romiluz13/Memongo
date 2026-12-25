@@ -143,11 +143,7 @@ describe("middleware owner-coordinate serialization", () => {
 			await core.getContextBundle({ userId, sessionId: "main" }, "question")
 			await core.captureTurn({ userId }, { user: "question" })
 		}
-		expect(requests).toHaveLength(4)
-		for (const request of requests) {
-			expect(request.body.scope).toBe("user")
-			expect(request.body).not.toHaveProperty("scopeRef")
-		}
+		expect(requests).toEqual([])
 	})
 	it.each([
 		"",
@@ -198,9 +194,6 @@ describe("middleware owner-coordinate serialization", () => {
 		).toEqual([
 			["user", "user:1"],
 			["user", "user:2"],
-			["user", undefined],
-			["user", undefined],
-			["user", undefined],
 		])
 	})
 	it("does not pass one user's constructor ref to another user", async () => {
@@ -313,7 +306,7 @@ describe("middleware owner-coordinate serialization", () => {
 		const core = createMemongoMiddlewareCore({
 			...options,
 			scope: "user",
-			userId,
+			...(userId === undefined ? {} : { userId }),
 			onError: errors,
 		})
 		globalThis.fetch = vi.fn(async (input, init) => {
@@ -331,7 +324,8 @@ describe("middleware owner-coordinate serialization", () => {
 		})
 		expect(await core.getContextBundle({})).toBe("")
 		await core.captureTurn({}, { user: "question" })
-		expect(requests).toHaveLength(2)
+		// A blank id is refused before a request; a missing one by the server.
+		expect(requests).toHaveLength(userId === undefined ? 2 : 0)
 		for (const request of requests)
 			expect(request.body).not.toHaveProperty("scopeRef")
 		expect(errors.mock.calls.map((call) => call[1])).toEqual([
@@ -457,7 +451,7 @@ describe("middleware owner-coordinate serialization", () => {
 			"capture",
 		])
 	})
-	it("retains constructor tenant refs when user hints change and explicit refs always win", async () => {
+	it("retains constructor tenant refs when user hints change, but takes no other ref under user scope", async () => {
 		const core = createMemongoMiddlewareCore({
 			...options,
 			scope: "tenant",
@@ -465,11 +459,13 @@ describe("middleware owner-coordinate serialization", () => {
 		})
 		await core.getContextBundle({ userId: "bob" })
 		await core.captureTurn({ userId: "bob" }, { user: "question" })
+		const onError = vi.fn()
 		const user = createMemongoMiddlewareCore({
 			...options,
 			userId: "alice",
 			scope: "user",
 			scopeRef: "user:alice",
+			onError,
 		})
 		await user.getContextBundle({ userId: "bob", scopeRef: "external-bob" })
 		await user.captureTurn(
@@ -479,9 +475,8 @@ describe("middleware owner-coordinate serialization", () => {
 		expect(requests.map((request) => request.body.scopeRef)).toEqual([
 			"tenant-a",
 			"tenant-a",
-			"external-bob",
-			"external-bob",
 		])
+		expect(onError).toHaveBeenCalledTimes(2)
 	})
 
 	it("inherits the constructor user ref when the request leaves the user unchanged", async () => {

@@ -5,8 +5,7 @@
 // the three review operations:
 //   - listQuarantined: bounded, oldest-first listing for the review queue
 //   - promoteQuarantined: overrule the classifier and write the candidate as
-//     structured memory through the same matchPatterns extraction the
-//     consolidator uses, with provenance pointing back at the quarantine row
+//     structured memory, with provenance pointing back at the quarantine row
 //   - rejectQuarantined: discard the candidate, recording the decision
 // Decision metadata (status, reviewedAt, reviewerId, reviewNotes) is
 // persisted on the quarantine document and audited to memory_mutations —
@@ -19,13 +18,12 @@
 // backlog can never accumulate forever. Reviewed rows (promoted/rejected)
 // stay out of that index and persist as the audit trail.
 import type { ClientSession, Db } from "mongodb"
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import {
 	createSubsystemLogger,
 	redactSensitiveText,
 	type MemoryScope,
 } from "@memongo/lib"
-import { matchPatterns } from "./mongodb-consolidator.js"
 import { recordMutation } from "./mongodb-mutations.js"
 import {
 	ErasureGateConflictError,
@@ -206,10 +204,9 @@ function buildDecisionFields(metadata: ReviewMetadata): DecisionFields {
  * persists its FULL original entry as `structuredCandidate` at ingress
  * (mongodb-structured-memory.ts); promotion rebuilds that exact entry —
  * original type/key/value preserved verbatim. Rows without a stored
- * candidate (consolidator-sourced conversation text) keep the
- * deterministic matchPatterns extraction; content that matches no pattern
- * has no derivable memory shape and promote fails loudly instead of
- * inventing one.
+ * candidate (consolidator-sourced conversation text) become a fact holding the
+ * reviewed text verbatim: the reviewer decided to keep those words, and
+ * nothing here guesses another shape. Empty content fails loudly.
  */
 export async function promoteQuarantined(params: {
 	db: Db
@@ -264,8 +261,8 @@ export async function promoteQuarantined(params: {
 		}
 
 		const content = typeof entry.content === "string" ? entry.content : ""
-		// W12: exact roundtrip for structured-write-sourced rows; matchPatterns
-		// only for rows with no stored candidate shape.
+		// W12: exact roundtrip for structured-write-sourced rows; the reviewed
+		// text verbatim for rows with no stored candidate shape.
 		const storedCandidate =
 			entry.structuredCandidate && typeof entry.structuredCandidate === "object"
 				? (entry.structuredCandidate as Record<string, unknown>)
@@ -284,7 +281,7 @@ export async function promoteQuarantined(params: {
 			candidateType !== undefined &&
 			candidateKey !== undefined &&
 			candidateValue !== undefined
-		let match: { type: StructuredMemoryType; key: string; value: string } | null
+		let match: { type: StructuredMemoryType; key: string; value: string }
 		if (candidateUsable) {
 			// The candidate's type was a validated StructuredMemoryType at ingress
 			// (it came from a StructuredMemoryEntry); the doc read-back only
@@ -294,12 +291,16 @@ export async function promoteQuarantined(params: {
 				key: candidateKey,
 				value: candidateValue,
 			}
+		} else if (content.trim()) {
+			const hash = createHash("sha1").update(content.toLowerCase())
+			match = {
+				type: "fact",
+				key: `fact-${hash.digest("hex").slice(0, 12)}`,
+				value: content,
+			}
 		} else {
-			match = matchPatterns(content)
-		}
-		if (!match) {
 			throw new Error(
-				`quarantine entry ${quarantineId} content matches no memory pattern; promote requires a derivable memory shape`,
+				`quarantine entry ${quarantineId} has no content to promote`,
 			)
 		}
 
@@ -417,13 +418,15 @@ export async function promoteQuarantined(params: {
 		: await claimPromotion()
 
 	let writeResult: { upserted: boolean; id: string; historyOnly?: boolean }
-	try {
-		writeResult = await writeStructuredMemory({
+	const write = (session?: ClientSession) =>
+		writeStructuredMemory({
 			db,
 			prefix,
 			entry: memoryEntry,
 			embeddingMode,
-			...(admission ? { admission } : {}),
+			...(session
+				? { session, transactionalSideEffects: "inline" as const }
+				: {}),
 			// C-008: the review IS the overrule. This write re-enters the
 			// write-structured path AFTER a human reviewed the flagged
 			// content (the row only reaches "promoting" through
@@ -432,6 +435,27 @@ export async function promoteQuarantined(params: {
 			// would loop straight back into quarantine.
 			injectionClassification: "skip",
 		})
+	try {
+		writeResult = admission
+			? await withFencedWrite({
+					db,
+					prefix,
+					token: admission,
+					fn: async (session) => {
+						// A forget can take the claimed row before this write.
+						const claimed = await collection.findOne(
+							{ quarantineId, agentId, status: "promoting" },
+							{ session },
+						)
+						if (!claimed)
+							throw new QuarantineReviewError(
+								"not-found",
+								`quarantine entry not found: ${quarantineId}`,
+							)
+						return write(session)
+					},
+				})
+			: await write()
 	} catch (err) {
 		if (admission && isErasureGateConflictError(err)) throw err
 		// Compensating revert: the claim holds the row in "promoting", but no

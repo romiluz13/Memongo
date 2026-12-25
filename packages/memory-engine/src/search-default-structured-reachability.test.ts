@@ -14,6 +14,10 @@ vi.mock("./mongodb-structured-memory.js", async (original) => ({
 	...(await original<typeof import("./mongodb-structured-memory.js")>()),
 	searchStructuredMemory: vi.fn(),
 }))
+vi.mock("./mongodb-kb-search.js", async (original) => ({
+	...(await original<typeof import("./mongodb-kb-search.js")>()),
+	searchKB: vi.fn(),
+}))
 vi.mock("./mongodb-procedures.js", async (original) => ({
 	...(await original<typeof import("./mongodb-procedures.js")>()),
 	searchProcedures: vi.fn(),
@@ -25,6 +29,7 @@ import {
 	type RetrievalPath,
 } from "./mongodb-retrieval-planner.js"
 import { mongoSearch } from "./mongodb-search.js"
+import { searchKB } from "./mongodb-kb-search.js"
 import { searchStructuredMemory } from "./mongodb-structured-memory.js"
 import {
 	searchProcedures,
@@ -77,7 +82,6 @@ function context(overrides: Partial<SearchV2Context> = {}): SearchV2Context {
 		maxResults: 10,
 		searchOptions: {
 			conversationEvidenceMode: "disabled",
-			allowHybridBackstop: false,
 			capabilities: {
 				vectorSearch: false,
 				textSearch: false,
@@ -102,9 +106,6 @@ function search(overrides: Partial<SearchV2Context> = {}) {
 beforeEach(() => {
 	vi.resetAllMocks()
 	vi.stubEnv("MEMONGO_BENCHMARK_STRICT", "false")
-	vi.stubEnv("MEMONGO_BENCHMARK_TURN_PRECISION_MODE", "disabled")
-	vi.stubEnv("MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE", "disabled")
-	vi.stubEnv("MEMONGO_SESSION_EVIDENCE_MODE", "disabled")
 	vi.stubEnv("MEMONGO_EVIDENCE_MIRROR_MODE", "false")
 	resetSearchAdmissionForTests(Date.now())
 	vi.mocked(getLaneCoverage).mockResolvedValue({
@@ -128,6 +129,10 @@ beforeEach(() => {
 		return []
 	})
 	vi.mocked(findExactProcedureMatches).mockResolvedValue([])
+	vi.mocked(searchKB).mockImplementation(async () => {
+		tryConsumeSearchAggregation()
+		return []
+	})
 })
 afterEach(() => vi.unstubAllEnvs())
 
@@ -144,34 +149,25 @@ it("puts ordinary structured facts inside the default three lanes", () => {
 	expect(plan.constraints).toBeUndefined()
 	expect(plan.reasoning).toBe("no strong signals, defaulting to hybrid")
 })
-it("returns a normal fact while preserving the dedicated high-salience filter", async () => {
+it("reads the facts once, with no second read for high salience", async () => {
 	const result = await search()
-	expect(result.metadata.pathsExecuted).toEqual(
-		expect.arrayContaining(["hybrid", "active-critical", "structured"]),
-	)
+	expect(result.metadata.pathsExecuted).toEqual([
+		"hybrid",
+		"structured",
+		"procedural",
+		"kb",
+	])
 	expect(result.results.map((item) => item.canonicalId)).toContain(
 		normalFact.canonicalId,
 	)
-	expect(result.results.map((item) => item.canonicalId)).toContain(
-		criticalFact.canonicalId,
-	)
-	const filters = vi
-		.mocked(searchStructuredMemory)
-		.mock.calls.map((call) => call[3].filter)
-	expect(filters).toEqual(
-		expect.arrayContaining([
-			expect.objectContaining({
-				state: "active",
-				salience: ["critical", "high"],
-			}),
-			expect.objectContaining({
-				currentOnly: true,
-				agentId: "agent-1",
-				scopeRef: "agent:agent-1",
-			}),
-		]),
-	)
-	expect(filters.some((filter) => filter?.salience === undefined)).toBe(true)
+	expect(searchStructuredMemory).toHaveBeenCalledOnce()
+	const filter = vi.mocked(searchStructuredMemory).mock.calls[0][3].filter
+	expect(filter).toMatchObject({
+		currentOnly: true,
+		agentId: "agent-1",
+		scopeRef: "agent:agent-1",
+	})
+	expect(filter?.salience).toBeUndefined()
 })
 it("retains exact procedures when they are outside the primary lanes", async () => {
 	const procedure = hit("procedure:setup")
@@ -183,7 +179,7 @@ it("retains exact procedures when they are outside the primary lanes", async () 
 		procedure.canonicalId,
 	)
 })
-it("retains the sparse semantic procedure backstop", async () => {
+it("reads procedures by similarity though the plan leaves them out", async () => {
 	vi.mocked(mongoSearch).mockResolvedValue([])
 	vi.mocked(searchStructuredMemory).mockResolvedValue([])
 	const procedure = hit("procedure:setup")
@@ -195,26 +191,20 @@ it("retains the sparse semantic procedure backstop", async () => {
 		procedure.canonicalId,
 	)
 })
-it("keeps three admitted primary reads when rich results suppress the semantic backstop", async () => {
-	vi.mocked(mongoSearch).mockImplementation(async () => {
-		return tryConsumeSearchAggregation()
-			? [hit("events:one", "conversation"), hit("events:two", "conversation")]
-			: []
-	})
-	// The hybrid chunk read is one native fusion aggregate, so its reservation
-	// includes the embed of its vector input.
+it("admits one read for each of the four kinds, in order", async () => {
+	// Each lane's reservation includes the embed of its vector input.
 	const { value, budget } = await runWithSearchBudget(
-		{ maxAggregations: 3, maxEmbeds: 1 },
+		{ maxAggregations: 4, maxEmbeds: 4 },
 		() => search(),
 	)
 	expect(value.metadata.pathsExecuted).toEqual([
 		"hybrid",
-		"active-critical",
 		"structured",
+		"procedural",
+		"kb",
 	])
-	expect(budget.aggregations).toBe(3)
+	expect(budget.aggregations).toBe(4)
 	expect(budget.embeds).toBe(0)
-	expect(searchProcedures).not.toHaveBeenCalled()
 })
 it("respects shared exhaustion instead of adding a new allowance", async () => {
 	const { value, budget } = await runWithSearchBudget(
@@ -225,30 +215,25 @@ it("respects shared exhaustion instead of adding a new allowance", async () => {
 	expect(budget.aggregations).toBe(0)
 	expect(budget.embeds).toBe(0)
 })
-it.each([
-	false,
-	true,
-])("skips structured when unavailable or empty (coverage empty=%s)", async (empty) => {
-	if (empty)
-		vi.mocked(getLaneCoverage).mockResolvedValue({
-			agentId: "agent-1",
-			lanes: {
-				...coverage,
-				structured: { hasData: false, count: 0, lastUpdated: null },
-			},
-			updatedAt: new Date(),
-		})
-	const result = await search(
-		empty
-			? {}
-			: {
-					availablePaths: new Set(
-						[...allPaths].filter((path) => path !== "structured"),
-					),
-				},
-	)
-	expect(result.metadata.pathsExecuted).not.toContain("structured")
-	expect(result.metadata.pathsExecuted).toContain("procedural")
+it("skips facts only when unavailable, not when coverage says empty", async () => {
+	vi.mocked(getLaneCoverage).mockResolvedValue({
+		agentId: "agent-1",
+		lanes: {
+			...coverage,
+			structured: { hasData: false, count: 0, lastUpdated: null },
+		},
+		updatedAt: new Date(),
+	})
+	const empty = await search()
+	expect(empty.metadata.pathsExecuted).toContain("structured")
+
+	const unavailable = await search({
+		availablePaths: new Set(
+			[...allPaths].filter((path) => path !== "structured"),
+		),
+	})
+	expect(unavailable.metadata.pathsExecuted).not.toContain("structured")
+	expect(unavailable.metadata.pathsExecuted).toContain("procedural")
 })
 it.each([
 	["runbook", "procedural"],

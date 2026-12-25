@@ -3,10 +3,14 @@ import type { ClientSession, Db, Document } from "mongodb"
 import { createSubsystemLogger } from "@memongo/lib"
 import {
 	eventsCollection,
+	memoryJobsCollection,
 	ingestRunsCollection,
 	projectionRunsCollection,
 } from "./mongodb-schema.js"
-import { buildUnexpiredClause } from "./mongodb-temporal.js"
+import {
+	buildEventLifecycleClause,
+	buildUnexpiredClause,
+} from "./mongodb-temporal.js"
 import { emitTelemetry } from "./mongodb-telemetry.js"
 
 const log = createSubsystemLogger("memory:mongodb:ops")
@@ -97,21 +101,18 @@ export async function recordProjectionRun(params: {
 	try {
 		const collection = projectionRunsCollection(db, prefix)
 		if (params.session) {
+			// No telemetry in a transaction: a retained time-series sink refuses
+			// it and would abort the work. The row above holds the same figures.
 			await collection.insertOne(doc, { session: params.session })
-		} else {
-			await collection.insertOne(doc)
+			return runId
 		}
-		const telemetry = {
+		await collection.insertOne(doc)
+		emitTelemetry(db, prefix, {
 			meta: { agentId: run.agentId, operation: "projection-run" },
 			durationMs: run.durationMs,
 			ok: run.status === "ok",
 			itemCount: run.itemsProjected,
-		} as const
-		if (params.session) {
-			await emitTelemetry(db, prefix, telemetry, { session: params.session })
-		} else {
-			emitTelemetry(db, prefix, telemetry)
-		}
+		})
 		return runId
 	} catch (err) {
 		if (!params.session) {
@@ -219,28 +220,122 @@ export async function getLatestProjectionRun(params: {
 
 /**
  * W16: per-lane unmet-obligation filters over the canonical events
- * collection. Each projection lane consumes events through its own pending
- * marker, so the SAME marker defines what the lane still owes:
+ * collection:
  * - chunks: events not yet projected (`projectedAt` unset — the filter
  *   `getUnprojectedEvents` uses).
- * - entities / relations / structured-promotion / procedures: events whose
- *   extraction outbox marker is still set (`extractionJobPendingAt` — the
- *   filter `getPendingExtractionEvents` uses); one extraction job fulfills
- *   all four lanes for an event, so they share one marker.
  * - episodes: events the dreamer has not yet considered
  *   (`dreamerProcessedAt` unset — the filter `runDreamer` uses).
- * The brief/contradiction lanes have no per-event pending marker and are
- * deliberately absent: no backlog age is measurable for them.
+ * The other lanes owe extraction jobs (see `getExtractionBacklog`); the
+ * brief/contradiction lanes have nothing per event to measure.
  */
 const PROJECTION_PENDING_EVENT_FILTERS: Partial<
 	Record<ProjectionType, Document>
 > = {
 	chunks: { projectedAt: { $exists: false } },
-	entities: { extractionJobPendingAt: { $exists: true } },
-	relations: { extractionJobPendingAt: { $exists: true } },
 	episodes: { dreamerProcessedAt: { $exists: false } },
-	"structured-promotion": { extractionJobPendingAt: { $exists: true } },
-	procedures: { extractionJobPendingAt: { $exists: true } },
+}
+
+const EXTRACTION_LANES: ReadonlySet<ProjectionType> = new Set([
+	"entities",
+	"relations",
+	"structured-promotion",
+	"procedures",
+])
+
+export type ExtractionBacklog = {
+	lagSeconds: number | null
+	/** A dead-lettered job whose message a rerun would still accept. */
+	dead: boolean
+}
+
+/**
+ * What extraction still owes. One job fills entities, relations,
+ * structured-promotion and procedures, so the four lanes share this. Age runs
+ * from when the work was queued, never from the message date: an import of old
+ * conversations is not late.
+ */
+export async function getExtractionBacklog(params: {
+	db: Db
+	prefix: string
+	agentId: string
+}): Promise<ExtractionBacklog> {
+	const { db, prefix, agentId } = params
+	const jobs = memoryJobsCollection(db, prefix)
+	const extraction = { agentId, jobType: "extraction" }
+	try {
+		const [marked, waiting, [dead]] = await Promise.all([
+			// A 3.0.2 message that the repair pass has not yet given a job.
+			eventsCollection(db, prefix).findOne(
+				{
+					agentId,
+					extractionJobPendingAt: { $type: "date" },
+					...buildUnexpiredClause(),
+				},
+				{
+					sort: { extractionJobPendingAt: 1 },
+					projection: { extractionJobPendingAt: 1 },
+				},
+			),
+			// A staged job is counted by its message's marker above. Without the
+			// message nothing releases or needs it.
+			jobs.findOne(
+				{
+					...extraction,
+					status: { $in: ["pending", "running", "failed"] },
+					deadLetterAt: { $exists: false },
+					stagedAt: { $exists: false },
+				},
+				{ sort: { createdAt: 1 }, projection: { createdAt: 1 } },
+			),
+			jobs
+				.aggregate<{ createdAt: Date }>([
+					{
+						$match: {
+							...extraction,
+							status: "failed",
+							deadLetterAt: { $exists: true },
+						},
+					},
+					{ $sort: { createdAt: 1 } },
+					{
+						$lookup: {
+							from: `${prefix}events`,
+							localField: "metadata.eventId",
+							foreignField: "eventId",
+							pipeline: [
+								{ $match: { agentId, ...buildEventLifecycleClause() } },
+								{ $project: { _id: 1 } },
+							],
+							as: "message",
+						},
+					},
+					{ $match: { message: { $ne: [] } } },
+					{ $limit: 1 },
+					{ $project: { createdAt: 1 } },
+				])
+				.toArray(),
+		])
+		const queued = [
+			marked?.extractionJobPendingAt,
+			waiting?.createdAt,
+			dead?.createdAt,
+		]
+			.filter((at): at is Date => at instanceof Date)
+			.map((at) => at.getTime())
+		return {
+			lagSeconds:
+				queued.length === 0
+					? null
+					: Math.floor((Date.now() - Math.min(...queued)) / 1000),
+			dead: dead !== undefined,
+		}
+	} catch (err) {
+		log.error("getExtractionBacklog failed", {
+			agentId,
+			error: err instanceof Error ? err.message : String(err),
+		})
+		throw err
+	}
 }
 
 /**
@@ -258,6 +353,9 @@ export async function getProjectionLag(params: {
 	projectionType: ProjectionType
 }): Promise<number | null> {
 	const { db, prefix, agentId, projectionType } = params
+	if (EXTRACTION_LANES.has(projectionType)) {
+		return (await getExtractionBacklog({ db, prefix, agentId })).lagSeconds
+	}
 	const pendingFilter = PROJECTION_PENDING_EVENT_FILTERS[projectionType]
 	if (!pendingFilter) {
 		// Brief/contradiction lanes: no per-event pending marker exists, so
