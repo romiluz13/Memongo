@@ -5,7 +5,6 @@ import os from "node:os"
 import path from "node:path"
 import { MongoClient } from "mongodb"
 import { afterAll, beforeAll, expect, it } from "vitest"
-import { projectConversationWindows } from "./mongodb-conversation-windows.js"
 import {
 	projectEventChunk,
 	writeEvent,
@@ -125,24 +124,14 @@ it.each([
 	expect((await e.sync()).enumerationComplete).toBe(true)
 	const sessionId = randomUUID(),
 		event = await projected(e, randomUUID(), sessionId)
-	for (let i = 0; i < 4; i++)
-		await writeEvent({
-			db,
-			prefix,
-			event: { ...event, eventId: randomUUID(), body: `Window source ${i}` },
-		})
-	expect(
-		(
-			await projectConversationWindows({
-				db,
-				prefix,
-				agentId: e.agentId,
-				sessionId,
-				scope: "workspace",
-				scopeRef: e.namespace.scopeRef,
-			})
-		).windowsCreated,
-	).toBe(1)
+	// A row an older version's conversation-window projector wrote.
+	await chunks.insertOne({
+		...e.namespace,
+		path: `windows/${sessionId}/0`,
+		text: "Window row an older version wrote",
+		hash: "window",
+		updatedAt: new Date(),
+	})
 	const eventRow = await chunks.findOne({
 			...e.namespace,
 			path: `events/${event.eventId}`,

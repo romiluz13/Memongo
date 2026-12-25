@@ -355,11 +355,6 @@ export {
 export { expandSearchContext } from "./mongodb-context-expansion.js"
 export { mergeContiguousChunks } from "./mongodb-contiguous-merge.js"
 export {
-	buildConversationWindows,
-	projectConversationWindows,
-	type ConversationWindow,
-} from "./mongodb-conversation-windows.js"
-export {
 	ReasoningChainCollectionError,
 	traceReasoningChain,
 	type ReasoningChain,
