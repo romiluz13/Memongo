@@ -1,7 +1,6 @@
 // Atlas Search / Vector Search index definitions, readiness, and drift (P4.3 split from mongodb-schema.ts).
 import type { Collection, Db, Document } from "mongodb"
 
-import { sortObject } from "./search-utils.js"
 import {
 	reconcileRequiredIndex,
 	verifyServerVersion,
@@ -222,37 +221,6 @@ export async function listSearchIndexes(
 	return (await collection
 		.aggregate([{ $listSearchIndexes: {} }])
 		.toArray()) as SearchIndexDescription[]
-}
-
-/**
- * Compute a signature of the code-owned parts of a search index definition.
- * We compare only the fields the code controls (mappings, fields, similarity,
- * type, numDimensions, path) — NOT the full normalized definition, because the
- * server may add default values (e.g. `storedSource: false`, `dynamic: true`) to
- * `latestDefinition` that cause full-JSON equality to spuriously report drift
- * and trigger a rebuild on every boot.
- */
-export function searchIndexDefinitionSignature(definition: Document): string {
-	const codeOwned: Record<string, unknown> = {}
-	const keysToCompare = [
-		"fields",
-		"mappings",
-		"similarity",
-		"type",
-		"numDimensions",
-		"path",
-		"query",
-		"model",
-		"filter",
-		"storedSource",
-		"indexingMethod",
-	]
-	for (const key of keysToCompare) {
-		if (definition[key] !== undefined) {
-			codeOwned[key] = definition[key]
-		}
-	}
-	return JSON.stringify(sortObject(codeOwned))
 }
 
 function isDocument(value: unknown): value is Document {
