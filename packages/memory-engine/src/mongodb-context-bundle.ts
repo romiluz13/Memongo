@@ -316,7 +316,10 @@ function renderItem(item: MemoryContextBundleSectionItem): string {
 			`- ${authorshipMarker(item)}`,
 			time && `[${time}]`,
 			summary,
-			item.metadata?.cut === true && "{cut}",
+			// A short turn added cut is whole, so its line must not say it is cut.
+			item.metadata?.cut === true &&
+				item.summary.length >= CUT_QUESTION_CHARS &&
+				"{cut}",
 			trustLabel && trustLabel !== "high" && `{trust:${trustLabel}}`,
 			`(${frameUntrusted(turn)})`,
 		]
@@ -574,7 +577,11 @@ function toEvidenceEntry(
 				metadata: { ...full.metadata, cut },
 			}
 		: full
-	return { result, item, line: renderItem(item) }
+	// A short turn added cut is whole, so its line must not say it is cut.
+	const line = renderItem(
+		full.summary.length > CUT_QUESTION_CHARS ? item : full,
+	)
+	return { result, item, line }
 }
 
 /**

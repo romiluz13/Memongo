@@ -707,6 +707,31 @@ describe("a larger budget", () => {
 		expect(compared).toBeGreaterThan(1000)
 	})
 
+	// A user turn found needs no other turn, so it is left out only when not
+	// even its cut line fits what the other sections' quarter leaves.
+	it("fills the room with what is left of the search", async () => {
+		let left = 0
+		for (let seed = 1; seed <= 60; seed++) {
+			const request = await randomSearch(seed)
+			for (const tokenBudget of budgets) {
+				const result = await bundle({ ...request, tokenBudget })
+				const shown = evidencePaths(result)
+				const missing = state.hits
+					.slice(0, request.maxEvidenceItems)
+					.some((hit) => hit.role === "user" && !shown.includes(hit.path))
+				if (!missing) continue
+				left++
+				const filled = tokensOf(result.rendered) > tokenBudget * 0.75 - 200
+				expect({ seed, tokenBudget, filled }).toEqual({
+					seed,
+					tokenBudget,
+					filled: true,
+				})
+			}
+		}
+		expect(left).toBeGreaterThan(100)
+	})
+
 	it("is not filled by one long turn ahead of the short ones after it", async () => {
 		await session("s1", [
 			{ id: "u1", role: "user", body: words("paste", 7000) },
@@ -1083,6 +1108,29 @@ describe("room the order leaves", () => {
 		expect(tokensOf(result.rendered)).toBeGreaterThan(tokenBudget * 0.7)
 		expect(tokensOf(result.rendered)).toBeLessThanOrEqual(tokenBudget)
 		expect(result.rendered).toContain("{cut}")
+	})
+
+	it("does not mark a short turn cut, though a larger budget may not show it", async () => {
+		const lengths = [800, 1200, 1200, 1200, 1200, 1200, 1200, 300]
+		await session(
+			"s1",
+			lengths.map((chars, n) => ({
+				id: `u${n}`,
+				role: "user" as const,
+				body: words(`note${n}`, chars),
+			})),
+		)
+		hits(...lengths.map((_, n) => `u${n}`))
+
+		const result = await bundle({ tokenBudget: 430 })
+
+		expect(evidencePaths(result)).toContain("events/u7")
+		expect(shownInFull(result)).not.toContain("events/u7")
+		expect(
+			result.rendered
+				.split("\n")
+				.filter((line) => line.includes("note7") && line.includes("{cut}")),
+		).toEqual([])
 	})
 
 	it("does not cut a user's long statement while there is room for it", async () => {
