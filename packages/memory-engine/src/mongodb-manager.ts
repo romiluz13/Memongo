@@ -1,11 +1,10 @@
-import { createHash, randomUUID } from "node:crypto"
+import { randomUUID } from "node:crypto"
 import { createReadStream } from "node:fs"
 import path from "node:path"
-import chokidar, { type FSWatcher } from "chokidar"
+import type { FSWatcher } from "chokidar"
 import {
 	MongoClient,
 	type ClientSession,
-	type Collection,
 	type Db,
 	type Document,
 	type MongoClientOptions,
@@ -17,27 +16,17 @@ import {
 	createSubsystemLogger,
 	resolveUserPath,
 } from "@memongo/lib"
-import {
-	AccessTracker,
-	getAccessSummaries as listAccessSummaries,
-	getAccessTrends as listAccessTrends,
-} from "./mongodb-access-tracker.js"
+import { AccessTracker } from "./mongodb-access-tracker.js"
 import { resolveAgentWorkspaceDir } from "./agent-config.js"
 import type {
 	ResolvedMemoryBackendConfig,
 	ResolvedMongoDBConfig,
 } from "./backend-config.js"
 import { resolveSearchDefaultScope } from "./backend-config.js"
-import { isDuplicateKeyError, normalizeExtraMemoryPaths } from "./internal.js"
+import { normalizeExtraMemoryPaths } from "./internal.js"
 import type { AdmissionToken } from "./mongodb-erasure-epoch.js"
-import { getMemoryStats, type MemoryStats } from "./mongodb-analytics.js"
+import { type MemoryStats } from "./mongodb-analytics.js"
 import { MongoDBChangeStreamWatcher } from "./mongodb-change-stream.js"
-import {
-	heuristicEpisodeSummarizer,
-	promoteDerivedMemoryFromEvent,
-	extractStructuredCandidatesFromEvent,
-	extractProcedureCandidatesFromEvent,
-} from "./mongodb-derived-memory.js"
 import { searchEpisodes } from "./mongodb-episodes.js"
 import { checkAutoEpisodeTriggers } from "./mongodb-episodes.js"
 import { recallConversation as recallConversationCore } from "./mongodb-conversation-recall.js"
@@ -46,67 +35,10 @@ import {
 	resolveConversationDatasetPath,
 } from "./mongodb-conversation-import.js"
 import type { OperationRunContext } from "./mongodb-operation-accounting.js"
-import {
-	clearEventExtractionJobPending,
-	clearEventExtractionJobPendingBatch,
-	getPendingExtractionEvents,
-	writeEvent,
-	writeEventsBatch,
-	projectChunksFromEvents,
-	projectEventChunk,
-	projectEventChunksBatch,
-	getEventsByTimeRange,
-	renderEventChunkText,
-	IdempotencyConflictError,
-	type CanonicalEvent,
-} from "./mongodb-events.js"
-import {
-	extractAndUpsertEntities,
-	extractAndUpsertTypedRelations,
-	searchEntitiesAutocomplete,
-	expandGraph,
-	findRelationByLocatorId,
-	type Entity,
-	type RelationType,
-} from "./mongodb-graph.js"
-import { normalizeSearchResults, rrfScore } from "./mongodb-hybrid.js"
 import { searchKB } from "./mongodb-kb-search.js"
-import { updateLaneCoverage, getLaneCoverage } from "./mongodb-lane-coverage.js"
-import {
-	recordIngestRun,
-	recordProjectionRun,
-	getLatestIngestRun,
-	getLatestProjectionRun,
-	getProjectionLag,
-	type IngestRun,
-	type ProjectionRun,
-} from "./mongodb-ops.js"
-import {
-	claimMemoryJob,
-	completeClaimedMemoryJob,
-	createMemoryJob,
-	createMemoryJobsBatch,
-	failClaimedMemoryJob,
-	getMemoryJob,
-	listMemoryJobs,
-	releaseStagedMemoryJob,
-	renewMemoryJobLease,
-	retryFailedMemoryJob,
-	updateMemoryJob,
-} from "./mongodb-memory-jobs.js"
-import {
-	getRecallTrace,
-	listRecallTraces,
-	recordRecallTrace,
-} from "./mongodb-recall-traces.js"
 import type {
 	ProcedureEntry,
 	ProcedureLifecyclePatch,
-	ProcedureState,
-} from "./mongodb-procedures.js"
-import {
-	findExactProcedureMatches,
-	searchProcedures,
 } from "./mongodb-procedures.js"
 import { buildDiscoveryProjection } from "./mongodb-discovery-projections.js"
 import type {
@@ -115,52 +47,18 @@ import type {
 } from "./mongodb-search-barrier.js"
 import { hydrateActiveSlate } from "./mongodb-active-slate.js"
 import { buildContextBundle as composeContextBundle } from "./mongodb-context-bundle.js"
-import { synthesizeProfile, type ProfileSynthesis } from "./mongodb-profile.js"
+import { type ProfileSynthesis } from "./mongodb-profile.js"
 import { invalidateQueryCache } from "./mongodb-query-cache.js"
 import type { QueryCacheInvalidationCoalescer } from "./mongodb-query-cache-invalidation.js"
 import {
-	rewriteQuery,
-	type QueryRewriteConfig,
-} from "./mongodb-query-rewriter.js"
-import {
 	MongoDBRelevanceRuntime,
-	type RelevanceArtifact,
-	type RelevanceHealth,
 	type RelevanceReport,
 	type RelevanceSampleState,
 	type RelevanceSourceScope,
 } from "./mongodb-relevance.js"
 import { applyPostRetrievalScoring } from "./mongodb-post-retrieval-scoring.js"
-import {
-	extractSessionIdFromCanonicalId,
-	resolveSessionEvidenceMode,
-	writeSessionEvidenceOptionA,
-	writeSessionEvidenceOptionB,
-	type SessionEvidenceMode,
-} from "./mongodb-session-evidence.js"
-import {
-	isEvidenceMirrorEnabled,
-	writeMemoryEvidenceDocuments,
-} from "./mongodb-evidence-mirror.js"
-import {
-	resolveUserfactEvidenceMode,
-	writeUserfactEvidence,
-} from "./mongodb-userfact-evidence.js"
-import {
-	type EnrichmentProvider,
-	resolveEnrichmentMode,
-	resolveEnrichmentStrictMode,
-	resolveEnrichmentProvider,
-	enrichSessionsWithLLM,
-	extractSessionEnrichment,
-} from "./mongodb-llm-enrichment.js"
 import { resolveDecompositionMode } from "./mongodb-query-decomposition.js"
-import {
-	planRetrieval,
-	type RetrievalPath,
-	type RetrievalPlan,
-	resolveTimeRangePreset,
-} from "./mongodb-retrieval-planner.js"
+import { type RetrievalPath } from "./mongodb-retrieval-planner.js"
 import {
 	type DeploymentFacts,
 	capabilitiesFromActiveHealth,
@@ -170,49 +68,25 @@ import {
 import type { RequiredSearchIndex } from "./mongodb-required-index-manifest.js"
 import type { DetectedCapabilities } from "./mongodb-schema.js"
 import {
-	kbCollection,
 	chunksCollection,
 	detectCapabilities,
 	ensureCollections,
 	ensureStandardIndexes,
 	eventsCollection,
-	entitiesCollection,
-	relationsCollection,
-	episodesCollection,
-	memoryEvidenceCollection,
-	filesCollection,
 	enforceBootContract,
 	INDEX_AUTOEMBED_MODEL,
 	isEventsVectorBitemporalPrefilterReady,
-	kbChunksCollection,
-	metaCollection,
-	proceduresCollection,
-	relevanceRunsCollection,
 	resolveSearchIndexReadinessTiming,
-	structuredMemCollection,
-	sessionChunksCollection,
 } from "./mongodb-schema.js"
 import {
 	assertQueryModelDimensionsMatch,
 	refuseToStrandExistingDocuments,
 } from "./embedding-validation.js"
-import { resolveScopeIdentity, resolveScopeRef } from "./mongodb-scope.js"
+import { resolveScopeRef } from "./mongodb-scope.js"
 import {
-	buildVectorSearchStage,
-	MONGODB_MAX_NUM_CANDIDATES,
-	vectorSearch,
-} from "./mongodb-search.js"
-import {
-	getSearchBudgetSnapshot,
 	hasActiveSearchBudget,
 	openSearchBudget,
 	resolveSearchBudgetLimits,
-	resolveUserSearchMaxTimeMs,
-	runWithSearchBudget,
-	type SearchBudgetLimits,
-	type SearchBudgetSnapshot,
-	tryConsumeSearchAggregation,
-	tryConsumeSearchEmbed,
 } from "./mongodb-search-budget.js"
 import {
 	applyCapabilityProbeResult,
@@ -225,38 +99,16 @@ import {
 import { MemongoBootError, describeDriverError } from "./mongodb-boot-errors.js"
 import { recordBestEffortFailure } from "./best-effort.js"
 import type {
-	SearchExplainOptions,
-	SearchExplainTraceArtifact,
-} from "./mongodb-search.js"
-import type {
 	StructuredMemoryEntry,
 	StructuredMemoryLifecyclePatch,
-	StructuredMemorySalience,
-	StructuredMemoryState,
 } from "./mongodb-structured-memory.js"
 import { searchStructuredMemory } from "./mongodb-structured-memory.js"
 import { syncToMongoDB } from "./mongodb-sync.js"
 import { emitTelemetry } from "./mongodb-telemetry.js"
-import { annotateResultsWithTrust, summarizeTrust } from "./mongodb-trust.js"
 import { traceReasoningChain } from "./mongodb-reasoning-chain.js"
 import { scanNovelty } from "./mongodb-novelty.js"
 import { consolidateMemory } from "./mongodb-consolidator.js"
 import { expandSearchContext } from "./mongodb-context-expansion.js"
-import {
-	applyHardConstraintRejections,
-	applySearchConfig,
-	buildConstraintSummaries,
-	buildExecutorPasses,
-	buildMemorySearchRequestSignature,
-	classifyExecutorSearch,
-	computeEvidenceCoverage,
-	executeMongoSearchPlan,
-	normalizeMemorySearchRequest,
-	resolveExecutorTimeRange,
-	resolveProfileNumCandidates,
-	resolveSearchConfig,
-	requestHasHardConstraints,
-} from "./mongodb-search-executor.js"
 import type {
 	ConversationRecallRequest,
 	ConversationRecallResponse,
@@ -280,48 +132,25 @@ import type {
 	MemorySearchRequest,
 	MemorySearchResponse,
 	MemorySearchResult,
-	MemorySearchMetadata,
 	MemorySearchDegradation,
-	MemorySearchMode,
-	MemorySource,
 	MemorySelfEditBlock,
 	MemorySelfEditAction,
 	MemorySyncProgressUpdate,
 	MemoryActorRole,
 	ClaimedMemoryJob,
-	ResolvedSearchConfig,
 } from "./types.js"
 import type { SearchOutcomeSummary } from "./search-outcomes.js"
 
 // v2 validation constants
 import {
-	clampSearchMaxResults,
-	deduplicateSearchResults,
-	emptySearchMetadata,
-	getActiveSources,
-	getActiveSourcesForStatus,
-	normalizeDetailedSearchRequest,
-	rerankResults,
-	resolveExplainSources,
-	resolveRuntimeSearchConfig,
 	type ActiveSources,
 	type RelevanceExplainResult,
 } from "./mongodb-search-ranking.js"
-import {
-	MEMORY_JOB_HEARTBEAT_MS,
-	MEMORY_JOB_LEASE_MS,
-	resolveMemoryJobSweepMs,
-	resolveMemoryJobWorkerConcurrency,
-} from "./mongodb-manager-jobs.js"
 import type {
 	WriteConversationEventInput,
 	WriteConversationEventReceipt,
 } from "./mongodb-manager-write.js"
-import {
-	getAccessSummariesOrEmpty,
-	getV2Status,
-	type V2Status,
-} from "./mongodb-manager-admin.js"
+import { type V2Status } from "./mongodb-manager-admin.js"
 import type { TenantErasureReceipt } from "./mongodb-erasure.js"
 import { searchV2 } from "./mongodb-search-v2.js"
 import type { MongoDBManagerHost } from "./mongodb-manager-host.js"
