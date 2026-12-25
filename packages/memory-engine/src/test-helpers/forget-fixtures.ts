@@ -67,3 +67,92 @@ export async function seedMessages(
 export function forgetFake(): StatefulMongoFake {
 	return createStatefulMongoFake({ prefix: PREFIX })
 }
+
+export const CODE = "My locker code is 4411."
+
+export function fact(key: string, value: string, sourceEventIds?: string[]) {
+	return {
+		agentId: AGENT,
+		...PARTITION,
+		type: "fact",
+		key,
+		value,
+		state: "active",
+		revision: 1,
+		updatedAt: new Date("2026-01-02T00:00:00Z"),
+		...(sourceEventIds ? { sourceEventIds } : {}),
+	}
+}
+
+/**
+ * One secret ("4411") in every kind of row that can carry it, next to rows
+ * that share a source message with it or merely sit in the same session.
+ */
+export async function seedSecret(fake: StatefulMongoFake): Promise<void> {
+	const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 0, minute))
+	await seedMessages(
+		fake,
+		message("m1", CODE, { timestamp: at(1) }),
+		message("m2", "Noted, I will remember it.", {
+			role: "assistant",
+			timestamp: at(2),
+		}),
+		message("m3", "The gym opens at nine.", { timestamp: at(3) }),
+	)
+	const facts = fake.collection("structured_mem")
+	await facts.insertOne(fact("locker", "Locker code 4411", ["m1"]))
+	await facts.insertOne(fact("gym-bag", "The user has a gym bag", ["m1"]))
+	await facts.insertOne(fact("routine", "The user goes at nine", ["m1", "m3"]))
+	await fake.collection("procedures").insertOne({
+		agentId: AGENT,
+		...PARTITION,
+		procedureId: "open-locker",
+		name: "Open the locker",
+		steps: ["enter 4411"],
+		state: "active",
+		revision: 1,
+		sourceEventIds: ["m1"],
+	})
+	await fake.collection("memory_quarantine").insertOne({
+		quarantineId: "q1",
+		agentId: AGENT,
+		...PARTITION,
+		content: CODE,
+		status: "pending-review",
+		sourceEventIds: ["m1"],
+	})
+	await fake.collection("episodes").insertOne({
+		episodeId: "e1",
+		agentId: AGENT,
+		...PARTITION,
+		title: "Locker",
+		summary: "User gave locker code 4411.",
+		sourceEventIds: ["m1", "m2", "m3"],
+	})
+}
+
+export const EVERY_COLLECTION = [
+	"events",
+	"chunks",
+	"structured_mem",
+	"structured_mem_revisions",
+	"procedures",
+	"procedure_revisions",
+	"memory_quarantine",
+	"episodes",
+	"entities",
+	"relations",
+	"entity_links",
+	"memory_jobs",
+	"memory_evidence",
+	"session_chunks",
+	"memory_mutations",
+	"query_cache",
+	"access_events",
+]
+
+export function snapshot(fake: StatefulMongoFake) {
+	return Object.fromEntries(
+		EVERY_COLLECTION.map((name) => [name, fake.all(name)]),
+	)
+}
