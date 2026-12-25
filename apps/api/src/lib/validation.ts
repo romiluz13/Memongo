@@ -71,11 +71,16 @@ export function validateWithSchema<S extends z.ZodTypeAny>(
 	}
 }
 
-/** ISO 8601 also writes an offset without its colon; zod 4 accepts only the colon. */
+const isoTime = z.union([
+	z.iso.datetime({ offset: true }),
+	z.iso.datetime({ offset: true, precision: -1 }),
+])
+
+/** ISO 8601 allows a time without seconds and an offset without its colon. */
 const timestampSchema = z
 	.string()
 	.transform((value) => value.replace(/([+-]\d{2})(\d{2})$/, "$1:$2"))
-	.pipe(z.iso.datetime({ offset: true }))
+	.refine((value) => isoTime.safeParse(value).success, "Invalid datetime")
 
 /* ------------------------------------------------------------------------ */
 /*  write family — structured/procedure entries                             */

@@ -1316,6 +1316,8 @@ describe("P2.8 boundary input validation", () => {
 		"2020-01-01T12:00:00Z",
 		"2020-01-01T12:00:00+02:30",
 		"2020-01-01T12:00:00+0230",
+		"2020-01-01T12:00Z",
+		"2020-01-01T12:00+02:30",
 	])(
 		"write-structured converts valid dates %s to Date objects",
 		async (timestamp) => {

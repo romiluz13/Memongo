@@ -4,8 +4,8 @@ All notable changes to Memongo will be documented in this file.
 
 ## 4.1.0 — 2026-12-25
 
-Every dependency is on its newest version. Memongo behaves as in 4.0.0; the API
-and stored data do not change.
+The libraries Memongo is built on are on their newest major versions. The API and
+stored data do not change.
 
 - **Needs Node.js 22.24 or later** for the npm packages, because MongoDB driver 8
   does. Node.js 20 reached its end of life in April 2026. The container brings its
@@ -14,8 +14,8 @@ and stored data do not change.
   its own MongoDB objects to `@memongo/memory-engine/internal`, it needs `mongodb` 8
   as well.
 - `@memongo/tools` works with AI SDK 5, 6 and 7.
-- An unknown field in a request is named as `unknown field <name>`; the text was
-  `Unrecognized key(s) in object: '<name>'`.
+- The wording of validation errors changed with Zod 4. The status and `error.code`
+  stay, and the text still names the field.
 - Build and tests: TypeScript 7, Vitest 5, Next.js 16, Bun 1.5.
 
 ## 4.0.0 — 2026-12-25
