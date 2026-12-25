@@ -82,6 +82,8 @@ describe("a server pinned with MEMONGO_USER_ID", () => {
 		["memongo_write_structured", { entry: { scopeRef: "user:bob" } }],
 		["memongo_self_edit", { block: "user", content: "x" }],
 		["memongo_erase_agent", { confirm: "erase", agentId: "main" }],
+		["memongo_import_conversations", { datasetPath: "bob.json" }],
+		["memongo_write_event", { ...event, userId: null }],
 	])("%s refuses %j", async (name, args) => {
 		const result = await call(name, args, "dana")
 		expect(result.isError).toBe(true)

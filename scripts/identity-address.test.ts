@@ -20,6 +20,8 @@ const bridge = vi.hoisted(() => ({
 		eventId: "event1",
 		chunkCreated: false,
 	})),
+	memongoBridgeGetLifecycleItem: vi.fn(async (_params: unknown) => ({})),
+	memongoBridgeResolveAgentId: (explicit?: string) => explicit ?? "main",
 }))
 vi.mock(
 	"@memongo/memory-bridge",
@@ -150,4 +152,27 @@ describe.each([
 		await doors[door]({ userId, sessionId: "main" }).catch(() => {})
 		expect(addresses()).toEqual([])
 	})
+})
+
+it("a pinned tool cannot follow a handle into another agent", async () => {
+	const tools = createMemongoTools(new MemongoClient(), { userId: "dana" })
+	await expect(
+		(async () =>
+			tools.memongo_lifecycle_get.execute?.(
+				{
+					handle: {
+						family: "structured",
+						id: "guess",
+						agentId: "other-app",
+						scope: "user",
+						scopeRef: "user:dana",
+						revision: 1,
+						state: "active",
+						structured: { type: "fact", key: "salary" },
+					},
+				},
+				{ toolCallId: "call1", messages: [] },
+			))(),
+	).rejects.toThrow("agent")
+	expect(bridge.memongoBridgeGetLifecycleItem).not.toHaveBeenCalled()
 })

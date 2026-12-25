@@ -45,9 +45,11 @@ const dana = new MemongoClient({ baseUrl, apiKey, userId: "dana" })
 await dana.search({ query: "allergies" })
 ```
 
-A client built with `userId` (or `client.withUser(id)`) is pinned. It refuses, before sending, a call naming another user, any `agentId`, a shared scope or another ref, and calls no scope can limit: self edit, erasure, sync, jobs, traces, access analytics and quarantine promotion or rejection. Status, stats and probes still work. `readFile` needs a tenant locator ending `?scope=user&scopeRef=user:<userId>`. A lifecycle handle must carry the user's scope and ref. Refusals throw `UserIdentityError`, also with `silent`.
+A client built with `userId` (or `client.withUser(id)`) is pinned. It refuses, before sending, a call naming another user, any `agentId`, a shared scope or another ref, calls no scope can limit (self edit, erasure, sync, jobs, traces, access analytics, quarantine promotion and rejection), and conversation import, which reads a shared workspace file. Status, stats and probes still work. `readFile` needs a tenant locator ending `?scope=user&scopeRef=user:<userId>`. A lifecycle handle must carry the user's scope and ref. Refusals throw `UserIdentityError`, also with `silent`.
 
-A blank, `null` or inexact numeric id is refused. With an explicit shared scope on an unpinned client, `userId` is only a label. `containerTag` is read as `scopeRef`, so use `sessionId` for a session label beside `userId`.
+A blank, `null` or inexact numeric id is refused, and so is a `userId` key set to `undefined` in the constructor. With an explicit shared scope on an unpinned client, `userId` is only a label. `containerTag` is read as `scopeRef`, so use `sessionId` for a session label beside `userId`.
+
+A lifecycle call with a `userId`, pinned or not, sends it, and the server refuses a handle from another agent than its default one. An application with its own `agentId` leaves `userId` out of those calls on an unpinned client. A 3.x server does not check this. A 3.x client drops `userId` before sending, so no server can refuse it: upgrade the client.
 
 This addresses memory; it authenticates nobody. Give a user's own process an API key limited to `user:<userId>`.
 

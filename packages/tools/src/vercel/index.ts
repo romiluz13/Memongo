@@ -45,7 +45,8 @@ function identityFromParams(
 	}
 	const identity: MemongoRequestIdentity = {}
 	identity.agentId = idFromOption(raw.agentId)
-	identity.userId = idFromOption(raw.userId)
+	// Only a missing userId means no user; null is an id that was lost.
+	identity.userId = raw.userId === null ? "" : idFromOption(raw.userId)
 	identity.scopeRef = idFromOption(raw.scopeRef)
 	identity.sessionId = idFromOption(raw.sessionId)
 	if (typeof raw.requestId === "string") identity.requestId = raw.requestId

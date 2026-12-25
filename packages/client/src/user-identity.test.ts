@@ -125,6 +125,42 @@ describe("userId on one call", () => {
 	})
 })
 
+describe("a lifecycle call with a userId", () => {
+	it.each<[string, () => Promise<unknown>]>([
+		[
+			"pinned",
+			() => new MemongoClient({ userId: "dana" }).getLifecycleItem({ handle }),
+		],
+		[
+			"per call",
+			() => new MemongoClient().getLifecycleItem({ handle, userId: "dana" }),
+		],
+	])("sends it so the server can check the handle's agent (%s)", async (_name, call) => {
+		await call()
+		expect(sent[0]?.body).toMatchObject({ userId: "dana", handle })
+	})
+
+	it("sends none without a userId", async () => {
+		await new MemongoClient().getLifecycleItem({ handle })
+		expect(sent[0]?.body).not.toHaveProperty("userId")
+	})
+})
+
+describe("a batch item under the request's userId", () => {
+	it.each<[string, Record<string, unknown>]>([
+		["a shared scope", { scope: "agent" }],
+		["another user's ref", { scopeRef: "user:bob" }],
+	])("refuses the whole batch for %s", async (_name, item) => {
+		await expect(
+			new MemongoClient().writeEvents({
+				userId: "dana",
+				events: [event, { ...event, ...item }],
+			}),
+		).rejects.toThrow(UserIdentityError)
+		expect(sent).toEqual([])
+	})
+})
+
 describe("a pinned client", () => {
 	const pinned = (options = {}) =>
 		new MemongoClient({ userId: "dana", ...options })
@@ -214,6 +250,10 @@ describe("a pinned client", () => {
 			(c) => c.selfEdit({ block: "user", action: "append", content: "x" }),
 		],
 		["erasure", (c) => c.eraseAgent({ confirm: "erase" })],
+		[
+			"an import of a shared workspace file",
+			(c) => c.importConversations({ datasetPath: "bob.json" }),
+		],
 		["agent-wide jobs", (c) => c.listJobs()],
 		["agent-wide traces", (c) => c.getRecallTrace({ traceId: "t" })],
 		[
@@ -242,7 +282,13 @@ describe("a pinned client", () => {
 		expect(sent).toHaveLength(2)
 	})
 
-	it.each(["", " ", null, 2 ** 53])("is never built with %j", (userId) => {
+	it.each([
+		"",
+		" ",
+		null,
+		undefined,
+		2 ** 53,
+	])("is never built with %j", (userId) => {
 		expect(() => new MemongoClient({ userId: userId as string })).toThrow(
 			UserIdentityError,
 		)

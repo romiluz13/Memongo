@@ -7,6 +7,7 @@ import {
 	routeAcceptsUserId,
 	UserIdentityError,
 } from "@memongo/lib"
+import { memongoBridgeResolveAgentId } from "@memongo/memory-bridge"
 import type { Context } from "hono"
 
 /**
@@ -96,6 +97,7 @@ function bindUserId(
 				`${path} has no scope, so it does not accept a userId`,
 			)
 		}
+		requireHandleOfRequestAgent(input)
 		const owner = resolveUserIdentity({
 			userId: named[0],
 			scope: resolveScopeField(input, "scope"),
@@ -113,30 +115,60 @@ function bindUserId(
 }
 
 /**
- * A batch item's own `userId`, read against the scope and scopeRef it would
- * otherwise inherit from the request. Throws `UserIdentityError`.
+ * A lifecycle handle selects the agent its operation runs against, so beside a
+ * `userId` it must be the request's agent, or the server's default one.
+ */
+function requireHandleOfRequestAgent(input: Record<string, unknown>): void {
+	const handle = input.handle as Record<string, unknown> | undefined
+	if (!handle || typeof handle !== "object") {
+		return
+	}
+	const requested = resolveScopeField(
+		{ ...input, handle: undefined },
+		"agentId",
+	)
+	if (handle.agentId !== memongoBridgeResolveAgentId(requested)) {
+		throw new UserIdentityError(
+			"the handle belongs to another agent than this request's",
+		)
+	}
+}
+
+/**
+ * A batch item read against what the request authorized. An item under a
+ * `userId` (its own or the request's) that contradicts either one throws
+ * `UserIdentityError`; `containerTag` counts as a ref.
  */
 export function bindEventUserId(
 	event: unknown,
-	authorized: { scope?: string; scopeRef?: string },
+	request: { userId?: unknown; scope?: string; scopeRef?: string },
 ): unknown {
 	if (!event || typeof event !== "object" || Array.isArray(event)) {
 		return event
 	}
-	const { userId, ...item } = event as Record<string, unknown>
+	const { userId: own, ...item } = event as Record<string, unknown>
+	const userId = own === undefined ? request.userId : own
 	if (userId === undefined) {
 		return event
 	}
-	const own = (field: "scope" | "scopeRef") =>
-		resolveScopeField(item, field) ?? authorized[field]
-	return {
-		...item,
-		...resolveUserIdentity({
-			userId,
-			scope: own("scope"),
-			scopeRef: own("scopeRef"),
-		}),
+	const scope = resolveScopeField(item, "scope") ?? request.scope
+	const owner = resolveUserIdentity({
+		userId,
+		scope,
+		scopeRef: resolveScopeField(item, "scopeRef") ?? request.scopeRef,
+	})
+	resolveUserIdentity({
+		userId,
+		scope,
+		scopeRef: resolveScopeField(item, "containerTag"),
+	})
+	if (
+		(request.scope !== undefined && owner.scope !== request.scope) ||
+		(request.scopeRef !== undefined && owner.scopeRef !== request.scopeRef)
+	) {
+		throw new UserIdentityError("the item contradicts the request's userId")
 	}
+	return { ...item, ...owner }
 }
 
 function scopeContainers(

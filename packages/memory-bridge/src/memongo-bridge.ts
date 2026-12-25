@@ -99,6 +99,8 @@ function resolveAgentId(explicit?: string): string {
 	return (explicit ?? process.env.MEMONGO_AGENT_ID ?? "main").trim() || "main"
 }
 
+export { resolveAgentId as memongoBridgeResolveAgentId }
+
 export async function memongoBridgeGetManager(
 	agentId?: string,
 	opts?: {

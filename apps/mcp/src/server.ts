@@ -40,7 +40,9 @@ const memongo = new MemongoClient({
 	baseUrl: process.env.MEMONGO_API_URL,
 	apiKey: process.env.MEMONGO_API_KEY,
 	// Set but blank throws here, so the server never starts unpinned by mistake.
-	userId: process.env.MEMONGO_USER_ID,
+	...(process.env.MEMONGO_USER_ID === undefined
+		? {}
+		: { userId: process.env.MEMONGO_USER_ID }),
 })
 
 type MemongoMcpClient = typeof memongo

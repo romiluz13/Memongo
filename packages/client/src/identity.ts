@@ -117,7 +117,14 @@ export function bindUser(
 		refuse("this client is pinned to one user and does not take an agentId")
 	}
 	const { userId: _userId, ...bound } = body
+	// The server alone knows its default agent, so it checks the handle's.
+	if (handle && userId !== undefined) bound.userId = userId
 	if (pinned && HEALTH_PATHS.has(path)) return bound
+	if (pinned && path === "/v1/import/conversations") {
+		refuse(
+			"a dataset file is shared workspace content, so a pinned client cannot import it",
+		)
+	}
 	if (pinned && path === "/v1/read-file") {
 		if (!namesUser(body.relPath, pin)) {
 			refuse(
@@ -142,7 +149,14 @@ export function bindUser(
 			if (id === undefined) return event
 			if (pinned && id !== pin) refuse("the call names more than one user")
 			const { userId: _eventUserId, ...item } = event
-			return { ...item, ...address(id, [event, top], pinned) }
+			const owner = address(id, [event, top], pinned)
+			if (
+				(top.scope && owner.scope !== top.scope) ||
+				(top.scopeRef && owner.scopeRef !== top.scopeRef)
+			) {
+				refuse("a batch item contradicts the call's userId")
+			}
+			return { ...item, ...owner }
 		})
 	}
 	return bound

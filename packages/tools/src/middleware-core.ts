@@ -125,6 +125,7 @@ export function createMemongoMiddlewareCore(
 
 	// One default warning per middleware instance — never per request.
 	let defaultWarned = false
+	const warnedRefusals = new Set<string>()
 	function reportError(err: unknown, phase: MemongoMiddlewareErrorPhase): void {
 		if (options.onError) {
 			try {
@@ -132,6 +133,13 @@ export function createMemongoMiddlewareCore(
 			} catch {
 				// A throwing user handler must not break the host LLM call.
 			}
+			return
+		}
+		// A refused owner is a bug in the app: a network warning must not hide it.
+		if (err instanceof UserIdentityError) {
+			if (warnedRefusals.has(err.message)) return
+			warnedRefusals.add(err.message)
+			console.warn(`[memongo] ${phase} refused: ${err.message}`)
 			return
 		}
 		if (defaultWarned) return
@@ -157,7 +165,8 @@ export function createMemongoMiddlewareCore(
 
 	function resolveOwner(identity: MemongoRequestIdentity) {
 		const agentId = [identity.agentId, options.agentId].find((id) => id?.trim())
-		const userId = identity.userId ?? options.userId
+		const userId =
+			identity.userId === undefined ? options.userId : identity.userId
 		const sessionId = identity.sessionId ?? options.sessionId
 		const user = usableUserId(userId)
 		if (user !== undefined && agentId === undefined) {
@@ -177,8 +186,7 @@ export function createMemongoMiddlewareCore(
 				? undefined
 				: optionsRef
 		// A request that names a user gets that user's memory unless the app
-		// names another owner. Without a usable id no ref is sent, and the API
-		// refuses that user scope instead of falling back to the agent's memory.
+		// names another owner.
 		// A user without an agent is already their own partition.
 		const namesUser =
 			userId !== undefined &&
@@ -195,15 +203,20 @@ export function createMemongoMiddlewareCore(
 			identity.scopeRef?.trim() ||
 			(inheritRef ? defaultRef : undefined) ||
 			(scope === "user" && user ? userScopeRef(user) : undefined)
-		// Any other owner would be accepted by the API, so nothing is sent.
-		if (
-			userId !== undefined &&
-			user === undefined &&
-			!(scope === "user" && scopeRef === undefined)
-		) {
-			normalizeUserId(userId)
+		// The API never sees this userId, so a contradiction is refused here.
+		if (userId !== undefined) {
+			const own = userScopeRef(normalizeUserId(userId))
+			if (
+				scopeRef !== undefined &&
+				scopeRef !== own &&
+				(scope === "user" || scopeRef.startsWith("user:"))
+			) {
+				throw new UserIdentityError(
+					"userId contradicts scopeRef: user scope takes only user:<userId>, and user:<id> belongs to that id alone",
+				)
+			}
 		}
-		const partition = agentId ?? user ?? userId
+		const partition = agentId ?? user
 		return { agentId, partition, userId, scope, scopeRef, sessionId }
 	}
 

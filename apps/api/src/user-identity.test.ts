@@ -17,6 +17,8 @@ const bridge = vi.hoisted(() => ({
 	memongoBridgeStatus: vi.fn(async (_params: unknown) => ({})),
 	memongoBridgeEraseAgent: vi.fn(async (_params: unknown) => ({})),
 	memongoBridgeGetLifecycleItem: vi.fn(async (_params: unknown) => ({})),
+	memongoBridgeResolveAgentId: (explicit?: string) =>
+		explicit ?? process.env.MEMONGO_AGENT_ID ?? "main",
 }))
 vi.mock(
 	"@memongo/memory-bridge",
@@ -40,6 +42,8 @@ beforeEach(() => {
 		JSON.stringify([{ token: "dana-key", scopeRefs: ["user:dana"] }]),
 	)
 	vi.stubEnv("MEMONGO_API_RATE_LIMIT", "0")
+	// The developer's own setting must not decide the server's default agent.
+	vi.stubEnv("MEMONGO_AGENT_ID", undefined)
 })
 afterEach(() => vi.unstubAllEnvs())
 
@@ -147,13 +151,65 @@ describe("userId over raw HTTP", () => {
 			error: { code: "VALIDATION_ERROR" },
 		})
 		for (const call of Object.values(bridge)) {
-			expect(call).not.toHaveBeenCalled()
+			if (vi.isMockFunction(call)) expect(call).not.toHaveBeenCalled()
 		}
 	})
 
 	it("answers 400 to a userId on a GET route without a scope", async () => {
 		expect((await get("/v1/status?userId=bob")).status).toBe(400)
 		expect(bridge.memongoBridgeStatus).not.toHaveBeenCalled()
+	})
+})
+
+describe("a lifecycle handle beside a userId", () => {
+	const handle = {
+		...dana,
+		family: "structured",
+		id: "m1",
+		agentId: "main",
+		revision: 1,
+		state: "active",
+		structured: { type: "fact", key: "salary" },
+	}
+	const get_ = (agentId: string, extra: Record<string, unknown> = {}) =>
+		post("/v1/lifecycle/get", {
+			userId: "dana",
+			handle: { ...handle, agentId },
+			...extra,
+		})
+
+	it("must belong to the server's default agent", async () => {
+		expect((await get_("other-app")).status).toBe(400)
+		expect(bridge.memongoBridgeGetLifecycleItem).not.toHaveBeenCalled()
+		const own = await get_("main")
+		expect(await own.text()).toBe("{}")
+	})
+
+	it("follows MEMONGO_AGENT_ID", async () => {
+		vi.stubEnv("MEMONGO_AGENT_ID", "ops")
+		expect((await get_("main")).status).toBe(400)
+		expect((await get_("ops")).status).toBe(200)
+	})
+
+	it("must belong to the agent the request names", async () => {
+		expect((await get_("main", { agentId: "bot" })).status).toBe(400)
+		expect((await get_("bot", { agentId: "bot" })).status).toBe(200)
+	})
+
+	it.each([
+		"/v1/lifecycle/delete",
+		"/v1/lifecycle/history",
+		"/v1/memory/feedback",
+	])("is checked on %s", async (path) => {
+		const response = await post(path, {
+			userId: "dana",
+			handle: { ...handle, agentId: "other-app" },
+			signal: "confirm",
+		})
+		expect(await response.json()).toMatchObject({
+			error: { message: expect.stringContaining("agent") },
+		})
+		expect(response.status).toBe(400)
 	})
 })
 
@@ -176,6 +232,19 @@ describe("userId on batch items", () => {
 		["a ref of its own", {}, { userId: "bob", ...dana }],
 		["a ref of the batch", dana, { userId: "bob" }],
 		["a blank id", {}, { userId: "" }],
+		["another user's ref", { userId: "dana" }, { scopeRef: "user:bob" }],
+		["a shared scope", { userId: "dana" }, { scope: "agent" }],
+		["another containerTag", { userId: "dana" }, { containerTag: "user:bob" }],
+		[
+			"a containerTag against its own userId",
+			{},
+			{ userId: "bob", containerTag: "user:dana" },
+		],
+		[
+			"a narrower scope than the batch's",
+			{ userId: "dana", scope: "agent" },
+			{ scope: "user", scopeRef: "user:dana" },
+		],
 	])("writes nothing when an item names %s", async (_name, envelope, item) => {
 		const response = await post("/v1/write-events", {
 			...envelope,
@@ -188,6 +257,20 @@ describe("userId on batch items", () => {
 		expect(
 			bridge.memongoBridgeWriteConversationEventsBatch,
 		).not.toHaveBeenCalled()
+	})
+
+	it("takes items that agree with the request's userId", async () => {
+		const response = await post("/v1/write-events", {
+			userId: "dana",
+			events: [
+				event,
+				{ ...event, userId: "dana" },
+				{ ...event, ...dana },
+				{ ...event, containerTag: "user:dana" },
+			],
+		})
+		expect(response.status).toBe(200)
+		expect(batch()).toMatchObject({ events: [dana, dana, dana, dana] })
 	})
 
 	it("keeps a shared item's scope and takes the userId as a label", async () => {

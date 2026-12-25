@@ -923,8 +923,8 @@ export class MemongoClient {
 	private readonly _opts: MemongoClientOptions
 
 	constructor(opts: MemongoClientOptions = {}) {
-		this.userId =
-			opts.userId === undefined ? undefined : normalizeUserId(opts.userId)
+		// A userId key with no value is a lost id, never an unpinned client.
+		this.userId = "userId" in opts ? normalizeUserId(opts.userId) : undefined
 		this._opts =
 			this.userId === undefined ? opts : { ...opts, userId: this.userId }
 	}

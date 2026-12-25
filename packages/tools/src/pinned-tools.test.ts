@@ -56,6 +56,17 @@ describe("createMemongoTools pinned to a user", () => {
 		expect(sent).toEqual([])
 	})
 
+	it("imports no shared workspace file", async () => {
+		await expect(
+			(async () =>
+				tools().memongo_import_conversations.execute?.(
+					{ datasetPath: "bob.json" },
+					options,
+				))(),
+		).rejects.toThrow(UserIdentityError)
+		expect(sent).toEqual([])
+	})
+
 	it("refuses another user's handle", async () => {
 		const handle = {
 			family: "structured",
@@ -85,6 +96,44 @@ describe("createMemongoTools pinned to a user", () => {
 		expect(() =>
 			createMemongoTools(new MemongoClient(), { userId: userId as string }),
 		).toThrow(UserIdentityError)
+	})
+
+	const handle = {
+		family: "structured",
+		id: "m1",
+		agentId: "main",
+		scope: "user",
+		scopeRef: "user:dana",
+		revision: 1,
+		state: "active",
+		structured: { type: "fact", key: "salary" },
+	}
+
+	it.each([
+		["memongo_add", { content: "my salary", userId: "dana" }],
+		["memongo_add", { content: "my salary", userId: null }],
+		["memongo_search", { query: "q", userId: "dana" }],
+		[
+			"memongo_lifecycle_update",
+			{ handle, patch: { value: "x" }, userId: "d" },
+		],
+		["memongo_memory_feedback", { handle, signal: "confirm", userId: "dana" }],
+	])("refuses a userId on unpinned %s", async (name, input) => {
+		const tool = createMemongoTools(new MemongoClient())[name]
+		const parsed = (
+			tool?.inputSchema as unknown as { parse: (v: unknown) => unknown }
+		).parse(input)
+		await expect(
+			(async () => tool?.execute?.(parsed, options))(),
+		).rejects.toThrow("userId is not a tool argument")
+		expect(sent).toEqual([])
+	})
+
+	it("still drops other invented arguments when unpinned", async () => {
+		const tool = createMemongoTools(new MemongoClient()).memongo_add
+		await tool?.execute?.({ content: "x", containerTag: "user:bob" }, options)
+		expect(sent).toHaveLength(1)
+		expect(sent[0]).not.toHaveProperty("containerTag")
 	})
 
 	it("keeps every field when nothing is pinned", () => {

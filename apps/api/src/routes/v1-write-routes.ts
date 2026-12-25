@@ -20,6 +20,7 @@ import { UserIdentityError } from "@memongo/lib"
 import {
 	type ApiScope,
 	bindEventUserId,
+	resolveScopeInput,
 	VALID_SCOPE_VALUES,
 } from "../scope-identity.js"
 
@@ -297,11 +298,13 @@ export function registerWriteRoutes(v1: Hono<V1RouterEnv>): void {
 			| { ok: true; eventId: string; chunkCreated: boolean; replayed?: boolean }
 			| { ok: false; code: string; message: string }
 		// Every item's userId is settled before any item is written.
+		const { userId } = await resolveScopeInput(c)
 		const events: unknown[] = []
 		for (const [index, raw] of rawEvents.entries()) {
 			try {
 				events.push(
 					bindEventUserId(raw, {
+						userId,
 						scope: authorizedScope,
 						scopeRef: authorizedScopeRef,
 					}),

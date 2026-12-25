@@ -1,4 +1,8 @@
-import type { MemongoClient, MemongoUserId } from "@memongo/client"
+import {
+	type MemongoClient,
+	type MemongoUserId,
+	UserIdentityError,
+} from "@memongo/client"
 /**
  * Vercel AI SDK–compatible tool definitions that call the Memongo HTTP API
  * (same integration role as @supermemory/tools).
@@ -325,31 +329,60 @@ export type MemongoToolSet = Record<string, Tool>
 
 const OWNER_FIELDS = ["agentId", "scope", "scopeRef"]
 
+type ObjectSchema = z.ZodObject<z.ZodRawShape>
+
+function eachObject(
+	schema: z.ZodTypeAny,
+	change: (object: ObjectSchema) => z.ZodTypeAny,
+): z.ZodTypeAny {
+	if (schema instanceof z.ZodObject) return change(schema)
+	const { options } = schema as z.ZodUnion<[ObjectSchema, ObjectSchema]>
+	return z.union(
+		options.map(change) as [z.ZodTypeAny, z.ZodTypeAny, ...z.ZodTypeAny[]],
+	)
+}
+
+function ownerless(object: ObjectSchema): z.ZodTypeAny {
+	const owned = OWNER_FIELDS.filter((field) => field in object.shape)
+	return object
+		.omit(Object.fromEntries(owned.map((field) => [field, true])))
+		.strict()
+}
+
 /**
- * A pinned model is not offered an owner to choose, and an argument it was not
- * offered is refused rather than dropped. Handles have no top-level owner and
- * are checked by the client.
+ * A `userId` argument is refused, never dropped: dropping it would reach shared
+ * memory. A pinned model is also offered no owner to choose, and an argument it
+ * was not offered is refused. Handles are checked by the client.
  */
-function withoutOwnerFields(tools: MemongoToolSet): MemongoToolSet {
+function guardOwner(tools: MemongoToolSet, pinned: boolean): MemongoToolSet {
 	return Object.fromEntries(
 		Object.entries(tools).map(([name, definition]) => {
-			const { inputSchema, execute } = definition
-			if (!(inputSchema instanceof z.ZodObject) || !execute) {
-				return [name, definition]
-			}
-			const owned = OWNER_FIELDS.filter((field) => field in inputSchema.shape)
-			const schema = inputSchema
-				.omit(Object.fromEntries(owned.map((field) => [field, true])))
-				.strict()
+			const execute = definition.execute
+			if (!execute) return [name, definition]
+			const declared = definition.inputSchema as z.ZodTypeAny
+			const accepted = pinned ? eachObject(declared, ownerless) : declared
 			return [
 				name,
 				{
 					...definition,
-					inputSchema: schema,
+					// Unpinned, the schema must let userId through to be refused.
+					inputSchema: pinned
+						? accepted
+						: eachObject(declared, (object) => object.passthrough()),
 					execute: async (
-						input: unknown,
+						input: Record<string, unknown>,
 						options: Parameters<typeof execute>[1],
-					) => execute(schema.parse(input), options),
+					) => {
+						if (input.userId !== undefined) {
+							throw new UserIdentityError(
+								"userId is not a tool argument; pin the tools with createMemongoTools(client, { userId })",
+							)
+						}
+						// Unpinned, an input the schema rejects is passed on as before.
+						const parsed = accepted.safeParse(input)
+						if (pinned && !parsed.success) throw parsed.error
+						return execute(parsed.success ? parsed.data : input, options)
+					},
 				} as Tool,
 			]
 		}),
@@ -365,8 +398,7 @@ export function createMemongoTools(
 	options?: { userId: MemongoUserId },
 ): MemongoToolSet {
 	const bound = options ? client.withUser(options.userId) : client
-	const tools = memoryTools(bound)
-	return bound.userId === undefined ? tools : withoutOwnerFields(tools)
+	return guardOwner(memoryTools(bound), bound.userId !== undefined)
 }
 
 function memoryTools(client: MemongoClient): MemongoToolSet {
