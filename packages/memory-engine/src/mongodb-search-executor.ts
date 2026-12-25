@@ -390,8 +390,7 @@ export function resolveExecutorTimeRange(
  * with searchV2 so the V2 lanes resolve an explicit request range with the
  * SAME precedence — preset wins over explicit bounds; a partial or
  * unparseable explicit range is no range — while honoring the B14
- * reference clock (questionDate for fixed-clock benchmarks, wall clock
- * otherwise) for preset resolution.
+ * reference clock for preset resolution.
  */
 export function resolveExecutorTimeRangeAt(
 	raw: MemorySearchRequest["timeRange"] | undefined,

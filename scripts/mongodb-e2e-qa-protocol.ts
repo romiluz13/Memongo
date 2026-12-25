@@ -1,7 +1,7 @@
 /**
  * The QA protocols this harness runs. custom-v2 is custom-v1 with the
  * question date and each passage's date(s) and role in the answer request,
- * passages kept in rank order. custom-v3 admits round units under the
+ * passages kept in rank order. custom-v3 admits reader units under the
  * reader token budget and renders them as official dated sessions.
  * custom-v4 sends custom-v3's reader content under the v4 reader contract.
  * custom-v5 sends custom-v4's requests and renders a chosen abstention (an

@@ -137,44 +137,11 @@ describe("searchV2 non-lane phase latency instrumentation", () => {
 			expect.arrayContaining([
 				"phase:result-normalization",
 				"phase:conversation-evidence",
-				"phase:temporal-candidate-merge",
 				"phase:precision-merge",
 				"phase:final-normalize",
 				"phase:projection",
 			]),
 		)
-	})
-
-	it("attributes the conditional temporal phase when enabled", async () => {
-		const previousTemporalMode =
-			process.env.MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE
-		process.env.MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE = "enabled"
-		try {
-			mocked(planRetrieval).mockReturnValue({
-				paths: ["episodic"],
-				confidence: "high",
-				reasoning: "conditional phase probe",
-			})
-			mocked(searchEpisodes).mockResolvedValue([])
-
-			const result = await searchV2(fakeDb, fakePrefix, "espresso", "agent-1", {
-				availablePaths: new Set(["episodic"]),
-				searchOptions: {},
-			})
-
-			expect(result.metadata.latencyByPath).toEqual(
-				expect.objectContaining({
-					"phase:temporal-coverage": expect.any(Number),
-				}),
-			)
-		} finally {
-			if (previousTemporalMode === undefined) {
-				delete process.env.MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE
-			} else {
-				process.env.MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE =
-					previousTemporalMode
-			}
-		}
 	})
 
 	it("records no rerank phase and never calls a rerank endpoint (HTTP reranker removed in M2)", async () => {
@@ -280,8 +247,6 @@ describe("search() phase latency reporting", () => {
 			"phase:lanes",
 			"phase:result-normalization",
 			"phase:conversation-evidence",
-			"phase:temporal-coverage",
-			"phase:temporal-candidate-merge",
 			"phase:precision-merge",
 			"phase:final-normalize",
 			"phase:projection",
@@ -381,15 +346,11 @@ describe("raw-window temporal proximity scoring (P4.4.4)", () => {
 		expect(result.results[0]?.path).toBe("events/evt-later-but-far")
 	})
 
-	it("threads the caller-stamped reference date into temporal extraction and time-range resolution (B14)", async () => {
-		// B14: without a threaded reference clock, extractTemporalWindow and
-		// resolveTimeRangePreset read the wall clock, so two runs of the same
-		// benchmark query at different wall-clock times rank differently.
-		// The retrieval reference date is searchOptions.questionDate (the
-		// clock benchmarks already stamp); both derivations must use it.
+	it("threads one request clock into temporal extraction and time-range resolution (B14)", async () => {
+		// B14: both derivations take the request's clock, not one of their own.
 		mocked(extractTemporalWindow).mockClear()
 		mocked(resolveTimeRangePreset).mockClear()
-		const questionDate = new Date("2026-07-22T00:00:00Z")
+		const now = new Date("2026-07-22T00:00:00Z")
 		mocked(planRetrieval).mockReturnValue({
 			paths: ["raw-window"],
 			confidence: "high",
@@ -407,7 +368,7 @@ describe("raw-window temporal proximity scoring (P4.4.4)", () => {
 		)
 		mocked(resolveTimeRangePreset).mockReturnValue({
 			start: new Date("2026-07-15T00:00:00Z"),
-			end: questionDate,
+			end: now,
 		})
 		mocked(extractTemporalWindow).mockReturnValue({
 			origin: windowOrigin,
@@ -416,16 +377,19 @@ describe("raw-window temporal proximity scoring (P4.4.4)", () => {
 			matchedToken: "last week",
 		})
 
-		await runProbe({ questionDate })
+		vi.useFakeTimers({ toFake: ["Date"] })
+		vi.setSystemTime(now)
+		try {
+			await runProbe()
+		} finally {
+			vi.useRealTimers()
+		}
 
 		expect(mocked(extractTemporalWindow)).toHaveBeenCalledWith(
 			"what happened last week",
-			questionDate,
+			now,
 		)
-		expect(mocked(resolveTimeRangePreset)).toHaveBeenCalledWith(
-			"last-7d",
-			questionDate,
-		)
+		expect(mocked(resolveTimeRangePreset)).toHaveBeenCalledWith("last-7d", now)
 	})
 })
 

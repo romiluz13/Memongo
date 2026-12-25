@@ -2,8 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { MemorySearchResult } from "../../packages/memory-engine/src/types.js"
 import { buildReaderUnits } from "./reader-units.js"
 
-// custom-v3 reader units from searched results with round partners.
-// Fictional data only.
+// custom-v3 reader units from searched results. Fictional data only.
 
 const evidence = {
 	sessionIds: new Map([
@@ -28,7 +27,6 @@ function event(
 	role: "user" | "assistant",
 	text: string,
 	score: number,
-	partner?: MemorySearchResult["roundPartner"],
 ): MemorySearchResult {
 	return {
 		path: `events/${eventId}`,
@@ -41,7 +39,6 @@ function event(
 		canonicalId: `event:${eventId}`,
 		role,
 		sourceEventIds: [eventId],
-		...(partner !== undefined ? { roundPartner: partner } : {}),
 	}
 }
 
@@ -54,10 +51,9 @@ const resolve = (map: Map<string, string>) => (result: MemorySearchResult) => [
 	),
 ]
 
-function build(results: MemorySearchResult[], roundPartnerRequested = true) {
+function build(results: MemorySearchResult[]) {
 	return buildReaderUnits({
 		results,
-		roundPartnerRequested,
 		evidence,
 		collectSourceEventIds: (result) => result.sourceEventIds ?? [],
 		resolveSessionIds: resolve(evidence.sessionIds),
@@ -68,23 +64,10 @@ function build(results: MemorySearchResult[], roundPartnerRequested = true) {
 
 describe("buildReaderUnits", () => {
 	it("turns ranked results into units with rank, session, dates, turn order and lineage", () => {
-		const question = {
-			canonicalId: "event:e-u2",
-			role: "user" as const,
-			text: "Where did the heron nest?",
-		}
-		const answer = {
-			canonicalId: "event:e-a2",
-			role: "assistant" as const,
-			text: "By Quillmarsh pond.",
-		}
 		const { units, lineage } = build([
-			event("e-u2", "user", "Where did the heron nest?", 0.9, answer),
-			event("e-a2", "assistant", "By Quillmarsh pond.", 0.8, question),
-			{
-				...event("e-u7", "user", "Brindlewick reeds are tall.", 0.7, null),
-				roundPartnerMissing: "session-end",
-			},
+			event("e-u2", "user", "Where did the heron nest?", 0.9),
+			event("e-a2", "assistant", "By Quillmarsh pond.", 0.8),
+			event("e-u7", "user", "User: Brindlewick reeds are tall.", 0.7),
 			{
 				path: "chunks/c8",
 				startLine: 0,
@@ -106,13 +89,20 @@ describe("buildReaderUnits", () => {
 		])
 		expect(units).toEqual([
 			{
-				id: "round:event:e-u2|event:e-a2",
-				passage:
-					"User: Where did the heron nest?\nAssistant: By Quillmarsh pond.",
+				id: "single:event:e-u2",
+				passage: "User: Where did the heron nest?",
 				rank: 1,
 				sessionId: "sess-pond",
 				sessionDates: ["2031/01/20 (Mon) 10:00"],
 				turnOrder: 3,
+			},
+			{
+				id: "single:event:e-a2",
+				passage: "Assistant: By Quillmarsh pond.",
+				rank: 2,
+				sessionId: "sess-pond",
+				sessionDates: ["2031/01/20 (Mon) 10:00"],
+				turnOrder: 4,
 			},
 			{
 				id: "single:event:e-u7",
@@ -121,7 +111,6 @@ describe("buildReaderUnits", () => {
 				sessionId: "sess-reeds",
 				sessionDates: ["2030/11/02 (Sat) 18:45"],
 				turnOrder: 1,
-				roundPartnerMissing: "session-end",
 			},
 			{
 				id: "single:chunk:c9",
@@ -135,10 +124,18 @@ describe("buildReaderUnits", () => {
 		expect(lineage).toEqual([
 			{
 				retrievedRank: 1,
-				memoryId: "round:event:e-u2|event:e-a2",
+				memoryId: "single:event:e-u2",
 				score: 0.9,
 				sessionIds: ["sess-pond"],
-				turnIds: ["sess-pond::turn_3", "sess-pond::turn_4"],
+				turnIds: ["sess-pond::turn_3"],
+				provenance: "complete",
+			},
+			{
+				retrievedRank: 2,
+				memoryId: "single:event:e-a2",
+				score: 0.8,
+				sessionIds: ["sess-pond"],
+				turnIds: ["sess-pond::turn_4"],
 				provenance: "complete",
 			},
 			{
@@ -160,29 +157,15 @@ describe("buildReaderUnits", () => {
 		])
 	})
 
-	it("counts a partner outside the evidence as an untraced turn", () => {
-		const { lineage } = build([
-			event("e-u7", "user", "Brindlewick reeds are tall.", 0.7, {
-				canonicalId: "event:e-unknown",
-				role: "assistant",
-				text: "Indeed.",
-			}),
+	it("makes one unit of a result returned twice, at its first place", () => {
+		const { units } = build([
+			event("e-u2", "user", "Where did the heron nest?", 0.9),
+			event("e-a2", "assistant", "By Quillmarsh pond.", 0.8),
+			event("e-u2", "user", "Where did the heron nest?", 0.7),
 		])
-		expect(lineage[0]?.provenance).toBe("partial")
-		expect(lineage[0]?.turnIds).toEqual(["sess-reeds::turn_1"])
-	})
-
-	it("marks every unit not-requested when the search asked for no partners", () => {
-		const { units } = build(
-			[
-				event("e-u2", "user", "Where did the heron nest?", 0.9),
-				event("e-a2", "assistant", "By Quillmarsh pond.", 0.8),
-			],
-			false,
-		)
-		expect(units.map((unit) => [unit.id, unit.roundPartnerMissing])).toEqual([
-			["single:event:e-u2", "not-requested"],
-			["single:event:e-a2", "not-requested"],
+		expect(units.map((unit) => [unit.id, unit.rank])).toEqual([
+			["single:event:e-u2", 1],
+			["single:event:e-a2", 2],
 		])
 	})
 })

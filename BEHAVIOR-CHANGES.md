@@ -335,16 +335,10 @@ M2 ticket #115: recall, raw-window and temporal expansion run through Search, an
 
 - **Raw-window selects through `$search`.** It used to `find` the 50 earliest events in the window and score them in JS. It now runs one `$search` on `events_text`. Identity and the window are a `range` on `timestamp` in `compound.filter`, and the query terms are a `must` text clause on `body`. The candidates are the top 50 Search hits. The existing term scoring, the temporal-proximity boost and the ordering stay as composition over them.
 - **A window with no term match returns zero.** Before, it returned the window's earliest events scored near zero. A query with no extractable terms is `not-applicable` (`query-shape`, stage `atlas-search`).
-- **Validity is checked at the reference clock.** After the Search stage, each candidate is re-checked for identity, the window, and the lifecycle clause at the reference clock (`questionDate`, else now). Before, only expiry was checked, so a retracted or not-yet-valid event could appear.
+- **Validity is checked at the reference clock.** After the Search stage, each candidate is re-checked for identity, the window, and the lifecycle clause at the reference clock. Before, only expiry was checked, so a retracted or not-yet-valid event could appear.
 - **The order is deterministic.** Equal score, proximity and timestamp now break ties by `eventId`.
 - **A failure is typed.** A Search failure is a typed failed row (stage `atlas-search`), never an empty success. The lane no longer reads the `textSearch` capability flag (T11): it reads `events_text`, so only the `events` index health gates it.
 - **The lane is charged.** Raw-window now reserves and counts one aggregation. The find it replaced was not counted.
-
-### Temporal-coverage session expansion
-
-- **The expansion selects through `$search`.** The lane used to expand its hit sessions with an uncharged `find` sorted by time. It now uses one `$search` with these clauses in `compound.filter`: the session ids, `role: "user"`, identity, and `timestamp <= questionDate`. The lane terms are an optional `should` clause. After the Search stage, each candidate is re-checked for identity, role, time and lifecycle.
-- **The bound now keeps the most relevant turns.** The per-session pick still sorts its candidates by time and takes the earliest. Under the bound (`max(maxEvents × 4, sessions × 6)`), the candidates are now the most relevant turns rather than the earliest ones.
-- **The expansion is charged and typed.** It counts one aggregation, and a failure throws typed (stage `atlas-search`) instead of the driver error.
 
 ## T7: store lanes on Search (#116)
 
@@ -822,7 +816,6 @@ A query bundle changes how it fills the budget with conversation turns, and ever
 - **What you ask for appears.** You ask for such a lane by naming graph or episodes in `sourcePreference` (or using a recipe that does), by a time range, stated or read from the query (recent events), or by `needExactEvidence` (any of them that ran, and conversation evidence). When none of its hits is in the results, its best hit takes a place: one lane at a time, then second and third hits while places are left, up to 3, a third of `maxResults` when that is smaller and at least one, but never the only place. The results are cut from the end to make room, keeping the first result and then a served hit of each lane already there; the added hits come last and do not count against the cap of 3 non-turns. A search that asks for none of this is unchanged.
 - **Score range and `minScore`.** Merged scores are now mostly between 0.5 and 1. Before, a search over several lanes returned rank scores near 0.02 to 0.05, so the relevance report called it degraded (top score under 0.2); it no longer does. The defaults (0.01 for `search()`, 0.1 for `searchDetailed`) filtered nothing before and filter nothing now. A `minScore` you set now applies to the new scale for turns; retune it. It applies to scored kinds, not to a hit with no similarity score that the request asked for.
 - **`rankFusion` is unchanged.** With `fusionMethod: "rankFusion"`, turns and documents keep rank-based scores, which do not compare with the similarity of facts and procedures.
-- **Temporal coverage.** The opt-in temporal-coverage lane scores its hits like other text-only hits, not by raw text score.
 - **Backstops.** `backstop:hybrid` and `backstop:procedural` are gone. `backstop:procedural-exact` stays. `allowHybridBackstop` left `SearchConfig`, `resolvedSearchConfig` and the MCP tool schema; the HTTP API still accepts it and ignores it, so a request that sends it gets the same answer.
 - **No constraint that chooses nothing.** A plan no longer carries `constraints.structured` or `constraints.kb`, so `planConstraints` in relevance explain and `metadata.plan.constraints` no longer list them. Their reasons in `reasoning` are now "structured-memory keywords detected" and "documentation keywords detected". The words still raise those path scores.
 - **Unused search code is gone.** The engine no longer exports `rerankResults` or `RerankWeights`, the lane names `backstop:hybrid` and `backstop:procedural` left the `SearchLane` type, and `search()` and `searchDetailed()` no longer take an operation run context, which no search read. `buildMemorySearchRequestSignature`, left over from request coalescing, and its helper `sortObject` are gone from the internal entry point.
@@ -848,7 +841,18 @@ No product path wrote the documents these modes read, or switched them on, unles
 
 - **`query_cache`.** Boot no longer creates the collection or its TTL index. Writes still delete rows an older release left, and an existing TTL index still expires them.
 - **Migrating to a shared prefix.** The script refuses a collection with a TTL index, on the source or the target, and exits nonzero. 3.0.2 puts one on `events`, `chunks`, `structured_mem`, `session_chunks`, `query_cache`, `memory_mutations`, `memory_jobs` and `memory_cost_ledger`, so those stay under the per-agent prefix. `memory_evidence` has none and moves.
-- **Benchmark.** One path: ordinary ingest, then the product's search or bundle. The `diagnostic` execution profile, the `raw-session` retrieval lane, fast ingest (`MEMONGO_BENCHMARK_FAST_INGEST`, `MEMONGO_BENCHMARK_FAST_INGEST_BATCH_SIZE`, `MEMONGO_BENCHMARK_RETRIEVAL_LANE`), the `+recall` arm modifier and the scoped `relevanceExplain` search of a case with `sourceScope` are gone. Manifests are now coverage `b02-keyed-v11`, so earlier runs do not resume. `MEMONGO_BENCHMARK_SEARCH_INDEX_PROFILE=raw-session` (or `raw_session`, `session`) is now ignored, so boot on such a database creates the full set of Search indexes.
+- **Benchmark.** One path: ordinary ingest, then the product's search or bundle. The `diagnostic` execution profile, the `raw-session` retrieval lane, fast ingest (`MEMONGO_BENCHMARK_FAST_INGEST`, `MEMONGO_BENCHMARK_FAST_INGEST_BATCH_SIZE`, `MEMONGO_BENCHMARK_RETRIEVAL_LANE`), the `+recall` arm modifier and the scoped `relevanceExplain` search of a case with `sourceScope` are gone. Manifests are now coverage `b02-keyed-v12`, so earlier runs do not resume. `MEMONGO_BENCHMARK_SEARCH_INDEX_PROFILE=raw-session` (or `raw_session`, `session`) is now ignored, so boot on such a database creates the full set of Search indexes.
+
+## The question date, round partners and the temporal-coverage lane are gone
+
+The HTTP API, MCP and the client could not send any of the three. Their searches return the same results from the same database queries. The one difference: `outcomes` and `metadata.laneOutcomes` no longer carry the `temporal-coverage` row, which was always `not-applicable` for them.
+
+For people who embed `@memongo/memory-engine`:
+
+- **`questionDate`** (option of `search()` and `relevanceExplain()`) ran a search as of that date. It set the clock for time presets, the raw window and validity, capped the conversation-evidence and round-partner events at that date, ranked evidence nearer to it higher, and let time-worded queries start the conversation-evidence and temporal-coverage lanes. Searches now run on the current time.
+- **`includeRoundPartner`** (option of `search()`) added the other turn of a turn's round as `roundPartner`, or the reason as `roundPartnerMissing`. Both fields, the types `MemoryRoundPartner` and `MemoryRoundPartnerMissingReason` and the lane `round-partner` are gone.
+- **`MEMONGO_TEMPORAL_COVERAGE_MODE`** (or `MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE`) set to `enabled` added a lane that, with a `questionDate`, returned more turns of the sessions it hit and a timeline of them. Nothing warns when it is still set.
+- **Benchmark.** It searches with what an HTTP caller can send. A custom-v3 to custom-v5 reader unit is one turn or passage, not a round, so compare no numbers with earlier runs.
 
 ## A `userId` means that user's memory
 

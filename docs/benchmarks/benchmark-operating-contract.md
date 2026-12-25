@@ -208,7 +208,7 @@ provider work.
 |---|---|---|---|
 | unset or `custom-v1` | Legacy harness | `QUESTION:` line, up to 20 passages as `[n] text` in rank order | `judgeVersion: "v1"` |
 | `custom-v2` | Legacy harness | custom-v1 plus the question date and each passage's date(s) and role | `judgeVersion: "v2"` |
-| `custom-v3` | Legacy harness | Round units admitted under a 16,000 estimated-token budget, rendered as official dated sessions | `judgeVersion: "v3"`, `readerBudget` per case, `readerBudgetCalibration` |
+| `custom-v3` | Legacy harness | Reader units admitted under a 16,000 estimated-token budget, rendered as official dated sessions | `judgeVersion: "v3"`, `readerBudget` per case, `readerBudgetCalibration` |
 | `custom-v4` | Legacy harness | custom-v3's reader content under the v4 reader contract (system prompt and return line) | `judgeVersion: "v4"` (judge request identical to custom-v1 to v3), `readerBudget` per case, `readerBudgetCalibration` |
 | `custom-v5` | Legacy harness | custom-v4's answer requests; a chosen abstention (`empty-answer` attempt, no failure) is rendered as `I don't know` after the answer call | `judgeVersion: "v5"`, `readerBudget` per case, `readerBudgetCalibration` |
 | `official` | Durable sidecar path | Dated, chronological chain-of-note prompt; pinned judge | `official` block |
@@ -239,13 +239,11 @@ system prompt, judge prompt and flow, answer and judge token caps and
 `answerAttempt` classification stay those of custom-v1. There is no
 20-passage cap: the token budget replaces it.
 
-- **Retrieval.** The benchmark search passes `includeRoundPartner: true`, so a
-  user turn comes back with the next turn of its session and an assistant turn
-  with the previous one. `buildRoundUnits` merges them into round units; a turn
-  without a partner stays a single-turn unit and keeps the engine's
-  `roundPartnerMissing` reason. Each unit carries its best
-  stage-1 rank, its benchmark session and that session's dates, and its first
-  turn index. A unit that resolves to no session is its own undated session.
+- **Retrieval.** The benchmark search sends only what an HTTP caller can send.
+  Each result is one reader unit, a turn or a passage; a result returned twice
+  is one unit. Each unit carries its best stage-1 rank, its benchmark session
+  and that session's dates, and its turn index. A unit that resolves to no
+  session is its own undated session.
 - **Budget.** 16,000 estimated tokens of the whole serialized user content,
   session headers, question lines and return line included. Tokens are counted
   with `js-tiktoken` 1.0.21 `o200k_base`, which is not the answer provider's
@@ -300,8 +298,7 @@ answer call's provider-reported input tokens (`null` with
 `providerUsageReported: false` when usage is missing, never zero), and for each
 gold turn present in the context its position as a percentile of the estimated
 context tokens, measured at the start of the first admitted unit that holds
-or maps to it, and `admittedRoundPartnerMissing`, the admitted units counted by
-`roundPartnerMissing` reason. Context diagnostics describe the admitted units in presentation
+or maps to it. Context diagnostics describe the admitted units in presentation
 order. The envelope's `readerBudgetCalibration` divides the summed provider
 input tokens by the summed `estimatedRequestTokens` over answer calls that
 reported usage, and is `complete: false` when any answer call lacked usage.
@@ -740,7 +737,7 @@ QA protocol only with a judge model, key and endpoint. A self-consistent hash
 over an incomplete or malformed manifest is refused, and schema validity says
 nothing about whether the values are authentic. `-0` counts as `0`, as it
 hashes. The marker sits inside the hash, so a manifest copied from an older
-run cannot verify. Coverage (`b02-keyed-v11`) includes the judge model, auth
+run cannot verify. Coverage (`b02-keyed-v12`) includes the judge model, auth
 style, token parameter and QA protocol, keyed fingerprints of every supported
 credential, the configured MongoDB connection inputs described below, the
 extraction-job drain stall window (`MEMONGO_BENCHMARK_JOB_DRAIN_STALL_MS`, raw
@@ -751,8 +748,9 @@ the rule, without echoing the value), and the custom-v3 reader budget
 (`MEMONGO_BENCHMARK_ARMS` raw, `benchmarkArm`, `benchmarkArmQaProtocol`), and
 the custom QA answer and judge token caps (`customQaAnswerMaxTokens`,
 `customQaJudgeMaxTokens`), and the custom answer temperature
-(`MEMONGO_BENCHMARK_ANSWER_TEMPERATURE` raw), so a `b02-keyed-v10` manifest does
-not resume.
+(`MEMONGO_BENCHMARK_ANSWER_TEMPERATURE` raw). `b02-keyed-v12` dropped the
+temporal-coverage keys and made each reader unit one turn or passage, so a
+`b02-keyed-v11` manifest does not resume.
 Checkpoints without a valid manifest, including every earlier run, every
 `b02-keyed-v1` run without connection inputs and every `b02-judge-v1` run with
 plain sha256 fingerprints, stay descriptive and are refused for resume: equal hashes alone once missed a

@@ -1030,7 +1030,7 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 		}
 	})
 
-	it("custom-v3 searches with round partners and sends budgeted sessions", async () => {
+	it("custom-v3 searches with nothing the HTTP API cannot send and sends budgeted sessions", async () => {
 		vi.stubEnv("MEMONGO_ENRICHMENT_API_KEY", "synthetic")
 		vi.stubEnv("MEMONGO_ENRICHMENT_MODEL", "synthetic-model")
 		vi.stubEnv("MEMONGO_BENCHMARK_JUDGE_MODEL", "synthetic-judge-model")
@@ -1052,11 +1052,6 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 							canonicalId: "event:e-u1",
 							sessionId: "session-1",
 							role: "user",
-							roundPartner: {
-								canonicalId: "event:e-a1",
-								role: "assistant",
-								text: "The sky is violet.",
-							},
 						},
 					] satisfies MemorySearchResult[],
 			)
@@ -1076,11 +1071,9 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 				minScore: 0.1,
 				runContext: probeRunContext("run-custom-v3"),
 			})
-			expect(
-				(search.mock.calls[0] as unknown[] | undefined)?.[1],
-			).toMatchObject({
-				includeRoundPartner: true,
-			})
+			const options = (search.mock.calls[0] as unknown[] | undefined)?.[1]
+			expect(options).not.toHaveProperty("questionDate")
+			expect(options).not.toHaveProperty("includeRoundPartner")
 			const answerUsers = chat.mock.calls
 				.map(([call]) => call.messages.find((m) => m.role === "user")?.content)
 				.filter((user) => user !== undefined && !user.includes("GOLD ANSWER:"))
@@ -1091,7 +1084,6 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 					"### Session 1:",
 					"Session Content:",
 					"User: What color is the sky?",
-					"Assistant: The sky is violet.",
 					"",
 					"Current Date: 2031/02/14 (Fri) 09:30",
 					"Question: What color is the sky in case one?",
@@ -1133,11 +1125,6 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 							canonicalId: "event:e-u1",
 							sessionId: "session-1",
 							role: "user",
-							roundPartner: {
-								canonicalId: "event:e-a1",
-								role: "assistant",
-								text: "The sky is violet.",
-							},
 						},
 					] satisfies MemorySearchResult[],
 			)
@@ -1157,11 +1144,6 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 				minScore: 0.1,
 				runContext: probeRunContext("run-custom-v4"),
 			})
-			expect(
-				(search.mock.calls[0] as unknown[] | undefined)?.[1],
-			).toMatchObject({
-				includeRoundPartner: true,
-			})
 			const answers = chat.mock.calls
 				.map(([call]) => call.messages)
 				.filter(
@@ -1179,7 +1161,6 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 					"### Session 1:",
 					"Session Content:",
 					"User: What color is the sky?",
-					"Assistant: The sky is violet.",
 					"",
 					"Current Date: 2031/02/14 (Fri) 09:30",
 					"Question: What color is the sky in case one?",
@@ -1199,29 +1180,6 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 		} finally {
 			chat.mockRestore()
 			vi.unstubAllEnvs()
-		}
-	})
-
-	it("custom-v1 and custom-v2 search without round partners", async () => {
-		for (const protocol of ["custom-v1", "custom-v2"]) {
-			vi.stubEnv("MEMONGO_BENCHMARK_QA_PROTOCOL", protocol)
-			const search = buildSearchStub()
-			try {
-				await benchmarkOps(
-					buildProbeManager(search),
-				).runScenarioBenchmarkDataset({
-					datasetPath: "/tmp/benchmark.json",
-					dataset: syntheticLongMemEvalDataset(),
-					datasetVersion: "w5-harness-v1",
-					maxResults: 10,
-					minScore: 0.1,
-					runContext: probeRunContext(`run-${protocol}-search`),
-				})
-				const options = (search.mock.calls[0] as unknown[] | undefined)?.[1]
-				expect(options).not.toHaveProperty("includeRoundPartner")
-			} finally {
-				vi.unstubAllEnvs()
-			}
 		}
 	})
 

@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto"
 import { Tiktoken } from "js-tiktoken/lite"
 import o200kBase from "js-tiktoken/ranks/o200k_base"
-import type { RoundPartnerMissingReason } from "./round-units.js"
 
 /**
  * D: the custom-v3 reader budget. Token counts are a labeled estimate
@@ -19,11 +18,11 @@ export function estimateTokens(text: string): number {
 	return encoder.encode(text).length
 }
 
-/** One admissible passage: a round or a single turn, admitted whole. */
+/** One admissible passage: a turn or a chunk, admitted whole. */
 export type ReaderUnit = {
-	/** Canonical unit id (the round key); the final tie-break. */
+	/** Canonical unit id; the final tie-break. */
 	id: string
-	/** Role-labeled turns, one per line, in session order. */
+	/** The role-labeled text. */
 	passage: string
 	/** Best 1-based stage-1 rank among the results that formed the unit. */
 	rank: number
@@ -32,8 +31,6 @@ export type ReaderUnit = {
 	sessionDates: string[]
 	/** Index of the unit's first turn in its session; null when unknown. */
 	turnOrder: number | null
-	/** Why a single-turn unit has no round partner, when known. */
-	roundPartnerMissing?: RoundPartnerMissingReason
 }
 
 export type ReaderContext = {

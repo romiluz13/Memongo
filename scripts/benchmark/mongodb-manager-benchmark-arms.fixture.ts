@@ -14,7 +14,7 @@ import { MongoDBManagerBenchmarkOps } from "./mongodb-manager-benchmark.js"
 
 /**
  * Offline paired-arms harness: every scenario has one stored conversation
- * and one question. A search that asks for round partners finds the gold
+ * and one question. The second arm's search of a question finds the gold
  * session and its answer; any other finds a distractor that says "grey".
  */
 export const GOLD: Record<string, string> = { s1: "violet", s2: "amber" }
@@ -116,14 +116,14 @@ export async function runArmsFixture(options: {
 			completedAt: new Date("2026-04-09T12:00:01.000Z"),
 		}
 	})
-	const search = vi.fn(
-		async (query: string, opts?: { includeRoundPartner?: boolean }) => {
-			const partner = opts?.includeRoundPartner === true
-			options.log.push(`search:${query}:partner=${partner}`)
-			const scenarioId = query.replace("question ", "")
-			return [hit(scenarioId, partner)]
-		},
-	)
+	const searches = new Map<string, number>()
+	const search = vi.fn(async (query: string) => {
+		const nth = (searches.get(query) ?? 0) + 1
+		searches.set(query, nth)
+		options.log.push(`search:${query}`)
+		const scenarioId = query.replace("question ", "")
+		return [hit(scenarioId, nth === 2)]
+	})
 	const scenarioManager = {
 		agentId: "benchmark-arms-agent",
 		search,

@@ -103,7 +103,6 @@ it("an event fusion whose embed is refused never spends its aggregation", async 
 				db,
 				prefix: "test_",
 				query: "how many trips did we discuss",
-				questionDate: new Date("2026-03-01T00:00:00Z"),
 				agentId: "agent-1",
 				scope: "agent",
 				scopeRef: "agent:agent-1",

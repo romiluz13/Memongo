@@ -17,8 +17,6 @@ export type SearchLane =
 	| "hybrid"
 	| "hybrid:chunks"
 	| "conversation-evidence"
-	| "temporal-coverage"
-	| "round-partner"
 	| "recall"
 	| "backstop:procedural-exact"
 	| "planner"

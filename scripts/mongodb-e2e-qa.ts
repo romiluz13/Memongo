@@ -81,7 +81,7 @@ export const E2E_QA_JUDGE_VERSION = "v1"
 // custom-v2 changes only the answer user content (question and passage
 // dates, passage roles); it is recorded under its own version.
 const E2E_QA_DATED_JUDGE_VERSION = "v2"
-// custom-v3 changes the answer user content again (budgeted round units in
+// custom-v3 changes the answer user content again (budgeted reader units in
 // official session form).
 const E2E_QA_READER_BUDGET_JUDGE_VERSION = "v3"
 // custom-v4 changes the answer system prompt and return line (the reader

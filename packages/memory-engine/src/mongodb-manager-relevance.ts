@@ -68,7 +68,6 @@ export class MongoDBManagerRelevanceOps {
 		maxResults?: number
 		minScore?: number
 		deep?: boolean
-		questionDate?: Date
 		kbRestricted?: boolean
 	}): Promise<RelevanceExplainResult> {
 		if (!this.host.relevance) {
@@ -164,7 +163,6 @@ export class MongoDBManagerRelevanceOps {
 					scope: searchScope,
 					scopeRef: searchScopeRef,
 					rerankConfig: mongoCfg.reranking,
-					questionDate: params.questionDate,
 					budget: mongoCfg.searchBudget,
 				},
 			},

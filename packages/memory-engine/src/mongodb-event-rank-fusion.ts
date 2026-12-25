@@ -53,7 +53,6 @@ export async function runEventRankFusion(params: {
 	/** The canonical identity/time predicate: the vector prefilter and the post-stage revalidation of both inputs. */
 	canonicalFilter: Document
 	textFilters: Document[]
-	textShould?: Document[]
 	lifecycleMatch: Document
 	consumeWork: (cost: typeof EVENT_FUSION_COST) => boolean
 	denialReason: (cost: typeof EVENT_FUSION_COST) => SearchBudgetReason
@@ -113,9 +112,6 @@ export async function runEventRankFusion(params: {
 									compound: {
 										filter: params.textFilters,
 										must: [{ text: { query: params.query, path: "body" } }],
-										...(params.textShould && params.textShould.length > 0
-											? { should: params.textShould }
-											: {}),
 									},
 								},
 							},

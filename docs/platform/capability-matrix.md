@@ -95,7 +95,7 @@ for keeps up to 3 places. Scores and `minScore` are described in
 | Surface | Lanes | Required Search indexes (default profile) | Native operation |
 |---|---|---|---|
 | Conversation memory | `hybrid:chunks` | `chunks_text`, `chunks_vector` | `$scoreFusion` (vector score plus bounded text bonus) or `$rankFusion` over `$search` and `$vectorSearch`, chosen by `fusionMethod` |
-| Events | `raw-window`, `conversation-evidence`, `temporal-coverage` | `events_text`, `events_vector` | One `$search`, `$vectorSearch` or `$rankFusion` aggregate per lane |
+| Events | `raw-window`, `conversation-evidence` | `events_text`, `events_vector` | One `$search`, `$vectorSearch` or `$rankFusion` aggregate per lane |
 | Structured memory | `structured`, `active-critical` | `structured_mem_text`, `structured_mem_vector`, `structured_mem_revisions_text` | `$vectorSearch`, then the planned `$search` follow-up below |
 | Procedures | `procedural`, `backstop:procedural-exact` | `procedures_text`, `procedures_vector` | `$vectorSearch`, then the planned `$search` follow-up below |
 | Knowledge base | `kb` | `kb_chunks_text`, `kb_chunks_vector` | `$scoreFusion` (vector score plus bounded text bonus) or `$rankFusion` |

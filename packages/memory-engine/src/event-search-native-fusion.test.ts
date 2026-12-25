@@ -26,7 +26,6 @@ const capabilities = {
 	vectorIndexMethod: false,
 }
 const privateText = "CANARY210 confidential project"
-const questionDate = new Date("2026-03-01T00:00:00Z")
 
 function event(eventId: string, score = 0.03): Document {
 	return {
@@ -85,7 +84,6 @@ for (const seam of ["conversation"] as const) {
 			db,
 			prefix: "test_",
 			query: "we discussed the plan",
-			questionDate,
 			agentId: "agent-1",
 			scope: "agent" as const,
 			scopeRef: "agent:agent-1",

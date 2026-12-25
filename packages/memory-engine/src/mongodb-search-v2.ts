@@ -119,20 +119,12 @@ import {
 	clampSearchQuery,
 	deduplicateSearchResults,
 	isBenchmarkStrictMode,
-	isTemporalCoverageMode,
 	normalizeProcedureState,
 	normalizeStructuredSalience,
 	normalizeStructuredState,
 	searchResultIdentityKey,
 } from "./mongodb-search-ranking.js"
-import {
-	attachRoundPartners,
-	markRoundPartnerLookupFailed,
-} from "./mongodb-round-partner.js"
-import {
-	isConversationEvidenceQuery,
-	orderTimelineAfterSourceEvidence,
-} from "./mongodb-search-temporal.js"
+import { isConversationEvidenceQuery } from "./mongodb-search-temporal.js"
 import {
 	buildGraphQueryCandidates,
 	computeRawWindowEventQueryScore,
@@ -143,7 +135,6 @@ import {
 	pickBestEntityMatch,
 	searchConversationEvidenceEvents,
 	searchRawWindowEvents,
-	searchTemporalCoverageEvents,
 } from "./mongodb-search-lanes.js"
 import { extractTemporalWindow } from "./mongodb-retrieval-planner.js"
 
@@ -491,9 +482,6 @@ export type SearchV2Context = {
 		proceduralScope?: MemorySearchRequest["proceduralScope"]
 		graphMaxDepth?: number
 		searchConfig?: ResolvedSearchConfig
-		questionDate?: Date
-		/** C-2: attach each conversation turn's round partner (opt-in). */
-		includeRoundPartner?: boolean
 		/** Trusted boundary decision: this request may read the agent's documents. */
 		kbAgentRefAllowed?: boolean
 		/** P3.2: per-request cost budget overrides (resolved over defaults). */
@@ -557,17 +545,11 @@ async function searchV2WithBudget(
 			agentId,
 		})
 		const chunkSources = ["conversation", "sessions"]
-		// B14: one reference clock per request. Benchmarks stamp
-		// searchOptions.questionDate so fixed-clock ranking is deterministic;
-		// live traffic falls back to the wall clock. Every relative-time
-		// derivation below (time-range preset resolution, explicit range
-		// resolution, raw-window fallback bounds, temporal-window extraction)
+		// B14: one reference clock per request. Every relative-time derivation
+		// below (time-range preset resolution, explicit range resolution,
+		// raw-window fallback bounds, temporal-window extraction, expiration)
 		// uses this clock instead of reading Date.now() independently.
-		// Retention is the exception; see retentionDate below.
-		const referenceDate = context.searchOptions?.questionDate ?? new Date()
-		// Expiration uses the current time, independently of the historical
-		// validity clock above.
-		const retentionDate = new Date()
+		const referenceDate = new Date()
 		// RET-02: resolved explicit bounds are a first-class V2 input. The
 		// manager forwards the executor-resolved pass range (original or
 		// widened corrective window) as `resolvedTimeRange`; a direct
@@ -611,7 +593,7 @@ async function searchV2WithBudget(
 					},
 					buildUnexpiredClause({
 						field: "expiresAt",
-						asOf: retentionDate,
+						asOf: referenceDate,
 					}),
 				)
 		const baseBridgeChunkFilter = context.searchOptions?.bridgeFilter
@@ -1574,7 +1556,6 @@ async function searchV2WithBudget(
 					},
 					time: {
 						explicit: explicitTimeRange,
-						questionDate: context.searchOptions?.questionDate,
 					},
 					constraints: {
 						plan: plan.constraints,
@@ -1750,7 +1731,6 @@ async function searchV2WithBudget(
 					db,
 					prefix,
 					query,
-					questionDate: context.searchOptions?.questionDate,
 					agentId,
 					scope,
 					scopeRef: agentScopeRef,
@@ -1761,10 +1741,7 @@ async function searchV2WithBudget(
 					queryEmbeddingModel,
 					budgetReservation: reservation,
 					// RET-02 (wave 3b): explicit bounds reach the evidence
-					// lane; it composes them with the questionDate upper
-					// bound (no future leakage past what the user had
-					// seen). Inferred presets keep the questionDate-only
-					// bound.
+					// lane. Inferred presets do not bound it.
 					...(explicitTimeRange ? { timeRange: explicitTimeRange } : {}),
 				}),
 			)
@@ -1794,7 +1771,7 @@ async function searchV2WithBudget(
 			conversationRetrievalAvailable &&
 			(conversationEvidenceMode === "parallel" ||
 				conversationEvidenceMode === "serial") &&
-			isConversationEvidenceQuery(query, context.searchOptions?.questionDate)
+			isConversationEvidenceQuery(query)
 		const evidenceRequired = context.searchOptions?.needExactEvidence === true
 		const evidenceCompleted = evidenceRuns
 			? findCompletedSearchRetrieval<MemorySearchResult>(
@@ -1937,61 +1914,14 @@ async function searchV2WithBudget(
 		if (evidenceRequired) {
 			requestLane("conversation-evidence", conversationEvidenceResults)
 		}
-		const temporalCoverageHits = isTemporalCoverageMode()
-			? await timeLane("phase:temporal-coverage", () =>
-					runLane("temporal-coverage", (onTierOutcome) =>
-						searchTemporalCoverageEvents({
-							onTierOutcome,
-							db,
-							prefix,
-							query,
-							questionDate: context.searchOptions?.questionDate,
-							agentId,
-							scope,
-							scopeRef: agentScopeRef,
-							maxResults: Math.min(maxResults, 20),
-							capabilities,
-						}),
-					),
-				)
-			: notApplicable("temporal-coverage", "plan", "mode-disabled")
-		// The lane returns raw text scores, like the other text-only tiers.
-		const temporalCoverageResults = temporalCoverageHits.map((hit) => ({
-			...hit,
-			score: textOnlyScore(hit.score),
-		}))
-		const temporalCandidateMergeStartedAt = Date.now()
-		const temporalCandidateBase =
-			temporalCoverageResults.length > 0
-				? deduplicateSearchResults([...temporalCoverageResults, ...ordered])
-				: ordered
-		latencyByPath["phase:temporal-candidate-merge"] =
-			Date.now() - temporalCandidateMergeStartedAt
 		const precisionMergeStartedAt = Date.now()
 		const precisionScored =
-			temporalCoverageResults.length > 0
-				? (() => {
-						const timelineResults = temporalCoverageResults.filter(
-							(result) => result.provenance?.temporalTimeline === true,
-						)
-						const temporalEventResults = temporalCoverageResults.filter(
-							(result) => result.provenance?.temporalTimeline !== true,
-						)
-						return orderTimelineAfterSourceEvidence(
-							deduplicateSearchResults([
-								...conversationEvidenceResults,
-								...temporalEventResults,
-								...ordered,
-								...timelineResults,
-							]).toSorted((a, b) => b.score - a.score),
-						)
-					})()
-				: conversationEvidenceResults.length > 0
-					? deduplicateSearchResults([
-							...conversationEvidenceResults,
-							...ordered,
-						]).toSorted((a, b) => b.score - a.score)
-					: ordered
+			conversationEvidenceResults.length > 0
+				? deduplicateSearchResults([
+						...conversationEvidenceResults,
+						...ordered,
+					]).toSorted((a, b) => b.score - a.score)
+				: ordered
 		latencyByPath["phase:precision-merge"] =
 			Date.now() - precisionMergeStartedAt
 
@@ -2008,34 +1938,13 @@ async function searchV2WithBudget(
 		latencyByPath["phase:final-normalize"] =
 			Date.now() - finalNormalizeStartedAt
 
-		// C-2, opt-in: one batched partner query over the returned turns. A
-		// failure is the lane's failed row, and every turn says lookup-failed.
-		let sliced = normalized
-		if (context.searchOptions?.includeRoundPartner === true) {
-			let partnered: MemorySearchResult[] | undefined
-			await timeLane("phase:round-partner", () =>
-				runLane("round-partner", async (onTierOutcome) => {
-					partnered = await attachRoundPartners({
-						onTierOutcome,
-						db,
-						prefix,
-						namespace: { agentId, scope, scopeRef: agentScopeRef },
-						questionDate: context.searchOptions?.questionDate,
-						results: normalized,
-					})
-					return partnered.filter((result) => result.roundPartner)
-				}),
-			)
-			sliced = partnered ?? markRoundPartnerLookupFailed(normalized)
-		}
-
 		// Phase 9: Tiered retrieval — strip text for ids-only projection mode
 		const projectionMode = context.searchOptions?.projection ?? "full"
 		const projectionStartedAt = Date.now()
 		const projected =
 			projectionMode === "ids-only"
-				? sliced.map((r) => ({ ...r, snippet: "" }))
-				: sliced
+				? normalized.map((r) => ({ ...r, snippet: "" }))
+				: normalized
 		latencyByPath["phase:projection"] = Date.now() - projectionStartedAt
 		requestedLanesByResults.set(projected, requestedLanes)
 
