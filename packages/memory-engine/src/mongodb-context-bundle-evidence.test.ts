@@ -370,7 +370,7 @@ describe("question-and-answer pairs", () => {
 		)
 	})
 
-	it("leaves a reply hit out, with its question, when the two do not fit", async () => {
+	it("cuts a reply hit that does not fit, and keeps its question with it", async () => {
 		await session("s1", [
 			{ id: "u1", role: "user", body: words("short", 390) },
 			{ id: "a1", role: "assistant", body: words("reply", 900) },
@@ -379,7 +379,8 @@ describe("question-and-answer pairs", () => {
 
 		const result = await bundle({ tokenBudget: 300 })
 
-		expect(evidencePaths(result)).toEqual([])
+		expect(evidencePaths(result)).toEqual(paths("u1", "a1"))
+		expect(result.rendered).not.toContain(words("reply", 900))
 		expect(result.metadata.truncated).toBe(true)
 	})
 
@@ -926,6 +927,51 @@ describe("turns sent in one batch at one time", () => {
 			}
 		}
 		expect(paired).toBeGreaterThan(300)
+	})
+})
+
+describe("room the order leaves", () => {
+	const answers = [2300, 1700, 1500, 1300, 900, 800]
+
+	it.each([500, 1000])(
+		"is filled with the other hits cut, at %i tokens",
+		async (tokenBudget) => {
+			for (const [n, chars] of answers.entries()) {
+				await session(
+					`s${n}`,
+					[{ id: `u${n}`, role: "user", body: words(`answer${n}`, chars) }],
+					{ minute: n * 10 },
+				)
+			}
+			hits(...answers.map((_, n) => `u${n}`))
+
+			const result = await bundle({ tokenBudget })
+
+			expect(tokensOf(result.rendered)).toBeGreaterThan(tokenBudget * 0.7)
+			expect(tokensOf(result.rendered)).toBeLessThanOrEqual(tokenBudget)
+			expect(result.rendered).toContain("{cut}")
+		},
+	)
+
+	it("does not cut a user's long statement while there is room for it", async () => {
+		const statement = words("statement", 5000)
+		await session("s0", [
+			{ id: "u0", role: "user", body: statement },
+			{ id: "a0", role: "assistant", body: "noted" },
+		])
+		for (let n = 1; n <= 6; n++) {
+			await session(
+				`s${n}`,
+				[{ id: `a${n}`, role: "assistant", body: words(`long${n}`, 1700) }],
+				{ minute: n * 10 },
+			)
+		}
+		hits("u0", "a1", "a2", "a3", "a4", "a5", "a6")
+
+		const result = await bundle({ tokenBudget: 3000 })
+
+		expect(result.rendered).toContain(statement)
+		expect(result.rendered).toContain("noted")
 	})
 })
 
