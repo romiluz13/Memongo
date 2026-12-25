@@ -45,6 +45,9 @@ import type {
 	MemongoDegradation,
 	MemongoSearchInput,
 	MemongoSearchKBResponse,
+	MemongoForgetResponse,
+	MemongoMemoryIdsInput,
+	MemongoRetractResponse,
 	MemongoSearchLaneOutcome,
 	MemongoCommitDetail,
 	MemongoCommitState,
@@ -1168,6 +1171,35 @@ export class MemongoClient {
 			handle: input.handle,
 			userId: input.userId,
 			invalidatedBy: input.invalidatedBy,
+		})
+	}
+
+	/**
+	 * Deletes memories for good, in two calls. Without `token` nothing is
+	 * deleted and the answer is a preview; the same ids with its token delete
+	 * them. A stale token throws with status 409.
+	 */
+	async forget(
+		input: MemongoMemoryIdsInput & { token?: string },
+	): Promise<MemongoForgetResponse> {
+		return apiPost(this._opts, "/v1/forget", {
+			ids: input.ids,
+			token: input.token,
+			agentId: input.agentId,
+			userId: input.userId,
+			scope: input.scope,
+			scopeRef: input.scopeRef,
+		})
+	}
+
+	/** Marks memories as no longer true. Their history stays. */
+	async retract(input: MemongoMemoryIdsInput): Promise<MemongoRetractResponse> {
+		return apiPost(this._opts, "/v1/retract", {
+			ids: input.ids,
+			agentId: input.agentId,
+			userId: input.userId,
+			scope: input.scope,
+			scopeRef: input.scopeRef,
 		})
 	}
 
