@@ -1,9 +1,8 @@
 import crypto from "node:crypto"
 import type { Stats } from "node:fs"
-import fsSync from "node:fs"
 import fs from "node:fs/promises"
 import path from "node:path"
-import { detectMime, runTasksWithConcurrency } from "@memongo/lib"
+import { detectMime } from "@memongo/lib"
 import {
 	buildTextEmbeddingInput,
 	type EmbeddingInput,
@@ -114,13 +113,6 @@ export async function runUnorderedBulkWriteCounted(
 		)
 		return { applied, writeErrors }
 	}
-}
-
-export function ensureDir(dir: string): string {
-	try {
-		fsSync.mkdirSync(dir, { recursive: true })
-	} catch {}
-	return dir
 }
 
 export function normalizeExtraMemoryPaths(
@@ -454,28 +446,4 @@ export function chunkMarkdown(
 	}
 	flush()
 	return chunks
-}
-
-export function parseEmbedding(raw: string): number[] {
-	try {
-		const parsed = JSON.parse(raw) as number[]
-		return Array.isArray(parsed) ? parsed : []
-	} catch {
-		return []
-	}
-}
-
-export async function runWithConcurrency<T>(
-	tasks: Array<() => Promise<T>>,
-	limit: number,
-): Promise<T[]> {
-	const { results, firstError, hasError } = await runTasksWithConcurrency({
-		tasks,
-		limit,
-		errorMode: "stop",
-	})
-	if (hasError) {
-		throw firstError
-	}
-	return results
 }
