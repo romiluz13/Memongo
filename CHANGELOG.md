@@ -10,8 +10,12 @@ All notable changes to Memongo will be documented in this file.
   match by words are lower than before and depend on how many documents the
   collection holds: check a `minScore` you tuned. The formula is in
   [`BEHAVIOR-CHANGES.md`](BEHAVIOR-CHANGES.md#search-reads-four-kinds-and-orders-them-on-one-score).
+- Fixed, with either fusion method: a fact or procedure that only the word search
+  found is scored on that same scale, so it no longer outranks a conversation turn
+  with the same word match.
 - Changed: the context bundle picks from the 50 best search hits, not 20, so
-  short messages fill the token budget instead of leaving most of it unused.
+  short messages fill the token budget instead of leaving most of it unused. With
+  `rankFusion` and a budget near 1,000 tokens it can hold slightly less evidence.
 - Fixed, with the default `scoreFusion`: a conversation turn or a knowledge-base
   chunk could score differently in a short and a long answer. With the default
   `numCandidates` both searches now read to the same depth for up to 60 results;
