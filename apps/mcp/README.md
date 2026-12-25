@@ -22,7 +22,7 @@ memongo-mcp
 
 | Variable                | Default                 | Description                                                            |
 | ----------------------- | ----------------------- | ---------------------------------------------------------------------- |
-| `MEMONGO_API_URL`       | `http://localhost:3100` | Base URL of the Memongo HTTP API.                                      |
+| `MEMONGO_API_URL`       | `http://127.0.0.1:3847` | Base URL of the Memongo HTTP API.                                    |
 | `MEMONGO_API_KEY`       | —                       | API key sent as `Authorization: Bearer`.                               |
 | `MEMONGO_MCP_TRANSPORT` | `stdio`                 | `stdio` (default) or `http`.                                           |
 | `MEMONGO_MCP_HTTP_PORT` | `3110`                  | Port for the HTTP transport.                                           |
@@ -67,7 +67,7 @@ spec. Example client config (Claude Code, Cursor, Pi, etc.):
 			"command": "npx",
 			"args": ["-y", "@memongo/mcp"],
 			"env": {
-				"MEMONGO_API_URL": "http://localhost:3100",
+				"MEMONGO_API_URL": "http://127.0.0.1:3847",
 				"MEMONGO_API_KEY": "..."
 			}
 		}

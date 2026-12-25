@@ -135,8 +135,17 @@ export function createMemongoMiddlewareCore(
 	function resolveOwner(identity: MemongoRequestIdentity) {
 		const agentId = identity.agentId ?? options.agentId
 		const userId = identity.userId ?? options.userId
-		const scope = identity.scope ?? options.scope
 		const sessionId = identity.sessionId ?? options.sessionId
+		// agentId wins as the partition key, so without a narrower coordinate
+		// every user of the agent would read and write the same memory.
+		const userNeedsScope =
+			agentId?.trim() &&
+			userId?.trim() &&
+			!sessionId?.trim() &&
+			!identity.scopeRef?.trim() &&
+			!options.scopeRef?.trim()
+		const scope =
+			identity.scope ?? options.scope ?? (userNeedsScope ? "user" : undefined)
 		// A request scope must not reuse a ref belonging to the default scope.
 		const inheritRef =
 			identity.scope === undefined &&
