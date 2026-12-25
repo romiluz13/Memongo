@@ -1,6 +1,7 @@
 import type { Document } from "mongodb"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { attachRoundPartners } from "./mongodb-round-partner.js"
+import { SearchLaneError } from "./search-outcomes.js"
 import { createStatefulMongoFake } from "./test-helpers/stateful-mongo-fake.js"
 import type { MemorySearchResult } from "./types.js"
 
@@ -59,6 +60,23 @@ afterEach(() => {
 })
 
 describe("attachRoundPartners", () => {
+	it.each([
+		"agentId",
+		"scope",
+		"scopeRef",
+	])("refuses a blank %s instead of dropping it from the filter", async (field) => {
+		const fake = await fixture([event("e-u1", "user", 1)])
+		const failure = await attachRoundPartners({
+			db: fake.db,
+			prefix: "test_",
+			namespace: { ...NAMESPACE, [field]: " " } as typeof NAMESPACE,
+			questionDate: undefined,
+			results: [turnResult("e-u1", "user")],
+		}).catch((err: unknown) => err)
+		expect(failure).toBeInstanceOf(SearchLaneError)
+		expect(failure).toMatchObject({ stage: "filter", reason: "query-error" })
+	})
+
 	it("gives a user turn the next turn of its session", async () => {
 		const fake = await fixture([
 			event("e-u1", "user", 1),
