@@ -70,8 +70,9 @@ function history(count: number) {
 async function write(
 	{ fake, manager }: { fake: Fake; manager: MongoDBMemoryManager },
 	count: number,
+	messages = history(count),
 ) {
-	const receipts = await manager.writeConversationEventsBatch(history(count))
+	const receipts = await manager.writeConversationEventsBatch(messages)
 	const eventIds = receipts.map((receipt) =>
 		receipt.ok ? receipt.eventId : "",
 	)
@@ -82,6 +83,15 @@ async function write(
 		job.createdAt = new Date(Date.UTC(2026, 1, 1, 0, 0, position))
 	}
 	return eventIds
+}
+
+/** `count` messages of about `bytes` bytes, each naming its own position. */
+function sized(count: number, bytes: number) {
+	const filler = "the quick brown fox went home and slept "
+	return history(count).map((message, index) => ({
+		...message,
+		body: `@writer${String(index).padStart(2, "0")} ${filler.repeat(Math.round(bytes / filler.length))}`,
+	}))
 }
 
 function statuses(fake: Fake) {
@@ -128,6 +138,35 @@ describe("extraction jobs run in groups", () => {
 		expect(statuses(fake)).toEqual({ completed: 45 })
 		expect(transaction).toHaveBeenCalledTimes(4)
 	})
+
+	it.each([
+		170_000, 990_000,
+	])("runs each of 20 messages of %i bytes alone", async (bytes) => {
+		const { fake, manager, transaction, drain } = setup()
+		await write({ fake, manager }, 20, sized(20, bytes))
+		transaction.mockClear()
+
+		await drain()
+
+		expect(statuses(fake)).toEqual({ completed: 20 })
+		// The dead-letter sweep, then entities, promotion and completion per job.
+		expect(transaction).toHaveBeenCalledTimes(61)
+	})
+
+	it("starts another group at the size cap, in claim order", async () => {
+		const { fake, manager, transaction, drain } = setup()
+		await write({ fake, manager }, 20, sized(20, 20_000))
+		transaction.mockClear()
+
+		await drain()
+
+		expect(statuses(fake)).toEqual({ completed: 20 })
+		// The dead-letter sweep, six groups of three and one of two.
+		expect(transaction).toHaveBeenCalledTimes(8)
+		expect(fake.all("entities").map((entity) => entity.name)).toEqual(
+			sized(20, 0).map((message) => message.body.split(" ")[0].slice(1)),
+		)
+	})
 })
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
@@ -136,7 +175,7 @@ const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
 function comparable(fake: Fake, collection: string, eventIds: string[]) {
 	const normalize = (value: unknown, key = ""): unknown => {
 		if (value instanceof Date) return "<date>"
-		if (/Ms$|leaseToken|^_id$|Serial$/.test(key)) return "<clock or id>"
+		if (/Ms$|leaseToken|^_id$/.test(key)) return "<clock or id>"
 		if (typeof value === "string") {
 			return value.replace(UUID, (id) => {
 				const index = eventIds.indexOf(id)
@@ -174,14 +213,29 @@ const DERIVED = [
 	"memory_jobs",
 ]
 
+/**
+ * Names in two casings, so the order of two jobs shows in the rows; one message
+ * over the size cap and one job on its second attempt, both in the middle.
+ */
+async function writeMixed(target: ReturnType<typeof setup>) {
+	const messages = history(12)
+	messages[4].body = `@Dana @OMER ${"slept ".repeat(12_000)}`
+	messages[7].body = "@DANA met @Omer about the #Atlas migration"
+	const eventIds = await write(target, 12, messages)
+	for (const job of target.fake.collection("memory_jobs").docs) {
+		if (job.jobId === `extraction-${eventIds[7]}`) job.attempts = 1
+	}
+	return eventIds
+}
+
 describe("a group stores what single jobs store", () => {
-	it("row by row, field by field", async () => {
+	it("row by row, all but the job's fence count", async () => {
 		const grouped = setup()
-		const groupedIds = await write(grouped, 12)
+		const groupedIds = await writeMixed(grouped)
 		await grouped.drain()
 
 		const single = setup()
-		const singleIds = await write(single, 12)
+		const singleIds = await writeMixed(single)
 		for (;;) {
 			const job = await claimMemoryJob({
 				db: single.fake.db,
@@ -200,11 +254,31 @@ describe("a group stores what single jobs store", () => {
 		for (const collection of ["entities", "relations", "structured_mem"]) {
 			expect(single.fake.all(collection).length).toBeGreaterThan(0)
 		}
+		// The one difference: a job alone is fenced once per transaction of its
+		// three; in a group it has one.
+		const fences = (fake: Fake) =>
+			fake.collection("memory_jobs").docs.map((job) => {
+				const serial = job.effectFenceSerial
+				delete job.effectFenceSerial
+				return serial
+			})
+		expect(fences(single.fake)).toEqual(Array(12).fill(3))
+		// The large message and the retried one ran alone.
+		expect(fences(grouped.fake)).toEqual([1, 1, 1, 1, 3, 1, 1, 3, 1, 1, 1, 1])
 		for (const collection of DERIVED) {
 			expect(comparable(grouped.fake, collection, groupedIds)).toEqual(
 				comparable(single.fake, collection, singleIds),
 			)
 		}
+		const entities = grouped.fake.all("entities")
+		for (const entity of entities) {
+			expect(entity.mentionCount).toBe(
+				(entity.sourceEventIds as string[]).length,
+			)
+		}
+		expect(
+			Math.max(...entities.map((entity) => entity.mentionCount as number)),
+		).toBeGreaterThan(1)
 	})
 })
 
@@ -251,6 +325,29 @@ describe("one bad event", () => {
 		expect(statuses(fake)).toEqual({ completed: 2 })
 		// The dead-letter sweep, then entities, promotion and completion per job.
 		expect(transaction).toHaveBeenCalledTimes(7)
+	})
+})
+
+describe("a stopped worker", () => {
+	it("runs no further job of a failed group", async () => {
+		const { fake, manager, drain } = setup()
+		const eventIds = await write({ fake, manager }, 6)
+		const entities = fake.collection("entities")
+		const bulkWrite = entities.bulkWrite.bind(entities)
+		let second = 0
+		vi.spyOn(entities, "bulkWrite").mockImplementation(async (ops) => {
+			const written = JSON.stringify(ops)
+			if (written.includes(eventIds[3])) throw new Error("injected poison")
+			// The second write of the second event is its own job's: stop there.
+			if (written.includes(eventIds[1]) && ++second === 2) {
+				Reflect.set(manager, "memoryJobWorkerStopped", true)
+			}
+			return bulkWrite(ops)
+		})
+
+		await drain()
+
+		expect(statuses(fake)).toEqual({ completed: 2, running: 4 })
 	})
 })
 

@@ -34,10 +34,16 @@ const log = createSubsystemLogger("memory:mongodb")
 
 /**
  * One group holds the agent's gate document for one commit, and live writes of
- * that agent retry until it is done. Twenty events commit in 0.1 to 0.2 s on a
- * laptop, far below the server's 60 s transaction limit.
+ * that agent retry until it is done. Its calls grow with the number of jobs.
  */
 export const MEMORY_JOB_GROUP_SIZE = 20
+
+/**
+ * A commit also writes one entity row per name its messages hold and resends
+ * their bodies to check them, so its work grows with their size. Twenty
+ * messages of 3 KB fit under this; a larger message runs alone.
+ */
+export const MEMORY_JOB_GROUP_BODY_BYTES = 64 * 1024
 
 /**
  * Search-ledger limits for one extraction job. The ledger is accounting with
@@ -196,6 +202,74 @@ export function extractionCompletion(params: {
 	}
 }
 
+/** The event of each job that may share a transaction. */
+async function readGroupEvents(
+	host: MongoDBManagerHost,
+	admission: AdmissionToken,
+	jobs: ClaimedMemoryJob[],
+): Promise<Map<ClaimedMemoryJob, ExtractionEvent>> {
+	const found = new Map<ClaimedMemoryJob, ExtractionEvent>()
+	// A later attempt runs alone: a job that took its group down with the
+	// process must not take the same jobs down again.
+	const firstAttempts = jobs.filter(
+		(job) => job.attempts === 1 && job.admissionEpoch === admission.epoch,
+	)
+	if (firstAttempts.length < 2) return found
+	try {
+		const stored = (await eventsCollection(host.db, host.prefix)
+			.find({
+				agentId: host.agentId,
+				eventId: { $in: firstAttempts.map((job) => job.payload?.eventId) },
+				...buildEventLifecycleClause(),
+			})
+			.toArray()) as unknown as ExtractionEvent[]
+		const events = new Map(stored.map((event) => [event.eventId, event]))
+		for (const job of firstAttempts) {
+			const { eventId, scope, scopeRef } = job.payload ?? {}
+			const event = eventId ? events.get(eventId) : undefined
+			// A missing event, or one outside the job's scope, fails alone.
+			if (
+				event &&
+				(scope === undefined || event.scope === scope) &&
+				(scopeRef === undefined || event.scopeRef === scopeRef)
+			) {
+				found.set(job, event)
+			}
+		}
+	} catch (err) {
+		log.warn(
+			`extraction job group read failed; running its ${jobs.length} job(s) one by one: ${String(err)}`,
+		)
+	}
+	return found
+}
+
+/**
+ * Cuts the claimed jobs into runs that fit one transaction, in claim order, so
+ * rows that several messages touch end as they would job by job.
+ */
+function splitIntoGroups(
+	jobs: ClaimedMemoryJob[],
+	events: Map<ClaimedMemoryJob, ExtractionEvent>,
+): ClaimedMemoryJob[][] {
+	const groups: ClaimedMemoryJob[][] = []
+	let room = -1
+	for (const job of jobs) {
+		const event = events.get(job)
+		const size = event
+			? Buffer.byteLength(event.body)
+			: Number.POSITIVE_INFINITY
+		if (size <= room) {
+			groups.at(-1)?.push(job)
+			room -= size
+		} else {
+			groups.push([job])
+			room = MEMORY_JOB_GROUP_BODY_BYTES - size
+		}
+	}
+	return groups
+}
+
 type GroupMember = {
 	job: ClaimedMemoryJob
 	event: ExtractionEvent
@@ -204,44 +278,20 @@ type GroupMember = {
 }
 
 /**
- * Commits the jobs that can share one transaction: their graph rows, derived
- * memory and completion. Returns the jobs that still have to run alone, which
- * is every job when the group fails, so one bad event holds back no other.
+ * Commits the graph rows, derived memory and completion of these jobs in one
+ * transaction. False when it failed and stored nothing.
  */
-export async function runExtractionJobGroup(params: {
-	host: MongoDBManagerHost
-	admission: AdmissionToken
-	jobs: ClaimedMemoryJob[]
-}): Promise<ClaimedMemoryJob[]> {
-	const { host, admission, jobs } = params
+async function commitGroup(
+	host: MongoDBManagerHost,
+	admission: AdmissionToken,
+	jobs: ClaimedMemoryJob[],
+	events: Map<ClaimedMemoryJob, ExtractionEvent>,
+): Promise<boolean> {
 	const { db, prefix, agentId, workspaceDir } = host
-	// A later attempt runs alone: a job that took its group down with the
-	// process must not take the same jobs down again.
-	const firstAttempts = jobs.filter(
-		(job) => job.attempts === 1 && job.admissionEpoch === admission.epoch,
-	)
-	if (firstAttempts.length < 2) return jobs
 	try {
-		const stored = (await eventsCollection(db, prefix)
-			.find({
-				agentId,
-				eventId: { $in: firstAttempts.map((job) => job.payload?.eventId) },
-				...buildEventLifecycleClause(),
-			})
-			.toArray()) as unknown as ExtractionEvent[]
-		const events = new Map(stored.map((event) => [event.eventId, event]))
 		const members: GroupMember[] = []
-		for (const job of firstAttempts) {
-			const { eventId, scope, scopeRef } = job.payload ?? {}
-			const event = eventId ? events.get(eventId) : undefined
-			// A missing event, or one outside the job's scope, fails alone.
-			if (
-				!event ||
-				(scope !== undefined && event.scope !== scope) ||
-				(scopeRef !== undefined && event.scopeRef !== scopeRef)
-			) {
-				continue
-			}
+		for (const job of jobs) {
+			const event = events.get(job) as ExtractionEvent
 			// The same request boundaries as a single job, so its row records the
 			// same ledger.
 			const { value: prepared, budget: searchBudget } =
@@ -259,13 +309,12 @@ export async function runExtractionJobGroup(params: {
 				)
 			members.push({ job, event, prepared, searchBudget })
 		}
-		if (members.length < 2) return jobs
 		await withClaimedMemoryJobGroupEffectBatch({
 			db,
 			prefix,
 			token: admission,
 			agentId,
-			jobs: members.map((member) => member.job),
+			jobs,
 			fn: async (session) => {
 				const unchanged = await eventsCollection(db, prefix).countDocuments(
 					{ $or: members.map(({ event }) => unchangedEventFilter(event)) },
@@ -308,15 +357,41 @@ export async function runExtractionJobGroup(params: {
 				}
 			},
 		})
-		for (const { job } of members) {
+		for (const job of jobs) {
 			host.memoryJobOperationContexts?.delete(job.jobId)
 		}
-		const committed = new Set(members.map((member) => member.job))
-		return jobs.filter((job) => !committed.has(job))
+		return true
 	} catch (err) {
 		log.warn(
 			`extraction job group failed; running its ${jobs.length} job(s) one by one: ${String(err)}`,
 		)
-		return jobs
+		return false
+	}
+}
+
+/**
+ * Runs one round of claimed jobs: groups where they fit, the rest one by one,
+ * so one bad event holds back no other. A stopped worker starts nothing more;
+ * unrun jobs are claimable again when their lease expires.
+ */
+export async function runExtractionJobGroups(params: {
+	host: MongoDBManagerHost
+	admission: AdmissionToken
+	jobs: ClaimedMemoryJob[]
+}): Promise<void> {
+	const { host, admission, jobs } = params
+	const events = await readGroupEvents(host, admission, jobs)
+	for (const group of splitIntoGroups(jobs, events)) {
+		if (host.memoryJobWorkerStopped) return
+		if (
+			group.length > 1 &&
+			(await commitGroup(host, admission, group, events))
+		) {
+			continue
+		}
+		for (const job of group) {
+			if (host.memoryJobWorkerStopped) return
+			await host.runClaimedBackgroundExtractionJob(job)
+		}
 	}
 }

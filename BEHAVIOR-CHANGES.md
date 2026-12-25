@@ -920,13 +920,15 @@ Two new operations, in the bridge, over HTTP (`POST /v1/forget`, `POST /v1/retra
 
 ## Extraction jobs run in groups
 
-When no extraction model is configured (the default, or `MEMONGO_EXTRACTION_LLM=off`), the worker claims up to 20 due extraction jobs of one agent and commits their graph rows, derived memory and completion in one transaction. The stored rows are the same as before.
+When no extraction model is configured (the default, or `MEMONGO_EXTRACTION_LLM=off`), the worker claims up to 20 due extraction jobs of one agent and commits their graph rows, derived memory and completion in one transaction. Stored rows match those of jobs run one by one in claim order, except where transactions are counted: a job's `effectFenceSerial` is 1 in a group and 3 alone, and the write gate's `serial` grows once per group.
 
+- **One transaction takes at most 64 KiB of message text.** Twenty messages of 3 KB commit together; more text starts another transaction, in claim order, and a larger message runs alone.
 - **A job that waits alone runs at once.** Nothing waits for a group to fill.
 - **A group that fails stores nothing**, and its jobs then run one by one, so one bad message does not hold back the others. A job on its second or later attempt always runs alone.
 - **One group of an agent at a time** in one process. Groups of different agents run side by side.
 - **`MEMONGO_JOB_WORKER_CONCURRENCY`** (default 3) has no effect without a model. With a model configured, jobs run as before: each in its own transactions, that many side by side, because a job there reads what earlier jobs stored (duplicate facts, contradictions, typed relations).
-- **A live write of the same agent** can wait for one group's commit: under 0.2 s for 20 messages in a prototype on a laptop.
+- **A live write of the same agent** can wait until a group commits. A group makes its database calls one after another (about 230 for 20 short messages), so the wait grows with the distance to the database: about 2.3 s at 10 ms per call.
+- **A stopped worker** starts no further group or job. Claimed jobs it did not run are claimed again after their 60 s lease expires, on their next attempt.
 
 ## Status reads the extraction jobs
 

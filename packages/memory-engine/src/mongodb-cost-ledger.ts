@@ -11,7 +11,8 @@ import { settledFailureMeta } from "./query-diagnostics.js"
  * This module closes that gap with one plain collection, memory_cost_ledger:
  * one document per (agentId, UTC day, kind), $inc counters for LLM
  * input/output tokens and embedding units. Recording is fire-and-forget like
- * telemetry emit — a ledger write can never fail a memory operation — but
+ * telemetry emit, except the indexing row of a saved message: it commits in
+ * the write's transaction, so a failure to store it fails that write. Rows are
  * unsampled and 90-day retained, because cost sums are billing-grade data,
  * not observability noise (see mongodb-telemetry.ts for the sampled channel).
  *
