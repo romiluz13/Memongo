@@ -60,6 +60,6 @@ describe("custom QA answer cap identity", () => {
 	})
 
 	it("moves coverage past b02-keyed-v8 so an older manifest does not resume", () => {
-		expect(BENCHMARK_CONFIGURATION_COVERAGE).toBe("b02-keyed-v10")
+		expect(BENCHMARK_CONFIGURATION_COVERAGE).toBe("b02-keyed-v11")
 	})
 })

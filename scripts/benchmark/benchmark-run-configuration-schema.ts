@@ -11,8 +11,12 @@ import {
 	JUDGE_TOKEN_PARAMS,
 } from "./longmemeval-official-scoring.js"
 
-/** Hash-bound coverage marker; a manifest of another coverage never verifies. */
-export const BENCHMARK_CONFIGURATION_COVERAGE = "b02-keyed-v10"
+/**
+ * Hash-bound coverage marker; a manifest of another coverage never verifies.
+ * v11: the benchmark-only retrieval modes, their settings and the execution
+ * profile and retrieval lane fields are gone.
+ */
+export const BENCHMARK_CONFIGURATION_COVERAGE = "b02-keyed-v11"
 
 /** Raw env inputs, recorded trimmed or null as `env.<KEY>`. */
 export const BENCHMARK_CONFIGURATION_ENV_KEYS = [
