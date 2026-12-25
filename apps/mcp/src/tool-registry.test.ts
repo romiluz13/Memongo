@@ -10,7 +10,9 @@ import {
 // admin (MEMONGO_MCP_ADMIN=1), and semantic aliases
 // (MEMONGO_MCP_ALIASES=1). These counts are regression anchors — update them
 // deliberately when tools are added, removed, or recategorized.
-const CORE_COUNT = 12
+const CORE_COUNT = 13
+// memongo_forget is core but offered only behind its switch.
+const SWITCHED_COUNT = 1
 // C-003 tenant erasure added memongo_erase_agent (admin category).
 // C-004 quarantine review added list/promote/reject (admin category).
 const ADMIN_COUNT = 33
@@ -29,6 +31,7 @@ const CORE_TOOL_NAMES = [
 	"memongo_self_edit",
 	"memongo_memory_feedback",
 	"memongo_extract",
+	"memongo_retract",
 ] as const
 
 describe("parseMcpToolFlags", () => {
@@ -88,8 +91,10 @@ describe("selectEnabledTools", () => {
 			MEMONGO_MCP_ADMIN: "1",
 			MEMONGO_MCP_ALIASES: "1",
 		})
-		expect(toolCatalog).toHaveLength(CORE_COUNT + ADMIN_COUNT + ALIAS_COUNT)
-		expect(tools).toHaveLength(toolCatalog.length)
+		expect(toolCatalog).toHaveLength(
+			CORE_COUNT + SWITCHED_COUNT + ADMIN_COUNT + ALIAS_COUNT,
+		)
+		expect(tools).toHaveLength(toolCatalog.length - SWITCHED_COUNT)
 	})
 })
 
