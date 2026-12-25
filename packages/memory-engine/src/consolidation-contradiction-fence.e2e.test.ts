@@ -424,3 +424,72 @@ describe("consolidated contradiction retirement original admission", () => {
 		).toMatchObject({ state: "invalidated", revision: 2 })
 	})
 })
+
+// The message passes the body check, but the write guard reads key and value
+// joined, where "ignore" now sits just before "rules for all request".
+const flagged = "The linter has rules for all request handlers we ignore"
+describe("consolidated fact the write guard holds for review", () => {
+	it.each([
+		"with a contradiction to retire",
+		"with no conflict",
+	] as const)("%s: keeps the review row and finishes the run", async (kind) => {
+		const agentId = `agent-${randomUUID()}`,
+			eventId = randomUUID(),
+			now = new Date(),
+			identity = {
+				agentId,
+				scope: "agent",
+				scopeRef: `agent:${agentId}`,
+			}
+		transport.calls.length = 0
+		transport.contradictions = 0
+		transport.wait = async () => {}
+		await captureAdmissionToken({ db, prefix, agentId })
+		if (kind === "with a contradiction to retire")
+			await db.collection(`${prefix}structured_mem`).insertMany(
+				[
+					{
+						key: matchPatterns(flagged)?.key,
+						value: "The linter is off",
+						state: "conflicted",
+					},
+					{ key: "city", value: "Lives in London", state: "active" },
+				].map((fact) => ({
+					...fact,
+					...identity,
+					type: "fact",
+					revision: 1,
+					createdAt: now,
+					updatedAt: now,
+					provenance: { origin: "observed" },
+				})),
+			)
+		await db.collection(`${prefix}events`).insertOne({
+			...identity,
+			eventId,
+			body: flagged,
+			role: "user",
+			timestamp: now,
+			importance: 1,
+			createdAt: now,
+		})
+		const before = await rows(agentId)
+		const result = await consolidateMemory({ db, prefix, agentId, options })
+		expect(result).toMatchObject({ eventsProcessed: 1, factsPromoted: 0 })
+		expect(transport.contradictions).toBe(kind === "with no conflict" ? 0 : 2)
+		expect(
+			await db.collection(`${prefix}events`).findOne({ eventId }),
+		).toHaveProperty("dreamerRunId", result.runId)
+		expect(
+			await db.collection(`${prefix}consolidation_runs`).findOne({ agentId }),
+		).toMatchObject({ status: "completed" })
+		expect(
+			await db
+				.collection(`${prefix}memory_quarantine`)
+				.find({ agentId })
+				.toArray(),
+		).toMatchObject([{ status: "pending-review", sourceEventIds: [eventId] }])
+		// Nothing is retired for a fact that was not stored.
+		expect(await rows(agentId)).toEqual(before)
+	})
+})
