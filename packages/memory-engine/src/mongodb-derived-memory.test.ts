@@ -259,48 +259,30 @@ describe("mongodb-derived-memory", () => {
 	})
 
 	it.each([
-		["decision", "Decision: use Bun for builds.", "use Bun for builds."],
-		["decision", "Key decisions so far: ship on Friday.", "ship on Friday."],
-		["decision", "We decided to use Bun.", "to use Bun."],
-		["preference", "I prefer tea.", "tea."],
-		["project", "Project: Memongo", "Memongo"],
-		["project", "The repo is at github.com/acme/app", "github.com/acme/app"],
-		["fact", "Remember this: 4821.", "4821."],
-		["fact", "Remember this: 我喜欢喝茶", "我喜欢喝茶"],
-		["project", "I'm building a search index.", "a search index."],
-		["project", "My project is a billing rewrite.", "a billing rewrite."],
-		[
-			"project",
-			"The project called Project Atlas ships soon.",
-			"Project Atlas ships soon.",
-		],
-		["project", "Project: the billing rewrite.", "the billing rewrite."],
-	])("captures a %s from %j", (type, body, value) => {
-		expect(extract("user", body)).toContainEqual(
-			expect.objectContaining({ type, value }),
-		)
+		"I prefer tea.",
+		"Honestly I prefer window seats. Book me one.",
+		"I love Dr. Who.",
+		"Project: Memongo",
+		"The repo is at github.com/acme/app",
+		"We are building a search index.",
+		"Decision: use Bun for builds.",
+		"We decided to use Bun.",
+	])("stores nothing without an explicit instruction: %j", (body) => {
+		expect(extract("user", body)).toEqual([])
 	})
 
-	it.each([
-		["preference", "Honestly I prefer window seats. Book me one."],
-		["project", "We are building a search index. Can you help?"],
-		["decision", "We decided to use Bun. What next?"],
-	])("keeps only the sentence that states the %s", (type, body) => {
-		const [candidate, ...rest] = extract("user", body)
-		expect(rest).toEqual([])
-		expect(candidate?.type).toBe(type)
-		expect(candidate?.value).not.toMatch(/Book me|Can you|What next/)
-	})
-
-	it("does not take the next sentence into a preference", () => {
-		expect(extract("user", "I love pizza. Dana has cancer.")).toEqual([
-			expect.objectContaining({ type: "preference", value: "pizza." }),
+	it("stores one fact when asked to remember a preference", () => {
+		expect(extract("user", "remember that I prefer tea")).toEqual([
+			expect.objectContaining({ type: "fact", value: "I prefer tea" }),
 		])
 	})
 
-	it("keeps a title that is also a sentence opener", () => {
-		expect(extract("user", "I love Dr. Who.")).toEqual([
-			expect.objectContaining({ type: "preference", value: "Dr. Who." }),
+	it.each([
+		["Remember this: 4821.", "4821."],
+		["Remember this: 我喜欢喝茶", "我喜欢喝茶"],
+	])("stores the short instruction %j", (body, value) => {
+		expect(extract("user", body)).toEqual([
+			expect.objectContaining({ type: "fact", value }),
 		])
 	})
 
@@ -316,7 +298,7 @@ describe("mongodb-derived-memory", () => {
 
 	it("bounds the value of a statement that has no sentence end", () => {
 		const words = Array.from({ length: 1100 }, (_, i) => `item${i}`).join(" ")
-		const [candidate] = extract("user", `I prefer ${words}`)
+		const [candidate] = extract("user", `Remember that ${words}`)
 		expect(candidate?.value.length).toBeLessThanOrEqual(700)
 		expect(words.startsWith(`${candidate?.value} `)).toBe(true)
 	})
@@ -341,82 +323,26 @@ describe("mongodb-derived-memory", () => {
 		}
 	})
 
-	it("promotes explicit preferences into structured preference memory", () => {
-		const candidates = extractStructuredCandidatesFromEvent({
-			eventId: "evt-2",
-			agentId: "agent-1",
-			role: "user",
-			body: "I prefer concise answers with direct tradeoffs.",
-			timestamp: new Date("2026-03-21T10:00:00Z"),
-			scope: "agent",
-			scopeRef: "agent:agent-1",
-		})
-
-		expect(
-			candidates.some((candidate) => candidate.type === "preference"),
-		).toBe(true)
-	})
-
-	it("does not durably promote a first-mention preference without reinforcement", async () => {
-		const structuredCol = createMockCollection()
-		const eventsCol = createMockCollection()
-
+	it("does not durably promote a first-mention LLM fact without reinforcement", async () => {
 		const promotable = await resolveStructuredCandidatesForPromotion({
 			db: createMockDb({
-				test_structured_mem: structuredCol,
-				test_events: eventsCol,
+				test_structured_mem: createMockCollection(),
+				test_events: createMockCollection(),
 			}),
 			prefix: "test_",
 			event: {
-				eventId: "evt-pref-1",
+				eventId: "evt-llm-1",
 				agentId: "agent-1",
 				role: "user",
-				body: "I prefer concise answers with direct tradeoffs.",
+				body: "I grow cherry tomatoes.",
 				timestamp: new Date("2026-03-21T10:00:00Z"),
 				scope: "agent",
 				scopeRef: "agent:agent-1",
 			},
+			prefetchedLlmFacts: ["I grow cherry tomatoes."],
 		})
 
 		expect(promotable).toEqual([])
-	})
-
-	it("promotes a repeated preference after canonical evidence repeats", async () => {
-		const structuredCol = createMockCollection()
-		const supportingEvents = [
-			{
-				eventId: "evt-pref-0",
-				body: "I prefer concise answers with direct tradeoffs.",
-				timestamp: new Date("2026-03-20T10:00:00Z"),
-			},
-		]
-		const eventsCol = createMockCollection(searchProposes(supportingEvents))
-
-		const promotable = await resolveStructuredCandidatesForPromotion({
-			db: createMockDb({
-				test_structured_mem: structuredCol,
-				test_events: eventsCol,
-			}),
-			prefix: "test_",
-			event: {
-				eventId: "evt-pref-1",
-				agentId: "agent-1",
-				role: "user",
-				body: "I prefer concise answers with direct tradeoffs.",
-				timestamp: new Date("2026-03-21T10:00:00Z"),
-				scope: "agent",
-				scopeRef: "agent:agent-1",
-			},
-		})
-
-		expect(promotable).toHaveLength(1)
-		expect(promotable[0]?.type).toBe("preference")
-		expect(promotable[0]?.reinforcementCount).toBe(2)
-		expect(promotable[0]?.sourceEventIds).toEqual(["evt-pref-0", "evt-pref-1"])
-		expect(promotable[0]?.provenance).toMatchObject({
-			promotionTrigger: "repeated-evidence",
-			supportingEventCount: 1,
-		})
 	})
 
 	it("builds candidates from prefetched session facts without a per-event extraction call (P3.9)", async () => {
@@ -525,6 +451,7 @@ describe("mongodb-derived-memory", () => {
 			}),
 			prefix: "test_",
 			event,
+			prefetchedLlmFacts: [event.body],
 		})
 
 		expect(prepared.structuredCandidates).toHaveLength(1)
@@ -927,7 +854,7 @@ describe("mongodb-derived-memory", () => {
 				writtenKeys.has(String(filter.key)) ? { key: filter.key } : null,
 			),
 		})
-		// The second candidate, a preference, promotes on one supporting event.
+		// The second candidate, an LLM fact, promotes on one supporting event.
 		const support = {
 			eventId: "evt-support",
 			body: "I prefer morning deploys.",
@@ -965,22 +892,16 @@ describe("mongodb-derived-memory", () => {
 			scopeRef: "agent:agent-1",
 		}
 
-		await expect(
-			promoteDerivedMemoryFromEvent({
-				db,
-				prefix: "test_",
-				embeddingMode: "automated",
-				event,
-			}),
-		).rejects.toBe(failure)
-		await expect(
-			promoteDerivedMemoryFromEvent({
-				db,
-				prefix: "test_",
-				embeddingMode: "automated",
-				event,
-			}),
-		).resolves.toEqual({
+		const request = {
+			db,
+			prefix: "test_",
+			embeddingMode: "automated" as const,
+			event,
+			prefetchedLlmFacts: ["I prefer morning deploys."],
+		}
+
+		await expect(promoteDerivedMemoryFromEvent(request)).rejects.toBe(failure)
+		await expect(promoteDerivedMemoryFromEvent(request)).resolves.toEqual({
 			structuredCreated: 1,
 			skipped: false,
 		})
@@ -1060,6 +981,7 @@ describe("TTL expiry guards (B1)", () => {
 				scope: "agent",
 				scopeRef: "agent:agent-1",
 			},
+			prefetchedLlmFacts: ["I prefer concise answers with direct tradeoffs."],
 		})
 
 		expect(eventsCol.aggregate).toHaveBeenCalled()
@@ -1110,6 +1032,7 @@ describe("TTL expiry guards (B1)", () => {
 				scope: "agent",
 				scopeRef: "agent:agent-1",
 			},
+			prefetchedLlmFacts: ["I prefer concise answers with direct tradeoffs."],
 		})
 
 		expect(identityFindOne).toHaveBeenCalled()
