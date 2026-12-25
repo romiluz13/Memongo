@@ -167,7 +167,7 @@ export function createMemongoMiddlewareCore(
 			identity.scopeRef?.trim() ||
 			(inheritRef ? defaultRef : undefined) ||
 			(scope === "user" && user ? `user:${user}` : undefined)
-		return { agentId: agentId ?? user, userId, scope, scopeRef, sessionId }
+		return { agentId, userId, scope, scopeRef, sessionId }
 	}
 
 	async function getContextBundle(
@@ -184,7 +184,7 @@ export function createMemongoMiddlewareCore(
 		let rendered: string
 		try {
 			const bundle = await client.buildContextBundle({
-				agentId,
+				agentId: agentId ?? userId,
 				mode,
 				query: mode === "full" && userQuery ? userQuery : undefined,
 				scope,
@@ -256,7 +256,7 @@ export function createMemongoMiddlewareCore(
 				await client.writeEvent({
 					role: write.role,
 					body: write.body,
-					agentId,
+					agentId: agentId ?? userId,
 					sessionId,
 					scope,
 					scopeRef,

@@ -180,7 +180,13 @@ describe("middleware owner-coordinate serialization", () => {
 			} satisfies LanguageModelV2,
 			options,
 		) as LanguageModelV2
-		for (const memongo of [{ userId: 1 }, { userId: 2 }, { userId: { id: 3 } }])
+		for (const memongo of [
+			{ userId: 1 },
+			{ userId: 2 },
+			{ userId: { id: 3 } },
+			{ userId: Number.NaN },
+			{ userId: 2 ** 53 },
+		])
 			await model.doGenerate({
 				prompt: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
 				providerOptions: { memongo },
@@ -192,6 +198,8 @@ describe("middleware owner-coordinate serialization", () => {
 		).toEqual([
 			["user", "user:1"],
 			["user", "user:2"],
+			["user", undefined],
+			["user", undefined],
 			["user", undefined],
 		])
 	})

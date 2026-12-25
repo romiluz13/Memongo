@@ -29,12 +29,11 @@ export { _clearCache }
 
 const VALID_SCOPES: ReadonlySet<string> = new Set(MEMORY_SCOPE_VALUES)
 
-/** Apps often use numeric ids. Any other type becomes a blank, unusable id. */
+/** Apps often use numeric ids. Anything else, or a number too large to be exact, becomes a blank, unusable id. */
 function idFromOption(value: unknown): string | undefined {
 	if (value === undefined || value === null) return undefined
-	return typeof value === "string" || typeof value === "number"
-		? String(value)
-		: ""
+	if (typeof value === "string") return value
+	return Number.isSafeInteger(value) ? String(value) : ""
 }
 
 function identityFromParams(

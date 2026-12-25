@@ -7,10 +7,12 @@ All notable changes to Memongo will be documented in this file.
 - **Security:** in the AI SDK and OpenAI middleware, one user's text could still
   reach another user's prompt when a request had an `agentId`, a `userId` and a
   `sessionId`: sessions with equal names were shared, and the context also read
-  the memory of the agent. A request that names a user, and no `scope` or
-  `scopeRef`, now always uses the user's own scope; the session is a label.
+  the memory of the agent. A request with an `agentId` and a `userId`, and
+  no `scope` or `scopeRef`, now always uses the user's own scope; the session is
+  a label.
 - **Security:** in `providerOptions.memongo`, a numeric `userId` was ignored, so
-  those users shared the agent's memory. Numbers are now used as ids.
+  those users shared the agent's memory. Whole numbers are now used as ids; other
+  types and inexact numbers get no memory.
 - **Security:** a blank `agentId` no longer puts all users in one memory; it
   counts as missing. A blank or unusable `userId` gets no memory, and the error
   goes to `onError`.
@@ -18,7 +20,10 @@ All notable changes to Memongo will be documented in this file.
   request that names another `userId`.
 - **After the upgrade**, turns of such requests stored under a session or the
   agent stay there and are not part of the user's context. The same holds for
-  documents stored in the agent scope. Read them with an explicit `scope`.
+  documents stored in the agent scope. Read them with an explicit `scope`
+  (turns from requests with a blank `agentId` are in agent `main`).
+- Known limit: without an `agentId`, the user id is also the agent id. Do not use
+  the name of an agent, or `main`, as a user id there.
 
 ## 3.0.1 — 2026-12-25
 
