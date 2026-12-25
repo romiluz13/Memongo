@@ -702,6 +702,7 @@ describe("matchUserStatement", () => {
 			"preference",
 			"I prefer window seats.",
 		],
+		["i prefer tea. any ideas?", "preference", "i prefer tea. any ideas?"],
 	])("stores the opening statement of %j", async (body, type, value) => {
 		const { matchUserStatement } = await import("./mongodb-consolidator.js")
 		expect(matchUserStatement(body)).toMatchObject({ type, value })

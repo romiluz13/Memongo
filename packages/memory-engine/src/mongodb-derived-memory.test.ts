@@ -172,6 +172,80 @@ describe("mongodb-derived-memory", () => {
 	})
 
 	it.each([
+		"my doctor is at St. Mary's hospital in Boston.",
+		"I live in the U.S. and work remotely.",
+		"I moved from the U.S. Virgin Islands.",
+		"the meeting is at 5 p.m. on Friday.",
+		"my flight leaves at 9 a.m. Monday.",
+		"my editor is J. Smith from Haifa.",
+		"I live at No. 5 Herzl Street.",
+		"I work at Acme Inc. Europe.",
+		"my budget is approx. 500 dollars",
+	])("keeps the whole statement past an abbreviation: %j", (value) => {
+		expect(extract("user", `Remember that ${value}`)).toEqual([
+			expect.objectContaining({ type: "fact", value }),
+		])
+	})
+
+	it.each([
+		["I moved to Oslo. The weather is nice.", "I moved to Oslo."],
+		["I moved to Oslo! the weather is nice.", "I moved to Oslo!"],
+		['my cat is Mitzi. "Mimi" is the dog.', "my cat is Mitzi."],
+		["\n1. Buy milk\n2. Call mom", "1. Buy milk"],
+	])("still ends the statement of %j at %j", (rest, value) => {
+		expect(extract("user", `Remember that ${rest}`)).toEqual([
+			expect.objectContaining({ type: "fact", value }),
+		])
+	})
+
+	it.each([
+		[
+			"Remember my wife is allergic to peanuts.",
+			"my wife is allergic to peanuts.",
+		],
+		["Remember I am allergic to peanuts", "I am allergic to peanuts"],
+		["Please remember my flight is LY 315.", "my flight is LY 315."],
+		["Remember, I'm vegetarian.", "I'm vegetarian."],
+		["Keep in mind the budget is 500.", "the budget is 500."],
+		["Remember the time zone is UTC+3.", "the time zone is UTC+3."],
+		[
+			"remember i am allergic to peanuts. what can i eat?",
+			"i am allergic to peanuts. what can i eat?",
+		],
+		["Remember my allergies:\n\npeanuts", "my allergies: peanuts"],
+		[
+			"Remember the following:\n- the door code is 4412",
+			"the following: - the door code is 4412",
+		],
+	])("stores the bare instruction %j", (body, value) => {
+		expect(extract("user", body)).toEqual([
+			expect.objectContaining({
+				type: "fact",
+				value,
+				promotionReason: "explicit-remember-instruction",
+			}),
+		])
+	})
+
+	it.each([
+		"Remember when we went to Rome?",
+		"Remember the time we went to Rome",
+		"Remember how we fixed it",
+		"Remember what I said about Dana",
+		"Remember our trip to Rome?",
+		"Remember me?",
+		"note that. ok",
+		"I remember my first car",
+		"Do you remember my name?",
+		"remember to buy milk",
+		"Remember not to call before nine",
+		"Notes from the meeting were long.",
+		"Remember-me checkbox is broken.",
+	])("stores nothing from %j", (body) => {
+		expect(extract("user", body)).toEqual([])
+	})
+
+	it.each([
 		["decision", "Decision: use Bun for builds.", "use Bun for builds."],
 		["decision", "Key decisions so far: ship on Friday.", "ship on Friday."],
 		["decision", "We decided to use Bun.", "to use Bun."],

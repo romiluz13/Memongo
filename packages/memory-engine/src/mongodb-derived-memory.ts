@@ -38,6 +38,7 @@ import {
 } from "./search-outcomes.js"
 import {
 	clipStatement,
+	opensWithQuestion,
 	saysSomething,
 	splitStatements,
 } from "./statement-text.js"
@@ -254,7 +255,29 @@ export async function heuristicEpisodeSummarizer(
 }
 
 const REMEMBER_INSTRUCTION =
-	/^\s*(?:please[\s,]+)?(?:remember|note|keep in mind)(?:\s+(?:that|this)(?![\w'’])\s*[:,-]?|\s*:)/i
+	/^\s*(?:please[\s,]+)?(?:remember|note|keep in mind)(?![\w'’-])(\s+(?:that|this)(?![\w'’])\s*[:,-]?|\s*:)?/i
+// Without "that", "this" or a colon, these open a to-do, a question or a memory
+// of the past instead of a statement to keep.
+const NOT_A_BARE_STATEMENT =
+	/^(?:to|not to|me|when|how|what|why|where|who|which|the (?:time|day) (?:when|we|you|i))\b/i
+
+function rememberedStatement(body: string): string | undefined {
+	const instruction = REMEMBER_INSTRUCTION.exec(body)
+	if (!instruction) {
+		return undefined
+	}
+	const rest = body.slice(instruction[0].length)
+	if (/^\s*[.!?]/.test(rest)) {
+		return undefined
+	}
+	if (instruction[1]) {
+		return splitStatements(rest)[0]
+	}
+	const bare = rest.replace(/^[\s,-]+/, "")
+	return NOT_A_BARE_STATEMENT.test(bare) || opensWithQuestion(bare)
+		? undefined
+		: splitStatements(bare)[0]
+}
 
 export function extractStructuredCandidatesFromEvent(
 	event: ConversationEvent,
@@ -301,10 +324,7 @@ export function extractStructuredCandidatesFromEvent(
 		},
 	} satisfies Partial<StructuredMemoryEntry>
 
-	const instruction = REMEMBER_INSTRUCTION.exec(event.body)
-	const remembered = instruction
-		? splitStatements(event.body.slice(instruction[0].length))[0]
-		: undefined
+	const remembered = rememberedStatement(event.body)
 	if (remembered && saysSomething(remembered)) {
 		const value = clipStatement(remembered)
 		addCandidate({
