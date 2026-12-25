@@ -771,6 +771,8 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 			scope?: MemoryScope
 			scopeRef?: string
 			kbRestricted?: boolean
+			/** Trusted boundary decision: this request may read the agent's documents. */
+			kbAgentRefAllowed?: boolean
 			questionDate?: Date
 			/** C-2: attach each conversation turn's round partner (opt-in). */
 			includeRoundPartner?: boolean

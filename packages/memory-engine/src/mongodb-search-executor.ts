@@ -373,6 +373,7 @@ export function buildMemorySearchRequestSignature(
 			// Authorization changes lane eligibility, so any future request
 			// coalescing keyed by this signature must keep it distinct.
 			kbRestricted: request.kbRestricted,
+			kbAgentRefAllowed: request.kbAgentRefAllowed,
 			maxResults: request.maxResults,
 			minScore: request.minScore,
 			searchMode: request.searchMode,

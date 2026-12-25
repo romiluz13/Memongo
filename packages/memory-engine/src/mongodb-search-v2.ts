@@ -24,7 +24,7 @@ import {
 	textOnlyScore,
 	UNKNOWN_VECTOR_SCORE,
 } from "./mongodb-hybrid.js"
-import { searchKB } from "./mongodb-kb-search.js"
+import { searchKB, sharedKBScopeRef } from "./mongodb-kb-search.js"
 import {
 	assertLaneIndexesHealthy,
 	laneHasNoManifestIndex,
@@ -528,6 +528,8 @@ export type SearchV2Context = {
 		 * decides. Lets paired benchmark arms differ inside one process.
 		 */
 		sessionTurnRecall?: boolean
+		/** Trusted boundary decision: this request may read the agent's documents. */
+		kbAgentRefAllowed?: boolean
 		operationRunContext?: OperationRunContext
 		/** P3.2: per-request cost budget overrides (resolved over defaults). */
 		budget?: Partial<SearchBudgetLimits>
@@ -583,6 +585,11 @@ async function searchV2WithBudget(
 				applyTo: "read",
 				warn: (message) => log.warn(message),
 			}),
+		})
+		const sharedScopeRef = sharedKBScopeRef({
+			allowed: context.searchOptions?.kbAgentRefAllowed,
+			scope,
+			agentId,
 		})
 		const sessionMode = resolveSessionEvidenceMode(
 			process.env.MEMONGO_SESSION_EVIDENCE_MODE,
@@ -1700,6 +1707,7 @@ async function searchV2WithBudget(
 							maxResults: context.maxResults ?? 10,
 							minScore,
 							scopeRef: agentScopeRef,
+							sharedScopeRef,
 							...(Object.keys(kbFilter).length > 0 ? { filter: kbFilter } : {}),
 							numCandidates,
 							vectorIndexName: `${prefix}kb_chunks_vector`,
@@ -1856,6 +1864,7 @@ async function searchV2WithBudget(
 						agentId,
 						scope,
 						scopeRef: agentScopeRef,
+						sharedScopeRef,
 						sessionKey: context.searchOptions?.sessionKey,
 					},
 					time: {

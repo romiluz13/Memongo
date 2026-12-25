@@ -2,6 +2,7 @@ import type { Document } from "mongodb"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { MongoDBMemoryManager } from "./mongodb-manager.js"
 import { createKbFusionDouble } from "./test-helpers/kb-fusion-double.js"
+import { kitMongoConfig } from "./test-helpers/manager-test-kit.js"
 import { createStatefulMongoFake } from "./test-helpers/stateful-mongo-fake.js"
 
 function chunk(scope: string, scopeRef: string, text = scopeRef): Document {
@@ -38,9 +39,16 @@ function fixture(chunks: Document[] = CORPUS) {
 		agentId: "owner",
 		agentScopeRef: "agent:owner",
 		workspaceDir: "/memongo-fixture-workspace",
-		config: {
-			mongodb: { embeddingMode: "automated", fusionMethod: "scoreFusion" },
-		},
+		// Documents only, so every search here runs the one document lane.
+		config: kitMongoConfig({
+			fusionMethod: "scoreFusion",
+			kb: { enabled: true },
+			sources: {
+				conversation: { enabled: false },
+				structured: { enabled: false },
+				reference: { enabled: true },
+			},
+		}),
 		deploymentFacts: {
 			scoreFusion: false,
 			rankFusion: false,
@@ -53,6 +61,13 @@ function fixture(chunks: Document[] = CORPUS) {
 		double.pipelines.at(-1)?.[0].$scoreFusion.input.pipelines.vector[0]
 			.$vectorSearch.filter
 	return { manager, double, fake, vectorFilter }
+}
+
+type SearchRequest = {
+	scope: "agent" | "user" | "session"
+	scopeRef: string
+	kbRestricted?: boolean
+	kbAgentRefAllowed?: boolean
 }
 
 const paths = (results: Array<{ path: string }>) =>
@@ -173,5 +188,66 @@ describe("document search and the agent's own documents", () => {
 			["kb:agent:owner.md", { scope: "agent", scopeRef: "agent:owner" }],
 			["kb:user:dana.md", undefined],
 		])
+	})
+})
+
+describe.each([
+	["search", (manager: MongoDBMemoryManager, request: SearchRequest) =>
+		manager.search("architecture", request)],
+	["searchDetailed", async (manager: MongoDBMemoryManager, request: SearchRequest) =>
+		(await manager.searchDetailed({ query: "architecture", ...request })).results],
+	["buildContextBundle", async (manager: MongoDBMemoryManager, request: SearchRequest) =>
+		(await manager.buildContextBundle({ query: "architecture", sessionId: "run", ...request }))
+			.sections.filter((section) => section.kind === "query-evidence")
+			.flatMap((section) => section.items as Array<{ path: string }>)],
+] as const)("%s and the agent's own documents", (_name, run) => {
+	it.each([
+		["user", "user:dana"],
+		["session", "session:run"],
+	] as const)("reads both refs in %s scope when authorized", async (scope, scopeRef) => {
+		const { manager } = fixture()
+
+		const results = await run(manager, {
+			scope,
+			scopeRef,
+			kbAgentRefAllowed: true,
+		})
+
+		expect(paths(results)).toEqual(["kb:agent:owner.md", `kb:${scopeRef}.md`])
+	})
+
+	it("reads only the caller's ref without the decision", async () => {
+		const { manager, vectorFilter } = fixture()
+
+		const results = await run(manager, { scope: "user", scopeRef: "user:dana" })
+
+		expect(paths(results)).toEqual(["kb:user:dana.md"])
+		expect(vectorFilter()).toEqual({ scopeRef: "user:dana" })
+	})
+
+	it("sends the same agent-scope filter as before", async () => {
+		const { manager, vectorFilter } = fixture()
+
+		await run(manager, {
+			scope: "agent",
+			scopeRef: "agent:owner",
+			kbAgentRefAllowed: true,
+		})
+
+		expect(vectorFilter()).toEqual({ scopeRef: "agent:owner" })
+	})
+
+	it("reads no documents at all when the key may not read documents", async () => {
+		const { manager, double } = fixture()
+
+		const results = await run(manager, {
+			scope: "user",
+			scopeRef: "user:dana",
+			kbRestricted: true,
+			kbAgentRefAllowed: true,
+		})
+
+		expect(results).toEqual([])
+		expect(double.pipelines).toEqual([])
 	})
 })
