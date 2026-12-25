@@ -84,3 +84,6 @@ tmp/
 /docs/plans/
 /droid-wiki/
 /.github/workflows/droid-wiki-refresh.yml
+
+# Next.js writes this file itself
+apps/web/next-env.d.ts
