@@ -1246,6 +1246,7 @@ describe("createApp", () => {
 		})
 		expect(bridgeMocks.memongoBridgeSearchDetailed).toHaveBeenCalledWith({
 			query: "what changed",
+			kbAgentRefAllowed: true,
 			agentId: "agent-42",
 			scope: "workspace",
 			scopeRef: "/workspace/memongo",

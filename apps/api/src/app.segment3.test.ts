@@ -942,6 +942,7 @@ describe("createApp", () => {
 			includeProfile: undefined,
 			timeRange: undefined,
 			mode: undefined,
+			kbAgentRefAllowed: true,
 		})
 	})
 
@@ -973,6 +974,7 @@ describe("createApp", () => {
 			includeProfile: undefined,
 			timeRange: undefined,
 			mode: "wake-up",
+			kbAgentRefAllowed: true,
 		})
 	})
 
