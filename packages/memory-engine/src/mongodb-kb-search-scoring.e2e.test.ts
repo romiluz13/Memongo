@@ -5,6 +5,10 @@
  * `$scoreFusion` with minMaxScaler scored the lowest chunk of each input 0, so
  * a tenant's only matching chunk was dropped by minScore.
  *
+ * Nor on how many results are asked for: the word match was read from a list
+ * four times that number, so a chunk far down it lost the match in a short
+ * answer and kept it in a long one.
+ *
  * Each case is its own tenant in one collection, so one index build serves all.
  * Needs an embedding key; every query and chunk is a paid embedding.
  */
@@ -51,20 +55,53 @@ const FAILOVER =
 const CARD_READER =
 	"Lunch allowance changes: see note ERR_4471 about the new cafeteria card reader."
 
+// Many chunks share the question's common words; the one that answers it does not.
+const DEPTH_QUERY = "How many fish are there in total in both of my aquariums?"
+const TANK =
+	"There are ten neon tetras, five golden honey gouramis and a small pleco catfish in my 20-gallon tank."
+const TOPICS = [
+	"chairs in the hall",
+	"pages in this report",
+	"stairs in the tower",
+	"songs on the album",
+	"invoices for March",
+	"players in the squad",
+	"parking spaces downtown",
+	"tiles for the kitchen",
+	"seats on the coach",
+	"lessons in the course",
+	"stops on the bus line",
+	"letters in the alphabet",
+]
+
 const TENANTS = {
 	one: [ROTATE],
 	two: [ROTATE, LEAK],
 	three: [ROTATE, LEAK, EXPIRY],
 	order: [RESTORE, LEAK],
 	exact: [ROTATE, LEAK, EXPIRY, RESTORE, FAILOVER, CARD_READER],
+	depth: [
+		TANK,
+		"Bubbles the betta swims alone in the old 10-gallon aquarium.",
+		...TOPICS.flatMap((topic) => [
+			`How many ${topic} are there in total?`,
+			`Are there many ${topic}, and how many in total in both of my lists?`,
+			`In total, how many ${topic} are there in both of my notes?`,
+		]),
+	],
 }
 
 let client: MongoClient
 let db: Db
 
-async function search(tenant: keyof typeof TENANTS, query: string) {
+async function search(
+	tenant: keyof typeof TENANTS,
+	query: string,
+	depth: { maxResults?: number; numCandidates?: number } = {},
+) {
 	const results = await searchKB(kbChunksCollection(db, PREFIX), query, null, {
 		maxResults: 5,
+		...depth,
 		minScore: 0.1,
 		scopeRef: `agent:${tenant}`,
 		vectorIndexName: VECTOR_INDEX,
@@ -75,7 +112,7 @@ async function search(tenant: keyof typeof TENANTS, query: string) {
 		text: snippet,
 		score,
 	}))
-	console.log(JSON.stringify({ tenant, query, scored }))
+	console.log(JSON.stringify({ tenant, query, ...depth, scored }))
 	return scored
 }
 
@@ -200,6 +237,25 @@ describe.skipIf(!resolvePreviewVoyageApiKey())(
 			const results = await search("exact", query)
 
 			expect(results.map((result) => result.text)).toContain(CARD_READER)
+		})
+
+		it("scores a chunk the same when five results are asked for as when fifty are", async () => {
+			const tank = async (maxResults: number) =>
+				(
+					await search("depth", DEPTH_QUERY, {
+						maxResults,
+						// What the manager passes by default.
+						numCandidates: 500,
+					})
+				).find((result) => result.text === TANK)?.score
+
+			const fifty = await tank(50)
+			const five = await tank(5)
+
+			console.log(JSON.stringify({ tankScore: { five, fifty } }))
+			expect(five).toBeDefined()
+			// One query embedded twice moves a score by about 0.001.
+			expect(Math.abs((fifty ?? 0) - (five ?? 0))).toBeLessThan(0.003)
 		})
 
 		it("does not give the only chunk of an irrelevant query a high score", async () => {

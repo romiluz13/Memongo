@@ -11,9 +11,9 @@ All notable changes to Memongo will be documented in this file.
   `minScore` you tuned.
 - Changed: the context bundle picks from the 50 best search hits, not 20, so
   short messages fill the token budget instead of leaving most of it unused.
-- Fixed, with the default `scoreFusion`: a turn could score differently in a short
-  and a long answer. The word match is now read to the same depth however many
-  results you ask for.
+- Fixed, with the default `scoreFusion`: a conversation turn or a knowledge-base
+  chunk could score differently in a short and a long answer. Both searches now
+  read to the same depth however many results you ask for.
 
 ## 4.1.0 — 2026-12-25
 

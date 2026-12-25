@@ -31,6 +31,13 @@ const TEXT_BONUS_MIDPOINT = 20
 // vector pool pushed out, or that is not embedded yet.
 export const UNKNOWN_VECTOR_SCORE = 0.5
 
+// How deep the two inputs are read. An item past the end of either list loses its
+// similarity or its word match, so the depth must not follow the number of
+// results asked for, or one item scores differently in a short and a long answer.
+// The word list is the longer: common words match most turns.
+export const SCORED_BY_MEANING = 500
+export const SCORED_BY_WORDS = 2000
+
 /** `$scoreFusion` expression over one vector input and one text input. */
 export function similarityWithTextBonusExpression(
 	vectorInput: string,

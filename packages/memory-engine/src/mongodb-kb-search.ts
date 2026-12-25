@@ -4,7 +4,11 @@ import type {
 	MemoryMongoDBFusionMethod,
 	MemoryMongoDBQueryEmbeddingModel,
 } from "@memongo/lib"
-import { similarityWithTextBonusExpression } from "./mongodb-hybrid.js"
+import {
+	SCORED_BY_MEANING,
+	SCORED_BY_WORDS,
+	similarityWithTextBonusExpression,
+} from "./mongodb-hybrid.js"
 import { summarizeExplain } from "./mongodb-relevance.js"
 import { buildUnexpiredClause, mergeQueryClauses } from "./mongodb-temporal.js"
 import {
@@ -258,10 +262,12 @@ export async function searchKB(
 			model: opts.queryEmbeddingModel,
 			indexName: opts.vectorIndexName,
 			numCandidates,
-			// The score adds the text match to the vector score, so a chunk the
-			// text input finds needs its real vector score, not only the top
-			// maxResults. $rankFusion keeps its own depth.
-			limit: fusionMethod === "scoreFusion" ? fetchLimit * 4 : fetchLimit,
+			// A caller's lower numCandidates holds, down to four times the results.
+			// $rankFusion keeps its own depth.
+			limit:
+				fusionMethod === "scoreFusion"
+					? Math.max(fetchLimit * 4, Math.min(SCORED_BY_MEANING, numCandidates))
+					: fetchLimit,
 			filter: chunkFilter,
 			// Authoritative serving hydrates the full current document from
 			// mongod (the documented default); storedSource may return stale
@@ -287,7 +293,10 @@ export async function searchKB(
 			// document — the compound filter runs against the indexed copy,
 			// which can lag the latest write.
 			...freshnessRevalidationStages(revalidationFilter),
-			{ $limit: fetchLimit * 4 },
+			{
+				$limit:
+					fusionMethod === "scoreFusion" ? SCORED_BY_WORDS : fetchLimit * 4,
+			},
 		]
 		const pipelines = {
 			vector: [

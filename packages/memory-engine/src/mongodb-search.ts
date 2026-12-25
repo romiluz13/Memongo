@@ -8,6 +8,8 @@ import {
 } from "@memongo/lib"
 import {
 	rrfScore,
+	SCORED_BY_MEANING,
+	SCORED_BY_WORDS,
 	similarityWithTextBonusExpression,
 } from "./mongodb-hybrid.js"
 import { resolveChunkProvenance } from "./memory-derivation.js"
@@ -852,13 +854,6 @@ export type FusionSibling = {
 	filter: Document
 	maxResults: number
 }
-
-// A turn's score adds its word match to its similarity, so a turn past the end
-// of the word list loses the match. At four times the results asked for, that
-// end came so early that one turn scored differently in a short answer and a
-// long one. The word list is the longer: common words match most turns.
-const SCORED_BY_MEANING = 500
-const SCORED_BY_WORDS = 2000
 
 type FusionSearchOpts = {
 	maxResults: number

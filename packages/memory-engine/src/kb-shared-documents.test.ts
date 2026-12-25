@@ -437,18 +437,15 @@ describe("identical copies under both refs", () => {
 				})
 				return stageLimits(double.pipelines.at(-1))
 			}
-			const vectorDepth = fusionMethod === "scoreFusion" ? 4 : 1
+			// $scoreFusion reads the configured 200 candidates and 2,000 word
+			// matches either way; $rankFusion's inputs follow the results asked for.
+			const inputs = (results: number) =>
+				fusionMethod === "scoreFusion"
+					? { vector: 200, words: 2000 }
+					: { vector: results, words: results * 4 }
 
-			expect(await limits(false)).toEqual({
-				returned: 4,
-				vector: 4 * vectorDepth,
-				words: 16,
-			})
-			expect(await limits(true)).toEqual({
-				returned: 8,
-				vector: 8 * vectorDepth,
-				words: 32,
-			})
+			expect(await limits(false)).toEqual({ returned: 4, ...inputs(4) })
+			expect(await limits(true)).toEqual({ returned: 8, ...inputs(8) })
 			expect(double.pipelines).toHaveLength(2)
 		},
 	)
