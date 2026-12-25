@@ -854,3 +854,15 @@ A `userId` without an explicit scope or ref now means scope `user`, ref `user:<u
 - A text stored under both refs appears once, as the caller's own. Different texts at one path both appear.
 - A detailed search with `conversationScope` returns no documents, in any scope.
 - Turns, facts, procedures, episodes and graph are unchanged, as are the other scopes, a document search that names no `scope`, relevance explain, and writing, listing, updating and deleting documents.
+
+## Forget and retract
+
+Two new operations, in the bridge, over HTTP (`POST /v1/forget`, `POST /v1/retract`), in `@memongo/client`, MCP and `@memongo/tools`. Nothing changes until you call them.
+
+- **Retract** marks a message, fact or procedure as no longer true. It stops being read and its history stays. Only the ids you name change: summaries and graph rows made from a retracted message stay.
+- **Forget** deletes for good, in two calls. Without a token nothing is deleted and the answer is a preview. The same ids with the preview's token delete them and what the preview marked as going with them. If something changed in between, the call answers 409 and names the ids to preview again.
+- **Which to use.** `/v1/lifecycle/delete` ends one fact or procedure you hold a stable handle for, `/v1/retract` does the same by the ids search shows and also takes messages, and `/v1/forget` erases.
+- **Ids.** Pass them as search results and context lines show them: `events/…`, `event:…`, `structured:type:key`, `procedure:…` (with or without `?scope=…`), and for forget also `quarantine:…` and `episode:…`. Documents (`kb:`), graph ids (`relation:`, `entity:`), `session_chunks/`, `temporal-coverage/` and memory files are refused with a 400, and nothing in that call changes. At most 100 ids.
+- **Owner.** A call acts in one scope and ref. Without a scope it uses `MEMONGO_DEFAULT_SCOPE`, else `agent`. Session and workspace scope need `scopeRef`. An id of another scope is listed as `missing`. A pinned client, tool set or MCP server reaches only its user's memory.
+- **MCP** offers `memongo_retract` by default and `memongo_forget` only with `MEMONGO_MCP_ALLOW_FORGET=1`: one agent can make both calls, so a preview protects nobody from it. **Tools** have forget only with `allowForget: true`. MCP tools now carry annotations (read only, destructive, idempotent).
+- **Limits of forget.** A fact can come back while the message it came from stays, so forget the message too (see `related`). Backups and files on disk are not touched. Copies that could not be settled are listed in `unverified`.

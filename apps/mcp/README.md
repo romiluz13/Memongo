@@ -33,12 +33,14 @@ memongo-mcp
 | `MEMONGO_MCP_ALLOWED_HOSTS` | —                  | Comma-separated extra hostnames the `Host` header (and browser `Origin`) may carry; needed behind reverse proxies. |
 | `MEMONGO_MCP_ADMIN`     | off                     | `1`/`true` also registers admin/benchmark tools (status, jobs, traces, relevance/benchmark suites). |
 | `MEMONGO_MCP_ALIASES`   | off                     | `1`/`true` registers `memongo_recall_messages`. The `memongo_memory_*` and `memongo_import_conversation_history` aliases also require `MEMONGO_MCP_ADMIN=1` and the admin credential over authenticated HTTP. |
+| `MEMONGO_MCP_ALLOW_FORGET` | off                 | `1`/`true` also registers `memongo_forget`, which deletes memories for good. See [Forget and retract](#forget-and-retract). |
 
-By default only the 12 core tools are advertised (`memongo_search`,
+By default only the 13 core tools are advertised (`memongo_search`,
 `memongo_search_detailed`, `memongo_add`, `memongo_write_event`,
 `memongo_write_structured`, `memongo_recall_conversation`,
 `memongo_build_context_bundle`, `memongo_profile`, `memongo_state_unified`,
-`memongo_self_edit`, `memongo_memory_feedback`, `memongo_extract`) so MCP hosts
+`memongo_self_edit`, `memongo_memory_feedback`, `memongo_extract`,
+`memongo_retract`) so MCP hosts
 pay prompt tokens only for the write -> extract -> recall loop. Every tool
 returns `structuredContent` alongside the text serialization of its JSON
 result.
@@ -55,6 +57,12 @@ The MCP `memongo_quarantine_list` tool rejects a provided status outside
 `pending-review`, `promoting`, `promoted`, and `rejected` with `isError: true`
 before calling the API. The HTTP endpoint also rejects an unsupported status
 with `400`. Omit `status` to list all stages; an empty `?status=` is invalid.
+
+## Forget and retract
+
+`memongo_retract` is a core tool: it marks memories as no longer true and keeps their history.
+
+`memongo_forget` deletes memories for good. It is offered only with `MEMONGO_MCP_ALLOW_FORGET=1` and carries `destructiveHint`. The first call returns a preview, the second sends its token. One agent can make both calls, so the preview protects nobody from the agent: set the switch only where an agent may delete. Over HTTP, anyone with a server token gets the tools the switch turned on. Documents, graph ids and memory files are refused. A fact can come back while its message stays. Backups and files on disk are not touched.
 
 ## One user per server
 
