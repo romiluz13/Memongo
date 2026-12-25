@@ -493,3 +493,50 @@ describe("consolidated fact the write guard holds for review", () => {
 		expect(await rows(agentId)).toEqual(before)
 	})
 })
+
+describe("consolidated statement older than the conflicted value", () => {
+	it.each([
+		["retires a fact nobody dated", "undated", "invalidated"],
+		["keeps a fact dated after it", "dated after", "active"],
+	] as const)("%s and finishes the run", async (_, city, state) => {
+		const agentId = `agent-${randomUUID()}`,
+			eventId = await seed(agentId),
+			anHourAgo = new Date(Date.now() - 3_600_000)
+		await db
+			.collection(`${prefix}events`)
+			.updateOne({ eventId }, { $set: { timestamp: anHourAgo } })
+		if (city === "dated after")
+			await db.collection(`${prefix}structured_mem`).updateOne(
+				{ agentId, key: "city" },
+				{
+					$set: {
+						validFrom: new Date(),
+						"provenance.validTimeSource": "stated",
+					},
+				},
+			)
+
+		const result = await consolidateMemory({ db, prefix, agentId, options })
+
+		expect(result).toMatchObject({ eventsProcessed: 1 })
+		expect(
+			await db.collection(`${prefix}consolidation_runs`).findOne({ agentId }),
+		).toMatchObject({ status: "completed" })
+		const actual = await rows(agentId)
+		expect(
+			actual.structured_mem.find((d) => d.key === "moving to Paris"),
+		).toMatchObject({
+			state: "conflicted",
+			value: "The commuter is moving to Rome",
+		})
+		expect(
+			actual.structured_mem_revisions.filter((d) => d.value === body),
+		).toMatchObject([{ validFrom: anHourAgo, sourceEventIds: [eventId] }])
+		expect(actual.structured_mem.find((d) => d.key === "city")).toMatchObject({
+			state,
+		})
+		expect(
+			await consolidateMemory({ db, prefix, agentId, options }),
+		).toMatchObject({ eventsProcessed: 0 })
+	})
+})

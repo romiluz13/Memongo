@@ -799,6 +799,8 @@ export type MemongoQuarantineReviewReceipt = {
 	reviewNotes?: string
 	/** structured_mem document id; promote only. */
 	memoryId?: string
+	/** The statement was filed in history; the current value did not change. */
+	historyOnly?: true
 	/** Rejection recovered a promotion claim; structured memory may remain. */
 	memoryMayRemain?: true
 	/** Audit record id in memory_mutations; absent when the audit write failed. */

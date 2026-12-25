@@ -1104,6 +1104,10 @@ export async function writeStructuredMemory(params: {
 				entry.validFrom && entry.provenance?.validTimeSource === "event"
 					? { validFrom: entry.validFrom }
 					: {}
+			// A reused row takes the date and the event it came from together.
+			const datedSource = eventDate.validFrom
+				? { ...eventDate, sourceEventIds: entry.sourceEventIds ?? [] }
+				: {}
 			const quarantineId =
 				existing && typeof existing.quarantineId === "string"
 					? existing.quarantineId
@@ -1160,7 +1164,7 @@ export async function writeStructuredMemory(params: {
 						$set: {
 							scope,
 							scopeRef,
-							...eventDate,
+							...datedSource,
 							structuredCandidate: {
 								type: entry.type,
 								key: entry.key,
