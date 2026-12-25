@@ -422,6 +422,15 @@ export function createMemongoTools(
 		| { userId: MemongoUserId; allowForget?: boolean }
 		| { userId?: never; allowForget: boolean },
 ): MemongoToolSet {
+	// JavaScript callers pass misspelled keys, which would leave the tools unpinned.
+	const unknown = Object.keys(options ?? {}).find(
+		(key) => key !== "userId" && key !== "allowForget",
+	)
+	if (unknown) {
+		throw new Error(
+			`createMemongoTools: unknown option ${unknown}; the options are userId and allowForget`,
+		)
+	}
 	// Options that name no switch are a lost or misspelled id.
 	const pins = options && ("userId" in options || !("allowForget" in options))
 	const bound = pins ? client.withUser(options.userId as MemongoUserId) : client

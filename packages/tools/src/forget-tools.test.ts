@@ -82,3 +82,25 @@ describe("forget and retract tools", () => {
 		}
 	})
 })
+
+describe("an option createMemongoTools does not know", () => {
+	it.each(["userid", "user_id", "allowforget"])("refuses %s", (key) => {
+		for (const options of [
+			{ [key]: "dana", allowForget: true },
+			{ userId: "dana", [key]: true },
+		]) {
+			expect(() =>
+				createMemongoTools(new MemongoClient(), options as never),
+			).toThrow(key)
+		}
+	})
+
+	it("refuses a userId that is present and undefined", () => {
+		const options = { userId: undefined, allowForget: true } as never
+
+		expect(() => createMemongoTools(new MemongoClient(), options)).toThrow()
+		expect(() =>
+			createMemongoTools(new MemongoClient({ userId: "dana" }), options),
+		).toThrow()
+	})
+})
