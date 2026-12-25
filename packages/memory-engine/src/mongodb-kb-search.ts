@@ -53,7 +53,9 @@ function kbScoreExpression(): Document {
 				$multiply: [
 					KB_TEXT_BONUS_SHARE,
 					{ $subtract: [1, vector] },
-					{ $divide: ["$$text", { $add: ["$$text", KB_TEXT_BONUS_MIDPOINT] }] },
+					{
+						$divide: ["$$words", { $add: ["$$words", KB_TEXT_BONUS_MIDPOINT] }],
+					},
 				],
 			},
 		],
@@ -281,11 +283,11 @@ export async function searchKB(
 				{ $vectorSearch: vsStage },
 				...freshnessRevalidationStages(revalidationFilter),
 			],
-			text: textPipeline,
+			words: textPipeline,
 		}
 		const weights = {
 			vector: KB_FUSION_VECTOR_WEIGHT,
-			text: KB_FUSION_TEXT_WEIGHT,
+			words: KB_FUSION_TEXT_WEIGHT,
 		}
 		// Not minMaxScaler: it scores each hit against the other hits, so the
 		// lowest one is 0 (a lone match always is) and minScore drops it.
