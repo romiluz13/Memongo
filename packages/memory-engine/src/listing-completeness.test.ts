@@ -2,7 +2,7 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { listMemoryFiles, listLegacyMarkdownMemoryFiles } from "./internal.js"
+import { listMemoryFiles } from "./internal.js"
 
 let workspace: string
 beforeEach(async () => {
@@ -15,10 +15,9 @@ afterEach(async () => {
 	await fs.rm(workspace, { recursive: true, force: true })
 })
 
-describe.each([
-	["current", listMemoryFiles],
-	["legacy", listLegacyMarkdownMemoryFiles],
-] as const)("%s listing completeness", (_name, list) => {
+describe("listing completeness", () => {
+	const list = listMemoryFiles
+
 	it("retains the initially absent default-root control", async () => {
 		await expect(list(workspace)).resolves.toEqual([])
 	})

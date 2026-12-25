@@ -123,11 +123,6 @@ export function ensureDir(dir: string): string {
 	return dir
 }
 
-export function normalizeRelPath(value: string): string {
-	const trimmed = value.trim().replace(/^[./]+/, "")
-	return trimmed.replace(/\\/g, "/")
-}
-
 export function normalizeExtraMemoryPaths(
 	workspaceDir: string,
 	extraPaths?: string[],
@@ -144,18 +139,6 @@ export function normalizeExtraMemoryPaths(
 				: path.resolve(workspaceDir, value),
 		)
 	return Array.from(new Set(resolved))
-}
-
-export function isMemoryPath(relPath: string): boolean {
-	const normalized = normalizeRelPath(relPath)
-	if (!normalized) {
-		return false
-	}
-	return normalized.startsWith("memory/")
-}
-
-export function isLegacyMarkdownMemoryPath(relPath: string): boolean {
-	return isMemoryPath(relPath)
 }
 
 function isAllowedMemoryFilePath(
@@ -249,64 +232,6 @@ export async function listMemoryFiles(
 		// Dedup is an optimization, not an enumeration result: a realpath
 		// failure falls back to the raw path (upserts are idempotent by
 		// storage id) instead of failing the whole listing.
-		try {
-			key = await fs.realpath(entry)
-		} catch {}
-		if (seen.has(key)) {
-			continue
-		}
-		seen.add(key)
-		deduped.push(entry)
-	}
-	return deduped
-}
-
-export async function listLegacyMarkdownMemoryFiles(
-	workspaceDir: string,
-	extraPaths?: string[],
-): Promise<string[]> {
-	const result: string[] = []
-	const memoryDir = path.join(workspaceDir, "memory")
-
-	// Only initial default-root absence is optional; recursive failures reject.
-	let dirStat: Stats | undefined
-	try {
-		dirStat = await fs.lstat(memoryDir)
-	} catch (err) {
-		if (!isFileMissingError(err)) {
-			throw err
-		}
-	}
-	if (dirStat && !dirStat.isSymbolicLink() && dirStat.isDirectory()) {
-		await walkDir(memoryDir, result)
-	}
-
-	const normalizedExtraPaths = normalizeExtraMemoryPaths(
-		workspaceDir,
-		extraPaths,
-	)
-	if (normalizedExtraPaths.length > 0) {
-		for (const inputPath of normalizedExtraPaths) {
-			const stat = await fs.lstat(inputPath)
-			if (stat.isSymbolicLink()) {
-				continue
-			}
-			if (stat.isDirectory()) {
-				await walkDir(inputPath, result)
-				continue
-			}
-			if (stat.isFile() && inputPath.endsWith(".md")) {
-				result.push(inputPath)
-			}
-		}
-	}
-	if (result.length <= 1) {
-		return result
-	}
-	const seen = new Set<string>()
-	const deduped: string[] = []
-	for (const entry of result) {
-		let key = entry
 		try {
 			key = await fs.realpath(entry)
 		} catch {}
