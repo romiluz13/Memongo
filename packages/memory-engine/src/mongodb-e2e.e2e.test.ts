@@ -1683,14 +1683,26 @@ describe("E2E v2: health semantics", () => {
 		// though a recent successful chunks run exists (the old now−lastRun
 		// lag would average it away) and even though episodes never ran (the
 		// old classifier hid stranded work behind health-uncertain).
+		const probeEventId = `evt-${randomUUID()}`
 		await eventsCollection(db, TEST_PREFIX).insertOne({
-			eventId: `evt-${randomUUID()}`,
+			eventId: probeEventId,
 			agentId,
 			role: "user",
 			body: "Health status probe",
 			scope: "agent",
 			scopeRef: `agent:${agentId}`,
 			timestamp: new Date(Date.now() - 10 * 60 * 1000),
+		})
+
+		await db.collection(`${TEST_PREFIX}memory_jobs`).insertOne({
+			jobId: `extraction-${probeEventId}`,
+			jobType: "extraction",
+			agentId,
+			status: "failed",
+			attempts: 3,
+			createdAt: new Date(),
+			deadLetterAt: new Date(),
+			metadata: { eventId: probeEventId },
 		})
 
 		await db.collection(`${TEST_PREFIX}ingest_runs`).insertOne({
@@ -1713,15 +1725,6 @@ describe("E2E v2: health semantics", () => {
 				itemsProjected: 1,
 				durationMs: 10,
 				ts: new Date(Date.now() - 10 * 60 * 1000),
-			},
-			{
-				runId: `proj-${randomUUID()}`,
-				agentId,
-				projectionType: "entities",
-				status: "failed",
-				itemsProjected: 0,
-				durationMs: 10,
-				ts: new Date(),
 			},
 			{
 				runId: `proj-${randomUUID()}`,
@@ -1765,19 +1768,24 @@ describe("E2E v2: health semantics", () => {
 		// W16: episodes never ran, but it OWES the old event (no
 		// dreamerProcessedAt) — stranded work is "behind", not "uncertain".
 		expect(status.health.derivedProducts.episodes).toBe("projection-behind")
-		// W16: relations succeeded and owes nothing (no extraction marker on
-		// the event) → ok; structured-promotion/procedures never ran and owe
-		// nothing → healthy idle, the case the old classifier degraded.
-		expect(status.health.derivedProducts.relations).toBe("ok")
-		expect(status.health.derivedProducts["structured-promotion"]).toBe("ok")
-		expect(status.health.derivedProducts.procedures).toBe("ok")
+		// The dead extraction job holds all four lanes it fills, whatever the
+		// recorded runs say.
+		for (const lane of [
+			"relations",
+			"structured-promotion",
+			"procedures",
+		] as const) {
+			expect(status.health.derivedProducts[lane]).toBe(
+				"derived-product-unavailable",
+			)
+		}
 		// W16: activity surface — chunks ran (Date), episodes never did
 		// (null); health no longer keys off this distinction.
 		expect(status.projectionLastRun.chunks).toBeInstanceOf(Date)
 		expect(status.projectionLastRun.episodes).toBeNull()
 		expect(status.projectionLag.chunks).toBeGreaterThanOrEqual(599)
 		expect(status.projectionLag.episodes).toBeGreaterThanOrEqual(599)
-		expect(status.projectionLag.relations).toBeNull()
+		expect(status.projectionLag.relations).toBeGreaterThanOrEqual(0)
 		expect(status.health.overall).toBe("degraded")
 		expect(status.health.diagnostics).toEqual(
 			expect.arrayContaining([
