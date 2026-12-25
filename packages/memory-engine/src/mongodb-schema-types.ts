@@ -1,5 +1,4 @@
 // Schema-layer shared types (P4.3 split from mongodb-schema.ts).
-import type { MemoryMongoDBDeploymentProfile } from "@memongo/lib"
 
 // ---------------------------------------------------------------------------
 // Types

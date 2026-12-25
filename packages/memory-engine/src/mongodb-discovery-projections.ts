@@ -38,7 +38,6 @@ import type {
 	MemoryDiscoveryProjectionEvidence,
 	MemoryDiscoveryProjectionMetadata,
 	MemoryDiscoveryProjectionKind,
-	MemoryDiscoveryProjectionRequest,
 	MemoryDiscoveryProjectionSection,
 	MemorySearchTimeRange,
 } from "./types.js"

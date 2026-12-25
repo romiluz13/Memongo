@@ -8,7 +8,6 @@ import {
 	type MemoryMongoDBRecallProfile,
 	type MemoryScope,
 	applyMongoDbForceUriOverride,
-	createSubsystemLogger,
 	resolveUserPath,
 } from "@memongo/lib"
 import { resolveSearchBudgetLimits } from "./mongodb-search-budget.js"
@@ -19,8 +18,6 @@ import {
 import { INDEX_AUTOEMBED_MODEL } from "./mongodb-schema-search-definitions.js"
 import { bootConfigError } from "./mongodb-boot-errors.js"
 import type { DiagnosticQueryPrivacyMode } from "./mongodb-diagnostic-privacy.js"
-
-const log = createSubsystemLogger("memory:backend-config")
 
 // Known embedding model dimensions for numDimensions validation (F22)
 // Exported for use by embedding-validation guardrails (dimension consistency check).

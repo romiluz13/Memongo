@@ -1,8 +1,6 @@
 // Atlas Search / Vector Search index definitions, readiness, and drift (P4.3 split from mongodb-schema.ts).
 import type { Collection, Db, Document } from "mongodb"
-import { createSubsystemLogger } from "@memongo/lib"
 
-const log = createSubsystemLogger("memory:mongodb:schema")
 import { sortObject } from "./search-utils.js"
 import {
 	reconcileRequiredIndex,
