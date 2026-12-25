@@ -19,11 +19,9 @@ import {
 	quarantineEntryId,
 } from "./mongodb-memory-ids.js"
 import {
-	chunksCollection,
 	entitiesCollection,
 	entityLinksCollection,
 	eventsCollection,
-	kbChunksCollection,
 	memoryEvidenceCollection,
 	memoryQuarantineCollection,
 	mutationsCollection,
@@ -60,8 +58,9 @@ function repeats(field: string, original: string): Document {
 }
 
 /**
- * Text is matched in the caller's scope and ref only: files on disk, and rows
- * that carry no scope (relevance runs among them), are not checked.
+ * Text is matched in the caller's scope and ref only. Documents and memory
+ * files are not read: a key may be barred from them. Files on disk, and rows
+ * that carry no scope (relevance runs among them), are not checked either.
  */
 export async function reportForget(params: {
 	db: Db
@@ -237,34 +236,6 @@ export async function reportForget(params: {
 				},
 				"a pending entry that repeats a forgotten text",
 			)
-
-		// Memory files and knowledge documents are restored by their source, so
-		// the source is what has to change. Message chunks go with their event.
-		for (const [name, collection, filter] of [
-			[
-				"chunks",
-				chunksCollection(db, prefix),
-				{
-					...partition,
-					$or: [{ path: { $lt: "events/" } }, { path: { $gte: "events0" } }],
-				},
-			],
-			[
-				"kb_chunks",
-				kbChunksCollection(db, prefix),
-				// A shared scope holds other agents' documents too.
-				{ scope, scopeRef },
-			],
-		] as const)
-			for (const doc of await scan(collection, filter, ["text"]))
-				relate(
-					{
-						id: `${name}:${String(doc.path ?? doc._id)}`,
-						kind: "document",
-						text: String(doc.text),
-					},
-					"a file or document that repeats a forgotten text",
-				)
 
 		const hits = [...chosen]
 		const uncounted = [

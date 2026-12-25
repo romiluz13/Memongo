@@ -732,7 +732,6 @@ describe.skipIf(!hasAtlasModelKey(process.env.VOYAGE_API_KEY))(
 				const extra = first.related
 					.filter(
 						(row) =>
-							row.kind !== "document" &&
 							row.kind !== "derived" &&
 							row.text.includes(secret.token),
 					)

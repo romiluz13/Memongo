@@ -193,8 +193,10 @@ history is deleted whole, even when other messages also support it: the preview
 shows it, so it can be saved again. In the graph, a row with another source keeps
 only what identifies it; the preview counts those rows and the ones that are
 deleted. Text that only repeats is reported, never deleted, and only rows of the
-caller's scope and ref are read for it: files on disk and rows without a scope
-are not checked.
+caller's scope and ref are read for it. Documents and memory files are not
+checked; remove the text at its source. Files on disk and rows without a scope
+are not checked either. A pending entry is named without its text, which only
+reviewers may read.
 
 ## Writer inventory check (development)
 

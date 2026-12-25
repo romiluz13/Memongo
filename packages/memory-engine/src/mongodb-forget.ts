@@ -52,12 +52,16 @@ export class ForgetStaleError extends Error {
 	}
 }
 
-const shown = ({ id, kind, text, reason }: ForgetItem): ForgetItem => ({
-	id,
-	kind,
-	text,
-	reason,
-})
+// Listing pending entries is for admins only, so a preview does not quote them.
+const shown = ({ id, kind, text, reason }: ForgetItem): ForgetItem =>
+	kind === "quarantine"
+		? {
+				id,
+				kind,
+				text: "",
+				reason: "a pending entry is concerned; reviewers can read it",
+			}
+		: { id, kind, text, reason }
 
 const byId = (a: ForgetItem, b: ForgetItem) => a.id.localeCompare(b.id)
 
@@ -105,7 +109,7 @@ export async function forgetMemories(params: {
 		return {
 			kind: "preview",
 			items: [...plan.items.values()].map(shown).sort(byId),
-			...capped(report.related, report.moreRelated),
+			...capped(report.related.map(shown), report.moreRelated),
 			unverified: report.unverified,
 			missing: plan.missing,
 			token: previewToken(partition, plan.items.values()),
@@ -161,9 +165,9 @@ export async function forgetMemories(params: {
 				forgotten,
 				missing: current.missing,
 				...capped(
-					[...entries.map(shown), ...current.related.values()].filter(
-						(row) => !deleted.has(row.id),
-					),
+					[...entries, ...current.related.values()]
+						.map(shown)
+						.filter((row) => !deleted.has(row.id)),
 				),
 				unverified: [...unverified, ...elsewhereRows(current.elsewhere)],
 			}

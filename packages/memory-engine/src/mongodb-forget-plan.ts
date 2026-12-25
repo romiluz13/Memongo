@@ -23,7 +23,7 @@ import {
 } from "./mongodb-schema.js"
 
 /** The last two are only ever related: no id of theirs can be passed. */
-export type ForgetKind = MemoryId["kind"] | "document" | "derived"
+export type ForgetKind = MemoryId["kind"] | "derived"
 
 export type ForgetItem = {
 	id: string

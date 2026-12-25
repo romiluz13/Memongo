@@ -1181,7 +1181,6 @@ export type MemongoForgetItem = {
 		| "procedure"
 		| "quarantine"
 		| "episode"
-		| "document"
 		| "derived"
 	text: string
 	reason: string

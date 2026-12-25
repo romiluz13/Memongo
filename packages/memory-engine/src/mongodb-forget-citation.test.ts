@@ -96,18 +96,6 @@ describe("history of an unrelated fact", () => {
 describe("a copy that stays is in the preview", () => {
 	it.each([
 		[
-			"a memory-file chunk",
-			"chunks",
-			{ ...OWN, source: "memory", path: "MEMORY.md", text: `Notes. ${BODY}` },
-			"chunks:MEMORY.md",
-		],
-		[
-			"a knowledge chunk",
-			"kb_chunks",
-			{ ...OWN, docId: "d1", path: "kb/d1", text: `Notes. ${BODY}` },
-			"kb_chunks:kb/d1",
-		],
-		[
 			"a fact's context",
 			"structured_mem",
 			{ ...fact("gym", "Goes to the gym"), context: BODY },
@@ -129,6 +117,20 @@ describe("a copy that stays is in the preview", () => {
 		expect(idsOf(shown.related)).toContain(id)
 		expect(idsOf(shown.items)).toEqual(["events/m1"])
 		expect(fake.all(collection).length).toBeGreaterThan(0)
+	})
+
+	it.each([
+		["a memory file", "chunks", { source: "memory", path: "MEMORY.md" }],
+		["a knowledge document", "kb_chunks", { docId: "d1", path: "kb/d1" }],
+	])("but not from %s, which is not read", async (_label, collection, row) => {
+		const fake = forgetFake()
+		await seedMessages(fake, message("m1", BODY))
+		await add(fake, collection, { ...OWN, ...row, text: `Notes. ${BODY}` })
+
+		const { shown } = await forgetAll(fake, ["events/m1"])
+
+		expect(idsOf(shown.related)).toEqual([])
+		expect(fake.findDoc(collection, { path: row.path })).toBeTruthy()
 	})
 
 	it("as unverified, when it has no id: raw query text in recall_traces", async () => {
