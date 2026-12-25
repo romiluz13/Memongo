@@ -182,13 +182,10 @@ describe("MongoDBMemoryManager fenced batch writes (real replica set)", () => {
 			expect(
 				commits().filter((id) => id === transactionOf(eventInsert)),
 			).toHaveLength(1)
-			// The write, the ingest run and the background indexing-cost row each
-			// take the gate once; the last one may land after the call returns.
-			await vi.waitFor(async () =>
-				expect(
-					await readErasureGate({ db, prefix: PREFIX, agentId: agent }),
-				).toMatchObject({ state: "open", epoch: 0, serial: 3 }),
-			)
+			// The write and the ingest run each take the gate once.
+			expect(
+				await readErasureGate({ db, prefix: PREFIX, agentId: agent }),
+			).toMatchObject({ state: "open", epoch: 0, serial: 2 })
 		},
 		TIMEOUT,
 	)
@@ -482,13 +479,10 @@ describe("MongoDBMemoryManager fenced batch writes (real replica set)", () => {
 			expect(commits().filter((id) => eventTransactions.has(id))).toHaveLength(
 				1,
 			)
-			// The write, the ingest run and the background indexing-cost row each
-			// take the gate once; the last one may land after the call returns.
-			await vi.waitFor(async () =>
-				expect(
-					await readErasureGate({ db, prefix: PREFIX, agentId: agent }),
-				).toMatchObject({ state: "open", epoch: 0, serial: 3 }),
-			)
+			// The write and the ingest run each take the gate once.
+			expect(
+				await readErasureGate({ db, prefix: PREFIX, agentId: agent }),
+			).toMatchObject({ state: "open", epoch: 0, serial: 2 })
 		},
 		TIMEOUT,
 	)

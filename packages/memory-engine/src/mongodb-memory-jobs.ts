@@ -525,6 +525,51 @@ export async function withClaimedMemoryJobEffectBatch<T>(params: {
 	})
 }
 
+/** withClaimedMemoryJobEffectBatch for a group: every lease holds, or nothing commits. */
+export async function withClaimedMemoryJobGroupEffectBatch<T>(params: {
+	db: Db
+	prefix: string
+	token: AdmissionToken
+	agentId: string
+	jobs: Array<Pick<ClaimedMemoryJob, "jobId" | "leaseOwner" | "leaseToken">>
+	fn: (session: ClientSession) => Promise<T>
+}): Promise<T> {
+	return withFencedWrite({
+		db: params.db,
+		prefix: params.prefix,
+		token: params.token,
+		fn: async (session) => {
+			const ownership = await memoryJobsCollection(
+				params.db,
+				params.prefix,
+			).updateMany(
+				{
+					agentId: params.agentId,
+					status: "running",
+					leaseExpiresAt: { $gt: new Date() },
+					admissionEpoch: params.token.epoch,
+					$or: params.jobs.map(({ jobId, leaseOwner, leaseToken }) => ({
+						jobId,
+						leaseOwner,
+						leaseToken,
+					})),
+				},
+				{
+					$inc: { effectFenceSerial: 1 },
+					$currentDate: { effectFenceAt: true },
+				},
+				{ session },
+			)
+			if (ownership.matchedCount !== params.jobs.length) {
+				throw new MemoryJobOwnershipLostError(
+					params.jobs.map((job) => job.jobId).join(", "),
+				)
+			}
+			return params.fn(session)
+		},
+	})
+}
+
 /**
  * Upgrade a legacy claimed row that predates admissionEpoch. The trusted gate
  * capture happens before event/provider reads, and this transaction binds

@@ -12,6 +12,10 @@ vi.mock("./mongodb-conversation-recall.js", async () =>
 		await import("./test-helpers/manager-test-kit.js")
 	).conversationRecallModuleMock(),
 )
+vi.mock("./mongodb-cost-ledger.js", async (importOriginal) => ({
+	...(await importOriginal<typeof import("./mongodb-cost-ledger.js")>()),
+	recordEmbeddingSpendInSession: vi.fn(async () => {}),
+}))
 vi.mock("./mongodb-ops.js", async () =>
 	(await import("./test-helpers/manager-test-kit.js")).opsModuleMock(),
 )

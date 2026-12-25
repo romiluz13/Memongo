@@ -910,10 +910,21 @@ Two new operations, in the bridge, over HTTP (`POST /v1/forget`, `POST /v1/retra
 `writeConversationEvent` commits the message, its search chunk, its extraction job and its run rows together. The batch write does the same for its events.
 
 - **A write that fails leaves nothing behind.** Before, a failed chunk write left the message stored without its chunk, answered `chunkCreated: false`, and the repair pass added the chunk later. Now the write fails and nothing is stored. Retry it; with an idempotency key the retry stores it once.
-- **A failed run row or lane count fails the write too.** Before, the message stayed and the row was lost.
+- **A failed run row, lane count or indexing cost row fails the write too.** Before, the message stayed and the row was lost.
 - **A batch with a failing chunk, job or run row** reports every event of that attempt as `WRITE_ERROR` and stores none of them. The ingest run is still recorded after the commit, and its failure does not fail the batch.
 - **A new extraction job is claimable as soon as it is committed.** New writes set no `stagedAt` on the job and no `extractionJobPendingAt` on the event. The repair pass still releases what an older version staged.
 - **Internal entry point.** `clearEventExtractionJobPendingBatch` is gone: writes no longer set the marker it cleared.
 - **`projection_runs`.** A write records an `ok` chunks run only. `failed` chunks runs come from the repair pass.
 - **Telemetry.** A write no longer adds a `projection-run` document to `memory_telemetry`: a retained time-series sink refuses writes inside a transaction. The `projection_runs` row holds the same figures.
 - **A search barrier** can no longer report `projection-failed` for a new write, only for the replay of a message stored without its chunk.
+
+## Extraction jobs run in groups
+
+When no extraction model is configured (the default, or `MEMONGO_EXTRACTION_LLM=off`), the worker claims up to 20 due extraction jobs of one agent and commits their graph rows, derived memory and completion in one transaction. The stored rows are the same as before.
+
+- **A job that waits alone runs at once.** Nothing waits for a group to fill.
+- **A group that fails stores nothing**, and its jobs then run one by one, so one bad message does not hold back the others. A job on its second or later attempt always runs alone.
+- **One group of an agent at a time** in one process. Groups of different agents run side by side.
+- **`MEMONGO_JOB_WORKER_CONCURRENCY`** (default 3) has no effect without a model. With a model configured, jobs run as before: each in its own transactions, that many side by side, because a job there reads what earlier jobs stored (duplicate facts, contradictions, typed relations).
+- **A live write of the same agent** can wait for one group's commit: under 0.2 s for 20 messages in a prototype on a laptop.
+

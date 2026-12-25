@@ -3,8 +3,7 @@
 // stateful Mongo fake, which restores every collection when a transaction body
 // throws.
 import type { ClientSession } from "mongodb"
-import { beforeEach, describe, expect, it, vi } from "vitest"
-import { recordEmbeddingSpend } from "./mongodb-cost-ledger.js"
+import { describe, expect, it, vi } from "vitest"
 import { MongoDBMemoryManager } from "./mongodb-manager.js"
 import type { MongoDBManagerHost } from "./mongodb-manager-host.js"
 import { MongoDBManagerSyncOps } from "./mongodb-manager-sync.js"
@@ -15,11 +14,6 @@ import {
 	captureManagerPrototype,
 } from "./test-helpers/manager-test-kit.js"
 import { createStatefulMongoFake } from "./test-helpers/stateful-mongo-fake.js"
-
-vi.mock("./mongodb-cost-ledger.js", async (importOriginal) => ({
-	...(await importOriginal<typeof import("./mongodb-cost-ledger.js")>()),
-	recordEmbeddingSpend: vi.fn(async () => {}),
-}))
 
 captureManagerPrototype(MongoDBMemoryManager)
 
@@ -55,10 +49,6 @@ const MESSAGE = {
 	sessionId: "s-1",
 }
 
-beforeEach(() => {
-	vi.clearAllMocks()
-})
-
 describe("writeConversationEvent in one transaction", () => {
 	it("commits the event, its chunk, its job and its run rows together", async () => {
 		const { fake, manager, transaction } = setup()
@@ -91,6 +81,9 @@ describe("writeConversationEvent in one transaction", () => {
 		expect(fake.all("lane_coverage")).toMatchObject([
 			{ lanes: { "raw-window": { count: 1 }, hybrid: { count: 1 } } },
 		])
+		expect(fake.all("memory_cost_ledger")).toMatchObject([
+			{ kind: "indexing", embedUnits: 1 },
+		])
 	})
 })
 
@@ -101,6 +94,7 @@ const WRITTEN_COLLECTIONS = [
 	"projection_runs",
 	"ingest_runs",
 	"lane_coverage",
+	"memory_cost_ledger",
 ]
 
 function stored(fake: ReturnType<typeof createStatefulMongoFake>) {
@@ -116,6 +110,7 @@ describe("a write that fails leaves nothing behind", () => {
 		{ collection: "projection_runs", method: "insertOne" },
 		{ collection: "lane_coverage", method: "updateOne" },
 		{ collection: "ingest_runs", method: "insertOne" },
+		{ collection: "memory_cost_ledger", method: "updateOne" },
 	])("when the $collection write fails", async ({ collection, method }) => {
 		const { fake, manager, wake, contexts, chunkCount } = setup()
 		fake.injectFailure({
@@ -130,7 +125,6 @@ describe("a write that fails leaves nothing behind", () => {
 
 		expect(stored(fake)).toEqual([])
 		expect(wake).not.toHaveBeenCalled()
-		expect(recordEmbeddingSpend).not.toHaveBeenCalled()
 		expect(contexts.size).toBe(0)
 		expect(chunkCount()).toBe(0)
 	})
@@ -173,7 +167,7 @@ describe("what follows the commit", () => {
 
 		expect(chunkCount()).toBe(1)
 		expect(wake).toHaveBeenCalledTimes(1)
-		expect(recordEmbeddingSpend).toHaveBeenCalledTimes(1)
+		expect(fake.all("memory_cost_ledger")).toMatchObject([{ embedUnits: 1 }])
 		expect(fake.all("events")).toHaveLength(1)
 		expect(fake.all("ingest_runs")).toHaveLength(1)
 	})
@@ -254,6 +248,7 @@ describe("writeConversationEventsBatch", () => {
 		// The ingest run summarizes every round, so it follows.
 		expect(transaction).toHaveBeenCalledTimes(2)
 		expect(fake.all("chunks")).toHaveLength(2)
+		expect(fake.all("memory_cost_ledger")).toMatchObject([{ embedUnits: 2 }])
 		expect(fake.all("memory_jobs").map((job) => job.stagedAt)).toEqual([
 			undefined,
 			undefined,
