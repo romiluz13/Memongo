@@ -1096,6 +1096,12 @@ export async function writeStructuredMemory(params: {
 					...(params.session ? { session: params.session } : {}),
 				},
 			)
+			// Review reads this field as the date of the source event, so a date the
+			// caller stated is not written here.
+			const eventDate =
+				entry.validFrom && entry.provenance?.validTimeSource === "event"
+					? { validFrom: entry.validFrom }
+					: {}
 			const quarantineId =
 				existing && typeof existing.quarantineId === "string"
 					? existing.quarantineId
@@ -1135,6 +1141,7 @@ export async function writeStructuredMemory(params: {
 						matchedPatterns: verdict.matchedPatterns,
 						status: "pending-review",
 						createdAt: new Date(),
+						...eventDate,
 						...(entry.sourceEventIds
 							? { sourceEventIds: entry.sourceEventIds }
 							: {}),
@@ -1151,6 +1158,7 @@ export async function writeStructuredMemory(params: {
 						$set: {
 							scope,
 							scopeRef,
+							...eventDate,
 							structuredCandidate: {
 								type: entry.type,
 								key: entry.key,
