@@ -854,10 +854,11 @@ export type FusionSibling = {
 }
 
 // A turn's score adds its word match to its similarity, so a turn past the end
-// of the word list loses the match. The list is this long for every request:
-// at four times the results asked for, one turn scored differently in a short
-// answer and a long one. Four times the 100 results a search may ask for fits.
-const SCORE_INPUT_DEPTH = 500
+// of the word list loses the match. The lists do not grow with the results asked
+// for, or one turn would score differently in a short answer and a long one.
+// The word list is the longer: a question's common words match most turns.
+const SCORED_BY_MEANING = 500
+const SCORED_BY_WORDS = 2000
 
 type FusionSearchOpts = {
 	maxResults: number
@@ -946,7 +947,7 @@ async function chunkFusionSearch(
 			// Never more than the caller lets the search examine.
 			limit: Math.max(
 				subLane.maxResults * 4,
-				kind === "scoreFusion" ? Math.min(SCORE_INPUT_DEPTH, numCandidates) : 0,
+				kind === "scoreFusion" ? Math.min(SCORED_BY_MEANING, numCandidates) : 0,
 			),
 			filter: subLane.filter,
 			// Authoritative results always hydrate the full current document from
@@ -995,7 +996,7 @@ async function chunkFusionSearch(
 			...freshnessRevalidationStages(subLane.filter),
 			{
 				$limit:
-					kind === "scoreFusion" ? SCORE_INPUT_DEPTH : subLane.maxResults * 4,
+					kind === "scoreFusion" ? SCORED_BY_WORDS : subLane.maxResults * 4,
 			},
 		]
 		weights[subLane.vectorName] = opts.vectorWeight

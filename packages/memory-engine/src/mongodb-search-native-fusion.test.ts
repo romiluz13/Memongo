@@ -429,10 +429,12 @@ describe("planner chunk sub-lanes fuse natively (#112)", () => {
 			expect(JSON.stringify(bridgeFilter)).toContain('"active"')
 			expect(JSON.stringify(bridgeFilter)).not.toContain('"$ne":"deleted"')
 			expect(JSON.stringify(inputs.bridgeText)).toContain('"active"')
-			const depth = fusionMethod === "scoreFusion" ? [500, 500] : [40, 12]
+			const depth =
+				fusionMethod === "scoreFusion" ? [500, 500, 2000] : [40, 12, 40]
 			expect([
 				inputs.vector[0].$vectorSearch.limit,
 				inputs.bridgeVector[0].$vectorSearch.limit,
+				inputs.text.at(-1).$limit,
 			]).toEqual(depth)
 			// The output cap is the sum of the sub-lanes' own caps.
 			expect(chunks[0]?.find((stage) => stage.$limit != null)?.$limit).toBe(13)
