@@ -187,7 +187,8 @@ The exported `projectChunksFromEvents` repair helper accepts an optional origina
 ## Forget
 
 `manager.forget` first shows what would go, then deletes it with the token of
-that preview. A fact or procedure that a forgotten message touched loses its
+that preview. Without a scope, forget and retract resolve it and its ref as a
+write does. A fact or procedure that a forgotten message touched loses its
 whole history. Text that only repeats is reported, never deleted, and only rows
 of the caller's scope and ref are read for it: files on disk and rows without a
 scope are not checked. A value saved with no source over a forgotten message's

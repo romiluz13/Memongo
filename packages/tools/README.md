@@ -47,7 +47,7 @@ Without a pin the model chooses the owner arguments, and a `userId` argument is 
 const tools = createMemongoTools(client, { userId: "dana", allowForget: true })
 ```
 
-The first `memongo_forget` call returns a preview and deletes nothing; the second sends its token. One model can make both calls, so the preview does not protect you from the model: turn it on only where a model may delete. Pinned tools reach only that user's memory. Documents, graph ids and memory files are refused. A fact can come back while its message stays. Backups and files on disk are not touched.
+The first `memongo_forget` call returns a preview and deletes nothing; the second sends its token. One model can make both calls, so the preview does not protect you from the model: turn it on only where a model may delete. Pinned tools reach only that user's memory. A write returns the bare event id: put `events/` in front of it. Documents, `conversation:` locators, graph ids and memory files are refused. A fact can come back while its message stays. Backups and files on disk are not touched.
 
 ## Middleware behavior
 

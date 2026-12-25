@@ -61,13 +61,13 @@ This addresses memory; it authenticates nobody. Give a user's own process an API
 await memongo.retract({ ids }) // no longer true, history stays
 
 const preview = await memongo.forget({ ids }) // deletes nothing
-if (preview.kind === "preview") {
+if (preview.kind === "preview" && preview.items.length > 0) {
 	// show preview.items and preview.related to the user first
 	await memongo.forget({ ids, token: preview.token }) // deletes for good
 }
 ```
 
-`ids` are the ids search results and context lines show (messages, facts, procedures; forget also takes quarantined entries and episodes). Documents, graph ids and memory files are refused. Name the `scope` and `scopeRef` the memory is in, or the ids come back in `missing`; a pinned client does this itself. A stale token throws with status 409: preview again. A fact can come back while its message stays. Backups and files on disk are not touched.
+`ids` are the ids search results and context lines show (messages, facts, procedures; forget also takes quarantined entries and episodes). A write returns the bare event id: put `events/` in front of it. Documents, `conversation:` locators, graph ids and memory files are refused. Name the `scope` and `scopeRef` the memory is in, or the ids come back in `missing`; a pinned client does this itself. A stale token throws with status 409 and the error's `ids` to preview again. A fact can come back while its message stays. Backups and files on disk are not touched.
 
 To end one fact or procedure you hold a handle for, `deleteLifecycleItem` also works; `retract` does it by search id and `forget` erases.
 
