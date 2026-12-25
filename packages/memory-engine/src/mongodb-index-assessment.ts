@@ -158,9 +158,17 @@ export function assessRequiredIndex(
 		)
 	}
 	const details = (rawStatusDetail ?? []) as HostStatusDetail[]
-	const hostStatuses = details.flatMap((host) =>
-		[host.status, host.mainIndex?.status, host.stagedIndex?.status].map(upper),
-	)
+	// While an updated definition builds, mongot can report the index being
+	// replaced as STALE for a few seconds. That is not a stopped index.
+	const hostStatuses = details.flatMap((host) => {
+		const main = upper(host.mainIndex?.status)
+		const replaced = host.stagedIndex && main === "STALE"
+		return [
+			upper(host.status),
+			replaced ? "" : main,
+			upper(host.stagedIndex?.status),
+		]
+	})
 	if (status === "FAILED" || hostStatuses.includes("FAILED")) {
 		return terminal(
 			"index-failed",

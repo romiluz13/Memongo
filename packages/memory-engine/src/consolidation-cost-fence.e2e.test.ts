@@ -306,7 +306,10 @@ describe("consolidation cost original admission", () => {
 			expect(outcome.error).toBe(failure)
 			expect(ledger).toEqual([])
 			expect(event?.dreamerProcessedAt).toBeUndefined()
-			expect(run?.status).toBe("running")
+			// A run that fails outside the per-candidate handlers is recorded
+			// failed at once, so its gate is reclaimable (#118).
+			expect(run).toMatchObject({ status: "failed", error: failure.message })
+			expect(run).not.toHaveProperty("leaseToken")
 			expect(gate?.serial).toBe(3)
 		} finally {
 			spy.mockRestore()

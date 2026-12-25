@@ -301,6 +301,7 @@ it.each([
 	const e = await seed()
 	vector(e.agentId, e.old)
 	let hit = false
+	const fault = new Error(`owned ${kind} fault`)
 	if (kind === "cache") {
 		const original = Collection.prototype.deleteMany
 		vi.spyOn(Collection.prototype, "deleteMany").mockImplementation(
@@ -313,7 +314,7 @@ it.each([
 					options?.session
 				) {
 					hit = true
-					throw new Error("owned cache fault")
+					throw fault
 				}
 				return result
 			},
@@ -330,16 +331,22 @@ it.each([
 					options?.session
 				) {
 					hit = true
-					throw new Error("owned audit fault")
+					throw fault
 				}
 				return result
 			},
 		)
 	}
-	expect((await run(e.agentId)).factsPruned).toBe(0)
+	// A failed retirement fails the run and rethrows (#118).
+	await expect(run(e.agentId)).rejects.toBe(fault)
 	expect(hit).toBe(true)
 	expect(await col.findOne({ _id: e.old._id })).toEqual(e.old)
 	await noRetirement(e.agentId)
+	expect(
+		await db
+			.collection(`${prefix}consolidation_runs`)
+			.findOne({ agentId: e.agentId }),
+	).toMatchObject({ status: "failed", error: fault.message, factsPruned: 0 })
 })
 
 it.each([

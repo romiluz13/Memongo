@@ -1,7 +1,6 @@
 /**
  * C-1 stage 2: session-scoped turn recall. Opt-in through
- * `MEMONGO_SESSION_TURN_RECALL=enabled`; unset, nothing here runs and the
- * session cap keeps its original order.
+ * `MEMONGO_SESSION_TURN_RECALL=enabled`; unset, nothing here runs.
  */
 
 import { createHash } from "node:crypto"

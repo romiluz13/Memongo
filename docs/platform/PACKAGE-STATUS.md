@@ -21,7 +21,7 @@ Use this table to decide whether something belongs in the public product story.
 | Surface | Status | Notes |
 |---|---|---|
 | `packages/lib` | supported | Runtime utilities used by publishable packages |
-| `docker/mongodb` | supported | Local MongoDB and Atlas Local Preview validation stacks |
+| `docker/mongodb` | supported | Local MongoDB and Atlas Local validation stacks |
 | `scripts/proof-pack.ts` | supported | API contract and operator proof lane |
 | `scripts/check-publishability.ts` | supported | npm/tarball/install validation |
 | `scripts/check-mongodb-runtime-parity.ts` | supported | MongoDB runtime compatibility check |

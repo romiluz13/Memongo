@@ -1,6 +1,6 @@
 {
 	"name": "@memongo/api",
-	"version": "2.3.0",
+	"version": "3.0.0",
 	"private": true,
 	"type": "module",
 	"description": "HTTP API server for the Memongo memory platform",
@@ -13,16 +13,16 @@
 		"test": "vitest run src"
 	},
 	"dependencies": {
-		"@hono/node-server": "^1.19.17",
+		"@hono/node-server": "^1.19.20",
 		"@memongo/lib": "workspace:*",
 		"@memongo/memory-bridge": "workspace:*",
-		"hono": "^4.13.2",
+		"hono": "^4.13.28",
 		"tsx": "^4.23.12",
 		"zod": "^3.25.0"
 	},
 	"devDependencies": {
 		"@types/node": "^22.20.1",
 		"typescript": "^5.8.0",
-		"vitest": "^4.1.10"
+		"vitest": "^4.1.12"
 	}
 }

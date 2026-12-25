@@ -1288,6 +1288,11 @@ export class MemongoClient {
 	}): Promise<{
 		upserted: boolean
 		id: string
+		/**
+		 * True when the value was older than the current one: it is in history and
+		 * the current value did not change.
+		 */
+		historyOnly?: boolean
 		/** C-008: true when the write was quarantined pending human review. */
 		quarantined?: boolean
 		/** C-008: matched injection-pattern ids, present iff quarantined. */

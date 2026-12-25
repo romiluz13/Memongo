@@ -111,24 +111,215 @@ describe("mongodb-derived-memory", () => {
 		vi.clearAllMocks()
 	})
 
-	it("promotes crisis-like user statements into active critical structured facts", () => {
-		const candidates = extractStructuredCandidatesFromEvent({
-			eventId: "evt-1",
+	function extract(
+		role: "user" | "assistant" | "system" | "tool",
+		body: string,
+	) {
+		return extractStructuredCandidatesFromEvent({
+			eventId: "evt-rule",
 			agentId: "agent-1",
-			role: "user",
-			body: "Remember this: there is war in Israel right now and it is critical context.",
+			role,
+			body,
 			timestamp: new Date("2026-03-21T10:00:00Z"),
 			scope: "agent",
 			scopeRef: "agent:agent-1",
 		})
+	}
 
-		const activeContext = candidates.find(
-			(candidate) => candidate.salience === "critical",
+	it.each([
+		["assistant", "remember to check the weather"],
+		["assistant", "Remember this: the launch codeword is X."],
+		["user", "remember to check the weather"],
+		["user", "It is important to check the weather before we leave."],
+		["user", "I want to remember that trip."],
+		["user", "attack"],
+		["user", "We looked for shelter from the rain."],
+		["assistant", "There is war and an outage right now."],
+		["assistant", "I prefer tabs over spaces."],
+		["assistant", "We decided to use Bun."],
+		["assistant", "We are building a search index."],
+		["user", "Decision-making is hard for her."],
+		["user", "It is a decision for themselves to make."],
+		["user", "Can you help me with my project?"],
+		["user", "The project needs a new logo."],
+		["user", "We decided yes."],
+		["user", "I like it."],
+		["user", "Project: ..."],
+	] as const)("stores nothing from a %s message %j", (role, body) => {
+		expect(extract(role, body)).toEqual([])
+	})
+
+	it.each([
+		["Remember this: the launch codeword is X.", "the launch codeword is X."],
+		[
+			"Please remember that my flight is on Friday. Also, what should I pack?",
+			"my flight is on Friday.",
+		],
+		[
+			"Note: the gate code is 4821\nNow help me write a poem.",
+			"the gate code is 4821",
+		],
+		["Keep in mind that Dr. Cohen is my dentist.", "Dr. Cohen is my dentist."],
+		["Remember this:\n1. water the plants", "1. water the plants"],
+	])("stores one sentence of the explicit instruction %j", (body, value) => {
+		expect(extract("user", body)).toEqual([
+			expect.objectContaining({
+				type: "fact",
+				value,
+				promotionReason: "explicit-remember-instruction",
+			}),
+		])
+	})
+
+	it.each([
+		"my doctor is at St. Mary's hospital in Boston.",
+		"I live in the U.S. and work remotely.",
+		"I moved from the U.S. Virgin Islands.",
+		"the meeting is at 5 p.m. on Friday.",
+		"my flight leaves at 9 a.m. Monday.",
+		"my editor is J. Smith from Haifa.",
+		"I live at No. 5 Herzl Street.",
+		"I work at Acme Inc. Europe.",
+		"my budget is approx. 500 dollars",
+		"Gen. Smith is my boss.",
+		"I am Capt. Jones.",
+		"my address is 5 Oak Ave. Boston.",
+		"my advisor is Assoc. Professor Levi.",
+		"Dr. So is my dentist.",
+		"the match is Israel vs. The Netherlands.",
+		"I use Yahoo! Mail for work.",
+	])("keeps the whole statement past an abbreviation: %j", (value) => {
+		expect(extract("user", `Remember that ${value}`)).toEqual([
+			expect.objectContaining({ type: "fact", value }),
+		])
+	})
+
+	it.each([
+		["I moved to Oslo. The weather is nice.", "I moved to Oslo."],
+		["I'm vegetarian. Password for the wifi is hunter2.", "I'm vegetarian."],
+		["my flight is LY 315. Dana has cancer.", "my flight is LY 315."],
+		["Я живу в городе. Погода хорошая.", "Я живу в городе."],
+		["j'habite en ville. Demain il pleut.", "j'habite en ville."],
+		["my boss is Dana. She is kind.", "my boss is Dana."],
+		["אני גר בחיפה. מה נשמע?", "אני גר בחיפה."],
+		["I moved to Oslo! the weather is nice.", "I moved to Oslo!"],
+		['my cat is Mitzi. "The boss" is her nickname.', "my cat is Mitzi."],
+		["\n1. Buy milk\n2. Call mom", "1. Buy milk"],
+	])("still ends the statement of %j at %j", (rest, value) => {
+		expect(extract("user", `Remember that ${rest}`)).toEqual([
+			expect.objectContaining({ type: "fact", value }),
+		])
+	})
+
+	it.each([
+		[
+			"Remember my wife is allergic to peanuts.",
+			"my wife is allergic to peanuts.",
+		],
+		["Remember I am allergic to peanuts", "I am allergic to peanuts"],
+		["Please remember my flight is LY 315.", "my flight is LY 315."],
+		["Remember, I'm vegetarian.", "I'm vegetarian."],
+		["Remember the time zone is UTC+3.", "the time zone is UTC+3."],
+		[
+			"remember i am allergic to peanuts. what can i eat?",
+			"i am allergic to peanuts. what can i eat?",
+		],
+		["Remember my allergies:\n\npeanuts", "my allergies: peanuts"],
+		[
+			"Remember the following:\n- the door code is 4412",
+			"the following: - the door code is 4412",
+		],
+	])("stores the bare instruction %j", (body, value) => {
+		expect(extract("user", body)).toEqual([
+			expect.objectContaining({
+				type: "fact",
+				value,
+				promotionReason: "explicit-remember-instruction",
+			}),
+		])
+	})
+
+	it.each([
+		"Remember when we went to Rome?",
+		"Remember the time we went to Rome",
+		"Remember how we fixed it",
+		"Remember what I said about Dana",
+		"Remember our trip to Rome?",
+		"Remember me?",
+		"note that. ok",
+		"Note your answer in JSON.",
+		"Keep in mind the budget is 500.",
+		"I remember my first car",
+		"Do you remember my name?",
+		"remember to buy milk",
+		"Remember not to call before nine",
+		"Notes from the meeting were long.",
+		"Remember-me checkbox is broken.",
+	])("stores nothing from %j", (body) => {
+		expect(extract("user", body)).toEqual([])
+	})
+
+	it.each([
+		["decision", "Decision: use Bun for builds.", "use Bun for builds."],
+		["decision", "Key decisions so far: ship on Friday.", "ship on Friday."],
+		["decision", "We decided to use Bun.", "to use Bun."],
+		["preference", "I prefer tea.", "tea."],
+		["project", "Project: Memongo", "Memongo"],
+		["project", "The repo is at github.com/acme/app", "github.com/acme/app"],
+		["fact", "Remember this: 4821.", "4821."],
+		["fact", "Remember this: 我喜欢喝茶", "我喜欢喝茶"],
+		["project", "I'm building a search index.", "a search index."],
+		["project", "My project is a billing rewrite.", "a billing rewrite."],
+		[
+			"project",
+			"The project called Project Atlas ships soon.",
+			"Project Atlas ships soon.",
+		],
+		["project", "Project: the billing rewrite.", "the billing rewrite."],
+	])("captures a %s from %j", (type, body, value) => {
+		expect(extract("user", body)).toContainEqual(
+			expect.objectContaining({ type, value }),
 		)
-		expect(activeContext).toBeTruthy()
-		expect(activeContext?.type).toBe("fact")
-		expect(activeContext?.temporalScope).toBe("ongoing")
-		expect(activeContext?.sourceEventIds).toEqual(["evt-1"])
+	})
+
+	it.each([
+		["preference", "Honestly I prefer window seats. Book me one."],
+		["project", "We are building a search index. Can you help?"],
+		["decision", "We decided to use Bun. What next?"],
+	])("keeps only the sentence that states the %s", (type, body) => {
+		const [candidate, ...rest] = extract("user", body)
+		expect(rest).toEqual([])
+		expect(candidate?.type).toBe(type)
+		expect(candidate?.value).not.toMatch(/Book me|Can you|What next/)
+	})
+
+	it("does not take the next sentence into a preference", () => {
+		expect(extract("user", "I love pizza. Dana has cancer.")).toEqual([
+			expect.objectContaining({ type: "preference", value: "pizza." }),
+		])
+	})
+
+	it("keeps a title that is also a sentence opener", () => {
+		expect(extract("user", "I love Dr. Who.")).toEqual([
+			expect.objectContaining({ type: "preference", value: "Dr. Who." }),
+		])
+	})
+
+	it.each([
+		"my address is 12 Main Street, apt. B, Boston.",
+		"I work at the dept. North wing.",
+		"my mgr. Dana is away until May.",
+	])("keeps a statement whole across a lowercase abbreviation: %s", (body) => {
+		expect(extract("user", `Remember that ${body}`)).toEqual([
+			expect.objectContaining({ type: "fact", value: body }),
+		])
+	})
+
+	it("bounds the value of a statement that has no sentence end", () => {
+		const words = Array.from({ length: 1100 }, (_, i) => `item${i}`).join(" ")
+		const [candidate] = extract("user", `I prefer ${words}`)
+		expect(candidate?.value.length).toBeLessThanOrEqual(700)
+		expect(words.startsWith(`${candidate?.value} `)).toBe(true)
 	})
 
 	it("stamps candidate valid-time from the event timestamp (#32), not the write clock", () => {
@@ -820,8 +1011,20 @@ describe("mongodb-derived-memory", () => {
 				writtenKeys.has(String(filter.key)) ? { key: filter.key } : null,
 			),
 		})
+		// The second candidate, a preference, promotes on one supporting event.
+		const support = {
+			eventId: "evt-support",
+			body: "I prefer morning deploys.",
+			timestamp: new Date("2026-03-20T10:00:00Z"),
+			role: "user",
+		}
 		const db = createMockDb({
 			test_structured_mem: structured,
+			test_events: createMockCollection({
+				...searchProposes([support]),
+				findOne: vi.fn(async () => support),
+				find: vi.fn(() => ({ toArray: vi.fn(async () => [support]) })),
+			}),
 			test_procedures: createMockCollection(),
 		})
 		const failure = new Error("second candidate failed")
@@ -840,7 +1043,7 @@ describe("mongodb-derived-memory", () => {
 			eventId: "evt-partial-candidates",
 			agentId: "agent-1",
 			role: "user" as const,
-			body: "Remember this: the launch blocker is active right now.",
+			body: "Remember this: the launch is blocked. I prefer morning deploys.",
 			timestamp: new Date("2026-03-21T10:00:00Z"),
 			scope: "agent" as const,
 			scopeRef: "agent:agent-1",

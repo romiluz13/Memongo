@@ -1,6 +1,6 @@
 {
 	"name": "@memongo/memory-engine",
-	"version": "2.3.0",
+	"version": "3.0.0",
 	"description": "MongoDB-native memory engine: embeddings, graph, episodes, search, knowledge base, reasoning chains, novelty detection, consolidation, analytics",
 	"type": "module",
 	"engines": {
@@ -47,14 +47,14 @@
 		"prepublishOnly": "bun run build"
 	},
 	"dependencies": {
-		"@memongo/lib": "^2.3.0",
+		"@memongo/lib": "^3.0.0",
 		"chokidar": "^4.0.3",
-		"mongodb": "^7.7.0"
+		"mongodb": "^7.10.1"
 	},
 	"devDependencies": {
 		"@types/node": "^22.20.1",
 		"typescript": "^5.8.0",
-		"vitest": "^4.1.10"
+		"vitest": "^4.1.12"
 	},
 	"homepage": "https://github.com/romiluz13/memongo#readme",
 	"bugs": {

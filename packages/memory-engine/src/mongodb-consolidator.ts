@@ -37,6 +37,12 @@ import {
 } from "./mongodb-search-budget.js"
 import { toTypedSearchError } from "./search-outcomes.js"
 import {
+	clipStatement,
+	opensWithQuestion,
+	saysSomething,
+	splitStatements,
+} from "./statement-text.js"
+import {
 	attachCommitReport,
 	type CommitState,
 } from "./mongodb-commit-report.js"
@@ -50,7 +56,6 @@ import {
 import { DURABLE_JOB_WRITE_CONCERN } from "./mongodb-memory-jobs.js"
 import { scanNovelty } from "./mongodb-novelty.js"
 import { resolveConsolidationMaxEvents } from "./mongodb-consolidation-options.js"
-import { traceReasoningChain } from "./mongodb-reasoning-chain.js"
 import { computeImportanceDecay } from "./mongodb-trust.js"
 import {
 	eventsCollection,
@@ -103,6 +108,7 @@ import {
 	MemoryLifecycleConflictError,
 	MemoryQuarantinedWriteError,
 	structuredEntryFromDoc,
+	structuredEntryInjectionText,
 	type StructuredMemoryType,
 } from "./mongodb-structured-memory.js"
 import {
@@ -258,6 +264,27 @@ export function matchPatterns(body: string): PatternMatch | null {
 
 const SIMILARITY_THRESHOLD_NOOP = 0.85
 const SIMILARITY_THRESHOLD_PRUNE = 0.92
+
+/**
+ * What a user message states outright: its first sentence, when a category
+ * pattern opens it (after at most "please", "I", "we" or "I have") and it is
+ * not a question. Callers pass user messages only: nothing here knows the role.
+ */
+export function matchUserStatement(body: string): PatternMatch | null {
+	const [first] = splitStatements(body)
+	if (!first || opensWithQuestion(first)) return null
+	const sentence = clipStatement(first)
+	const match = matchPatterns(sentence)
+	if (!match || !saysSomething(match.key)) return null
+	const lead = /^(?:please,?\s+)?(?:(?:I|we)(?:['’]ve|\s+have)?\s+)?/i.exec(
+		sentence,
+	)?.[0].length
+	const opens = CATEGORY_PATTERNS.some(({ type, pattern }) => {
+		const found = type === match.type ? pattern.exec(sentence) : null
+		return found !== null && found.index <= (lead ?? 0)
+	})
+	return opens ? match : null
+}
 
 /**
  * Phase 3.7 — Quality filter: heuristic patterns that indicate a memory is
@@ -987,6 +1014,11 @@ async function runConsolidation(
 		// ===================================================================
 
 		const structuredCol = db.collection(`${prefix}structured_mem`)
+		const userEventIds = new Set(
+			events
+				.filter((event) => event.role === "user")
+				.map((event) => event.eventId as string),
+		)
 		let conflictsResolved = 0
 		const failedEventIds = new Set<string>()
 		let firstCandidateError: unknown
@@ -1049,6 +1081,7 @@ async function runConsolidation(
 						status: "pending-review",
 						createdAt: new Date(),
 						sourceEventIds: [candidate.eventId],
+						validFrom: candidate.timestamp,
 					}
 					await withConsolidationWrite((session) =>
 						memoryQuarantineCollection(db, prefix).insertOne(quarantine, {
@@ -1061,27 +1094,11 @@ async function runConsolidation(
 					continue
 				}
 
-				const match = matchPatterns(candidate.body)
+				const match = userEventIds.has(candidate.eventId)
+					? matchUserStatement(candidate.body)
+					: null
 				if (!match) {
 					continue
-				}
-
-				// Walk reasoning chain for provenance context. Nothing reads the
-				// result, so it is declared best-effort and never gates the event.
-				// A trace is confined to one tenant, so a candidate that names none
-				// is not traced.
-				if (candidateScope && candidateScopeRef) {
-					void bestEffort("consolidator-reasoning-chain-trace", () =>
-						traceReasoningChain({
-							db,
-							prefix,
-							agentId,
-							scope: candidateScope,
-							scopeRef: candidateScopeRef,
-							factId: candidate.eventId,
-							collection: "events",
-						}),
-					)
 				}
 
 				// Check for conflicts with existing structured memory
@@ -1159,7 +1176,7 @@ async function runConsolidation(
 								$vectorSearch: {
 									index: `${prefix}structured_mem_vector`,
 									path: "value",
-									query: { text: candidate.body },
+									query: { text: match.value },
 									model: INDEX_AUTOEMBED_MODEL,
 									numCandidates: 100,
 									limit: 5,
@@ -1183,7 +1200,7 @@ async function runConsolidation(
 				} catch (err) {
 					throw toTypedSearchError(err, "vector")
 				}
-				// C-017: the executed probe embedded candidate.body server-side
+				// C-017: the executed probe embedded match.value server-side
 				// (autoEmbed) — bill one consolidation embedding unit.
 				embeddingUsage.push({ at: new Date() })
 
@@ -1215,6 +1232,7 @@ async function runConsolidation(
 				// structured fact, the fact inherits the source's scope. If the
 				// caller's options disagreed with the candidate, we already threw
 				// above.
+				let heldForReview = false
 				await withConsolidationWrite(async (session) => {
 					const written = await writeStructuredMemory({
 						db,
@@ -1228,6 +1246,8 @@ async function runConsolidation(
 							confidence: CONFIDENCE_BY_SOURCE.agent_extracted,
 							sourceAgent: { id: agentId, name: "dreamer", runId },
 							sourceEventIds: [candidate.eventId],
+							validFrom: candidate.timestamp,
+							provenance: { validTimeSource: "event" },
 							...(candidateScope
 								? {
 										scope: candidateScope as
@@ -1245,36 +1265,61 @@ async function runConsolidation(
 						session,
 						transactionalSideEffects: "inline",
 					})
-					if (preparedContradictions.length === 0) return
-					if (written.quarantined)
-						throw new MemoryQuarantinedWriteError(
-							written.id,
-							written.matchedPatterns ?? [],
-						)
+					// The statement lives only in the event, so the review row must
+					// commit; nothing is retired for a fact that was not stored.
+					heldForReview = written.quarantined === true
+					if (heldForReview || preparedContradictions.length === 0) return
 					const scope = (candidateScope ?? "agent") as MemoryScope
 					const scopeRef = candidateScopeRef ?? `agent:${agentId}`
-					const source = await structuredCol.findOne(
-						{
-							agentId,
-							scope,
-							scopeRef,
-							type: match.type,
-							key: match.key,
-							value: match.value,
-							state: "active",
-							...buildCurrentValidityClause(),
-							...buildUnexpiredClause(),
-						},
-						{ session },
-					)
-					if (
-						!source ||
-						!Number.isInteger(source.revision) ||
-						source.revision < 1
-					)
-						throw new Error(
-							"contradiction candidate was not persisted as an active source",
+					let retiring = preparedContradictions
+					if (written.historyOnly) {
+						// An older statement is filed in history, so there is no current
+						// row to verify, and it cannot retire a fact dated after it.
+						const newer = await structuredCol
+							.find(
+								{
+									agentId,
+									scope,
+									scopeRef,
+									type: "fact",
+									key: { $in: retiring.map((d) => d.target.key) },
+									"provenance.validTimeSource": { $exists: true },
+									validFrom: { $gt: candidate.timestamp },
+								},
+								{ projection: { key: 1 }, session },
+							)
+							.toArray()
+						for (const fact of newer)
+							log.warn(
+								`event=${candidate.eventId} contradicts ${fact.key} but is older than it: left current`,
+							)
+						retiring = retiring.filter(
+							(d) => !newer.some((fact) => fact.key === d.target.key),
 						)
+					} else {
+						const source = await structuredCol.findOne(
+							{
+								agentId,
+								scope,
+								scopeRef,
+								type: match.type,
+								key: match.key,
+								value: match.value,
+								state: "active",
+								...buildCurrentValidityClause(),
+								...buildUnexpiredClause(),
+							},
+							{ session },
+						)
+						if (
+							!source ||
+							!Number.isInteger(source.revision) ||
+							source.revision < 1
+						)
+							throw new Error(
+								"contradiction candidate was not persisted as an active source",
+							)
+					}
 					const retired = await persistPreparedContradictionInvalidations({
 						db,
 						prefix,
@@ -1283,18 +1328,18 @@ async function runConsolidation(
 						scopeRef,
 						session,
 						runId,
-						prepared: preparedContradictions.map((decision) => ({
+						prepared: retiring.map((decision) => ({
 							...decision,
 							newFact: { key: match.key, value: match.value, revision: 0 },
 						})),
 					})
-					if (retired !== preparedContradictions.length)
+					if (retired !== retiring.length)
 						throw new Error(
 							"prepared contradiction targets changed before candidate commit",
 						)
 				})
 
-				factsPromoted++
+				if (!heldForReview) factsPromoted++
 			} catch (err) {
 				if (
 					isErasureGateConflictError(err) ||
@@ -1768,6 +1813,28 @@ async function runConsolidation(
 								revision: doc.revision,
 								state: "active",
 							}))
+							const merged = {
+								...structuredEntryFromDoc(keptDoc, {
+									value: verdict.mergedValue,
+									sourceEventIds: foldSourceEventIds(
+										keptDoc.sourceEventIds,
+										mergedAwayDoc.sourceEventIds,
+									),
+								}),
+								state: "active" as const,
+							}
+							// A merge is housekeeping and both facts are still stored, so
+							// flagged merged text skips it. Checked before the write: inside
+							// the transaction the review row would be rolled back.
+							const guard = classifyInjection({
+								content: structuredEntryInjectionText(merged),
+							})
+							if (guard.classification === "injection-likely") {
+								log.warn(
+									`llm-dedup merge skipped for fact=${factId}: merged text matched injection patterns [${guard.matchedPatterns.join(", ")}]`,
+								)
+								continue
+							}
 							try {
 								await withConsolidationWrite(async (session) => {
 									for (const filter of pair) {
@@ -1781,16 +1848,7 @@ async function runConsolidation(
 									const updated = await writeStructuredMemory({
 										db,
 										prefix,
-										entry: {
-											...structuredEntryFromDoc(keptDoc, {
-												value: verdict.mergedValue,
-												sourceEventIds: foldSourceEventIds(
-													keptDoc.sourceEventIds,
-													mergedAwayDoc.sourceEventIds,
-												),
-											}),
-											state: "active",
-										},
+										entry: merged,
 										embeddingMode: "automated",
 										session,
 										transactionalSideEffects: "inline",

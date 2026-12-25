@@ -2611,21 +2611,6 @@ export type ConsolidationResult = {
 }
 
 // ---------------------------------------------------------------------------
-// Dreamer Decision Types (Phase 2 — Extract + Decide)
-// ---------------------------------------------------------------------------
-
-export type DreamerAction = "ADD" | "UPDATE" | "DELETE" | "NOOP"
-
-export type DreamerDecision = {
-	action: DreamerAction
-	targetId?: number
-	content?: string
-	category?: string
-	importance?: number
-	reason: string
-}
-
-// ---------------------------------------------------------------------------
 // Dreamer Orient Stats (Phase 1)
 // ---------------------------------------------------------------------------
 
@@ -2633,36 +2618,4 @@ export type DreamerOrientStats = {
 	unprocessedCount: number
 	byRole: Array<{ role: string; count: number }>
 	topScopes: Array<{ scope: string; lastActivity: Date }>
-}
-
-// ---------------------------------------------------------------------------
-// Dreamer Deduction Output (Phase 3 — stub)
-// ---------------------------------------------------------------------------
-
-export type DeductionOutput = {
-	deductions: Array<{
-		body: string
-		sourceIds: number[]
-		confidence: number
-	}>
-	contradictions: Array<{ contradictedId: number; reason: string }>
-}
-
-// ---------------------------------------------------------------------------
-// Dreamer Induction Output (Phase 4 — stub)
-// ---------------------------------------------------------------------------
-
-export type InductionOutput = {
-	patterns: Array<{
-		body: string
-		patternType:
-			| "preference"
-			| "behavior"
-			| "skill"
-			| "relationship"
-			| "goal"
-			| "habit"
-		confidence: "low" | "medium" | "high"
-		sourceIds: number[]
-	}>
 }

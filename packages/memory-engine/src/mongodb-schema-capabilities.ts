@@ -14,12 +14,10 @@ import {
 	classifySearchIndexError,
 	verifyServerVersion,
 } from "./mongodb-boot-contract.js"
-import { MemongoBootError } from "./mongodb-boot-errors.js"
 import {
 	isSearchIndexQueryable,
 	isSearchIndexTypeCompatible,
 	listSearchIndexes,
-	sleep,
 	type SearchIndexDescription,
 } from "./mongodb-schema-search-readiness.js"
 import type { DetectedCapabilities } from "./mongodb-schema-types.js"

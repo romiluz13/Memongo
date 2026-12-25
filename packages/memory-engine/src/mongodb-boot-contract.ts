@@ -258,7 +258,7 @@ export function classifySearchIndexError(
 				collection: context.collection,
 				index: context.index,
 			},
-			`boot refused: the deployment rejected the autoEmbed definition of ${where} (${refusal}); autoEmbed requires the atlas-local preview image or Atlas`,
+			`boot refused: the deployment rejected the autoEmbed definition of ${where} (${refusal}); autoEmbed requires the mongodb-atlas-local image or Atlas`,
 		)
 	}
 	// A listing failure means Search management cannot be used; a create or

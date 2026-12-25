@@ -241,7 +241,7 @@ export async function getLatencyStats(params: {
 	}
 
 	// M4 audit fix: use server-side $percentile instead of $push + client-side calculation.
-	// $percentile is GA since MongoDB 7.0, available in atlas-local:preview.
+	// $percentile is GA since MongoDB 7.0, available in atlas-local.
 	const pipeline = [
 		{ $match: matchStage },
 		{

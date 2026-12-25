@@ -113,7 +113,12 @@ function resolveProvenance(result: MemorySearchResult): {
 	if (sourceEventIds.length === 1) {
 		return { label: "partial", score: 0.85 }
 	}
-	if (result.provenance && typeof result.provenance === "object") {
+	// `validTimeSource` dates the value; it is not evidence of where it came from.
+	if (
+		result.provenance &&
+		typeof result.provenance === "object" &&
+		Object.keys(result.provenance).some((key) => key !== "validTimeSource")
+	) {
 		return { label: "sparse", score: 0.65 }
 	}
 	if (result.path.startsWith("events/") || result.path.startsWith("episode:")) {

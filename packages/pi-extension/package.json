@@ -1,6 +1,6 @@
 {
 	"name": "@memongo/pi-extension",
-	"version": "2.3.0",
+	"version": "3.0.0",
 	"description": "Pi coding-agent extension — exposes Memongo's durable, cross-project, MongoDB-backed semantic memory as additive tools alongside pi-hermes-memory.",
 	"type": "module",
 	"engines": {
@@ -40,8 +40,8 @@
 		"prepublishOnly": "bun run build"
 	},
 	"dependencies": {
-		"@memongo/client": "^2.3.0",
-		"@memongo/tools": "^2.3.0"
+		"@memongo/client": "^3.0.0",
+		"@memongo/tools": "^3.0.0"
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-ai": "*",

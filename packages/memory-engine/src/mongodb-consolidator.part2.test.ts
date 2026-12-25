@@ -80,17 +80,6 @@ vi.mock("./mongodb-novelty.js", () => ({
 	})),
 }))
 
-vi.mock("./mongodb-reasoning-chain.js", () => ({
-	traceReasoningChain: vi.fn(async () => ({
-		factId: "",
-		collection: "events",
-		nodes: [],
-		chainComplete: true,
-		maxDepthReached: false,
-		agentId: "test-agent",
-	})),
-}))
-
 vi.mock("./mongodb-structured-memory.js", () => ({
 	writeStructuredMemory: vi.fn(async () => ({
 		upserted: true,
@@ -515,14 +504,14 @@ describe("consolidateMemory", () => {
 							{
 								eventId: "e1",
 								agentId: "agent-1",
-								body: "I prefer TypeScript",
+								body: "I prefer strict TypeScript",
 								timestamp: new Date("2026-01-02T00:00:00Z"),
 								role: "user",
 							},
 							{
 								eventId: "e2",
 								agentId: "agent-1",
-								body: "I prefer Rust",
+								body: "I prefer stable Rust",
 								timestamp: new Date("2026-01-01T00:00:00Z"),
 								role: "user",
 							},

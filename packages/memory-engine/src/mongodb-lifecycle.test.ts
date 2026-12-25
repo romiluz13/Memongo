@@ -81,6 +81,10 @@ class MemoryCollection {
 		return doc ? clone(doc) : null
 	}
 
+	async updateMany(): Promise<{ modifiedCount: number }> {
+		return { modifiedCount: 0 }
+	}
+
 	async insertOne(doc: Document): Promise<{ insertedId: string }> {
 		this.docs.push(clone(doc))
 		return { insertedId: String(doc._id ?? this.docs.length) }

@@ -30,7 +30,12 @@ import { getEventsByTimeRange } from "./mongodb-events.js"
 // v2 graph functions
 import { extractAndUpsertEntities } from "./mongodb-graph.js"
 // v2 event functions
-import { MongoDBMemoryManager, searchV2 } from "./mongodb-manager.js"
+import {
+	MongoDBMemoryManager,
+	searchV2 as engineSearchV2,
+} from "./mongodb-manager.js"
+import { detectCapabilities } from "./mongodb-schema-capabilities.js"
+import type { DetectedCapabilities } from "./mongodb-schema-types.js"
 // Legacy inline write+project primitive (e2e-only, WS-13 moved it off the
 // production surface)
 import { writeEventAndProject } from "./test-helpers/legacy-write-event.js"
@@ -120,6 +125,17 @@ const EVIDENCE_RANK: Record<EvidenceCoverage, number> = {
 	direct: 3,
 } as const
 
+// A direct call has no request index-health scope, so it names its capabilities.
+let capabilities: DetectedCapabilities
+function searchV2(
+	...[db, prefix, query, agentId, context]: Parameters<typeof engineSearchV2>
+) {
+	return engineSearchV2(db, prefix, query, agentId, {
+		...context,
+		searchOptions: { capabilities, ...context.searchOptions },
+	})
+}
+
 function createLifecycleManagerHarness(
 	db: Db,
 	client: MongoClient,
@@ -133,6 +149,7 @@ function createLifecycleManagerHarness(
 		workspaceDir,
 		chunkCount: 0,
 		writeQueue: Promise.resolve(),
+		runIndexHealthRequest: <T>(fn: () => Promise<T>) => fn(),
 		capabilities: {
 			vectorSearch: false,
 			textSearch: false,
@@ -480,6 +497,12 @@ describeIfMongo(
 				indexNames: [`${PREFIX}chunks_text`, `${PREFIX}chunks_vector`],
 				timeoutMs: 90_000,
 			})
+			capabilities = await detectCapabilities(
+				db,
+				`${PREFIX}chunks`,
+				undefined,
+				[`${PREFIX}structured_mem`, `${PREFIX}procedures`],
+			)
 
 			// Clean any leftover data for our agent + stale KB docs from previous runs
 			const allCollections = await db.listCollections().toArray()
@@ -2020,7 +2043,7 @@ describeIfMongo(
 						"returns results with autoEmbed vectors",
 						async () => {
 							// $vectorSearch requires Atlas Search index with vector field.
-							// atlas-local:preview with autoEmbed creates these automatically.
+							// atlas-local with autoEmbed creates these automatically.
 							const chunksCol = db.collection(`${PREFIX}chunks`)
 							const pipeline = [
 								{

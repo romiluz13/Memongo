@@ -1,4 +1,5 @@
-import type { Collection, Db } from "mongodb"
+import { isDeepStrictEqual } from "node:util"
+import type { Collection, Db, Document } from "mongodb"
 import { createSubsystemLogger } from "@memongo/lib"
 
 const log = createSubsystemLogger("memory:mongodb:schema")
@@ -64,6 +65,7 @@ export type TtlIndexSpec = {
 	 * an incompatible target throws first and the counterpart stays (F2).
 	 */
 	counterpartName?: string
+	partialFilterExpression?: Document
 }
 
 export type TtlIndexOutcome = "created" | "unchanged" | "converged"
@@ -80,7 +82,7 @@ const MAX_TTL_SECONDS = 2147483647
  */
 const SIMPLE_COLLATION = { locale: "simple" } as const
 
-type ExistingIndexShape = {
+export type ExistingIndexShape = {
 	name?: string
 	key?: unknown
 	expireAfterSeconds?: unknown
@@ -132,13 +134,21 @@ function isServerDefaultCollation(value: unknown): boolean {
 	)
 }
 
-/** Options collMod cannot remove from an existing index. */
-function foreignOptionsOf(existing: ExistingIndexShape): string[] {
+/** Options that differ from the spec and collMod cannot change. */
+function foreignOptionsOf(
+	existing: ExistingIndexShape,
+	partialFilterExpression: Document | undefined,
+): string[] {
 	const found: string[] = []
 	if (existing.unique === true) found.push("unique")
 	if (existing.sparse === true) found.push("sparse")
 	if (existing.hidden === true) found.push("hidden")
-	if (existing.partialFilterExpression !== undefined)
+	if (
+		!isDeepStrictEqual(
+			existing.partialFilterExpression,
+			partialFilterExpression,
+		)
+	)
 		found.push("partialFilterExpression")
 	if (
 		existing.collation !== undefined &&
@@ -148,22 +158,36 @@ function foreignOptionsOf(existing: ExistingIndexShape): string[] {
 	return found
 }
 
-/**
- * Drop the same-key plain counterpart when the listing shows it. IndexNotFound
- * (code 27) after a positive listing is torn state equivalent to "already
- * gone"; anything else is a real failure and propagates.
- */
-async function dropCounterpartIfPresent(
+/** A collection that does not exist yet has no indexes (NamespaceNotFound). */
+export async function listIndexesOrNone(
 	collection: Collection,
-	listed: ExistingIndexShape[],
-	name: string,
-): Promise<void> {
-	if (!listed.some((idx) => idx.name === name)) return
+): Promise<ExistingIndexShape[]> {
 	try {
-		await collection.dropIndex(name)
+		return await collection.listIndexes().toArray()
 	} catch (err) {
-		if ((err as { code?: unknown } | null)?.code === 27) return
+		if ((err as { code?: unknown } | null)?.code === 26) return []
 		throw err
+	}
+}
+
+/**
+ * Drop only what the listing shows, so a start on a current database sends no
+ * dropIndexes. IndexNotFound (code 27) after a positive listing means another
+ * starting process dropped it first; anything else propagates.
+ */
+export async function dropIndexesIfPresent(
+	collection: Collection,
+	names: string[],
+	listed?: ExistingIndexShape[],
+): Promise<void> {
+	const present = listed ?? (await listIndexesOrNone(collection))
+	for (const name of names) {
+		if (!present.some((idx) => idx.name === name)) continue
+		try {
+			await collection.dropIndex(name)
+		} catch (err) {
+			if ((err as { code?: unknown } | null)?.code !== 27) throw err
+		}
 	}
 }
 
@@ -172,7 +196,13 @@ export async function ensureTtlIndex(
 	collection: Collection,
 	spec: TtlIndexSpec,
 ): Promise<TtlIndexOutcome> {
-	const { name, key, expireAfterSeconds, counterpartName } = spec
+	const {
+		name,
+		key,
+		expireAfterSeconds,
+		counterpartName,
+		partialFilterExpression,
+	} = spec
 	if (
 		!Number.isInteger(expireAfterSeconds) ||
 		expireAfterSeconds < 0 ||
@@ -191,7 +221,7 @@ export async function ensureTtlIndex(
 		// the collection exactly as found, counterpart included.
 		const keyMatches = sameKeyPattern(existing.key, key)
 		const isTtl = existing.expireAfterSeconds !== undefined
-		const foreign = foreignOptionsOf(existing)
+		const foreign = foreignOptionsOf(existing, partialFilterExpression)
 		if (!keyMatches || !isTtl || foreign.length > 0) {
 			const reason = !keyMatches
 				? `key pattern ${JSON.stringify(existing.key)} does not match expected ${JSON.stringify(key)}`
@@ -209,12 +239,13 @@ export async function ensureTtlIndex(
 		// Target is known absent, so retiring the same-key counterpart first
 		// cannot strand anything — and creation requires it gone (F18).
 		if (counterpartName) {
-			await dropCounterpartIfPresent(collection, listed, counterpartName)
+			await dropIndexesIfPresent(collection, [counterpartName], listed)
 		}
 		await collection.createIndex(key, {
 			name,
 			expireAfterSeconds,
 			collation: { ...SIMPLE_COLLATION },
+			...(partialFilterExpression && { partialFilterExpression }),
 		})
 		return "created"
 	}
@@ -249,7 +280,7 @@ export async function ensureTtlIndex(
 	// The target is verified converged/unchanged — a stale same-key
 	// counterpart is now safe to retire.
 	if (counterpartName) {
-		await dropCounterpartIfPresent(collection, listed, counterpartName)
+		await dropIndexesIfPresent(collection, [counterpartName], listed)
 	}
 	return outcome
 }

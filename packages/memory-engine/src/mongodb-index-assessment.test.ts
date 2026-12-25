@@ -258,3 +258,45 @@ describe("assessRequiredIndex: per-host serving proof (R4)", () => {
 		})
 	})
 })
+
+describe("assessRequiredIndex: an updated definition that is still building", () => {
+	// Recorded on MongoDB 9.0.9 about 0.5 s after updateSearchIndex.
+	const replacing = (required: RequiredSearchIndex) =>
+		listing(required, {
+			status: "BUILDING",
+			latestDefinitionVersion: { version: 2 },
+			statusDetail: [
+				{
+					status: "BUILDING",
+					queryable: true,
+					mainIndex: { status: "STALE", queryable: true },
+					stagedIndex: { status: "PENDING", queryable: false },
+				},
+			],
+		})
+
+	it("waits for the staged index while the one it replaces reports STALE", () => {
+		const required = entry()
+
+		expect(assessRequiredIndex(required, replacing(required)).state).toBe(
+			"pending",
+		)
+	})
+
+	it("still refuses a STALE index that nothing is replacing", () => {
+		const required = entry()
+		const assessment = assessRequiredIndex(
+			required,
+			listing(required, {
+				statusDetail: [
+					{ ...READY, mainIndex: { status: "STALE", queryable: true } },
+				],
+			}),
+		)
+
+		expect(assessment).toMatchObject({
+			state: "terminal",
+			failure: { code: "index-stale" },
+		})
+	})
+})

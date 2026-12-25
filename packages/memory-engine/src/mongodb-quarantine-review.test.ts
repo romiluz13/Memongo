@@ -523,6 +523,48 @@ describe("promoteQuarantined — classifier overrule (C-004)", () => {
 		expect(audit?.meta).toMatchObject({ restoredCandidate: true })
 	})
 
+	it.each([
+		{ name: "from its event time", time: new Date("2024-02-03T10:00:00.000Z") },
+		{ name: "without one when the record has none", time: undefined },
+	])("dates a promoted record $name", async ({ time }) => {
+		const fake = createStatefulMongoFake({ prefix: PREFIX })
+		await fake.collection("memory_quarantine").insertOne({
+			quarantineId: "dated-1",
+			agentId: AGENT,
+			scope: "user",
+			scopeRef: "user-42",
+			content: PREFER_CONTENT,
+			classification: "injection-likely",
+			tier: "pattern",
+			matchedPatterns: ["instruction-override"],
+			status: "pending-review",
+			createdAt: new Date("2026-09-01T10:00:00.000Z"),
+			sourceEventIds: ["event-1"],
+			...(time ? { validFrom: time } : {}),
+		})
+		const before = Date.now()
+
+		await promoteQuarantined({
+			db: fake.db,
+			prefix: PREFIX,
+			agentId: AGENT,
+			quarantineId: "dated-1",
+			embeddingMode: "automated",
+		})
+
+		const [memory] = fake.all("structured_mem")
+		const provenance = memory?.provenance as Record<string, unknown>
+		if (time) {
+			expect(memory?.validFrom).toEqual(time)
+			expect(provenance.validTimeSource).toBe("event")
+		} else {
+			expect((memory?.validFrom as Date).getTime()).toBeGreaterThanOrEqual(
+				before,
+			)
+			expect(provenance).not.toHaveProperty("validTimeSource")
+		}
+	})
+
 	it("W12: an expired promoting row can be rejected, with the in-flight attempt recorded", async () => {
 		const fake = createStatefulMongoFake({ prefix: PREFIX })
 		const quarantineId = await seedPending(fake)

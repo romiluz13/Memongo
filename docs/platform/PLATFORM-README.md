@@ -1,6 +1,6 @@
 # Memongo Platform
 
-This repository is the Memongo product: a Turborepo/Bun monorepo that ships MongoDB-native long-term AI memory on MongoDB Atlas cloud and Atlas Local Preview.
+This repository is the Memongo product: a Turborepo/Bun monorepo that ships MongoDB-native long-term AI memory on MongoDB Atlas cloud and Atlas Local.
 
 ## What ships here
 
@@ -35,7 +35,7 @@ Six advanced memory intelligence capabilities ship natively on MongoDB:
 bun install
 ```
 
-**MongoDB:** use either managed MongoDB Atlas cloud or Atlas Local Preview. Both lanes use MongoDB Search, Vector Search, and auto-embeddings with an Atlas Model API key.
+**MongoDB:** use either managed MongoDB Atlas cloud or Atlas Local. Both lanes use MongoDB Search, Vector Search, and auto-embeddings with an Atlas Model API key.
 
 MongoDB Automated Embedding is an upstream Preview feature that MongoDB says
 not to use in production. Use Memongo's automated lane for evaluation and
@@ -48,7 +48,7 @@ export MEMONGO_MONGODB_URI="mongodb+srv://<user>:<password>@<cluster>.mongodb.ne
 export VOYAGE_API_KEY="al-your-atlas-model-api-key"
 ```
 
-Atlas Local Preview:
+Atlas Local:
 
 ```bash
 export VOYAGE_API_KEY="al-your-atlas-model-api-key"
@@ -56,7 +56,7 @@ docker compose -f docker/docker-compose.yml up -d
 export MEMONGO_MONGODB_URI="mongodb://127.0.0.1:27017/?directConnection=true"
 ```
 
-Use cloud for serious benchmark/control runs and Atlas Local Preview for local reproducibility/parity.
+Use cloud for serious benchmark/control runs and Atlas Local for local reproducibility/parity.
 
 **API:**
 
@@ -103,4 +103,4 @@ bun run memory-eval
 bun run capability-stress
 ```
 
-For full release validation, follow [PRODUCTION-READY.md](PRODUCTION-READY.md). The preview stack validates Search/auto-embed lanes only when `VOYAGE_API_KEY` is an Atlas Model key with the `al-...` prefix.
+For full release validation, follow [PRODUCTION-READY.md](PRODUCTION-READY.md). The Atlas Local stack validates Search/auto-embed lanes only when `VOYAGE_API_KEY` is an Atlas Model key with the `al-...` prefix.

@@ -38,6 +38,25 @@ let client: MongoClient
 let db: Db
 const commandsStarted: CommandStartedEvent[] = []
 
+function transactionOf(event: CommandStartedEvent): string {
+	return JSON.stringify([event.command.lsid, event.command.txnNumber])
+}
+
+function commits(): string[] {
+	return commandsStarted
+		.filter((event) => event.commandName === "commitTransaction")
+		.map(transactionOf)
+}
+
+function insertsInto(collection: string): CommandStartedEvent[] {
+	return commandsStarted.filter(
+		(event) =>
+			event.databaseName === DB_NAME &&
+			event.commandName === "insert" &&
+			event.command.insert === `${PREFIX}${collection}`,
+	)
+}
+
 captureManagerPrototype(MongoDBMemoryManager)
 
 function agentId(label: string): string {
@@ -124,6 +143,7 @@ describe("MongoDBMemoryManager fenced batch writes (real replica set)", () => {
 			const agent = agentId("commit")
 			const manager = managerFor(agent)
 
+			commandsStarted.length = 0
 			const receipts = await manager.writeConversationEventsBatch([
 				{
 					role: "user",
@@ -155,9 +175,17 @@ describe("MongoDBMemoryManager fenced batch writes (real replica set)", () => {
 					extractionJobPendingAt: { $exists: true },
 				}),
 			).toBe(0)
+			const [eventInsert, ...moreEventInserts] = insertsInto("events")
+			const [jobInsert, ...moreJobInserts] = insertsInto("memory_jobs")
+			expect([moreEventInserts, moreJobInserts]).toEqual([[], []])
+			expect(transactionOf(jobInsert)).toBe(transactionOf(eventInsert))
+			expect(
+				commits().filter((id) => id === transactionOf(eventInsert)),
+			).toHaveLength(1)
+			// Derived writes commit in their own fences, each gated once.
 			expect(
 				await readErasureGate({ db, prefix: PREFIX, agentId: agent }),
-			).toMatchObject({ state: "open", epoch: 0, serial: 1 })
+			).toMatchObject({ state: "open", epoch: 0, serial: 6 })
 		},
 		TIMEOUT,
 	)
@@ -170,12 +198,15 @@ describe("MongoDBMemoryManager fenced batch writes (real replica set)", () => {
 			const expiresAt = new Date(invalidAt.getTime() + 24 * 60 * 60 * 1_000)
 			commandsStarted.length = 0
 			const originalStartSession = client.startSession.bind(client)
+			let responseLost = false
 			const startSessionSpy = vi.spyOn(client, "startSession")
 			startSessionSpy.mockImplementation((options) => {
 				const session = originalStartSession(options)
 				const nativeCommit = session.commitTransaction.bind(session)
 				session.commitTransaction = async (...args) => {
 					await nativeCommit(...args)
+					if (responseLost) return
+					responseLost = true
 					throw new MongoNetworkError(
 						"synthetic response loss after native commit",
 					)
@@ -218,9 +249,10 @@ describe("MongoDBMemoryManager fenced batch writes (real replica set)", () => {
 					expiresAt,
 				})
 				expect(storedJobs).toHaveLength(1)
+				// The lost response is not answered by a second commit or a re-run.
 				expect(
-					commandsStarted.filter(
-						(event) => event.commandName === "commitTransaction",
+					commits().filter(
+						(id) => id === transactionOf(insertsInto("events")[0]),
 					),
 				).toHaveLength(1)
 				expect(
@@ -410,6 +442,7 @@ describe("MongoDBMemoryManager fenced batch writes (real replica set)", () => {
 		"aborts a code-121 round, promotes its prepared successor, and commits once",
 		async () => {
 			const agent = agentId("validation")
+			commandsStarted.length = 0
 			const receipts = await managerFor(agent).writeConversationEventsBatch([
 				{
 					role: "invalid" as "user",
@@ -440,9 +473,15 @@ describe("MongoDBMemoryManager fenced batch writes (real replica set)", () => {
 					role: "invalid",
 				}),
 			).toBe(0)
+			const eventTransactions = new Set(
+				insertsInto("events").map(transactionOf),
+			)
+			expect(commits().filter((id) => eventTransactions.has(id))).toHaveLength(
+				1,
+			)
 			expect(
 				await readErasureGate({ db, prefix: PREFIX, agentId: agent }),
-			).toMatchObject({ state: "open", epoch: 0, serial: 1 })
+			).toMatchObject({ state: "open", epoch: 0, serial: 6 })
 		},
 		TIMEOUT,
 	)
@@ -603,6 +642,7 @@ describe("MongoDBMemoryManager fenced batch writes (real replica set)", () => {
 				validationAction: "error",
 			})
 
+			commandsStarted.length = 0
 			const receipts = await managerFor(agent).writeConversationEventsBatch([
 				{
 					role: "user",
@@ -628,9 +668,14 @@ describe("MongoDBMemoryManager fenced batch writes (real replica set)", () => {
 					agentId: agent,
 				}),
 			).toBe(0)
+			const eventTransactions = new Set(
+				insertsInto("events").map(transactionOf),
+			)
+			expect(eventTransactions.size).toBeGreaterThan(0)
+			expect(commits().filter((id) => eventTransactions.has(id))).toEqual([])
 			expect(
 				await readErasureGate({ db, prefix: PREFIX, agentId: agent }),
-			).toMatchObject({ state: "open", epoch: 0, serial: 0 })
+			).toMatchObject({ state: "open", epoch: 0, serial: 1 })
 		},
 		TIMEOUT,
 	)

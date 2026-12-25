@@ -455,6 +455,12 @@ describe("episodes retention TTL index (WS-13)", () => {
 			dropIndex: ReturnType<typeof vi.fn>
 		}
 
+		vi.mocked(db.collection("test_episodes").listIndexes).mockImplementation(
+			() =>
+				({
+					toArray: async () => [{ name: "idx_episodes_ttl_updated" }],
+				}) as never,
+		)
 		// episodesRetentionDays omitted (0 default = disabled).
 		await ensureStandardIndexes(db, "test_")
 

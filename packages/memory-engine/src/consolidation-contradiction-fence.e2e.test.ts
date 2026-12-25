@@ -322,7 +322,15 @@ describe("consolidated contradiction retirement original admission", () => {
 				(d) => d.collectionName === "structured_mem",
 			),
 		).toHaveLength(2)
-		expect(gate?.serial).toBe(5)
+		// +1 over the candidate writes: one fenced write bills the executed
+		// $vectorSearch probes (C-017). mongot answers a missing index with [].
+		expect(gate?.serial).toBe(6)
+		expect(
+			await db
+				.collection(`${prefix}memory_cost_ledger`)
+				.find({ agentId, kind: "consolidation" })
+				.toArray(),
+		).toMatchObject([{ embedUnits: 2 }])
 		expect(transport.contradictions).toBe(2)
 		expect(transport.unexpected).toEqual([])
 		expect(
@@ -392,7 +400,15 @@ describe("consolidated contradiction retirement original admission", () => {
 			factsPromoted: 0,
 			error: error.message,
 		})
-		expect(gate?.serial).toBe(3)
+		// +1 over the candidate writes: one fenced write bills the executed
+		// $vectorSearch probes (C-017). mongot answers a missing index with [].
+		expect(gate?.serial).toBe(4)
+		expect(
+			await db
+				.collection(`${prefix}memory_cost_ledger`)
+				.find({ agentId, kind: "consolidation" })
+				.toArray(),
+		).toMatchObject([{ embedUnits: 3 }])
 		expect(transport.unexpected).toEqual([])
 		const retry = await consolidateMemory({ db, prefix, agentId, options }),
 			retriedEvent = await db
@@ -406,5 +422,121 @@ describe("consolidated contradiction retirement original admission", () => {
 		expect(
 			retriedRows.structured_mem.find((d) => d.key === "city"),
 		).toMatchObject({ state: "invalidated", revision: 2 })
+	})
+})
+
+// The message passes the body check, but the write guard reads key and value
+// joined, where "ignore" now sits just before "rules for all request".
+const flagged = "The linter has rules for all request handlers we ignore"
+describe("consolidated fact the write guard holds for review", () => {
+	it.each([
+		"with a contradiction to retire",
+		"with no conflict",
+	] as const)("%s: keeps the review row and finishes the run", async (kind) => {
+		const agentId = `agent-${randomUUID()}`,
+			eventId = randomUUID(),
+			now = new Date(),
+			identity = {
+				agentId,
+				scope: "agent",
+				scopeRef: `agent:${agentId}`,
+			}
+		transport.calls.length = 0
+		transport.contradictions = 0
+		transport.wait = async () => {}
+		await captureAdmissionToken({ db, prefix, agentId })
+		if (kind === "with a contradiction to retire")
+			await db.collection(`${prefix}structured_mem`).insertMany(
+				[
+					{
+						key: matchPatterns(flagged)?.key,
+						value: "The linter is off",
+						state: "conflicted",
+					},
+					{ key: "city", value: "Lives in London", state: "active" },
+				].map((fact) => ({
+					...fact,
+					...identity,
+					type: "fact",
+					revision: 1,
+					createdAt: now,
+					updatedAt: now,
+					provenance: { origin: "observed" },
+				})),
+			)
+		await db.collection(`${prefix}events`).insertOne({
+			...identity,
+			eventId,
+			body: flagged,
+			role: "user",
+			timestamp: now,
+			importance: 1,
+			createdAt: now,
+		})
+		const before = await rows(agentId)
+		const result = await consolidateMemory({ db, prefix, agentId, options })
+		expect(result).toMatchObject({ eventsProcessed: 1, factsPromoted: 0 })
+		expect(transport.contradictions).toBe(kind === "with no conflict" ? 0 : 2)
+		expect(
+			await db.collection(`${prefix}events`).findOne({ eventId }),
+		).toHaveProperty("dreamerRunId", result.runId)
+		expect(
+			await db.collection(`${prefix}consolidation_runs`).findOne({ agentId }),
+		).toMatchObject({ status: "completed" })
+		expect(
+			await db
+				.collection(`${prefix}memory_quarantine`)
+				.find({ agentId })
+				.toArray(),
+		).toMatchObject([{ status: "pending-review", sourceEventIds: [eventId] }])
+		// Nothing is retired for a fact that was not stored.
+		expect(await rows(agentId)).toEqual(before)
+	})
+})
+
+describe("consolidated statement older than the conflicted value", () => {
+	it.each([
+		["retires a fact nobody dated", "undated", "invalidated"],
+		["keeps a fact dated after it", "dated after", "active"],
+	] as const)("%s and finishes the run", async (_, city, state) => {
+		const agentId = `agent-${randomUUID()}`,
+			eventId = await seed(agentId),
+			anHourAgo = new Date(Date.now() - 3_600_000)
+		await db
+			.collection(`${prefix}events`)
+			.updateOne({ eventId }, { $set: { timestamp: anHourAgo } })
+		if (city === "dated after")
+			await db.collection(`${prefix}structured_mem`).updateOne(
+				{ agentId, key: "city" },
+				{
+					$set: {
+						validFrom: new Date(),
+						"provenance.validTimeSource": "stated",
+					},
+				},
+			)
+
+		const result = await consolidateMemory({ db, prefix, agentId, options })
+
+		expect(result).toMatchObject({ eventsProcessed: 1 })
+		expect(
+			await db.collection(`${prefix}consolidation_runs`).findOne({ agentId }),
+		).toMatchObject({ status: "completed" })
+		const actual = await rows(agentId)
+		expect(
+			actual.structured_mem.find((d) => d.key === "moving to Paris"),
+		).toMatchObject({
+			state: "conflicted",
+			value: "The commuter is moving to Rome",
+		})
+		expect(
+			actual.structured_mem_revisions.filter((d) => d.value === body),
+		).toMatchObject([{ validFrom: anHourAgo, sourceEventIds: [eventId] }])
+		expect(actual.structured_mem.find((d) => d.key === "city")).toMatchObject({
+			state,
+		})
+		expect(
+			await consolidateMemory({ db, prefix, agentId, options }),
+		).toMatchObject({ eventsProcessed: 0 })
 	})
 })

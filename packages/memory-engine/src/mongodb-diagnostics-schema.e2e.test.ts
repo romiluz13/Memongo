@@ -132,7 +132,7 @@ describe("fresh ordinary diagnostic schema (real replica set)", () => {
 	)
 
 	it(
-		"leaves an existing time-series bucket UUID, options, and data untouched",
+		"leaves an existing time-series collection UUID, options, and data untouched",
 		async () => {
 			const prefix = "legacy_"
 			const name = `${prefix}memory_telemetry`
@@ -148,15 +148,13 @@ describe("fresh ordinary diagnostic schema (real replica set)", () => {
 				.collection(name)
 				.insertOne({ marker: "legacy", ts: new Date(), meta: { agentId: "a" } })
 			const before = await collectionInfo(name)
-			const bucketBefore = await collectionInfo(`system.buckets.${name}`)
-			expect(bucketBefore.info?.uuid).toBeDefined()
+			expect(before.info?.uuid).toBeDefined()
 
 			await ensureCollections(db, prefix)
 
 			const after = await collectionInfo(name)
-			const bucketAfter = await collectionInfo(`system.buckets.${name}`)
 			expect(after.type).toBe("timeseries")
-			expect(bucketAfter.info?.uuid).toEqual(bucketBefore.info?.uuid)
+			expect(after.info?.uuid).toEqual(before.info?.uuid)
 			expect(after.options).toEqual(before.options)
 			expect(
 				await db.collection(name).countDocuments({ marker: "legacy" }),

@@ -24,11 +24,43 @@ import {
 } from "./search-outcomes.js"
 import type { MemorySearchResult } from "./types.js"
 
-// KB hybrid lane weights — the same 0.7/0.3 split the general search path
-// uses, kept as named constants so the score normalization and the pipeline
-// can never drift apart.
+// $rankFusion weights — the same 0.7/0.3 split the general search path uses,
+// kept as named constants so the score normalization and the pipeline can
+// never drift apart.
 const KB_FUSION_VECTOR_WEIGHT = 0.7
 const KB_FUSION_TEXT_WEIGHT = 0.3
+
+// $scoreFusion: the raw vector score, plus a text match that closes at most
+// this share of the distance to 1. Small enough that a weak double hit stays
+// below a clearly stronger semantic-only hit.
+const KB_TEXT_BONUS_SHARE = 0.25
+// The BM25 score that earns half of the bonus.
+const KB_TEXT_BONUS_MIDPOINT = 2
+// A chunk only the text input found has no vector score (a deeper vector pool
+// than ours held better ones, or it is not embedded yet). It counts as
+// orthogonal to the query, which Atlas scores 0.5 — not 0, or minScore would
+// drop the match as the knowledge base grows.
+const KB_UNKNOWN_VECTOR_SCORE = 0.5
+
+function kbScoreExpression(): Document {
+	const vector = {
+		$cond: [{ $gt: ["$$vector", 0] }, "$$vector", KB_UNKNOWN_VECTOR_SCORE],
+	}
+	return {
+		$add: [
+			vector,
+			{
+				$multiply: [
+					KB_TEXT_BONUS_SHARE,
+					{ $subtract: [1, vector] },
+					{
+						$divide: ["$$words", { $add: ["$$words", KB_TEXT_BONUS_MIDPOINT] }],
+					},
+				],
+			},
+		],
+	}
+}
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -125,7 +157,8 @@ async function resolveKBChunkFilter(params: {
 
 /**
  * M2 decision 5: KB search is one configured native fusion over kb_chunks —
- * `$scoreFusion` (minMaxScaler, avg) or `$rankFusion` — fixed before it runs.
+ * `$scoreFusion` (raw scores, combined by expression) or `$rankFusion` — fixed
+ * before it runs.
  * A healthy zero is final. An error or a budget denial is a typed throw at the
  * fusion stage; no weaker tier (vector-only, keyword-only, JavaScript merge,
  * `$text`) runs after any outcome.
@@ -213,7 +246,11 @@ export async function searchKB(
 			model: opts.queryEmbeddingModel,
 			indexName: opts.vectorIndexName,
 			numCandidates,
-			limit: opts.maxResults,
+			// The score adds the text match to the vector score, so a chunk the
+			// text input finds needs its real vector score, not only the top
+			// maxResults. $rankFusion keeps its own depth.
+			limit:
+				fusionMethod === "scoreFusion" ? opts.maxResults * 4 : opts.maxResults,
 			filter: chunkFilter,
 			// Authoritative serving hydrates the full current document from
 			// mongod (the documented default); storedSource may return stale
@@ -246,21 +283,23 @@ export async function searchKB(
 				{ $vectorSearch: vsStage },
 				...freshnessRevalidationStages(revalidationFilter),
 			],
-			text: textPipeline,
+			words: textPipeline,
 		}
 		const weights = {
 			vector: KB_FUSION_VECTOR_WEIGHT,
-			text: KB_FUSION_TEXT_WEIGHT,
+			words: KB_FUSION_TEXT_WEIGHT,
 		}
-		// Locked decision #9: $scoreFusion (8.3+) uses minMaxScaler — the only
-		// officially documented normalization that yields a comparable [0,1]
-		// fused score, so the caller's minScore threshold applies directly.
+		// Not minMaxScaler: it scores each hit against the other hits, so the
+		// lowest one is 0 (a lone match always is) and minScore drops it.
 		const fusionStage =
 			fusionMethod === "scoreFusion"
 				? {
 						$scoreFusion: {
-							input: { pipelines, normalization: "minMaxScaler" },
-							combination: { weights, method: "avg" },
+							input: { pipelines, normalization: "none" },
+							combination: {
+								method: "expression",
+								expression: kbScoreExpression(),
+							},
 						},
 					}
 				: {
@@ -316,7 +355,7 @@ export async function searchKB(
 		})
 		const results = docs.map(toKBSearchResult)
 		if (fusionMethod === "scoreFusion") {
-			// minMaxScaler output is already [0,1] — threshold directly.
+			// The expression stays in [0,1] — threshold directly.
 			return results.filter((r) => r.score >= opts.minScore)
 		}
 		// P0.10: raw RRF scores top out at Σweights/61 ≈ 0.0164 — rescale into

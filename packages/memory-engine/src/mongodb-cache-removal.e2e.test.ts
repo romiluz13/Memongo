@@ -4,15 +4,19 @@
 
 import { createHash, randomUUID } from "node:crypto"
 import { type Db, MongoClient } from "mongodb"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import type { MemongoConfig } from "@memongo/lib"
 import {
 	type ResolvedMongoDBConfig,
 	resolveMemoryBackendConfig,
 } from "./backend-config.js"
 import { deleteAllForAgent } from "./mongodb-erasure.js"
+import { deploymentFactsOf } from "./mongodb-index-health.js"
 import { type KBDocument, ingestToKB, removeKBDocument } from "./mongodb-kb.js"
 import { MongoDBMemoryManager } from "./mongodb-manager.js"
+import { buildRequiredIndexManifest } from "./mongodb-required-index-manifest.js"
+import { detectCapabilities } from "./mongodb-schema-capabilities.js"
+import { ensureSearchIndexes } from "./mongodb-schema-search-indexes.js"
 import {
 	type DetectedCapabilities,
 	ensureCollections,
@@ -21,6 +25,7 @@ import {
 	kbCollection,
 	queryCacheCollection,
 } from "./mongodb-schema.js"
+import { waitForSearchIndexesQueryable } from "./test-helpers/search-index-wait.js"
 
 const URI =
 	process.env.MEMONGO_TEST_MONGODB_URI ??
@@ -31,19 +36,12 @@ const OWNER_ID = `owner-${randomUUID().slice(0, 8)}`
 const READER_ID = `reader-${randomUUID().slice(0, 8)}`
 const QUERY = "quokkaberry release handbook"
 const SOURCE_TEXT = `The ${QUERY} belongs to the shared knowledge base.`
-const TIMEOUT = 60_000
-
-const NO_ATLAS_SEARCH: DetectedCapabilities = {
-	vectorSearch: false,
-	textSearch: false,
-	scoreFusion: false,
-	rankFusion: false,
-	storedSource: false,
-	vectorIndexMethod: false,
-}
+const TIMEOUT = 180_000
 
 let client: MongoClient
 let db: Db
+let capabilities: DetectedCapabilities
+let serverVersionArray: number[]
 
 function readerManager(): {
 	reader: MongoDBMemoryManager
@@ -86,10 +84,6 @@ function readerManager(): {
 	if (!config.mongodb) {
 		throw new Error("expected resolved MongoDB configuration")
 	}
-	// The environment can override reranking. Keep this database-only proof
-	// independent of external providers.
-	config.mongodb.reranking.enabled = false
-
 	const reader = Object.assign(Object.create(MongoDBMemoryManager.prototype), {
 		client,
 		db,
@@ -98,7 +92,13 @@ function readerManager(): {
 		workspaceDir: process.cwd(),
 		agentScopeRef: `agent:${READER_ID}`,
 		workspaceScopeRef: `workspace:${process.cwd()}`,
-		capabilities: NO_ATLAS_SEARCH,
+		capabilities,
+		deploymentFacts: deploymentFactsOf(capabilities),
+		requiredManifest: buildRequiredIndexManifest({
+			prefix: PREFIX,
+			serverVersionArray,
+			env: process.env,
+		}),
 		nativeBitemporalVectorPrefilter: false,
 		config,
 		relevance: null,
@@ -118,6 +118,16 @@ beforeAll(async () => {
 	db = client.db(DB_NAME)
 	await ensureCollections(db, PREFIX)
 	await ensureStandardIndexes(db, PREFIX)
+	await ensureSearchIndexes(db, PREFIX, "atlas-local-preview", "automated")
+	await waitForSearchIndexesQueryable(kbChunksCollection(db, PREFIX), {
+		indexNames: [`${PREFIX}kb_chunks_text`, `${PREFIX}kb_chunks_vector`],
+		timeoutMs: 90_000,
+	})
+	capabilities = await detectCapabilities(
+		db,
+		kbChunksCollection(db, PREFIX).collectionName,
+	)
+	serverVersionArray = (await db.admin().command({ buildInfo: 1 })).versionArray
 }, TIMEOUT)
 
 afterAll(async () => {
@@ -202,14 +212,20 @@ describe("result-cache removal (live MongoDB, disposable database)", () => {
 			expect(mongo.sources.reference.enabled).toBe(true)
 			expect(mongo.sources.structured.enabled).toBe(false)
 
-			const beforeRemoval = await reader.search(QUERY, {
-				scope: "global",
-				scopeRef: "global",
-				minScore: 0,
-			})
-			expect(
-				beforeRemoval.some((result) => result.snippet === SOURCE_TEXT),
-			).toBe(true)
+			// The new chunk reaches the search indexes asynchronously.
+			await vi.waitFor(
+				async () => {
+					const beforeRemoval = await reader.search(QUERY, {
+						scope: "global",
+						scopeRef: "global",
+						minScore: 0,
+					})
+					expect(
+						beforeRemoval.some((result) => result.snippet === SOURCE_TEXT),
+					).toBe(true)
+				},
+				{ timeout: 60_000, interval: 1_000 },
+			)
 
 			const now = new Date()
 			const legacyCache = queryCacheCollection(db, PREFIX)

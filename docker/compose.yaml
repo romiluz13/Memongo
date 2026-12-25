@@ -1,7 +1,7 @@
 # Production-safe Memongo API deployment.
 #
 # This base file intentionally contains no local database service or
-# development port. Supply an external MongoDB 8.x deployment with Atlas
+# development port. Supply an external MongoDB 8.3+ deployment with Atlas
 # Search / Vector Search:
 #
 #   MEMONGO_API_KEY="your-long-random-token" \

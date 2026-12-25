@@ -107,21 +107,18 @@ describe("searchKB: one configured native fusion", () => {
 		expect(Object.keys(pipelines[0][0])).toEqual(["$scoreFusion"])
 	})
 
-	it("keeps the $scoreFusion settings: minMaxScaler, avg, 0.7/0.3 weights", async () => {
+	it("fuses raw scores by expression: minMaxScaler would zero a lone match", async () => {
 		const col = mockKBChunksCol([aHit])
 
 		await searchKB(col, "architecture", null, baseOpts)
 
 		const fusion = pipelinesOf(col)[0][0].$scoreFusion
-		expect(fusion.input.normalization).toBe("minMaxScaler")
-		expect(fusion.combination).toEqual({
-			weights: { vector: 0.7, text: 0.3 },
-			method: "avg",
-		})
-		const { vector, text } = scoreFusionInputs(pipelinesOf(col)[0])
+		expect(fusion.input.normalization).toBe("none")
+		expect(fusion.combination.method).toBe("expression")
+		const { vector, words } = scoreFusionInputs(pipelinesOf(col)[0])
 		expect(vector[0].$vectorSearch.index).toBe("test_kb_chunks_vector")
 		expect(vector[0].$vectorSearch.query).toEqual({ text: "architecture" })
-		expect(text[0].$search.index).toBe("test_kb_chunks_text")
+		expect(words[0].$search.index).toBe("test_kb_chunks_text")
 	})
 
 	it("runs exactly one $rankFusion aggregate with the existing weights when configured", async () => {
@@ -137,10 +134,10 @@ describe("searchKB: one configured native fusion", () => {
 		expect(Object.keys(pipelines[0][0])).toEqual(["$rankFusion"])
 		const fusion = pipelines[0][0].$rankFusion
 		expect(fusion.combination).toEqual({
-			weights: { vector: 0.7, text: 0.3 },
+			weights: { vector: 0.7, words: 0.3 },
 		})
 		expect(fusion.input.pipelines.vector[0].$vectorSearch).toBeDefined()
-		expect(fusion.input.pipelines.text[0].$search).toBeDefined()
+		expect(fusion.input.pipelines.words[0].$search).toBeDefined()
 	})
 
 	it("does not consult the deployment capabilities: it runs the fusion either way", async () => {
@@ -249,7 +246,7 @@ describe("searchKB: one configured native fusion", () => {
 		expect(results[0].score).toBeCloseTo(0.5002, 4)
 	})
 
-	it("keeps the native minMaxScaler score of $scoreFusion without a local rescale", async () => {
+	it("keeps the native score of $scoreFusion without a local rescale", async () => {
 		const col = mockKBChunksCol([{ ...aHit, score: 0.62 }])
 
 		const results = await searchKB(col, "test", null, {
@@ -268,13 +265,13 @@ describe("searchKB: tenant scope and metadata filters", () => {
 
 		await searchKB(col, "architecture", null, baseOpts)
 
-		const { vector, text } = scoreFusionInputs(pipelinesOf(col)[0])
+		const { vector, words } = scoreFusionInputs(pipelinesOf(col)[0])
 		expect(vector[0].$vectorSearch.filter).toEqual({ scopeRef: "agent:test" })
-		expect(text[0].$search.compound.filter).toEqual([
+		expect(words[0].$search.compound.filter).toEqual([
 			{ equals: { path: "scopeRef", value: "agent:test" } },
 		])
 		expect(vector[1].$match).toEqual(revalidatedBy({ scopeRef: "agent:test" }))
-		expect(text[1].$match).toEqual(revalidatedBy({ scopeRef: "agent:test" }))
+		expect(words[1].$match).toEqual(revalidatedBy({ scopeRef: "agent:test" }))
 	})
 
 	it("short-circuits when the KB metadata filter resolves to no matching documents", async () => {
@@ -311,13 +308,13 @@ describe("searchKB: tenant scope and metadata filters", () => {
 			kbDocs,
 		})
 
-		const { vector, text } = scoreFusionInputs(pipelinesOf(col)[0])
+		const { vector, words } = scoreFusionInputs(pipelinesOf(col)[0])
 		const chunkFilter = {
 			scopeRef: "agent:test",
 			docId: { $in: ["doc-a", "doc-b"] },
 		}
 		expect(vector[0].$vectorSearch.filter).toEqual(chunkFilter)
-		expect(text[0].$search.compound.filter).toEqual([
+		expect(words[0].$search.compound.filter).toEqual([
 			// Tenant isolation pre-filter is always present (issue #27).
 			{ equals: { path: "scopeRef", value: "agent:test" } },
 			{ in: { path: "docId", value: ["doc-a", "doc-b"] } },
@@ -326,7 +323,7 @@ describe("searchKB: tenant scope and metadata filters", () => {
 		// hydrated document — the compound filter runs against the indexed
 		// copy, which can lag the latest write.
 		expect(vector[1].$match).toEqual(revalidatedBy(chunkFilter))
-		expect(text[1].$match).toEqual(revalidatedBy(chunkFilter))
+		expect(words[1].$match).toEqual(revalidatedBy(chunkFilter))
 	})
 
 	it("treats a filter that normalizes to nothing as no filter, with or without kbDocs", async () => {
@@ -446,7 +443,7 @@ describe("searchKB: lifecycle of a chunk past its retention deadline", () => {
 		expect(inputs.vector[0].$vectorSearch.filter).toEqual({
 			scopeRef: "agent:test",
 		})
-		expect(inputs.text[0].$search.compound.filter).toEqual([
+		expect(inputs.words[0].$search.compound.filter).toEqual([
 			{ equals: { path: "scopeRef", value: "agent:test" } },
 		])
 	})

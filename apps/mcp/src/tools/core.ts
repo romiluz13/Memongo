@@ -401,9 +401,17 @@ export const coreTools: readonly McpToolDefinition[] = [
 				},
 				scopeRef: { type: "string" },
 				sessionId: { type: "string" },
-				tokenBudget: { type: "number" },
+				tokenBudget: {
+					type: "number",
+					description:
+						"Estimated tokens for the rendered bundle, at most 16,000. Default: 4,000 with a query, 450 without one, 250 in wake-up mode.",
+				},
 				maxActiveItems: { type: "number" },
-				maxEvidenceItems: { type: "number" },
+				maxEvidenceItems: {
+					type: "number",
+					description:
+						"Search hits to show, at most 50. Default: as many as the budget holds.",
+				},
 				maxRecentEvents: { type: "number" },
 				includeDiscoveryProjection: { type: "boolean" },
 				discoveryKind: {

@@ -2,6 +2,62 @@
 
 All notable changes to Memongo will be documented in this file.
 
+## 3.0.0 — 2026-12-25
+
+The first npm release since 2.2.5: 2.3.0 was tagged in the source and never
+published. It is a major version because the startup contract, several settings
+and some responses changed. Read [Behavior changes](BEHAVIOR-CHANGES.md) before
+you upgrade.
+
+- **Breaking:** Memongo refuses to start on MongoDB older than 8.3, without
+  Search index management or Automated Embedding, or on a standalone server.
+- **Breaking:** the Voyage HTTP reranker, `js-merge` fusion, the legacy search
+  fallback and their settings are gone; a removed setting fails startup by name.
+- **Breaking:** a search whose lanes failed is an HTTP error with typed
+  outcomes, and recall, file read, chain trace and the quarantine list require
+  `scope` and `scopeRef`.
+- Add `docker/quickstart.yml`: MongoDB and the API from published images.
+
+The entries below change what is stored, what is returned and how much text is
+injected.
+
+- A context bundle with a query now delivers the evidence that search found:
+  4,000 estimated tokens by default (was 450), at most 16,000 (was 4,000), with
+  conversation turns in full and as question-and-answer pairs. A caller that
+  sets no `tokenBudget` injects up to about nine times more text.
+- Facts are placed by the date they were stated. An older statement that is
+  processed late is filed in history instead of replacing the current value, and
+  a quarantine approval reports that with `historyOnly: true`.
+- Store far fewer junk facts: the built-in patterns take facts only from user
+  messages, a "remember" instruction must open the message, critical words such as "war"
+  or "outage" no longer store a fact, and a stored statement is at most 700
+  characters.
+- Context expansion returns the turns next to a hit, not the oldest turns of the
+  session.
+- Several processes can start on one database at the same time. A second start
+  sends no schema change.
+- The local and CI image is `mongodb-atlas-local:9.0.9` (was a `preview` build).
+- Fix consolidation stopping on one flagged text. With `llmDedup`, a merged
+  text that matched the prompt-injection patterns failed the run, and later runs
+  failed on it again; that merge is now skipped and both facts stay. A fact that
+  is flagged while it replaces a contradicted one is held for review, and the
+  run goes on.
+- Fix raw MongoDB error text reaching consolidation run records and logs when a
+  graph write failed inside a transaction.
+- `search` returns results in the order of their scores; `searchDetailed` still
+  reorders them for diversity at the end. The step that kept at most three turns
+  of a session in the first ten results of a conversation question (one for "how
+  many" and similar questions), and moved the others behind every weaker result,
+  is gone, with its lane caps and boosts. Several turns of one session can now
+  lead the results. `metadata.laneControls`, the `phase:lane-controls` latency
+  entry and the `session-evidence-boost` ablation no longer exist.
+- Fix knowledge-base search returning nothing when one chunk matched, and
+  dropping the lowest match otherwise. `$scoreFusion` KB scores are now the raw
+  vector score plus a bounded text bonus instead of a `minMaxScaler` blend, so
+  they sit higher (about 0.5 to 0.85 with `voyage-4-large`, previously relative
+  to the other hits). Retune any KB `minScore` you set; the default 0.1 no
+  longer filters out irrelevant chunks.
+
 ## 2.3.0 — 2026-10-22
 
 - Add `POST /v1/events/get`, which returns one conversation event by id only

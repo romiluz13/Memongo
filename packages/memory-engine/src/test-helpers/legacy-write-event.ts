@@ -184,13 +184,6 @@ export async function writeEventAndProject(
 			if (candidates.length > 0) {
 				increments.structured = candidates.length
 			}
-			// Active-critical: check candidates for salience
-			const criticalCount = candidates.filter(
-				(c) => c.salience === "critical" || c.salience === "high",
-			).length
-			if (criticalCount > 0) {
-				increments["active-critical"] = criticalCount
-			}
 			// Procedure lane: use candidate count from re-extraction
 			const procedureCandidates = extractProcedureCandidatesFromEvent({
 				eventId: written.eventId,

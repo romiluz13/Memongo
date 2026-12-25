@@ -4,7 +4,7 @@ Each M2 ticket lists the behavior it removed or changed, under its own heading. 
 
 ## Upgrading to M2
 
-M2 is an intentional breaking change. There is no compatibility mode, and Memongo never serves weaker retrieval while indexes build. The deployment contract, the preflight command, the pinned preview image and the rollback steps are in [docs/platform/self-host.md](docs/platform/self-host.md#deployment-contract). Per-entry-point failure behavior and its tests are in [docs/m2/FAILURE-MATRIX.md](docs/m2/FAILURE-MATRIX.md).
+M2 is an intentional breaking change. There is no compatibility mode, and Memongo never serves weaker retrieval while indexes build. The deployment contract, the preflight command, the pinned local image and the rollback steps are in [docs/platform/self-host.md](docs/platform/self-host.md#deployment-contract). Per-entry-point failure behavior and its tests are in [docs/m2/FAILURE-MATRIX.md](docs/m2/FAILURE-MATRIX.md).
 
 1. **Check the target first.** Run `bun run --filter @memongo/api preflight` with the service's environment. It writes nothing and exits 1 with one JSON entry per unmet requirement.
 2. **Meet the contract.** MongoDB 8.3 or later, Search index management and the privileges to use it, Automated Embedding, and a replica set (writes run in transactions). The server refuses to start otherwise, with a typed boot code (T1).
@@ -13,7 +13,7 @@ M2 is an intentional breaking change. There is no compatibility mode, and Memong
 5. **Update callers.** `memongoBridgeSearch()` and `memongoBridgeSearchKB()` return `{ results, outcomes?, degradation? }` (T10). A search whose lanes failed is a non-2xx: 500 `SEARCH_LANES_FAILED`, 503 `SEARCH_LANES_UNAVAILABLE` or 503 `SEARCH_BUDGET_EXHAUSTED`, with `outcomes` in the body, and `Retry-After` when an admission denial carries a hint (T11). A refused `readFile` is 409 `ERASURE_IN_PROGRESS`. An invalid `timezone` is 400. Recall, `readFile`, chain-trace and the quarantine list now require `scope` and `scopeRef`; a reopened search result passes its own `scope` and `scopeRef`, and rows stored without them are no longer visible to these reads (T13).
 6. **Expect different retrieval.** A healthy zero-hit answer is final: no second path runs after it. There is no `$regex`, `$text` or substring matching; lookups match whole analyzed terms. Search is eventually consistent, so a document written moments ago is not found until mongot has indexed it; the write barrier waits for visibility.
 7. **Expect no reranking until M4.** Keyed deployments lose the default Voyage rerank (T5). Benchmark manifests from earlier runs do not verify and must not be pooled (T5, T11).
-8. **Roll back by swapping the binary.** Nothing in M2 boot drops a Search index or a collection, so there is no data step to reverse.
+8. **Roll back by swapping the binary.** Nothing in M2 boot drops a Search index or a collection, so no data has to be restored. One index may have to be dropped first: see [Rolling back](docs/platform/self-host.md#rolling-back-to-the-prior-binary).
 9. **Not changed.** Boot still drops a fixed list of retired standard (non-Search) indexes, as the 2.x releases did. That ruling is open (Decision needed 1 in the failure matrix).
 
 ## T1: startup contract (#110)
@@ -88,7 +88,7 @@ Each of these settings now fails boot with `config-invalid`, naming the setting:
 
 ### Deployment
 
-- The `mongodb-atlas-local` image is pinned to `preview@sha256:ff75fd47e918952cc91094e888e8aeb7529aeb70f987b075aeef3944c9bd8014` in CI, the nightly workflow and Docker Compose. The `8.2.6` local override is replaced, because boot requires 8.3. `publish.yml` pins the same digest for its MongoDB service.
+- The `mongodb-atlas-local` image is pinned to `9.0.9@sha256:db2837cf73c51510939b832edd4a6a78e0fec7c2395a08e10f2b3aa0b90ebab6` in CI, the nightly workflow and Docker Compose. The `8.2.6` local override is replaced, because boot requires 8.3. `publish.yml` pins the same digest for its MongoDB service.
 
 ### Review fixes (F1, F3, F5, F6 of review 1232)
 
@@ -587,7 +587,7 @@ Ticket #121 keeps the fallbacks out and finishes what T1 to T10 left. It adds a 
 
 ### Docs
 
-- The deployment contract, preflight, the preview image digest and rollback are in `docs/platform/self-host.md`. The capability table, with the index each lane needs, what each does when an index is unhealthy and the planned follow-ups after a healthy zero, is in `docs/platform/capability-matrix.md`.
+- The deployment contract, preflight, the local image digest and rollback are in `docs/platform/self-host.md`. The capability table, with the index each lane needs, what each does when an index is unhealthy and the planned follow-ups after a healthy zero, is in `docs/platform/capability-matrix.md`.
 - README, the engine README, the Docker README and the docs site no longer describe a retrieval fallback, a `js-merge` choice, a `$text` tier or a reranker. The engine README's "HTTP reranking" section is replaced by a statement that this release cannot rerank.
 - This file is one ordered document: the upgrade section, then T1 to T11.
 
@@ -737,3 +737,45 @@ Fixes for the reviewer's blocking findings on #122. No index or collection is dr
 ### Lead follow-ups at merge
 
 - **Manager creation errors are scrubbed.** A driver or boot error raised while `getMemorySearchManager` creates a manager, and a failure while it closes one, is logged and returned with any URI, host or database removed, as configuration refusals already were.
+
+## Facts are placed by date
+
+- **A late, older statement no longer wins.** A fact extracted from a conversation takes the date of that message. When an older message is processed after a newer one, its value goes to history and the current value stays. Before, the value written last was always current.
+- **Direct writes.** The current value is replaced by a later write that has no `validFrom`, or that starts after it. When the current value has a stated start, a write with an earlier start goes to history, also when you meant it as a correction. When the current value has no stated start, a later direct write replaces it, whatever its start, unless the new value has already ended.
+- **The approval receipt says so.** Promoting a held statement that is older than the current value returns `historyOnly: true`; `status` is still `promoted`.
+- **Limits.** Only one start date is stored per value, so three statements that arrive in an unusual order can leave a middle one current. Two writers without a transaction can store overlapping periods. A read as of a date before the current value started returns nothing, although history holds the older value.
+
+## Fewer facts are stored from conversations
+
+- The built-in patterns, which need no LLM, take facts, preferences, project notes and decisions only from the user's messages. Procedures still come from assistant messages. With an LLM configured, its fact extractor still reads messages of every role.
+- A statement stored by the patterns is at most 700 characters. One message can give one statement of each kind, such as a fact and a preference.
+- A "remember", "note" or "keep in mind" instruction must open the message, optionally after "please". "Note" and "keep in mind" also need "that", "this" or a colon.
+- "Remember to buy milk", "Remember when we met?" and "Do you remember my name?" store nothing.
+- A statement ends at a line break (unless the line ends in a colon), at "?", and at "!" when no capital follows.
+- "." or "!" also ends it before a capital, or before any letter in a script without capitals. It does not after a title or abbreviation such as "Dr." or "St.", an initial, or a list number. After another capitalized word of up to five letters, such as "Gen." or "Oslo.", only a common sentence opener such as "The" or "I" ends it.
+- A stored statement can therefore run past one sentence, or stop short at an abbreviation that is not on the list, such as "ofc.".
+- Words such as "war", "crisis", "emergency", "evacuation", "attack", "shelter", "danger", "outage", "incident" or "blocker" no longer store a message as a critical fact.
+- Statements stored by an earlier version stay stored. The old critical-word rows no longer appear in the Active Slate or the active-critical search lane; other searches can still return them.
+
+## Startup and indexes
+
+- An index drop that fails for any reason other than a missing index now fails boot.
+- A database whose `idx_memory_quarantine_ttl_pending` index has the older filter gets `idx_memory_quarantine_ttl_pending_v2` instead. Rolling back then needs one step: see [Rolling back](docs/platform/self-host.md#rolling-back-to-the-prior-binary).
+- On a volume from an older local image, search indexes are rebuilt once after the image upgrade, and the feature compatibility version stays at 8.3 until you raise it.
+
+## The context bundle delivers the evidence search found
+
+A bundle with a query changes. A wake-up bundle is unchanged, at 250 tokens. A bundle without a query keeps the 450 default and its section rules.
+
+- **Budget.** The default for a query is 4,000 estimated tokens (was 450), so a caller that sets no budget now injects up to about nine times more text. The cap for any explicit budget is 16,000 (was 4,000).
+- **Evidence is admitted first.** The other sections together keep at most a quarter of the budget when evidence needs the room, and take whatever evidence leaves. Before, the Active Slate was admitted first and could use the whole budget.
+- **Question-and-answer pairs, in every scope.** A conversation hit comes with the reply that follows a user turn, or the user turn before an assistant turn. Before, only session scope added neighbors, one on each side.
+- **A new section title.** Conversation turns are in `Conversation Evidence` (kind `query-evidence`), in full and oldest first. `Direct Evidence` and `Derived Insights` hold the other evidence. Evidence text is no longer cut at 700 characters.
+- **No turn twice.** A turn shown as evidence is not repeated by another section, and a section left with nothing is omitted. `recent-events` can therefore be absent from `sectionsIncluded`.
+- **No heading without items.** A query bundle omits a section none of whose items fit.
+- **A single item larger than the budget is skipped**, not cut.
+- **Small budgets.** Pairs are complete, so a budget near 2,000 tokens holds only a few turns and can miss evidence that 8 shortened items held. The default is 4,000.
+- **More is searched than before.** A query bundle searches 20 candidates (was 4) and shows as many as the budget holds.
+- **`maxEvidenceItems`** caps the search hits shown, at most 50 (was 8); above 20 that many are searched. A hit's partner does not count against it.
+- **Trust summary and hit totals** count hits, not their partners.
+- **Middleware.** `withMemongo` and `createOpenAIMiddleware` accept `tokenBudget`.

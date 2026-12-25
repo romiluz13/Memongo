@@ -212,6 +212,7 @@ for (const path of ["worker", "direct"] as const) {
 				config: { mongodb: { embeddingMode: "automated" } },
 				workspaceDir: "/tmp/memongo-e160",
 				memoryJobOperationContexts: new Map(),
+				runIndexHealthRequest: <T>(fn: () => Promise<T>) => fn(),
 			} as unknown as MongoDBManagerHost
 			await new MongoDBManagerJobsOps(host).runClaimedBackgroundExtractionJob(
 				job,

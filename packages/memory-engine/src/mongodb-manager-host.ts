@@ -20,17 +20,11 @@ import type {
 	OperationAccountingEffect,
 	OperationRunContext,
 } from "./mongodb-operation-accounting.js"
-import { isDuplicateKeyError } from "./internal.js"
 import type { AccessTracker } from "./mongodb-access-tracker.js"
 import type { AdmissionToken } from "./mongodb-erasure-epoch.js"
-import { hydrateActiveSlate } from "./mongodb-active-slate.js"
 import type { MemoryStats } from "./mongodb-analytics.js"
 import type { MongoDBChangeStreamWatcher } from "./mongodb-change-stream.js"
 import type { consolidateMemory } from "./mongodb-consolidator.js"
-import { buildContextBundle } from "./mongodb-context-bundle.js"
-import { recallConversation } from "./mongodb-conversation-recall.js"
-import { buildDiscoveryProjection } from "./mongodb-discovery-projections.js"
-import { searchKB } from "./mongodb-kb-search.js"
 import type { V2Status } from "./mongodb-manager-admin.js"
 import type { ManagerReadResult } from "./mongodb-manager-read.js"
 import type {
@@ -44,12 +38,10 @@ import type {
 import type { MongoDBMemoryManager } from "./mongodb-manager.js"
 import type { getMemoryJob, listMemoryJobs } from "./mongodb-memory-jobs.js"
 import type { scanNovelty } from "./mongodb-novelty.js"
-import { writeProcedure } from "./mongodb-procedures.js"
 import type {
 	ProcedureEntry,
 	ProcedureLifecyclePatch,
 } from "./mongodb-procedures.js"
-import { synthesizeProfile } from "./mongodb-profile.js"
 import type { ProfileSynthesis } from "./mongodb-profile.js"
 import type { QueryCacheInvalidationCoalescer } from "./mongodb-query-cache-invalidation.js"
 import type { traceReasoningChain } from "./mongodb-reasoning-chain.js"
@@ -71,8 +63,6 @@ import type {
 	ActiveSources,
 	RelevanceExplainResult,
 } from "./mongodb-search-ranking.js"
-import { selfEditBlock } from "./mongodb-self-edit.js"
-import { writeStructuredMemory } from "./mongodb-structured-memory.js"
 import type {
 	StructuredMemoryEntry,
 	StructuredMemoryLifecyclePatch,
@@ -104,8 +94,6 @@ import type {
 	MemorySyncProgressUpdate,
 	MemoryActorRole,
 	ClaimedMemoryJob,
-	MemoryJobType,
-	MemoryJobStatus,
 } from "./types.js"
 import type { SearchOutcomeSummary } from "./search-outcomes.js"
 import type { MemoryMongoDBFusionMethod, MemoryScope } from "@memongo/lib"
@@ -306,7 +294,6 @@ export interface MongoDBManagerHost {
 	ensureWatcher(): void
 	scheduleWatchSync(): void
 	enqueueDerivedWork(task: () => Promise<void>): void
-	enqueueDerivationScheduling(task: () => Promise<void>): void
 	shouldRunPostWriteDerivedWork(): boolean
 	isDuplicateKeyError(err: unknown): boolean
 	runClaimedBackgroundExtractionJob(
@@ -460,6 +447,8 @@ export interface MongoDBManagerHost {
 	): Promise<{
 		upserted: boolean
 		id: string
+		/** True when the value went to history and the current value stayed. */
+		historyOnly?: boolean
 		/** C-008: true when the entry was quarantined instead of written. */
 		quarantined?: boolean
 		/** C-008: matched INJECTION_PATTERNS ids, present iff quarantined. */

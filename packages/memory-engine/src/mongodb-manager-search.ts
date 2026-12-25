@@ -813,7 +813,6 @@ export class MongoDBManagerSearchOps {
 				"phase:temporal-candidate-merge",
 				"phase:turn-precision",
 				"phase:precision-merge",
-				"phase:lane-controls",
 				"phase:final-normalize",
 				"phase:projection",
 			].reduce((total, phase) => total + (laneLatency[phase] ?? 0), 0)

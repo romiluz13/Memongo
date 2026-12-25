@@ -200,6 +200,26 @@ describe("writeStructuredMemory injection gate (C-008)", () => {
 		expect(fake.collection("memory_quarantine").docs).toHaveLength(3)
 	})
 
+	it("keeps the date of the message a held fact came from, latest attempt included", async () => {
+		const fake = createStatefulMongoFake({ prefix: PREFIX })
+		const said = new Date("2026-03-01T09:00:00.000Z")
+		const saidAgain = new Date("2026-04-01T09:00:00.000Z")
+		const write = (validFrom: Date) =>
+			writeInjectionEntry(
+				injectionEntry({ validFrom, provenance: { validTimeSource: "event" } }),
+				fake,
+			)
+
+		await write(said)
+		expect(
+			fake.findDoc("memory_quarantine", { agentId: AGENT })?.validFrom,
+		).toEqual(said)
+		await write(saidAgain)
+		expect(
+			fake.findDoc("memory_quarantine", { agentId: AGENT })?.validFrom,
+		).toEqual(saidAgain)
+	})
+
 	it("promoteQuarantined writes past the gate — a completed review is the overrule, not a loop", async () => {
 		const fake = createStatefulMongoFake({ prefix: PREFIX })
 		const { quarantineId } = await insertQuarantinedForReview({

@@ -29,6 +29,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest"
 import { writeEvent } from "./mongodb-events.js"
 import { writeStructuredMemory } from "./mongodb-structured-memory.js"
 import { traceReasoningChain } from "./mongodb-reasoning-chain.js"
+import type { MemoryScope } from "@memongo/lib"
 import { scanNovelty } from "./mongodb-novelty.js"
 import { AccessTracker } from "./mongodb-access-tracker.js"
 import {
@@ -1683,6 +1684,8 @@ describe.skipIf(!HAS_REAL_EMBEDDINGS)("Phase D: Reasoning Chain", () => {
 				db,
 				prefix: TEST_PREFIX,
 				agentId,
+				scope: fact.scope as MemoryScope,
+				scopeRef: fact.scopeRef as string,
 				factId: factKey,
 				collection: "structured_mem",
 			})
@@ -1711,6 +1714,8 @@ describe.skipIf(!HAS_REAL_EMBEDDINGS)("Phase D: Reasoning Chain", () => {
 				db,
 				prefix: TEST_PREFIX,
 				agentId: fact.agentId as string,
+				scope: fact.scope as MemoryScope,
+				scopeRef: fact.scopeRef as string,
 				factId: fact.key as string,
 				collection: "structured_mem",
 			})
@@ -1752,6 +1757,8 @@ describe.skipIf(!HAS_REAL_EMBEDDINGS)("Phase D: Reasoning Chain", () => {
 				db,
 				prefix: TEST_PREFIX,
 				agentId: CODING_AGENT_ARCH,
+				scope: fact.scope as MemoryScope,
+				scopeRef: fact.scopeRef as string,
 				factId: fact.key as string,
 				collection: "structured_mem",
 			})
@@ -2150,6 +2157,8 @@ describe.skipIf(!HAS_REAL_EMBEDDINGS)("Phase I: Cross-Agent Isolation", () => {
 					db,
 					prefix: TEST_PREFIX,
 					agentId,
+					scope: fact.scope as MemoryScope,
+					scopeRef: fact.scopeRef as string,
 					factId: fact.key as string,
 					collection: "structured_mem",
 				})

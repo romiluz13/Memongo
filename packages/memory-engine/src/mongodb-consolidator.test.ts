@@ -80,17 +80,6 @@ vi.mock("./mongodb-novelty.js", () => ({
 	})),
 }))
 
-vi.mock("./mongodb-reasoning-chain.js", () => ({
-	traceReasoningChain: vi.fn(async () => ({
-		factId: "",
-		collection: "events",
-		nodes: [],
-		chainComplete: true,
-		maxDepthReached: false,
-		agentId: "test-agent",
-	})),
-}))
-
 vi.mock("./mongodb-structured-memory.js", () => ({
 	writeStructuredMemory: vi.fn(async () => ({
 		upserted: true,

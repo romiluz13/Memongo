@@ -93,7 +93,7 @@ each other with rank-based scores after each lane has answered.
 | Events | `raw-window`, `conversation-evidence`, `temporal-coverage`, `turn-precision` | `events_text`, `events_vector` | One `$search`, `$vectorSearch` or `$rankFusion` aggregate per lane |
 | Structured memory | `structured`, `active-critical` | `structured_mem_text`, `structured_mem_vector`, `structured_mem_revisions_text` | `$vectorSearch`, then the planned `$search` follow-up below |
 | Procedures | `procedural`, `backstop:procedural-exact`, `backstop:procedural` | `procedures_text`, `procedures_vector` | `$vectorSearch`, then the planned `$search` follow-up below |
-| Knowledge base | `kb` | `kb_chunks_text`, `kb_chunks_vector` | `$scoreFusion` (minMaxScaler) or `$rankFusion` |
+| Knowledge base | `kb` | `kb_chunks_text`, `kb_chunks_vector` | `$scoreFusion` (vector score plus bounded text bonus) or `$rankFusion` |
 | Graph entities | `graph` | `entity_autocomplete` | `$search` autocomplete |
 | Episodes | `episodic` | `episode_autocomplete` | `$search` autocomplete |
 
@@ -163,7 +163,7 @@ and [List Search Indexes](https://www.mongodb.com/docs/manual/reference/operator
 
 ## Proof path
 
-- MongoDB runtime parity: `bun run mongodb:parity` with managed Atlas cloud, Atlas Local Preview, or both configured.
+- MongoDB runtime parity: `bun run mongodb:parity` with managed Atlas cloud, Atlas Local, or both configured.
 - `repo-foundation`: `bun run check-types`, `bun run lint`, `bun run build`, `bun run test`
 - `api-contract`: `bun run proof-pack`
 - `package-publishability`: `bun run check-publishability`

@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto"
-import type {
-	ClientSession,
-	Collection,
-	Db,
-	Document,
-	MongoClient,
+import {
+	type ClientSession,
+	type Collection,
+	type Db,
+	type Document,
+	type MongoClient,
+	MongoError,
 } from "mongodb"
 import { type MemoryScope, createSubsystemLogger } from "@memongo/lib"
 import { isDuplicateKeyError } from "./internal.js"
@@ -1581,6 +1582,23 @@ function pureDuplicateKeyWriteErrorIndexes(
 }
 
 /**
+ * The same failure under a static message, still a MongoError with the
+ * driver's labels and code: withTransaction retries nothing else, and the
+ * too-large-for-cache split reads the code.
+ */
+function boundedTransactionError(err: unknown, message: string): Error {
+	if (!(err instanceof MongoError)) {
+		return new Error(message, { cause: err })
+	}
+	const bounded = new MongoError(message, { cause: err })
+	bounded.code = err.code
+	for (const label of err.errorLabels) {
+		bounded.addErrorLabel(label)
+	}
+	return bounded
+}
+
+/**
  * (P2.5 c) Bulk-write upsert ops with duplicate-key recovery. Two concurrent
  * extractors racing the same unique identity both upsert; the loser's insert
  * is rejected with E11000 even though its UPDATE would have applied cleanly
@@ -1596,8 +1614,9 @@ function pureDuplicateKeyWriteErrorIndexes(
  * vanished between the bulk write and the retry), or an unclassifiable error —
  * throws a static contextual error with the original as `cause`, so a lost or
  * uncertain graph write fails the durable job for retry instead of completing
- * silently. Messages stay free of server errmsg strings and key values: the
- * job runner persists err.message as the durable failure record.
+ * silently. Messages stay free of server errmsg strings and key values, with
+ * or without a session: the job runner persists err.message as the durable
+ * failure record.
  */
 async function bulkWriteUpsertsWithDuplicateKeyRetry(params: {
 	collection: Collection
@@ -1615,7 +1634,10 @@ async function bulkWriteUpsertsWithDuplicateKeyRetry(params: {
 		return
 	} catch (bulkErr) {
 		if (params.session) {
-			throw bulkErr
+			throw boundedTransactionError(
+				bulkErr,
+				`bulkWrite ${params.context} failed`,
+			)
 		}
 		const duplicateIndexes = pureDuplicateKeyWriteErrorIndexes(
 			bulkErr,
