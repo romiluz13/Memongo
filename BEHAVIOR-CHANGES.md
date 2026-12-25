@@ -843,13 +843,13 @@ A `userId` without an explicit scope or ref now means scope `user`, ref `user:<u
 - **A caller that sent `userId` over HTTP** had it ignored: the rows are in the agent's shared memory, or in `session:<id>`. Reads that keep sending `userId` no longer see them. Read them with the scope and ref they were written under and no `userId`. They were shared by every user, so decide yourself which belong to whom.
 - **A structured or procedure entry with `userId` and no scope** was stored in agent scope. Writing the same key again creates a row in the user's scope and leaves the old one.
 - **Shared rows other than documents.** A `userId` request does not see them. The agent's documents it can read when its key allows it (next section).
-- **A pinned client, tool set or MCP server** cannot read or change anything outside `user:<userId>`, including what the same application wrote before it pinned.
+- **A pinned client, tool set or MCP server** changes only the memory of `user:<userId>`. It reads that memory, plus the agent's documents if its key allows them (next section). It reads no other memory outside `user:<userId>`, even what the same application wrote before it pinned.
 
 
 ## User and session searches find the agent's documents
 
 - A search, detailed search, context bundle with a query, and document search (`/v1/search-kb`) in `user` or `session` scope read documents of the caller's ref and of the same agent's `agent:<agentId>` ref. Store a handbook once for the agent, not once per user.
-- Over HTTP, the admin key and the explicitly unauthenticated server get this. A scoped key gets it only if its policy would let it ask for `agent:<agentId>` itself: the ref is in `scopeRefs`, `agent` is in `scopes` when the policy lists scopes, and the request names `agentId`. A key limited to `user:dana` does not.
+- Over HTTP, the admin key and the explicitly unauthenticated server get this. A scoped key gets it only if its policy would let it ask for `agent:<agentId>` itself: the ref is in `scopeRefs`, and `agent` is in `scopes` when the policy lists scopes. A request that names no `agentId` means the server's default agent (`MEMONGO_AGENT_ID`, else `main`). A key limited to `user:dana` does not get it, and a key with `agentIds` must still name one.
 - A direct engine or bridge caller passes `kbAgentRefAllowed: true`. Without it, only the caller's ref is read.
 - A result from the agent's documents has `provenance.scope` and `provenance.scopeRef`; its context bundle item has `scope` and `scopeRef`. The agent's documents compete with the caller's own for the same `maxResults`.
 - A text stored under both refs appears once, as the caller's own. Different texts at one path both appear.

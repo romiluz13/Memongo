@@ -53,7 +53,7 @@ A lifecycle call with a `userId`, pinned or not, sends it, and the server refuse
 
 This addresses memory; it authenticates nobody. Give a user's own process an API key limited to `user:<userId>`.
 
-**Upgrading:** rows written while `userId` was ignored are in the agent's shared memory or in `session:<id>`. A call with `userId`, and a pinned client, no longer see them. The agent's documents stay readable with the admin key. A scoped key reads them only if it allows `agent:<agentId>` and the call names that `agentId`, which a pinned client does not send. Read the other rows without `userId`, using the scope and ref they were written under.
+**Upgrading:** rows written while `userId` was ignored are in the agent's shared memory or in `session:<id>`. A call with `userId`, and a pinned client, no longer see them. The agent's documents stay readable with the admin key. A scoped key reads them only if it allows `agent:<agentId>` (the ref in `scopeRefs`, and `agent` in `scopes` when it lists scopes). A call that names no `agentId`, such as a pinned client's, means the server's default agent; a key with `agentIds` refuses such a call. Read the other rows without `userId`, using the scope and ref they were written under.
 
 ## Memory intelligence methods
 

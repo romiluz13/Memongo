@@ -16,6 +16,8 @@ const bridge = vi.hoisted(() => ({
 	memongoBridgeSearchKBWithDegradation: vi.fn(
 		async (_params: Record<string, unknown>) => ({ results: [] }),
 	),
+	memongoBridgeResolveAgentId: (explicit?: string) =>
+		(explicit ?? process.env.MEMONGO_AGENT_ID ?? "main").trim() || "main",
 }))
 vi.mock(
 	"@memongo/memory-bridge",
@@ -41,6 +43,7 @@ const ROUTES = [
 
 beforeEach(() => {
 	vi.stubEnv("MEMONGO_API_KEY", "fixture-admin")
+	vi.stubEnv("MEMONGO_AGENT_ID", "")
 	vi.stubEnv("MEMONGO_API_SCOPED_KEYS", "")
 	vi.stubEnv("MEMONGO_API_RATE_LIMIT", "0")
 	for (const [, mock] of ROUTES) mock.mockClear()
@@ -131,10 +134,46 @@ describe.each(ROUTES)("who may read the agent's documents on %s", (...[
 		expect(await decision(path, mock, DANA, "fixture-scoped")).toBe(false)
 	})
 
-	it("refuses a ref-limited key on a request that names no agent", async () => {
+	it("lets a key that lists the default agent's ref when no agent is named", async () => {
+		scopedKey({ scopeRefs: ["user:dana", "agent:main"] })
+		const { agentId: _agentId, ...anonymous } = DANA
+
+		expect(await decision(path, mock, anonymous, "fixture-scoped")).toBe(true)
+	})
+
+	it("reads the server's configured agent when no agent is named", async () => {
+		vi.stubEnv("MEMONGO_AGENT_ID", "owner")
+		scopedKey({ scopeRefs: ["user:dana", "agent:owner"] })
+		const { agentId: _agentId, ...anonymous } = DANA
+
+		expect(await decision(path, mock, anonymous, "fixture-scoped")).toBe(true)
+	})
+
+	it("refuses a key for agent:main when the server's agent is another", async () => {
+		vi.stubEnv("MEMONGO_AGENT_ID", "owner")
 		scopedKey({ scopeRefs: ["user:dana", "agent:main"] })
 		const { agentId: _agentId, ...anonymous } = DANA
 
 		expect(await decision(path, mock, anonymous, "fixture-scoped")).toBe(false)
+	})
+
+	it("still refuses a request that names no agent from a key with agentIds", async () => {
+		scopedKey({
+			agentIds: ["main"],
+			scopeRefs: ["user:dana", "agent:main"],
+		})
+		const { agentId: _agentId, ...anonymous } = DANA
+
+		const response = await createApp().request(path, {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				Authorization: "Bearer fixture-scoped",
+			},
+			body: JSON.stringify({ query: "architecture", ...anonymous }),
+		})
+
+		expect(response.status).toBe(403)
+		expect(mock).not.toHaveBeenCalled()
 	})
 })

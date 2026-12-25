@@ -35,7 +35,7 @@ Lifecycle-history tools remain outside this change.
 const tools = createMemongoTools(client, { userId: "dana" })
 ```
 
-The model is offered no `agentId`, `scope` or `scopeRef`, and a call that names one, another user, another user's handle or a handle of another agent is refused. Conversation import is refused too, because it reads a shared workspace file. A 3.x server does not check a handle's agent. A missing or blank `userId` throws. A client that is already pinned gives the same tools. Tools that no scope can limit (self edit, jobs, traces, access analytics) answer with a refusal. These tools no longer see rows outside `user:<userId>`, including shared agent memory, agent-scoped documents and rows written before the pin.
+The model is offered no `agentId`, `scope` or `scopeRef`, and a call that names one, another user, another user's handle or a handle of another agent is refused. Conversation import is refused too, because it reads a shared workspace file. A 3.x server does not check a handle's agent. A missing or blank `userId` throws. A client that is already pinned gives the same tools. Tools that no scope can limit (self edit, jobs, traces, access analytics) answer with a refusal. These tools change only the memory of `user:<userId>`. They read that memory, plus the agent's documents if the API key allows them: the admin key does, and a scoped key needs `agent:<agentId>` of the API server's default agent in `scopeRefs`, `agent` in `scopes` when it lists scopes, and no `agentIds`. They read no other memory outside `user:<userId>`, even rows written before the pin.
 
 Without a pin the model chooses the owner arguments, and a `userId` argument is refused. Other arguments it invents are dropped.
 

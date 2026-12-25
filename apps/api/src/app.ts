@@ -6,6 +6,7 @@ import { secureHeaders } from "hono/secure-headers"
 import { cors } from "hono/cors"
 import { requestId } from "hono/request-id"
 import { formatErrorMessage, timingSafeBearerEquals } from "@memongo/lib"
+import { memongoBridgeResolveAgentId } from "@memongo/memory-bridge"
 import { openApiSpec } from "./openapi-spec.js"
 import { internalError } from "./lib/errors.js"
 import { checkReadiness } from "./lib/readiness.js"
@@ -408,14 +409,12 @@ async function policyAllowsAgentRef(
 	c: Context,
 	policy: ScopedApiKeyPolicy,
 ): Promise<boolean> {
-	const agentId = firstStringField(await readRequestScopeInput(c), "agentId")
+	const agentId = memongoBridgeResolveAgentId(
+		firstStringField(await readRequestScopeInput(c), "agentId"),
+	)
 	return (
 		allowedByPolicy("scope", "agent", policy.scopes) === null &&
-		allowedByPolicy(
-			"scopeRef",
-			agentId && `agent:${agentId}`,
-			policy.scopeRefs,
-		) === null
+		allowedByPolicy("scopeRef", `agent:${agentId}`, policy.scopeRefs) === null
 	)
 }
 
