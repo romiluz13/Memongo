@@ -111,24 +111,75 @@ describe("mongodb-derived-memory", () => {
 		vi.clearAllMocks()
 	})
 
-	it("promotes crisis-like user statements into active critical structured facts", () => {
-		const candidates = extractStructuredCandidatesFromEvent({
-			eventId: "evt-1",
+	function extract(
+		role: "user" | "assistant" | "system" | "tool",
+		body: string,
+	) {
+		return extractStructuredCandidatesFromEvent({
+			eventId: "evt-rule",
 			agentId: "agent-1",
-			role: "user",
-			body: "Remember this: there is war in Israel right now and it is critical context.",
+			role,
+			body,
 			timestamp: new Date("2026-03-21T10:00:00Z"),
 			scope: "agent",
 			scopeRef: "agent:agent-1",
 		})
+	}
 
-		const activeContext = candidates.find(
-			(candidate) => candidate.salience === "critical",
-		)
-		expect(activeContext).toBeTruthy()
-		expect(activeContext?.type).toBe("fact")
-		expect(activeContext?.temporalScope).toBe("ongoing")
-		expect(activeContext?.sourceEventIds).toEqual(["evt-1"])
+	it.each([
+		["assistant", "remember to check the weather"],
+		["assistant", "Remember this: the launch codeword is X."],
+		["user", "remember to check the weather"],
+		["user", "It is important to check the weather before we leave."],
+		["user", "I want to remember that trip."],
+		["user", "attack"],
+		["user", "We looked for shelter from the rain."],
+		["assistant", "There is war and an outage right now."],
+		["assistant", "I prefer tabs over spaces."],
+		["assistant", "We decided to use Bun."],
+		["assistant", "We are building a search index."],
+	] as const)("stores nothing from a %s message %j", (role, body) => {
+		expect(extract(role, body)).toEqual([])
+	})
+
+	it.each([
+		["Remember this: the launch codeword is X.", "the launch codeword is X."],
+		[
+			"Please remember that my flight is on Friday. Also, what should I pack?",
+			"my flight is on Friday.",
+		],
+		[
+			"Note: the gate code is 4821\nNow help me write a poem.",
+			"the gate code is 4821",
+		],
+		["Keep in mind that Dr. Cohen is my dentist.", "Dr. Cohen is my dentist."],
+		["Remember this:\n1. water the plants", "1. water the plants"],
+	])("stores one sentence of the explicit instruction %j", (body, value) => {
+		expect(extract("user", body)).toEqual([
+			expect.objectContaining({
+				type: "fact",
+				value,
+				promotionReason: "explicit-remember-instruction",
+			}),
+		])
+	})
+
+	it.each([
+		["preference", "Honestly I prefer window seats. Book me one."],
+		["project", "We are building a search index. Can you help?"],
+		["decision", "We decided to use Bun. What next?"],
+	])("keeps only the sentence that states the %s", (type, body) => {
+		const [candidate, ...rest] = extract("user", body)
+		expect(rest).toEqual([])
+		expect(candidate?.type).toBe(type)
+		expect(candidate?.value).not.toMatch(/Book me|Can you|What next/)
+	})
+
+	it("bounds the value of a statement that has no sentence end", () => {
+		const words = Array.from({ length: 1100 }, (_, i) => `item${i}`).join(" ")
+		const [candidate] = extract("user", `I prefer ${words}`)
+		expect(candidate?.value.length).toBeLessThanOrEqual(700)
+		expect(words.startsWith(`${candidate?.value} `)).toBe(true)
 	})
 
 	it("stamps candidate valid-time from the event timestamp (#32), not the write clock", () => {
@@ -820,8 +871,20 @@ describe("mongodb-derived-memory", () => {
 				writtenKeys.has(String(filter.key)) ? { key: filter.key } : null,
 			),
 		})
+		// The second candidate, a preference, promotes on one supporting event.
+		const support = {
+			eventId: "evt-support",
+			body: "I prefer morning deploys.",
+			timestamp: new Date("2026-03-20T10:00:00Z"),
+			role: "user",
+		}
 		const db = createMockDb({
 			test_structured_mem: structured,
+			test_events: createMockCollection({
+				...searchProposes([support]),
+				findOne: vi.fn(async () => support),
+				find: vi.fn(() => ({ toArray: vi.fn(async () => [support]) })),
+			}),
 			test_procedures: createMockCollection(),
 		})
 		const failure = new Error("second candidate failed")
@@ -840,7 +903,7 @@ describe("mongodb-derived-memory", () => {
 			eventId: "evt-partial-candidates",
 			agentId: "agent-1",
 			role: "user" as const,
-			body: "Remember this: the launch blocker is active right now.",
+			body: "Remember this: the launch is blocked. I prefer morning deploys.",
 			timestamp: new Date("2026-03-21T10:00:00Z"),
 			scope: "agent" as const,
 			scopeRef: "agent:agent-1",

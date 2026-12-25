@@ -36,6 +36,7 @@ import {
 	searchFailureLogFields,
 	toTypedSearchError,
 } from "./search-outcomes.js"
+import { clipStatement, splitStatements } from "./statement-text.js"
 
 const log = createSubsystemLogger("memory:mongodb:derived")
 
@@ -145,19 +146,6 @@ const STOPWORDS = new Set([
 	"your",
 ])
 
-const CRITICAL_CONTEXT_TERMS = [
-	"war",
-	"crisis",
-	"emergency",
-	"evacuation",
-	"attack",
-	"shelter",
-	"danger",
-	"outage",
-	"incident",
-	"blocker",
-]
-
 type ConversationEvent = {
 	eventId: string
 	agentId: string
@@ -200,19 +188,6 @@ function pickTopTerms(input: string, maxTerms = 4): string[] {
 		)
 		.slice(0, maxTerms)
 		.map(([term]) => term)
-}
-
-function extractRelevantSentence(body: string, matcher: RegExp): string | null {
-	const sentences = body
-		.split(/(?<=[.!?])\s+/)
-		.map((part) => normalizeWhitespace(part))
-		.filter(Boolean)
-	for (const sentence of sentences) {
-		if (matcher.test(sentence)) {
-			return sentence
-		}
-	}
-	return normalizeWhitespace(body) || null
 }
 
 function buildStructuredProvenance(
@@ -274,12 +249,25 @@ export async function heuristicEpisodeSummarizer(
 	return { title, summary, ...(terms.length > 0 ? { tags: terms } : {}) }
 }
 
+const REMEMBER_INSTRUCTION =
+	/^\s*(?:please[\s,]+)?(?:remember|note|keep in mind)(?:\s+(?:that|this)(?![\w'’])\s*[:,-]?|\s*:)/i
+
 export function extractStructuredCandidatesFromEvent(
 	event: ConversationEvent,
 ): DerivedStructuredCandidate[] {
-	const body = normalizeWhitespace(event.body)
-	if (!body) {
+	if (event.role !== "user") {
 		return []
+	}
+	const sentences = splitStatements(event.body)
+	if (sentences.length === 0) {
+		return []
+	}
+	const captureSentence = (matcher: RegExp): string | undefined => {
+		for (const sentence of sentences) {
+			const captured = matcher.exec(sentence)?.[1]
+			if (captured) return clipStatement(captured)
+		}
+		return undefined
 	}
 
 	const candidates = new Map<string, DerivedStructuredCandidate>()
@@ -309,117 +297,80 @@ export function extractStructuredCandidatesFromEvent(
 		},
 	} satisfies Partial<StructuredMemoryEntry>
 
-	const rememberMatch = body.match(
-		/\b(?:remember|note|keep in mind|important(?:ly)?)\b[:\s-]*(.+)$/i,
-	)
-	if (rememberMatch?.[1]) {
-		const value = normalizeWhitespace(rememberMatch[1])
-		if (value) {
-			addCandidate({
-				...base,
-				type: "fact",
-				key: `fact-${shortHash(value.toLowerCase())}`,
-				value,
-				context:
-					"Promoted from an explicit remember/note instruction in a canonical event.",
-				confidence: 0.94,
-				source: event.role === "user" ? "user" : "session",
-				tags: pickTopTerms(value, 4),
-				promotionPolicy: "immediate",
-				promotionReason: "explicit-remember-instruction",
-			})
-		}
+	const instruction = REMEMBER_INSTRUCTION.exec(event.body)
+	const remembered = instruction
+		? splitStatements(event.body.slice(instruction[0].length))[0]
+		: undefined
+	if (remembered) {
+		const value = clipStatement(remembered)
+		addCandidate({
+			...base,
+			type: "fact",
+			key: `fact-${shortHash(value.toLowerCase())}`,
+			value,
+			context:
+				"Promoted from an explicit remember/note instruction in a canonical event.",
+			confidence: 0.94,
+			source: "user",
+			tags: pickTopTerms(value, 4),
+			promotionPolicy: "immediate",
+			promotionReason: "explicit-remember-instruction",
+		})
 	}
 
-	const preferenceMatch = body.match(
+	const preference = captureSentence(
 		/\b(?:i|we)\s+(?:prefer|prefers|like|likes|love|loves|dislike|dislikes|hate|hates)\s+(.+)$/i,
 	)
-	if (preferenceMatch?.[1]) {
-		const value = normalizeWhitespace(preferenceMatch[1])
-		if (value) {
-			addCandidate({
-				...base,
-				type: "preference",
-				key: `preference-${shortHash(value.toLowerCase())}`,
-				value,
-				context:
-					"Promoted from an explicit preference statement in a canonical event.",
-				confidence: 0.9,
-				source: event.role === "user" ? "user" : "session",
-				tags: ["preference", ...pickTopTerms(value, 3)],
-				promotionPolicy: "requires-reinforcement",
-				promotionReason: "implicit-preference-statement",
-			})
-		}
+	if (preference) {
+		addCandidate({
+			...base,
+			type: "preference",
+			key: `preference-${shortHash(preference.toLowerCase())}`,
+			value: preference,
+			context:
+				"Promoted from an explicit preference statement in a canonical event.",
+			confidence: 0.9,
+			source: "user",
+			tags: ["preference", ...pickTopTerms(preference, 3)],
+			promotionPolicy: "requires-reinforcement",
+			promotionReason: "implicit-preference-statement",
+		})
 	}
 
-	const projectMatch = body.match(
+	const project = captureSentence(
 		/\b(?:i am building|i'm building|we are building|we're building|project(?: is| called)?|repo is at)\b[:\s-]*(.+)$/i,
 	)
-	if (projectMatch?.[1]) {
-		const value = normalizeWhitespace(projectMatch[1])
-		if (value) {
-			addCandidate({
-				...base,
-				type: "project",
-				key: `project-${shortHash(value.toLowerCase())}`,
-				value,
-				context: "Promoted from a project-identifying canonical event.",
-				confidence: 0.88,
-				source: event.role === "user" ? "user" : "session",
-				tags: ["project", ...pickTopTerms(value, 3)],
-				promotionPolicy: "requires-reinforcement",
-				promotionReason: "implicit-project-statement",
-			})
-		}
+	if (project) {
+		addCandidate({
+			...base,
+			type: "project",
+			key: `project-${shortHash(project.toLowerCase())}`,
+			value: project,
+			context: "Promoted from a project-identifying canonical event.",
+			confidence: 0.88,
+			source: "user",
+			tags: ["project", ...pickTopTerms(project, 3)],
+			promotionPolicy: "requires-reinforcement",
+			promotionReason: "implicit-project-statement",
+		})
 	}
 
-	const decisionMatch = body.match(
+	const decision = captureSentence(
 		/\b(?:we decided|decision(?:s)?(?: so far)?|key decision(?:s)? so far)\b[:\s-]*(.+)$/i,
 	)
-	if (decisionMatch?.[1]) {
-		const value = normalizeWhitespace(decisionMatch[1])
-		if (value) {
-			addCandidate({
-				...base,
-				type: "decision",
-				key: `decision-${shortHash(value.toLowerCase())}`,
-				value,
-				context: "Promoted from a decision-oriented canonical event.",
-				confidence: 0.86,
-				source: event.role === "assistant" ? "agent" : "session",
-				tags: ["decision", ...pickTopTerms(value, 3)],
-				promotionPolicy: "requires-reinforcement",
-				promotionReason: "decision-statement",
-			})
-		}
-	}
-
-	const criticalMatcher = new RegExp(
-		`\\b(?:${CRITICAL_CONTEXT_TERMS.join("|")})\\b`,
-		"i",
-	)
-	if (
-		criticalMatcher.test(body) &&
-		!(event.role === "assistant" && isProcedureStyleBody(event.body))
-	) {
-		const sentence = extractRelevantSentence(body, criticalMatcher)
-		if (sentence) {
-			addCandidate({
-				...base,
-				type: "fact",
-				key: `active-context-${shortHash(sentence.toLowerCase())}`,
-				value: sentence,
-				context: "Promoted from an active critical-context canonical event.",
-				confidence: 0.97,
-				source: event.role === "user" ? "user" : "session",
-				salience: "critical",
-				temporalScope: "ongoing",
-				tags: ["active-context", ...pickTopTerms(sentence, 4)],
-				promotionPolicy: "immediate",
-				promotionReason: "active-critical-context",
-			})
-		}
+	if (decision) {
+		addCandidate({
+			...base,
+			type: "decision",
+			key: `decision-${shortHash(decision.toLowerCase())}`,
+			value: decision,
+			context: "Promoted from a decision-oriented canonical event.",
+			confidence: 0.86,
+			source: "session",
+			tags: ["decision", ...pickTopTerms(decision, 3)],
+			promotionPolicy: "requires-reinforcement",
+			promotionReason: "decision-statement",
+		})
 	}
 
 	return [...candidates.values()]
@@ -510,7 +461,14 @@ async function findSupportingEventIds(params: {
 			phrase: { query: [...new Set([literal, alternate])], path: "body" },
 		}
 	} else {
-		operator = { text: { query: value, path: "body", matchCriteria: "all" } }
+		// The verifier below still checks the whole value.
+		operator = {
+			text: {
+				query: clipStatement(value),
+				path: "body",
+				matchCriteria: "all",
+			},
+		}
 	}
 	const tenant = {
 		agentId: event.agentId,
@@ -802,15 +760,6 @@ function extractStepsFromProcedureBody(body: string): string[] {
 		.map((part) => normalizeWhitespace(part))
 		.filter(Boolean)
 	return inline.length >= 2 ? inline.slice(0, 6) : []
-}
-
-function isProcedureStyleBody(body: string): boolean {
-	if (extractStepsFromProcedureBody(body).length < 2) {
-		return false
-	}
-	return /\b(?:for|when handling|workflow for|process for)\s+([^:\n]{6,120}):/i.test(
-		body,
-	)
 }
 
 export function extractProcedureCandidatesFromEvent(

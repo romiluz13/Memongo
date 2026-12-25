@@ -81,17 +81,6 @@ vi.mock("./mongodb-novelty.js", () => ({
 	})),
 }))
 
-vi.mock("./mongodb-reasoning-chain.js", () => ({
-	traceReasoningChain: vi.fn(async () => ({
-		factId: "",
-		collection: "events",
-		nodes: [],
-		chainComplete: true,
-		maxDepthReached: false,
-		agentId: "test-agent",
-	})),
-}))
-
 vi.mock("./mongodb-structured-memory.js", async (importOriginal) => ({
 	...(await importOriginal<typeof import("./mongodb-structured-memory.js")>()),
 	invalidateStructuredMemoryByHandle: vi.fn(),
@@ -479,7 +468,7 @@ describe("consolidateMemory", () => {
 		const events = [
 			{ eventId: "e-decision", body: "I decided to use Bun", role: "user" },
 			{ eventId: "e-preference", body: "I prefer dark mode", role: "user" },
-			{ eventId: "e-fact", body: "The API uses port 3000", role: "assistant" },
+			{ eventId: "e-fact", body: "The API uses port 3000", role: "user" },
 			{
 				eventId: "e-contact",
 				body: "Contact John at john@acme.com for support",
@@ -493,7 +482,7 @@ describe("consolidateMemory", () => {
 			{
 				eventId: "e-milestone",
 				body: "We shipped v2.0 today",
-				role: "assistant",
+				role: "user",
 			},
 			{
 				eventId: "e-problem",

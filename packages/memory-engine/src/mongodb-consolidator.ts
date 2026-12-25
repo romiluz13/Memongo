@@ -36,6 +36,7 @@ import {
 	runWithSearchBudget,
 } from "./mongodb-search-budget.js"
 import { toTypedSearchError } from "./search-outcomes.js"
+import { clipStatement, splitStatements } from "./statement-text.js"
 import {
 	attachCommitReport,
 	type CommitState,
@@ -50,7 +51,6 @@ import {
 import { DURABLE_JOB_WRITE_CONCERN } from "./mongodb-memory-jobs.js"
 import { scanNovelty } from "./mongodb-novelty.js"
 import { resolveConsolidationMaxEvents } from "./mongodb-consolidation-options.js"
-import { traceReasoningChain } from "./mongodb-reasoning-chain.js"
 import { computeImportanceDecay } from "./mongodb-trust.js"
 import {
 	eventsCollection,
@@ -258,6 +258,27 @@ export function matchPatterns(body: string): PatternMatch | null {
 
 const SIMILARITY_THRESHOLD_NOOP = 0.85
 const SIMILARITY_THRESHOLD_PRUNE = 0.92
+
+/**
+ * What a user message states outright: its first sentence, when a category
+ * pattern opens it (after at most "please", "I", "we" or "I have") and it is
+ * not a question. Callers pass user messages only: nothing here knows the role.
+ */
+export function matchUserStatement(body: string): PatternMatch | null {
+	const [first] = splitStatements(body)
+	if (!first || first.endsWith("?")) return null
+	const sentence = clipStatement(first)
+	const match = matchPatterns(sentence)
+	if (!match) return null
+	const lead = /^(?:please,?\s+)?(?:(?:I|we)(?:['’]ve|\s+have)?\s+)?/i.exec(
+		sentence,
+	)?.[0].length
+	const opens = CATEGORY_PATTERNS.some(({ type, pattern }) => {
+		const found = type === match.type ? pattern.exec(sentence) : null
+		return found !== null && found.index <= (lead ?? 0)
+	})
+	return opens ? match : null
+}
 
 /**
  * Phase 3.7 — Quality filter: heuristic patterns that indicate a memory is
@@ -987,6 +1008,11 @@ async function runConsolidation(
 		// ===================================================================
 
 		const structuredCol = db.collection(`${prefix}structured_mem`)
+		const userEventIds = new Set(
+			events
+				.filter((event) => event.role === "user")
+				.map((event) => event.eventId as string),
+		)
 		let conflictsResolved = 0
 		const failedEventIds = new Set<string>()
 		let firstCandidateError: unknown
@@ -1061,27 +1087,11 @@ async function runConsolidation(
 					continue
 				}
 
-				const match = matchPatterns(candidate.body)
+				const match = userEventIds.has(candidate.eventId)
+					? matchUserStatement(candidate.body)
+					: null
 				if (!match) {
 					continue
-				}
-
-				// Walk reasoning chain for provenance context. Nothing reads the
-				// result, so it is declared best-effort and never gates the event.
-				// A trace is confined to one tenant, so a candidate that names none
-				// is not traced.
-				if (candidateScope && candidateScopeRef) {
-					void bestEffort("consolidator-reasoning-chain-trace", () =>
-						traceReasoningChain({
-							db,
-							prefix,
-							agentId,
-							scope: candidateScope,
-							scopeRef: candidateScopeRef,
-							factId: candidate.eventId,
-							collection: "events",
-						}),
-					)
 				}
 
 				// Check for conflicts with existing structured memory
@@ -1159,7 +1169,7 @@ async function runConsolidation(
 								$vectorSearch: {
 									index: `${prefix}structured_mem_vector`,
 									path: "value",
-									query: { text: candidate.body },
+									query: { text: match.value },
 									model: INDEX_AUTOEMBED_MODEL,
 									numCandidates: 100,
 									limit: 5,
@@ -1183,7 +1193,7 @@ async function runConsolidation(
 				} catch (err) {
 					throw toTypedSearchError(err, "vector")
 				}
-				// C-017: the executed probe embedded candidate.body server-side
+				// C-017: the executed probe embedded match.value server-side
 				// (autoEmbed) — bill one consolidation embedding unit.
 				embeddingUsage.push({ at: new Date() })
 

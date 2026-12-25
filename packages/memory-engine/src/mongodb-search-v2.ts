@@ -1087,12 +1087,13 @@ async function searchV2WithBudget(
 
 			switch (path) {
 				case "active-critical": {
+					const limit = context.maxResults ?? 10
 					const criticalHits = await searchStructuredMemory(
 						structuredMemCollection(db, prefix),
 						searchQuery,
 						null,
 						{
-							maxResults: context.maxResults ?? 10,
+							maxResults: Math.max(limit, Math.min(limit * 3, numCandidates)),
 							minScore,
 							filter: activeCriticalFilter,
 							numCandidates,
@@ -1104,7 +1105,14 @@ async function searchV2WithBudget(
 							onTierOutcome,
 						},
 					)
+					// searchStructuredMemory cannot exclude by key, so the retired
+					// critical-word rows are over-fetched past and dropped here.
 					pathResults = criticalHits
+						.filter(
+							(hit) =>
+								!hit.canonicalId?.startsWith("structured:fact:active-context-"),
+						)
+						.slice(0, limit)
 					break
 				}
 				case "structured": {
