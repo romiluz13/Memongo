@@ -5,7 +5,6 @@ import {
 	searchV2 as searchV2Core,
 } from "./mongodb-manager.js"
 import { withHealthyCapabilities } from "./test-helpers/search-capabilities.js"
-import { rewriteQuery } from "./mongodb-query-rewriter.js"
 import type { MemorySearchResult } from "./types.js"
 import {
 	mocked,
@@ -55,12 +54,6 @@ vi.mock("./mongodb-query-cache.js", async () =>
 	(await import("./test-helpers/manager-test-kit.js")).queryCacheModuleMock(),
 )
 
-vi.mock("./mongodb-query-rewriter.js", async () =>
-	(
-		await import("./test-helpers/manager-test-kit.js")
-	).queryRewriterModuleMock(),
-)
-
 vi.mock("./mongodb-lane-coverage.js", async () =>
 	(await import("./test-helpers/manager-test-kit.js")).laneCoverageModuleMock(),
 )
@@ -106,13 +99,6 @@ const { getLaneCoverage } = await import("./mongodb-lane-coverage.js")
 describe("searchV2 non-lane phase latency instrumentation", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
-		mocked(rewriteQuery).mockResolvedValue({
-			originalQuery: "espresso",
-			rewrittenQuery: "espresso coffee",
-			rewritten: true,
-			method: "synonym-expansion",
-			latencyMs: 0,
-		})
 	})
 
 	it("records the planner and lane-fan-out phases alongside the lanes", async () => {
@@ -199,49 +185,6 @@ describe("searchV2 non-lane phase latency instrumentation", () => {
 					previousTurnPrecisionMode
 			}
 		}
-	})
-
-	it("records phase:rewrite only when query rewriting runs", async () => {
-		mocked(planRetrieval).mockReturnValue({
-			paths: ["episodic"],
-			confidence: "high",
-			reasoning: "rewrite phase probe",
-		})
-		mocked(searchEpisodes).mockResolvedValue([])
-
-		const withoutRewrite = await searchV2(
-			fakeDb,
-			fakePrefix,
-			"espresso",
-			"agent-1",
-			{
-				availablePaths: new Set(["episodic"]),
-				searchOptions: {},
-			},
-		)
-		const withRewrite = await searchV2(
-			fakeDb,
-			fakePrefix,
-			"espresso",
-			"agent-1",
-			{
-				availablePaths: new Set(["episodic"]),
-				searchOptions: {
-					queryRewriteConfig: {
-						enabled: true,
-						method: "synonym-expansion",
-						maxTokens: 32,
-					},
-				},
-			},
-		)
-
-		expect(withoutRewrite.metadata.latencyByPath).not.toHaveProperty(
-			"phase:rewrite",
-		)
-		expect(
-			withRewrite.metadata.latencyByPath?.["phase:rewrite"],
-		).toBeGreaterThanOrEqual(0)
 	})
 
 	it("records no rerank phase and never calls a rerank endpoint (HTTP reranker removed in M2)", async () => {

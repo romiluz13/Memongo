@@ -164,7 +164,6 @@ export class MongoDBManagerRelevanceOps {
 					scope: searchScope,
 					scopeRef: searchScopeRef,
 					rerankConfig: mongoCfg.reranking,
-					queryRewriteConfig: mongoCfg.queryRewriting,
 					questionDate: params.questionDate,
 					budget: mongoCfg.searchBudget,
 				},

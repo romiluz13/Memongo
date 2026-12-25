@@ -63,12 +63,6 @@ vi.mock("./mongodb-query-cache.js", async () =>
 	(await import("./test-helpers/manager-test-kit.js")).queryCacheModuleMock(),
 )
 
-vi.mock("./mongodb-query-rewriter.js", async () =>
-	(
-		await import("./test-helpers/manager-test-kit.js")
-	).queryRewriterModuleMock(),
-)
-
 vi.mock("./mongodb-lane-coverage.js", async () =>
 	(await import("./test-helpers/manager-test-kit.js")).laneCoverageModuleMock(),
 )

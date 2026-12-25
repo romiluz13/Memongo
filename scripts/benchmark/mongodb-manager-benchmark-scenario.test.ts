@@ -244,16 +244,6 @@ vi.mock("../../packages/memory-engine/src/mongodb-query-cache.js", async () =>
 	).queryCacheModuleMock(),
 )
 
-vi.mock(
-	"../../packages/memory-engine/src/mongodb-query-rewriter.js",
-	async () =>
-		(
-			await import(
-				"../../packages/memory-engine/src/test-helpers/manager-test-kit.js"
-			)
-		).queryRewriterModuleMock(),
-)
-
 vi.mock("../../packages/memory-engine/src/mongodb-lane-coverage.js", async () =>
 	(
 		await import(
@@ -334,11 +324,6 @@ describe("benchmark run configuration identity", () => {
 						similarityThreshold: 0.92,
 					},
 					reranking: { temporalProximityBoost: 0.1 },
-					queryRewriting: {
-						enabled: false,
-						method: "rules",
-						maxTokens: 128,
-					},
 					sources: {
 						conversation: { enabled: true },
 						reference: { enabled: true },
@@ -622,10 +607,7 @@ describe("runScenarioBenchmarkDataset", () => {
 		})
 
 		expect(search).toHaveBeenCalledOnce()
-		expect(search).toHaveBeenCalledWith(
-			"Second question",
-			expect.any(Object),
-		)
+		expect(search).toHaveBeenCalledWith("Second question", expect.any(Object))
 		expect(result.result.cases).toBe(2)
 		expect(result.result.scoredCases).toBe(2)
 	})

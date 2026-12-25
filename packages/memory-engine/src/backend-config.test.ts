@@ -1136,62 +1136,6 @@ describe("resolveMemoryBackendConfig", () => {
 	})
 
 	// ---------------------------------------------------------------------------
-	// queryRewriting config resolution
-	// ---------------------------------------------------------------------------
-
-	it("resolves queryRewriting defaults (disabled, synonym-expansion, 128)", () => {
-		const cfg = {
-			agents: { defaults: { workspace: "/tmp/memory-test" } },
-			memory: {
-				backend: "mongodb",
-				mongodb: { uri: "mongodb://localhost:27017" },
-			},
-		} as unknown as MemongoConfig
-		const resolved = resolveMemoryBackendConfig({ cfg, agentId: "main" })
-		expect(resolved.mongodb?.queryRewriting.enabled).toBe(false)
-		expect(resolved.mongodb?.queryRewriting.method).toBe("synonym-expansion")
-		expect(resolved.mongodb?.queryRewriting.maxTokens).toBe(128)
-	})
-
-	it("resolves queryRewriting with explicit supported values", () => {
-		const cfg = {
-			agents: { defaults: { workspace: "/tmp/memory-test" } },
-			memory: {
-				backend: "mongodb",
-				mongodb: {
-					uri: "mongodb://localhost:27017",
-					queryRewriting: {
-						enabled: true,
-						method: "synonym-expansion",
-						maxTokens: 256,
-					},
-				},
-			},
-		} as unknown as MemongoConfig
-		const resolved = resolveMemoryBackendConfig({ cfg, agentId: "main" })
-		expect(resolved.mongodb?.queryRewriting.enabled).toBe(true)
-		expect(resolved.mongodb?.queryRewriting.method).toBe("synonym-expansion")
-		expect(resolved.mongodb?.queryRewriting.maxTokens).toBe(256)
-	})
-
-	it("rejects unsupported queryRewriting methods at config resolution time", () => {
-		const cfg = {
-			agents: { defaults: { workspace: "/tmp/memory-test" } },
-			memory: {
-				backend: "mongodb",
-				mongodb: {
-					uri: "mongodb://localhost:27017",
-					queryRewriting: { enabled: true, method: "hyde", maxTokens: 256 },
-				},
-			},
-		} as unknown as MemongoConfig
-
-		expect(() => resolveMemoryBackendConfig({ cfg, agentId: "main" })).toThrow(
-			/synonym-expansion/,
-		)
-	})
-
-	// ---------------------------------------------------------------------------
 	// reranking config resolution
 	// ---------------------------------------------------------------------------
 

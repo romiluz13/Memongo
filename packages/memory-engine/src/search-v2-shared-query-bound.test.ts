@@ -38,7 +38,6 @@ vi.mock("./mongodb-search-lanes.js", async (importOriginal) => {
 
 import { emptyLaneCoverage } from "./mongodb-lane-coverage.js"
 import { getLaneCoverage } from "./mongodb-lane-coverage.js"
-import { expandSynonyms } from "./mongodb-query-rewriter.js"
 import { planRetrieval } from "./mongodb-retrieval-planner.js"
 import { mongoSearch } from "./mongodb-search.js"
 import { searchStructuredMemory } from "./mongodb-structured-memory.js"
@@ -130,114 +129,6 @@ describe("shared-budget search input bounds", () => {
 					(call) => call[2].meta.operation === "search-query-clamped",
 				),
 		).toHaveLength(1)
-	})
-	it("bounds one actual synonym rewrite consistently across lanes", async () => {
-		const terms =
-			"auth db bug perf config deps deploy docs test refactor ts js py env var fn cb req res err msg ctx impl repo"
-		const query = `${terms} ${Array.from({ length: 340 }, (_, i) => `x${i}`).join(" ")}`
-		const expanded = expandSynonyms(query)
-		expect(query.length).toBeLessThanOrEqual(MAX_SEARCH_QUERY_LENGTH)
-		expect(expanded.length).toBeGreaterThan(MAX_SEARCH_QUERY_LENGTH)
-		const lanes = emptyLaneCoverage()
-		lanes.hybrid = { hasData: true, count: 1, lastUpdated: new Date() }
-		lanes.structured = { hasData: true, count: 1, lastUpdated: new Date() }
-		vi.mocked(getLaneCoverage).mockResolvedValue({
-			agentId: "a1",
-			lanes,
-			updatedAt: new Date(),
-		})
-		vi.mocked(planRetrieval).mockImplementationOnce(() => ({
-			paths: ["structured"],
-			confidence: "high",
-			reasoning: "plan without turns",
-		}))
-		const capture = vi.fn(async () => {
-			expect(tryConsumeSearchAggregation()).toBe(true)
-			return []
-		})
-		vi.mocked(mongoSearch).mockImplementation(capture)
-		vi.mocked(searchStructuredMemory).mockImplementation(capture)
-		const result = await searchV2({} as Db, "test_", query, "a1", {
-			admission: { kind: "admission", agentId: "a1", epoch: 19 },
-			availablePaths: new Set(["structured", "hybrid"]),
-			searchOptions: {
-				capabilities: HEALTHY_TEST_CAPABILITIES,
-				queryRewriteConfig: {
-					enabled: true,
-					method: "synonym-expansion",
-					maxTokens: 1000,
-				},
-			},
-		})
-		expect(searchStructuredMemory).toHaveBeenCalledTimes(1)
-		expect(mongoSearch).toHaveBeenCalledTimes(1)
-		expect(result.metadata.budget?.aggregations).toBe(2)
-		expect(vi.mocked(planRetrieval).mock.calls.map((call) => call[0])).toEqual([
-			query,
-		])
-		expect(vi.mocked(searchStructuredMemory).mock.calls[0]?.[1]).toBe(
-			expanded.slice(0, MAX_SEARCH_QUERY_LENGTH),
-		)
-		expect(vi.mocked(mongoSearch).mock.calls[0]?.[1]).toBe(
-			expanded.slice(0, MAX_SEARCH_QUERY_LENGTH),
-		)
-		const clamped = vi
-			.mocked(emitTelemetry)
-			.mock.calls.filter(
-				(call) => call[2].meta.operation === "search-query-clamped",
-			)
-		expect(Reflect.get(clamped[0], 3)).toEqual({
-			admission: { kind: "admission", agentId: "a1", epoch: 19 },
-		})
-		expect(emitTelemetry).toHaveBeenCalledWith(
-			expect.any(Object),
-			"test_",
-			expect.objectContaining({
-				meta: { agentId: "a1", operation: "query-rewrite" },
-			}),
-			{ admission: { kind: "admission", agentId: "a1", epoch: 19 } },
-		)
-		expect(clamped).toHaveLength(1)
-		expect(clamped[0]?.[2].queryLength).toBe(expanded.length)
-	})
-	it.each([
-		true,
-		false,
-	])("preserves default-budget or disabled rewrites (enabled %s)", async (enabled) => {
-		vi.mocked(planRetrieval).mockReturnValueOnce({
-			paths: ["structured"],
-			confidence: "high",
-			reasoning: "rewrite control",
-		})
-		vi.mocked(searchStructuredMemory).mockResolvedValue([])
-		const query = "auth db bug"
-		await searchV2({} as Db, "test_", query, "a1", {
-			admission: { kind: "admission", agentId: "a1", epoch: 19 },
-			availablePaths: new Set(["structured"]),
-			searchOptions: {
-				capabilities: HEALTHY_TEST_CAPABILITIES,
-				queryRewriteConfig: {
-					enabled,
-					method: "synonym-expansion",
-					maxTokens: 128,
-				},
-			},
-		})
-		expect(
-			vi
-				.mocked(emitTelemetry)
-				.mock.calls.filter((call) => call[2].meta.operation === "rerank"),
-		).toHaveLength(0)
-		expect(vi.mocked(searchStructuredMemory).mock.lastCall?.[1]).toBe(
-			enabled ? expandSynonyms(query) : query,
-		)
-		expect(
-			vi
-				.mocked(emitTelemetry)
-				.mock.calls.filter(
-					(call) => call[2].meta.operation === "search-query-clamped",
-				),
-		).toHaveLength(0)
 	})
 	it.each([
 		"today",

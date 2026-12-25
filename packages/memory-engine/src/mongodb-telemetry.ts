@@ -27,7 +27,6 @@ export type TelemetryOperation =
 	| "context-bundle"
 	/** @deprecated Historical persisted telemetry only: the HTTP reranker was removed in M2. */
 	| "rerank"
-	| "query-rewrite"
 	| "entity-extraction"
 	| "memory-job-dead-letter"
 	| "memory-job-backlog"

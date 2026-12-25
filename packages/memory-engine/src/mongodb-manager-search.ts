@@ -604,7 +604,6 @@ export class MongoDBManagerSearchOps {
 						scopeRef: searchScopeRef,
 						kbAgentRefAllowed: opts?.kbAgentRefAllowed,
 						rerankConfig: mongoCfg.reranking,
-						queryRewriteConfig: mongoCfg.queryRewriting,
 						questionDate: opts?.questionDate,
 						...(opts?.includeRoundPartner === true
 							? { includeRoundPartner: true }
@@ -998,7 +997,6 @@ export class MongoDBManagerSearchOps {
 								referenceScope: normalized.referenceScope,
 								proceduralScope: normalized.proceduralScope,
 								rerankConfig: mongoCfg.reranking,
-								queryRewriteConfig: mongoCfg.queryRewriting,
 								searchConfig: resolvedSearchConfig,
 								budget: mongoCfg.searchBudget,
 							},

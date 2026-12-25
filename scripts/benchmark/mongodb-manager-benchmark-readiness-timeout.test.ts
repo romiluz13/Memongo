@@ -206,11 +206,6 @@ function snapshot() {
 					similarityThreshold: 0.92,
 				},
 				reranking: {},
-				queryRewriting: {
-					enabled: false,
-					method: "rules",
-					maxTokens: 128,
-				},
 				sources: {
 					conversation: { enabled: true },
 					reference: { enabled: true },

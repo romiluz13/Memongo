@@ -50,7 +50,6 @@ import {
 // Profile synthesis
 import { synthesizeProfile } from "./mongodb-profile.js"
 // Query rewriter
-import { rewriteQuery, expandSynonyms } from "./mongodb-query-rewriter.js"
 // Reranker
 // Retrieval planner types
 import type { RetrievalPath } from "./mongodb-retrieval-planner.js"
@@ -1392,92 +1391,6 @@ describeIfMongo(
 		// PHASE 9: Query Rewriting (Gap #15)
 		// =========================================================================
 
-		describe("Phase 9: Query Rewriting", () => {
-			it("expands known synonyms: auth -> authentication, login, oauth", () => {
-				// Test single-word expansion (no cap interference)
-				const authExpanded = expandSynonyms("auth")
-				expect(authExpanded).toContain("auth")
-				expect(authExpanded).toContain("authentication")
-				expect(authExpanded).toContain("login")
-
-				// Test config expansion separately
-				const configExpanded = expandSynonyms("config")
-				expect(configExpanded).toContain("config")
-				expect(configExpanded).toContain("configuration")
-				expect(configExpanded).toContain("settings")
-
-				// Multi-word: 3x cap means 2 words × 3 = 6 max expanded terms
-				const twoWordExpanded = expandSynonyms("auth db")
-				expect(twoWordExpanded).toContain("auth")
-				expect(twoWordExpanded).toContain("authentication")
-				expect(twoWordExpanded).toContain("database")
-			})
-
-			it("does NOT expand api to route/rest (H7 fix)", () => {
-				const expanded = expandSynonyms("api endpoint")
-				expect(expanded).toContain("api")
-				expect(expanded).not.toContain("route")
-				expect(expanded).not.toContain("rest")
-			})
-
-			it("respects 3x expansion cap", () => {
-				// 5 words, max 15 expanded
-				const expanded = expandSynonyms("auth db config deps deploy")
-				const wordCount = expanded.split(/\s+/).filter(Boolean).length
-				expect(wordCount).toBeLessThanOrEqual(15)
-			})
-
-			it("preserves original words in expansion", () => {
-				const original = "auth db perf"
-				const expanded = expandSynonyms(original)
-				for (const word of original.split(/\s+/)) {
-					expect(expanded).toContain(word)
-				}
-			})
-
-			it("rewriteQuery emits query-rewrite telemetry", async () => {
-				const result = await rewriteQuery({
-					db,
-					prefix: PREFIX,
-					agentId: AGENT_ID,
-					query: "auth config deploy",
-					config: {
-						enabled: true,
-						method: "synonym-expansion",
-						maxTokens: 128,
-					},
-				})
-
-				expect(result.rewritten).toBe(true)
-				expect(result.method).toBe("synonym-expansion")
-				// With 3 words and 3x cap (9 total), not all synonyms fit
-				// auth → authentication is always first expansion
-				expect(result.rewrittenQuery).toContain("authentication")
-				// Original words are always preserved
-				expect(result.rewrittenQuery).toContain("auth")
-				expect(result.rewrittenQuery).toContain("config")
-				expect(result.rewrittenQuery).toContain("deploy")
-
-				await waitForTelemetry(db, PREFIX, {
-					"meta.operation": "query-rewrite",
-					"meta.agentId": AGENT_ID,
-				})
-
-				const telCol = telemetryCollection(db, PREFIX)
-				const docs = await telCol
-					.find({
-						"meta.operation": "query-rewrite",
-						"meta.agentId": AGENT_ID,
-					})
-					.toArray()
-				expect(docs.length).toBeGreaterThan(0)
-			})
-		})
-
-		// =========================================================================
-		// PHASE 10: Graceful Degradation (Gap #6)
-		// =========================================================================
-
 		describe("Phase 10: Graceful Degradation", () => {
 			const emptyAgentId = `agent-empty-${randomUUID().slice(0, 8)}`
 
@@ -1568,23 +1481,7 @@ describeIfMongo(
 				expect(results).toBeDefined()
 				expect(metadata.plan).toBeDefined()
 			})
-
-			it("query rewriter throws on unimplemented method", async () => {
-				await expect(
-					rewriteQuery({
-						db,
-						prefix: PREFIX,
-						agentId: AGENT_ID,
-						query: "test",
-						config: { enabled: true, method: "llm", maxTokens: 128 },
-					}),
-				).rejects.toThrow(/not yet implemented/)
-			})
 		})
-
-		// =========================================================================
-		// PHASE 11: Score Normalization Deep Check (Gaps #1, #5 reinforced)
-		// =========================================================================
 
 		describe("Phase 11: Score Normalization Deep Check", () => {
 			it("every searchV2 result score satisfies 0 <= score <= 1", async () => {

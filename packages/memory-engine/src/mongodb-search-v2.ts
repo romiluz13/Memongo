@@ -36,10 +36,6 @@ import {
 	searchProcedures,
 } from "./mongodb-procedures.js"
 import {
-	rewriteQuery,
-	type QueryRewriteConfig,
-} from "./mongodb-query-rewriter.js"
-import {
 	extractSessionIdFromCanonicalId,
 	resolveSessionEvidenceMode,
 } from "./mongodb-session-evidence.js"
@@ -496,7 +492,6 @@ export type SearchV2Context = {
 		scopeRef?: string
 		/** The `reranking` config; only the raw-window lane's boost is left. */
 		rerankConfig?: { temporalProximityBoost?: number }
-		queryRewriteConfig?: QueryRewriteConfig
 		projection?: "full" | "ids-only"
 		sourcePreference?: MemorySearchRequest["sourcePreference"]
 		needExactEvidence?: boolean
@@ -816,40 +811,6 @@ async function searchV2WithBudget(
 		})
 		latencyByPath["phase:plan"] = Date.now() - planStartedAt
 
-		// Rewrite query for search execution (NOT for planner or cache key):
-		const qrConfig = context.searchOptions?.queryRewriteConfig
-		let searchQuery = query
-		let wasQueryRewritten = false
-		if (qrConfig?.enabled) {
-			const rewriteResult = await timeLane("phase:rewrite", () =>
-				rewriteQuery({
-					admission: context.admission,
-					db,
-					prefix,
-					agentId,
-					query,
-					config: qrConfig,
-				}),
-			)
-			if (rewriteResult.rewritten) {
-				searchQuery = clampSearchQuery(rewriteResult.rewrittenQuery)
-				if (searchQuery.length < rewriteResult.rewrittenQuery.length) {
-					emitSearchTelemetry(
-						db,
-						prefix,
-						{
-							meta: { agentId, operation: "search-query-clamped" },
-							durationMs: 0,
-							ok: true,
-							queryLength: rewriteResult.rewrittenQuery.length,
-						},
-						context.admission,
-					)
-				}
-				wasQueryRewritten = true
-			}
-		}
-
 		const constrainedGraphCandidates =
 			plan.constraints?.entities?.names &&
 			plan.constraints.entities.names.length > 0
@@ -1100,7 +1061,7 @@ async function searchV2WithBudget(
 						(sink) =>
 							searchStructuredMemory(
 								structuredMemCollection(db, prefix),
-								searchQuery,
+								query,
 								null,
 								{
 									maxResults: Math.max(
@@ -1136,7 +1097,7 @@ async function searchV2WithBudget(
 						(sink) =>
 							searchStructuredMemory(
 								structuredMemCollection(db, prefix),
-								searchQuery,
+								query,
 								null,
 								{
 									maxResults: context.maxResults ?? 10,
@@ -1420,23 +1381,18 @@ async function searchV2WithBudget(
 				case "procedural": {
 					const procedureHits = await onSharedScale(
 						(sink) =>
-							searchProcedures(
-								proceduresCollection(db, prefix),
-								searchQuery,
-								null,
-								{
-									maxResults: context.maxResults ?? 10,
-									minScore,
-									filter: proceduralFilter,
-									numCandidates,
-									capabilities,
-									vectorIndexName: `${prefix}procedures_vector`,
-									textIndexName: `${prefix}procedures_text`,
-									embeddingMode,
-									queryEmbeddingModel,
-									onTierOutcome: sink,
-								},
-							),
+							searchProcedures(proceduresCollection(db, prefix), query, null, {
+								maxResults: context.maxResults ?? 10,
+								minScore,
+								filter: proceduralFilter,
+								numCandidates,
+								capabilities,
+								vectorIndexName: `${prefix}procedures_vector`,
+								textIndexName: `${prefix}procedures_text`,
+								embeddingMode,
+								queryEmbeddingModel,
+								onTierOutcome: sink,
+							}),
 						onTierOutcome,
 						minScore,
 					)
@@ -1486,32 +1442,27 @@ async function searchV2WithBudget(
 												? { $or: [chunkFilter, chunkSibling.filter] }
 												: chunkFilter,
 											indexName: `${prefix}chunks_vector`,
-											queryText: searchQuery,
+											queryText: query,
 											embeddingMode,
 											queryEmbeddingModel,
 											onTierOutcome,
 										})
-									: mongoSearch(
-											chunksCollection(db, prefix),
-											searchQuery,
-											null,
-											{
-												maxResults: chunkMaxResults,
-												minScore,
-												numCandidates,
-												sessionKey: context.searchOptions?.sessionKey,
-												filter: chunkFilter,
-												sibling: chunkSibling,
-												fusionMethod,
-												vectorIndexName: `${prefix}chunks_vector`,
-												textIndexName: `${prefix}chunks_text`,
-												vectorWeight: 0.7,
-												textWeight: 0.3,
-												embeddingMode,
-												queryEmbeddingModel,
-												onTierOutcome,
-											},
-										),
+									: mongoSearch(chunksCollection(db, prefix), query, null, {
+											maxResults: chunkMaxResults,
+											minScore,
+											numCandidates,
+											sessionKey: context.searchOptions?.sessionKey,
+											filter: chunkFilter,
+											sibling: chunkSibling,
+											fusionMethod,
+											vectorIndexName: `${prefix}chunks_vector`,
+											textIndexName: `${prefix}chunks_text`,
+											vectorWeight: 0.7,
+											textWeight: 0.3,
+											embeddingMode,
+											queryEmbeddingModel,
+											onTierOutcome,
+										}),
 							),
 						),
 					)
@@ -1570,14 +1521,14 @@ async function searchV2WithBudget(
 												sessionKey: context.searchOptions?.sessionKey,
 												filter: sessionFilter,
 												indexName: `${prefix}session_chunks_vector`,
-												queryText: searchQuery,
+												queryText: query,
 												embeddingMode,
 												queryEmbeddingModel,
 												onTierOutcome,
 											})
 										: mongoSearch(
 												sessionChunksCollection(db, prefix),
-												searchQuery,
+												query,
 												null,
 												{
 													maxResults: sessionEvidenceMaxResults,
@@ -1640,14 +1591,14 @@ async function searchV2WithBudget(
 												sessionKey: context.searchOptions?.sessionKey,
 												filter: evidenceFilter,
 												indexName: `${prefix}memory_evidence_vector`,
-												queryText: searchQuery,
+												queryText: query,
 												embeddingMode,
 												queryEmbeddingModel,
 												onTierOutcome,
 											})
 										: mongoSearch(
 												memoryEvidenceCollection(db, prefix),
-												searchQuery,
+												query,
 												null,
 												{
 													maxResults: evidenceMaxResults,
@@ -1698,7 +1649,7 @@ async function searchV2WithBudget(
 				case "kb": {
 					const kbHits = await searchKB(
 						kbChunksCollection(db, prefix),
-						searchQuery,
+						query,
 						null,
 						{
 							maxResults: context.maxResults ?? 10,
@@ -1856,7 +1807,6 @@ async function searchV2WithBudget(
 				exact: {
 					lane,
 					query,
-					searchQuery,
 					identity: {
 						agentId,
 						scope,
@@ -2043,7 +1993,7 @@ async function searchV2WithBudget(
 					onTierOutcome,
 					db,
 					prefix,
-					query: searchQuery,
+					query,
 					questionDate: context.searchOptions?.questionDate,
 					agentId,
 					scope,
@@ -2088,10 +2038,7 @@ async function searchV2WithBudget(
 			conversationRetrievalAvailable &&
 			(conversationEvidenceMode === "parallel" ||
 				conversationEvidenceMode === "serial") &&
-			isConversationEvidenceQuery(
-				searchQuery,
-				context.searchOptions?.questionDate,
-			)
+			isConversationEvidenceQuery(query, context.searchOptions?.questionDate)
 		const evidenceRequired = context.searchOptions?.needExactEvidence === true
 		const evidenceCompleted = evidenceRuns
 			? findCompletedSearchRetrieval<MemorySearchResult>(
@@ -2241,7 +2188,7 @@ async function searchV2WithBudget(
 							onTierOutcome,
 							db,
 							prefix,
-							query: searchQuery,
+							query,
 							questionDate: context.searchOptions?.questionDate,
 							agentId,
 							scope,
@@ -2271,7 +2218,7 @@ async function searchV2WithBudget(
 							onTierOutcome,
 							db,
 							prefix,
-							query: searchQuery,
+							query,
 							questionDate: context.searchOptions?.questionDate,
 							agentId,
 							scope,
@@ -2332,7 +2279,7 @@ async function searchV2WithBudget(
 							onTierOutcome,
 							db,
 							prefix,
-							query: searchQuery,
+							query,
 							questionDate: context.searchOptions?.questionDate,
 							namespace: { agentId, scope, scopeRef: agentScopeRef },
 							results: precisionScored,
@@ -2400,7 +2347,7 @@ async function searchV2WithBudget(
 				pathsExecuted,
 				resultsByPath,
 				reranked: false,
-				queryRewritten: wasQueryRewritten,
+				queryRewritten: false,
 				...(recallMerge ? { sessionTurnRecall: recallMerge.summary } : {}),
 				latencyByPath,
 				// #101: per-lane outcome rows and the request status computed

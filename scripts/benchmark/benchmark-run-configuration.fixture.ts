@@ -28,7 +28,6 @@ export const SYNTHETIC_BENCHMARK_HOST = {
 			numDimensions: 1024,
 			quantization: "int8",
 			reranking: { enabled: false },
-			queryRewriting: { enabled: false, method: "none", maxTokens: 0 },
 			sources: {
 				conversation: { enabled: true },
 				reference: { enabled: false },
@@ -40,7 +39,7 @@ export const SYNTHETIC_BENCHMARK_HOST = {
 				maxGraphDepth: 1,
 				entityExtraction: { method: "none", timeoutMs: 1 },
 			},
-			episodes: { enabled: false, minEventsForEpisode: 1 },
+			episodes: { enabled: false, minEventsForEpisode: 0 },
 		},
 	},
 }

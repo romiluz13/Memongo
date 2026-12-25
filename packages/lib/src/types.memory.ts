@@ -147,11 +147,6 @@ export type MemoryMongoDBConfig = {
 			timeoutMs?: number
 		}
 	}
-	queryRewriting?: {
-		enabled?: boolean
-		method?: "synonym-expansion"
-		maxTokens?: number
-	}
 	/**
 	 * The client-side Voyage reranker was removed in M2, and its keys (`model`,
 	 * `topN`, `minScore`, `voyageApiKey`, `instruction`, `recencyBoost`,

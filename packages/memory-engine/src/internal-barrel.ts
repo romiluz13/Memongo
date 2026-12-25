@@ -334,12 +334,6 @@ export type {
 	RelevanceSampleState,
 } from "./mongodb-relevance.js"
 export {
-	rewriteQuery,
-	expandSynonyms,
-	type QueryRewriteConfig,
-	type QueryRewriteResult,
-} from "./mongodb-query-rewriter.js"
-export {
 	getStructuredMemoryByHandle,
 	applyStructuredMemoryFeedbackByHandle,
 	updateStructuredMemoryByHandle,

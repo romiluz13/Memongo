@@ -103,10 +103,6 @@ vi.mock("../../packages/memory-engine/src/mongodb-schema.js", async () =>
 vi.mock("../../packages/memory-engine/src/mongodb-query-cache.js", async () =>
 	(await kit()).queryCacheModuleMock(),
 )
-vi.mock(
-	"../../packages/memory-engine/src/mongodb-query-rewriter.js",
-	async () => (await kit()).queryRewriterModuleMock(),
-)
 vi.mock("../../packages/memory-engine/src/mongodb-lane-coverage.js", async () =>
 	(await kit()).laneCoverageModuleMock(),
 )

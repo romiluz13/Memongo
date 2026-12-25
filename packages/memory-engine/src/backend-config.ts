@@ -131,11 +131,6 @@ export type ResolvedMongoDBConfig = {
 			timeoutMs: number
 		}
 	}
-	queryRewriting: {
-		enabled: boolean
-		method: "synonym-expansion"
-		maxTokens: number
-	}
 	/**
 	 * M2: no reranker exists, so only the raw-window lane's temporal-proximity
 	 * weight is left under this key. Native $rerank arrives in M4.
@@ -314,19 +309,6 @@ export function resolveMemoryBackendConfig(params: {
 		// validation layer; this keeps the declaration and the resolver locked
 		// together.
 		assertEmbeddingPipelineSupport({ deploymentProfile, embeddingMode })
-		if (
-			typeof mongoCfg?.queryRewriting?.method === "string" &&
-			mongoCfg.queryRewriting.method !== "synonym-expansion"
-		) {
-			throw bootConfigError(
-				"memory.mongodb.queryRewriting.method",
-				[
-					"memory.mongodb.queryRewriting.method is not supported in Memongo.",
-					'Use queryRewriting.method "synonym-expansion" or disable query rewriting.',
-				].join(" "),
-			)
-		}
-
 		// P3.1 / M2: under autoEmbed the index model fixes vector dimensions
 		// server-side. numDimensions is accepted only unset or equal to the
 		// autoEmbed model's dimension; a mismatch fails boot (it was a warning).
@@ -619,16 +601,6 @@ export function resolveMemoryBackendConfig(params: {
 								? Math.floor(mongoCfg.graph.entityExtraction.timeoutMs)
 								: 5000,
 					},
-				},
-				queryRewriting: {
-					enabled: mongoCfg?.queryRewriting?.enabled === true,
-					method: mongoCfg?.queryRewriting?.method ?? "synonym-expansion",
-					maxTokens:
-						typeof mongoCfg?.queryRewriting?.maxTokens === "number" &&
-						Number.isFinite(mongoCfg.queryRewriting.maxTokens) &&
-						mongoCfg.queryRewriting.maxTokens > 0
-							? Math.floor(mongoCfg.queryRewriting.maxTokens)
-							: 128,
 				},
 				reranking: {
 					// P4.4.4: raw-window lane temporal-proximity weight. 0 is the
@@ -978,16 +950,23 @@ function rejectRerankSettings(raw: unknown): void {
 }
 
 /**
- * M2 (T11): `legacySearchFallback` re-ran retrieval after an empty answer.
- * That re-run no longer exists, so the key fails boot instead of being
- * ignored.
+ * `legacySearchFallback` (a re-run after an empty answer) and query rewriting
+ * no longer exist, so asking for one fails boot instead of being ignored.
  */
 function rejectRemovedMongoKeys(raw: unknown): void {
-	if (
-		typeof raw === "object" &&
-		raw !== null &&
-		(raw as Record<string, unknown>).legacySearchFallback !== undefined
-	) {
+	const mongo = (typeof raw === "object" && raw !== null ? raw : {}) as {
+		legacySearchFallback?: unknown
+		queryRewriting?: { enabled?: unknown }
+	}
+	if (mongo.queryRewriting?.enabled === true) {
+		const setting = "memory.mongodb.queryRewriting.enabled"
+		throw bootConfigError(
+			setting,
+			`${setting} is true, but query rewriting was removed. Remove memory.mongodb.queryRewriting.`,
+			"config-removed",
+		)
+	}
+	if (mongo.legacySearchFallback !== undefined) {
 		const setting = "memory.mongodb.legacySearchFallback"
 		throw bootConfigError(
 			setting,

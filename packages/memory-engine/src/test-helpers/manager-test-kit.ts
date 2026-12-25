@@ -68,7 +68,6 @@ export function kitMongoConfig(overrides?: Record<string, unknown>) {
 			episodes: { enabled: true, minEventsForEpisode: 6 },
 			graph: { enabled: false },
 			reranking: {},
-			queryRewriting: { enabled: false },
 			// RET-21: every recordRecallTrace site reads the diagnostic
 			// privacy mode from the resolved relevance telemetry config —
 			// mirror the resolver's safe default so trace writes in
@@ -482,18 +481,6 @@ export function schemaModuleMock() {
 export function queryCacheModuleMock() {
 	return {
 		invalidateQueryCache: vi.fn(),
-	}
-}
-
-export function queryRewriterModuleMock() {
-	return {
-		rewriteQuery: vi.fn(async ({ query }: { query: string }) => ({
-			originalQuery: query,
-			rewrittenQuery: query,
-			rewritten: false,
-			method: "synonym-expansion",
-			latencyMs: 0,
-		})),
 	}
 }
 

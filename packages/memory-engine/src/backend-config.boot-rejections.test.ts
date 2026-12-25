@@ -106,9 +106,10 @@ const rows: Array<{
 		setting: "memory.mongodb.embeddingMode",
 	},
 	{
-		row: "an unsupported queryRewriting.method",
-		mongodb: { queryRewriting: { enabled: true, method: "hyde" } },
-		setting: "memory.mongodb.queryRewriting.method",
+		row: "the removed queryRewriting",
+		mongodb: { queryRewriting: { enabled: true } },
+		setting: "memory.mongodb.queryRewriting.enabled",
+		code: "config-removed",
 	},
 	{
 		row: "the removed MEMONGO_STRICT_SEARCH_INDEX_READY",
@@ -188,10 +189,6 @@ describe("boot config rejections never echo the rejected value", () => {
 		{ row: "numDimensions", mongodb: { numDimensions: HOSTILE } },
 		{ row: "a boolean env value", env: { MEMONGO_RERANKING_ENABLED: HOSTILE } },
 		{ row: "embeddingMode", mongodb: { embeddingMode: HOSTILE } },
-		{
-			row: "queryRewriting.method",
-			mongodb: { queryRewriting: { enabled: true, method: HOSTILE } },
-		},
 	]
 
 	it.each(echoRows)("keeps $row out of the message and fields", (row) => {

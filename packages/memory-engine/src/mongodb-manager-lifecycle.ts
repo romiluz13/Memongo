@@ -682,7 +682,6 @@ export class MongoDBManagerLifecycleOps {
 									? { sessionKey: params.sessionId }
 									: undefined,
 							rerankConfig: mongoCfg.reranking,
-							queryRewriteConfig: mongoCfg.queryRewriting,
 							budget: mongoCfg.searchBudget,
 						},
 					},
