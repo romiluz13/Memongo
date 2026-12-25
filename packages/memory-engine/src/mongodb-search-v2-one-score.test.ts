@@ -46,6 +46,7 @@ vi.mock("./mongodb-search-lanes.js", async (original) => ({
 	...(await original<typeof import("./mongodb-search-lanes.js")>()),
 	searchConversationEvidenceEvents: vi.fn(async () => []),
 	searchRawWindowEvents: vi.fn(async () => []),
+	searchTemporalCoverageEvents: vi.fn(async () => []),
 }))
 vi.mock("./mongodb-session-turn-recall.js", async (original) => ({
 	...(await original<typeof import("./mongodb-session-turn-recall.js")>()),
@@ -61,6 +62,7 @@ import { resetSearchAdmissionForTests } from "./mongodb-search-admission.js"
 import {
 	searchConversationEvidenceEvents,
 	searchRawWindowEvents,
+	searchTemporalCoverageEvents,
 } from "./mongodb-search-lanes.js"
 import { executeMongoSearchPlan } from "./mongodb-search-executor.js"
 import { searchV2, type SearchV2Context } from "./mongodb-search-v2.js"
@@ -669,5 +671,23 @@ describe("executeMongoSearchPlan: a hit that two passes return", () => {
 		expect(
 			response.results.find((entry) => entry.path === "events/t0")?.score,
 		).toBe(0.9)
+	})
+})
+
+describe("searchV2: temporal coverage hits on the shared scale", () => {
+	it("does not let a raw text score outrank a similarity hit", async () => {
+		vi.stubEnv("MEMONGO_TEMPORAL_COVERAGE_MODE", "enabled")
+		store({ facts: [fact("trips", 0.9)] })
+		vi.mocked(searchTemporalCoverageEvents).mockResolvedValue([
+			turn("covered", 6),
+		])
+
+		const result = await search("how many trips")
+
+		// 0.5 + 0.25 * (1 - 0.5) * 6 / (6 + 2)
+		expect(result.results.map((entry) => [entry.path, entry.score])).toEqual([
+			["structured:fact:trips", 0.9],
+			["events/covered", 0.59375],
+		])
 	})
 })

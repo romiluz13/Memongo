@@ -2210,7 +2210,7 @@ async function searchV2WithBudget(
 				requestedKeys.add(searchResultIdentityKey(result))
 			}
 		}
-		const temporalCoverageResults = isTemporalCoverageMode()
+		const temporalCoverageHits = isTemporalCoverageMode()
 			? await timeLane("phase:temporal-coverage", () =>
 					runLane("temporal-coverage", (onTierOutcome) =>
 						searchTemporalCoverageEvents({
@@ -2228,6 +2228,11 @@ async function searchV2WithBudget(
 					),
 				)
 			: notApplicable("temporal-coverage", "plan", "mode-disabled")
+		// The lane returns raw text scores, like the other text-only tiers.
+		const temporalCoverageResults = temporalCoverageHits.map((hit) => ({
+			...hit,
+			score: textOnlyScore(hit.score),
+		}))
 		const temporalCandidateMergeStartedAt = Date.now()
 		const temporalCandidateBase =
 			temporalCoverageResults.length > 0
