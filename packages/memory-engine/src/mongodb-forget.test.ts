@@ -209,8 +209,23 @@ describe("forget with the preview's token", () => {
 			confirm(fake, [...CHOSEN, "events/m3"], token),
 		).rejects.toMatchObject({
 			name: "ForgetStaleError",
-			ids: ["events/m3", "structured:fact:routine"],
+			ids: ["events/m3"],
 		})
+	})
+
+	it("names a fact that would go and that the preview never showed", async () => {
+		const { fake, token } = await previewed()
+		await fake
+			.collection("structured_mem")
+			.insertOne(fact("late", "The locker is number four", ["m1"]))
+		const before = snapshot(fake)
+
+		await expect(confirm(fake, CHOSEN, token)).rejects.toMatchObject({
+			name: "ForgetStaleError",
+			ids: ["structured:fact:late"],
+		})
+
+		expect(snapshot(fake)).toEqual(before)
 	})
 
 	it("succeeds again on a retry and calls the ids missing", async () => {
