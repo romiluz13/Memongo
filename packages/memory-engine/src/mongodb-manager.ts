@@ -249,7 +249,6 @@ import {
 	buildExecutorPasses,
 	buildMemorySearchRequestSignature,
 	classifyExecutorSearch,
-	applyLaneAwareResultControls,
 	computeEvidenceCoverage,
 	executeMongoSearchPlan,
 	normalizeMemorySearchRequest,

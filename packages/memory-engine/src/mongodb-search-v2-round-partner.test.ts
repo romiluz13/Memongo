@@ -146,7 +146,7 @@ describe("searchV2 round partner option", () => {
 	it("characterization: without the option the results are unchanged", async () => {
 		const result = await run()
 		expect(JSON.stringify(result.results)).toMatchInlineSnapshot(
-			`"[{"path":"events/u1","startLine":0,"endLine":0,"score":1,"snippet":"fictional turn u1","text":"fictional turn u1","source":"conversation","canonicalId":"event:u1","sessionId":"s-oak","role":"user","timestamp":"2031-04-02T10:00:00.000Z"},{"path":"events/a2","startLine":0,"endLine":0,"score":0.6666666666666667,"snippet":"fictional turn a2","text":"fictional turn a2","source":"conversation","canonicalId":"event:a2","sessionId":"s-oak","role":"assistant","timestamp":"2031-04-02T10:00:00.000Z"}]"`,
+			`"[{"path":"events/u1","startLine":0,"endLine":0,"score":0.9,"snippet":"fictional turn u1","text":"fictional turn u1","source":"conversation","canonicalId":"event:u1","sessionId":"s-oak","role":"user","timestamp":"2031-04-02T10:00:00.000Z"},{"path":"events/a2","startLine":0,"endLine":0,"score":0.6,"snippet":"fictional turn a2","text":"fictional turn a2","source":"conversation","canonicalId":"event:a2","sessionId":"s-oak","role":"assistant","timestamp":"2031-04-02T10:00:00.000Z"}]"`,
 		)
 		expect(
 			result.metadata.laneOutcomes?.map((row) => `${row.lane}:${row.stage}`),
@@ -206,8 +206,8 @@ describe("searchV2 round partner option", () => {
 		})
 		expect(call?.questionDate).toBe(questionDate)
 		expect(call?.results.map((r) => [r.canonicalId, r.score])).toEqual([
-			["event:u1", 1],
-			["event:a2", 0.6666666666666667],
+			["event:u1", 0.9],
+			["event:a2", 0.6],
 		])
 		expect(
 			result.results.map((r) => [

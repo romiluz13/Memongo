@@ -99,8 +99,6 @@ import type {
 } from "./mongodb-structured-memory.js"
 import { searchStructuredMemory } from "./mongodb-structured-memory.js"
 import {
-	classifyExecutorSearch,
-	applyLaneAwareResultControls,
 	resolveExecutorTimeRangeAt,
 } from "./mongodb-search-executor.js"
 import { buildUnexpiredClause, mergeQueryClauses } from "./mongodb-temporal.js"
@@ -199,7 +197,6 @@ export type V2SearchMetadata = {
 	/** Always false: M2 has no reranker. Native $rerank arrives in M4. */
 	reranked?: boolean
 	queryRewritten?: boolean
-	laneControls?: ReturnType<typeof applyLaneAwareResultControls>["summary"]
 	/** C-1 stage 2: what the capped merge of recalled turns kept and dropped. */
 	sessionTurnRecall?: SessionTurnRecallMergeSummary
 	/** #66: wall-clock ms per executed lane, hybrid sub-lane, and serial backstop. */
@@ -2385,24 +2382,8 @@ async function searchV2WithBudget(
 					: postScored
 		latencyByPath["phase:precision-merge"] =
 			Date.now() - precisionMergeStartedAt
-		const laneControlsStartedAt = Date.now()
 		const sessionTurnRecall =
 			context.searchOptions?.sessionTurnRecall ?? isSessionTurnRecallEnabled()
-		const laneControlled = applyLaneAwareResultControls({
-			query,
-			results: precisionScored,
-			sessionTurnRecall,
-			classification: classifyExecutorSearch({
-				query,
-				timeRange: context.searchOptions?.timeRange,
-				conversationScope: context.searchOptions?.conversationScope,
-				structuredScope: context.searchOptions?.structuredScope,
-				referenceScope: context.searchOptions?.referenceScope,
-				proceduralScope: context.searchOptions?.proceduralScope,
-			}),
-			planPaths: plan.paths,
-		})
-		latencyByPath["phase:lane-controls"] = Date.now() - laneControlsStartedAt
 
 		// C-1 stage 2, opt-in: unset, no query runs and no row is recorded.
 		const recalledTurns = sessionTurnRecall
@@ -2415,7 +2396,7 @@ async function searchV2WithBudget(
 							query: searchQuery,
 							questionDate: context.searchOptions?.questionDate,
 							namespace: { agentId, scope, scopeRef: agentScopeRef },
-							results: laneControlled.results,
+							results: precisionScored,
 							capabilities,
 							embeddingMode,
 							queryEmbeddingModel,
@@ -2425,10 +2406,9 @@ async function searchV2WithBudget(
 			: []
 		const recallMerge =
 			recalledTurns.length > 0
-				? insertRecalledTurns(laneControlled.results, recalledTurns, maxResults)
+				? insertRecalledTurns(precisionScored, recalledTurns, maxResults)
 				: undefined
-		const finalResults = recallMerge?.results ?? laneControlled.results
-		const laneControlSummary = laneControlled.summary
+		const finalResults = recallMerge?.results ?? precisionScored
 
 		// Ranking boosts run after lane normalization and can compound above 1.
 		// Preserve their ordering and relative score gaps while enforcing the
@@ -2479,7 +2459,6 @@ async function searchV2WithBudget(
 				resultsByPath,
 				reranked: false,
 				queryRewritten: wasQueryRewritten,
-				laneControls: laneControlSummary,
 				...(recallMerge ? { sessionTurnRecall: recallMerge.summary } : {}),
 				latencyByPath,
 				// #101: per-lane outcome rows and the request status computed

@@ -156,7 +156,6 @@ describe("searchV2 non-lane phase latency instrumentation", () => {
 				"phase:conversation-evidence",
 				"phase:temporal-candidate-merge",
 				"phase:precision-merge",
-				"phase:lane-controls",
 				"phase:final-normalize",
 				"phase:projection",
 			]),
@@ -360,7 +359,6 @@ describe("search() phase latency reporting", () => {
 			"phase:temporal-candidate-merge",
 			"phase:turn-precision",
 			"phase:precision-merge",
-			"phase:lane-controls",
 			"phase:final-normalize",
 			"phase:projection",
 		].reduce((total, phase) => total + (phases[phase] ?? 0), 0)
