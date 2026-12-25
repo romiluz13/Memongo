@@ -434,9 +434,13 @@ describe("structured fact lifecycle edits (live MongoDB)", () => {
 	async function edit(
 		start: number,
 		patch: Parameters<typeof updateStructuredMemoryByHandle>[0]["patch"],
+		until?: number,
 	) {
 		const agentId = `agent-${randomUUID()}`
-		await apply(agentId, direct("Paris", start))
+		await apply(
+			agentId,
+			direct("Paris", start, until === undefined ? {} : { until }),
+		)
 		await updateStructuredMemoryByHandle({
 			db,
 			prefix: PREFIX,
@@ -454,6 +458,15 @@ describe("structured fact lifecycle edits (live MongoDB)", () => {
 		expect([row?.validFrom, row?.validTo]).toEqual([
 			new Date(JAN),
 			new Date(JUN),
+		])
+	})
+
+	it("does not reopen an ended fact on an edit that does not date it", async () => {
+		const row = await edit(MAR, { tags: ["moved"] }, MAY)
+
+		expect([row?.validFrom, row?.validTo]).toEqual([
+			new Date(MAR),
+			new Date(MAY),
 		])
 	})
 

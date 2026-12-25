@@ -1457,7 +1457,14 @@ export async function writeStructuredMemory(params: {
 		const until = entry.validTo
 		const valueChanged =
 			String(existing.value ?? "") !== String(entry.value ?? "")
-		const live = existing.state !== "invalidated"
+		const isEdit = params.expectedRevision !== undefined
+		const currentEnd =
+			existing.validTo instanceof Date ? existing.validTo : undefined
+		// Neither a retracted value nor one whose end has passed is current. A
+		// lifecycle edit still changes the record it names.
+		const live =
+			existing.state !== "invalidated" &&
+			(isEdit || currentEnd === undefined || currentEnd > now)
 		const reactivating = !live && state === "active"
 		const startSource = existing.provenance?.validTimeSource
 		const historyIdentity: Document = {
@@ -1594,9 +1601,6 @@ export async function writeStructuredMemory(params: {
 		// The same live value continues its window: it may start earlier or end
 		// later, never the reverse. Anything else opens a new window. A lifecycle
 		// edit changes the current record itself.
-		const isEdit = params.expectedRevision !== undefined
-		const currentEnd =
-			existing.validTo instanceof Date ? existing.validTo : undefined
 		const continues =
 			!valueChanged &&
 			!reactivating &&
@@ -1613,10 +1617,13 @@ export async function writeStructuredMemory(params: {
 					? until
 					: currentEnd
 
-		if (
+		const keepsWindow =
 			continues &&
 			nextValidFrom === currentValidFrom &&
-			nextValidTo?.getTime() === currentEnd?.getTime() &&
+			nextValidTo?.getTime() === currentEnd?.getTime()
+
+		if (
+			keepsWindow &&
 			!hasStructuredValueChanged(existing, {
 				...entry,
 				state,
@@ -1752,16 +1759,19 @@ export async function writeStructuredMemory(params: {
 				`structured memory update raced on ${entry.type}:${entry.key} at revision ${currentRevision}`,
 			)
 		}
-		// After the swap, so a losing writer never rewrites history.
-		await closeRevisionWindowsAt(
-			revisions,
-			{
-				...historyIdentity,
-				...(nextValidTo ? { validFrom: { $lt: nextValidTo } } : {}),
-			},
-			nextValidFrom,
-			session,
-		)
+		// After the swap, so a losing writer never rewrites history. New metadata
+		// on the same window moves nothing, so older windows stay as they are.
+		if (!keepsWindow) {
+			await closeRevisionWindowsAt(
+				revisions,
+				{
+					...historyIdentity,
+					...(nextValidTo ? { validFrom: { $lt: nextValidTo } } : {}),
+				},
+				nextValidFrom,
+				session,
+			)
+		}
 		return {
 			upserted: false,
 			id: entry.key,
