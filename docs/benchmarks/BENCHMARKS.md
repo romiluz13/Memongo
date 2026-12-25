@@ -3,17 +3,51 @@
 Status: scoped retrieval evidence, including a transparent non-reportable
 LongMemEval candidate run.
 
-Last reviewed: 2026-08-16.
+Last reviewed: 2026-12-25.
 
 Memongo benchmark claims are intentionally narrow. Retrieval recall and judged
 answer quality are different metrics and must not be presented as one
 leaderboard.
+
+## December 25 Evidence Delivery
+
+This measures the context an agent receives, not the ranked list behind it: the
+share of questions for which `rendered` contains **every** turn that LongMemEval
+marks as evidence, each in full.
+
+| Setting | Build `3f36a8cec3` | 3.0.0 | Better / worse | Exact test |
+|---|---:|---:|---:|---:|
+| Default call | 6.7% (432 tokens) | **83.3%** (3,962 tokens) | 23 / 0 | p < 0.0001 |
+| Old build at 4,000 tokens and 8 items, 3.0.0 default | 60.0% (2,452) | **83.3%** (3,962) | 7 / 0 | p = 0.016 |
+| Same old setting, 3.0.0 at 2,000 tokens | 60.0% (2,452) | 76.7% (1,978) | 7 / 2 | p = 0.18, not proven |
+| Same old setting, 3.0.0 at 8,000 tokens | 60.0% (2,452) | **90.0%** (7,528) | 9 / 0 | p = 0.004 |
+
+Search on the same questions, 3.0.0 against the old build: evidence turns in the
+top 10 went from 76.1% to 85.0% (4 better, 1 worse, p = 0.38, not proven), in the
+top 50 from 78.3% to 96.7% (6 / 0, p = 0.03); evidence sessions in the top 10 from
+97.2% to 96.7%.
+
+- **Questions.** 30 of LongMemEval-S, five per question type, drawn with a fixed
+  seed before any of them was run for this work, and run once per build. The
+  August run below covered all 500 questions, so they are unseen by this work
+  and not by the project's history.
+- **Setup.** MongoDB Atlas Local 9.0.9, `voyage-4-large` Automated Embedding, no
+  generative LLM, no reranker. Both builds loaded the data from scratch. After
+  the 3.0.0 load, one sentence-splitting rule changed; at most 2 of 46 derived
+  facts can differ, and no conversation turn does.
+- **Limits.** Small sample. Token counts are estimates. This is not answer
+  accuracy, and no other framework was run.
+- **Development set.** On 48 other questions used while building, the default
+  call went from 20.8% to 83.3%, and evidence turns in the top 10 from 73.3% to
+  89.9%.
 
 ## Launch Claim Policy
 
 Allowed:
 
 - Memongo has scoped MemPalace P0 retrieval-lane evidence.
+- The December 25 evidence-delivery result may be quoted with its sample size,
+  its unit (all evidence turns delivered in full) and the token counts.
 - The August 14 full LongMemEval result may be described as non-reportable
   research evidence only when its metric unit and failed release gates are
   included.

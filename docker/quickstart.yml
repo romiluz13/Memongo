@@ -1,0 +1,42 @@
+# Memongo and MongoDB from published images: no clone, no build.
+#
+#   VOYAGE_API_KEY=al-... docker compose -f quickstart.yml up -d --wait
+#
+# VOYAGE_API_KEY is an Atlas Model API key (al-... prefix):
+# cloud.mongodb.com -> AI Models -> Create model API key.
+# For local evaluation. Ports are published on loopback only.
+
+services:
+  mongodb:
+    image: mongodb/mongodb-atlas-local:9.0.9@sha256:db2837cf73c51510939b832edd4a6a78e0fec7c2395a08e10f2b3aa0b90ebab6
+    # The image derives the replica-set host from the container hostname.
+    hostname: mongodb
+    environment:
+      - VOYAGE_API_KEY=${VOYAGE_API_KEY:?set VOYAGE_API_KEY to an Atlas Model API key (al-...)}
+      - MONGODB_ATLAS_TELEMETRY_ENABLE=false
+    volumes:
+      - memongo_quickstart_data:/data/db
+      - memongo_quickstart_config:/data/configdb
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/runner", "healthcheck"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 30s
+
+  api:
+    image: ${MEMONGO_IMAGE:-ghcr.io/romiluz13/memongo:3}
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${MEMONGO_API_PORT:-3847}:3847"
+    environment:
+      - MEMONGO_MONGODB_URI=mongodb://mongodb:27017/?directConnection=true
+      - MEMONGO_API_HOST=0.0.0.0
+      - MEMONGO_API_KEY=${MEMONGO_API_KEY:-local-dev-secret}
+      - VOYAGE_API_KEY=${VOYAGE_API_KEY}
+
+volumes:
+  memongo_quickstart_data:
+  memongo_quickstart_config:

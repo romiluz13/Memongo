@@ -2,10 +2,24 @@
 
 All notable changes to Memongo will be documented in this file.
 
-## Unreleased
+## 3.0.0 — 2026-12-25
 
-Read [Behavior changes](BEHAVIOR-CHANGES.md) before you upgrade: these entries
-change what is stored, what is returned and how much text is injected.
+The first npm release since 2.2.5: 2.3.0 was tagged in the source and never
+published. It is a major version because the startup contract, several settings
+and some responses changed. Read [Behavior changes](BEHAVIOR-CHANGES.md) before
+you upgrade.
+
+- **Breaking:** Memongo refuses to start on MongoDB older than 8.3, without
+  Search index management or Automated Embedding, or on a standalone server.
+- **Breaking:** the Voyage HTTP reranker, `js-merge` fusion, the legacy search
+  fallback and their settings are gone; a removed setting fails startup by name.
+- **Breaking:** a search whose lanes failed is an HTTP error with typed
+  outcomes, and recall, file read, chain trace and the quarantine list require
+  `scope` and `scopeRef`.
+- Add `docker/quickstart.yml`: MongoDB and the API from published images.
+
+The entries below change what is stored, what is returned and how much text is
+injected.
 
 - A context bundle with a query now delivers the evidence that search found:
   4,000 estimated tokens by default (was 450), at most 16,000 (was 4,000), with
