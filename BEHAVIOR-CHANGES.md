@@ -878,3 +878,14 @@ Two new operations, in the bridge, over HTTP (`POST /v1/forget`, `POST /v1/retra
 - **`projection_runs`.** A write records an `ok` chunks run only. `failed` chunks runs come from the repair pass.
 - **Telemetry.** A write no longer adds a `projection-run` document to `memory_telemetry`: a retained time-series sink refuses writes inside a transaction. The `projection_runs` row holds the same figures.
 - **A search barrier** can no longer report `projection-failed` for a new write, only for the replay of a message stored without its chunk.
+
+## Extraction jobs run in groups
+
+When no extraction model is configured (the default, or `MEMONGO_EXTRACTION_LLM=off`), the worker claims up to 20 due extraction jobs of one agent and commits their graph rows, derived memory and completion in one transaction. The stored rows are the same as before.
+
+- **A job that waits alone runs at once.** Nothing waits for a group to fill.
+- **A group that fails stores nothing**, and its jobs then run one by one, so one bad message does not hold back the others. A job on its second or later attempt always runs alone.
+- **One group of an agent at a time** in one process. Groups of different agents run side by side.
+- **`MEMONGO_JOB_WORKER_CONCURRENCY`** (default 3) has no effect without a model. With a model configured, jobs run as before: each in its own transactions, that many side by side, because a job there reads what earlier jobs stored (duplicate facts, contradictions, typed relations).
+- **A live write of the same agent** can wait for one group's commit: under 0.2 s for 20 messages in a prototype on a laptop.
+

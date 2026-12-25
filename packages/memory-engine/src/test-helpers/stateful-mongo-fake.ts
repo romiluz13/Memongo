@@ -513,6 +513,14 @@ function applyUpdateOperators(
 					)
 				}
 				break
+			case "$max":
+				for (const [path, value] of Object.entries(spec)) {
+					const current = getPath(doc, path)
+					if (typeof current !== "number" || current < Number(value)) {
+						setPath(doc, path, value)
+					}
+				}
+				break
 			case "$currentDate":
 				for (const path of Object.keys(spec)) {
 					setPath(doc, path, new Date())

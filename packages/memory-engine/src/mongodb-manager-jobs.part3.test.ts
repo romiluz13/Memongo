@@ -218,7 +218,16 @@ describe("P2.1 memory-job worker sweep", () => {
 describe("P3.9 extraction worker concurrency + session-batched LLM", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
+		vi.unstubAllEnvs()
 	})
+
+	// Jobs run side by side when a model is configured; without one a round
+	// commits as a group.
+	function configureModel() {
+		vi.stubEnv("MEMONGO_ENRICHMENT_API_KEY", "test-key")
+		vi.stubEnv("MEMONGO_ENRICHMENT_BASE_URL", "https://llm.example/v1")
+		vi.stubEnv("MEMONGO_ENRICHMENT_MODEL", "test-model")
+	}
 
 	function makeExtractionJob(eventId: string, startedAt?: Date) {
 		return {
@@ -316,6 +325,7 @@ describe("P3.9 extraction worker concurrency + session-batched LLM", () => {
 	}
 
 	it("processes up to 3 claimed jobs concurrently per drain round", async () => {
+		configureModel()
 		const docs = [
 			makeEventDoc("evt-c1"),
 			makeEventDoc("evt-c2"),
@@ -799,6 +809,7 @@ describe("P3.9 extraction worker concurrency + session-batched LLM", () => {
 	})
 
 	it("fences a job that loses its lease mid-batch while its sibling completes", async () => {
+		configureModel()
 		vi.useFakeTimers()
 		try {
 			const docs = [makeEventDoc("evt-fenced"), makeEventDoc("evt-healthy")]
