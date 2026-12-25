@@ -827,3 +827,11 @@ A query bundle changes how it fills the budget with conversation turns, and ever
 - **Backstops.** `backstop:hybrid` and `backstop:procedural` are gone, and `allowHybridBackstop` is accepted and does nothing. `backstop:procedural-exact` stays.
 - **Cost.** A search makes four reads and four query embeddings, five with the conversation-evidence lane, against a limit of five per request (`memory.mongodb.searchBudget.maxEmbeds`). Each opt-in embedding lane that is on (session chunks, the evidence mirror, session turn recall, benchmark turn precision) raises the limit by one for that request.
 
+
+## User and session searches find the agent's documents
+
+- A search, detailed search, context bundle with a query, and document search (`/v1/search-kb`) in `user` or `session` scope read documents of the caller's ref and of the same agent's `agent:<agentId>` ref. Store a handbook once for the agent, not once per user.
+- Over HTTP, the admin key and the explicitly unauthenticated server get this. A scoped key gets it only if its policy would let it ask for `agent:<agentId>` itself: the ref is in `scopeRefs`, `agent` is in `scopes` when the policy lists scopes, and the request names `agentId`. A key limited to `user:dana` does not.
+- A direct engine or bridge caller passes `kbAgentRefAllowed: true`. Without it, only the caller's ref is read.
+- A result from the agent's documents has `provenance.scope` and `provenance.scopeRef`; its context bundle item has `scope` and `scopeRef`. The agent's documents compete with the caller's own for the same `maxResults`.
+- Turns, facts, procedures, episodes and graph are unchanged, as are the other scopes, a document search that names no `scope`, relevance explain, and writing, listing, updating and deleting documents.

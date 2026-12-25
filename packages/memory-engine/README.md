@@ -31,6 +31,15 @@ if (!manager) {
 const results = await manager.search("release notes")
 ```
 
+## Documents in user and session scope
+
+A `user` or `session` search reads the documents of the caller's ref. Pass
+`kbAgentRefAllowed: true` to also read the agent's own documents
+(`agent:<agentId>`), but only after your application has checked that the caller
+may read them. It applies to `search`, `searchDetailed`, `buildContextBundle`
+and `searchKB` (which needs an explicit `scope`). Such a result names its
+`scope` and `scopeRef` in `provenance`.
+
 ## Reranking
 
 This release has no rerank stage. The client-side Voyage cross-encoder is
