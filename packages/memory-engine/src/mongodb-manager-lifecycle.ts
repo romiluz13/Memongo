@@ -4,7 +4,7 @@ import { hydrateActiveSlate } from "./mongodb-active-slate.js"
 import { consolidateMemory } from "./mongodb-consolidator.js"
 import { resolveConsolidationMaxEvents } from "./mongodb-consolidation-options.js"
 import { buildContextBundle as composeContextBundle } from "./mongodb-context-bundle.js"
-import { expandSearchContext } from "./mongodb-context-expansion.js"
+import { findRoundPartners } from "./mongodb-context-expansion.js"
 import { recallConversation as recallConversationCore } from "./mongodb-conversation-recall.js"
 import { buildDiscoveryProjection } from "./mongodb-discovery-projections.js"
 import { assertCollectionIndexesHealthy } from "./mongodb-index-health.js"
@@ -639,23 +639,30 @@ export class MongoDBManagerLifecycleOps {
 						},
 					},
 				)
-				const expansion =
-					params.scope === "session"
-						? await expandSearchContext({
-								db: this.host.db,
-								prefix: this.host.prefix,
-								agentId: this.host.agentId,
-								scope: params.scope,
-								scopeRef: params.scopeRef,
-								results: result.results,
-								maxResults: params.maxResults,
-							})
-						: { results: result.results, failures: [] }
-				const trustedResults = annotateResultsWithTrust(expansion.results, {
+				const pairs = await findRoundPartners({
+					db: this.host.db,
+					prefix: this.host.prefix,
+					agentId: this.host.agentId,
 					scope: params.scope,
 					scopeRef: params.scopeRef,
-					sessionKey: params.scope === "session" ? params.sessionId : undefined,
+					results: result.results,
 				})
+				const annotated = annotateResultsWithTrust(
+					[...result.results, ...pairs.partners.values()],
+					{
+						scope: params.scope,
+						scopeRef: params.scopeRef,
+						sessionKey:
+							params.scope === "session" ? params.sessionId : undefined,
+					},
+				)
+				const trustedResults = annotated.slice(0, result.results.length)
+				const partners = new Map(
+					[...pairs.partners.keys()].map((path, index) => [
+						path,
+						annotated[result.results.length + index],
+					]),
+				)
 				bundleSearchTrace = {
 					pathsExecuted: result.metadata.pathsExecuted,
 					hitsByLane: result.metadata.resultsByPath,
@@ -663,6 +670,7 @@ export class MongoDBManagerLifecycleOps {
 				}
 				return {
 					results: trustedResults,
+					partners,
 					pathsExecuted: result.metadata.pathsExecuted,
 					trustSummary: summarizeTrust(trustedResults),
 					// X-09: the search's lane rows, status and throttle marker
@@ -676,7 +684,7 @@ export class MongoDBManagerLifecycleOps {
 					...(result.metadata.throttled
 						? { throttled: result.metadata.throttled }
 						: {}),
-					failures: expansion.failures,
+					failures: pairs.failures,
 				}
 			},
 		})

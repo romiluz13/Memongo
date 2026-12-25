@@ -428,9 +428,10 @@ describe("the context bundle gates its episode-summary Search on the request's i
 		expect(model.searchPipelines("episodes")).toEqual([])
 		expect(summaryTitles(result)).toEqual([])
 		expect(result.metadata.pathsExecuted).not.toContain("episode-summary")
-		expect(result.metadata.sectionsIncluded).toEqual(
-			expect.arrayContaining(["active-slate", "recent-events"]),
-		)
+		// The one event is a slate anchor, so recent events has nothing new to show.
+		expect(result.metadata.pathsExecuted).toContain("recent-events")
+		expect(result.metadata.sectionsIncluded).toContain("active-slate")
+		expect(result.rendered.split('("events/ev-1")')).toHaveLength(2)
 	})
 
 	it("a healthy episodes index serves the summary with no failure row", async () => {

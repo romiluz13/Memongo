@@ -286,4 +286,21 @@ describe("createMemongoMiddlewareCore fresh per-call retrieval (W7)", () => {
 		expect(userKeys[0]).toBe(userKeys[1])
 		expect(userKeys[2]).not.toBe(userKeys[0])
 	})
+
+	it("passes a configured token budget to the bundle, and none otherwise", async () => {
+		const { mockFetch } = stubMutableServer({ rendered: "MEMORY_ALPHA" })
+
+		await createMemongoMiddlewareCore(BASE_OPTIONS).getContextBundle(
+			{},
+			"question",
+		)
+		await createMemongoMiddlewareCore({
+			...BASE_OPTIONS,
+			tokenBudget: 1500,
+		}).getContextBundle({}, "question")
+
+		const [unset, set] = bundleBodies(mockFetch)
+		expect(unset).not.toHaveProperty("tokenBudget")
+		expect(set.tokenBudget).toBe(1500)
+	})
 })

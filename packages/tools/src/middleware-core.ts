@@ -39,6 +39,8 @@ export interface MemongoCoreOptions {
 	/** Stable ID for one logical model call; use a new ID for each distinct turn. */
 	requestId?: string
 	mode?: "wake-up" | "full"
+	/** Token budget of the injected context; unset keeps the server default. */
+	tokenBudget?: number
 	/**
 	 * After-turn capture: write the user prompt + assistant response back as
 	 * conversation events after each generation. ON by default; set `false`
@@ -166,6 +168,7 @@ export function createMemongoMiddlewareCore(
 				scope,
 				scopeRef,
 				sessionId,
+				tokenBudget: options.tokenBudget,
 			})
 			rendered = bundle.rendered ?? ""
 		} catch (err) {

@@ -58,10 +58,16 @@ function emitReadTelemetry(
 }
 
 const DEFAULT_TOKEN_BUDGET = 450
+const DEFAULT_QUERY_TOKEN_BUDGET = 4000
 const MIN_TOKEN_BUDGET = 128
-const MAX_TOKEN_BUDGET = 4000
-const DEFAULT_MAX_EVIDENCE_ITEMS = 4
-const MAX_EVIDENCE_ITEMS = 8
+const MAX_TOKEN_BUDGET = 16_000
+// Measured: asking searchV2 for 50 reorders its top and drops evidence that 20
+// keeps within the same budget, so more are searched only when more may show.
+const DEFAULT_EVIDENCE_CANDIDATES = 20
+const MAX_EVIDENCE_ITEMS = 50
+const SUPPORT_BUDGET_SHARE = 0.25
+const DEFAULT_MAX_PROJECTION_ITEMS = 4
+const MAX_PROJECTION_ITEMS = 8
 const DEFAULT_MAX_RECENT_EVENTS = 4
 const MAX_RECENT_EVENTS = 8
 const DEFAULT_MAX_ACTIVE_ITEMS = 4
@@ -69,6 +75,8 @@ const MAX_PROFILE_ITEMS = 6
 
 type SearchBundleResult = {
 	results: MemorySearchResult[]
+	/** The other turn of a hit's exchange, keyed by the hit's path. */
+	partners?: ReadonlyMap<string, MemorySearchResult>
 	pathsExecuted: string[]
 	trustSummary?: MemorySearchTrustSummary
 	/** X-09: the search's lane rows, status and throttle marker, kept verbatim. */
@@ -111,9 +119,12 @@ function estimateTokens(text: string): number {
 	return Math.max(1, Math.ceil(text.length / 4))
 }
 
-function clampTokenBudget(tokenBudget?: number): number {
+function clampTokenBudget(
+	tokenBudget: number | undefined,
+	defaultValue: number,
+): number {
 	if (!Number.isFinite(tokenBudget)) {
-		return DEFAULT_TOKEN_BUDGET
+		return defaultValue
 	}
 	return Math.max(
 		MIN_TOKEN_BUDGET,
@@ -309,20 +320,21 @@ function renderItem(item: MemoryContextBundleSectionItem): string {
 	return line
 }
 
-function renderSectionText(section: {
-	title: string
-	summary?: string
-	items: MemoryContextBundleSectionItem[]
-}): string {
+function renderSectionText(
+	section: {
+		title: string
+		summary?: string
+		items: MemoryContextBundleSectionItem[]
+	},
+	itemLines: string[] = section.items.map(renderItem),
+): string {
 	const lines = [`## ${section.title}`]
 	// Summaries embed stored source labels and the client sessionId.
 	const summary = frameUntrusted(section.summary)
 	if (summary) {
 		lines.push(summary)
 	}
-	for (const item of section.items) {
-		lines.push(renderItem(item))
-	}
+	lines.push(...itemLines)
 	return lines.join("\n")
 }
 
@@ -434,6 +446,70 @@ async function loadEpisodeSummary(params: {
 	return (match as EpisodeSummaryDoc | undefined) ?? null
 }
 
+/** The event path of a conversation turn, the same in every section. */
+function turnPath(item: {
+	path?: string
+	canonicalId?: string
+}): string | undefined {
+	if (item.path?.startsWith("events/")) return item.path
+	return item.canonicalId?.startsWith("event:")
+		? `events/${item.canonicalId.slice("event:".length)}`
+		: undefined
+}
+
+type AdmittedSections = {
+	sections: Map<CandidateSection, MemoryContextBundleSection>
+	parts: string[]
+	truncated: boolean
+}
+
+/**
+ * Sections in candidate order, each in what the earlier ones left. Given the
+ * turns already shown (a query bundle), no turn is shown again and a section
+ * that keeps none of its items is left out rather than rendered as a heading.
+ */
+function admitSections(
+	candidates: CandidateSection[],
+	committed: string[],
+	tokenBudget: number,
+	shownTurns?: ReadonlySet<string>,
+): AdmittedSections {
+	const sections: AdmittedSections["sections"] = new Map()
+	const parts: string[] = []
+	let truncated = false
+	const shown = new Set(shownTurns)
+	for (const candidate of candidates) {
+		const items = shownTurns
+			? candidate.items.filter((item) => !shown.has(turnPath(item) ?? ""))
+			: candidate.items
+		if (candidate.items.length > 0 && items.length === 0) continue
+		// Per-section estimates never see the "\n\n" join separators, so a
+		// summed budget can admit sections whose joined render overflows.
+		// Charge each pending separator before admitting the next section.
+		const before = [...committed, ...parts]
+		const committedText = before.join("\n\n")
+		const committedTokens = estimateTokens(
+			before.length > 0 ? `${committedText}\n\n` : committedText,
+		)
+		const section = materializeSection(
+			{ ...candidate, items },
+			Math.max(0, tokenBudget - committedTokens),
+		)
+		if (!section || (shownTurns && items.length && !section.items.length)) {
+			truncated = true
+			continue
+		}
+		sections.set(candidate, section)
+		for (const item of section.items) {
+			const turn = turnPath(item)
+			if (turn) shown.add(turn)
+		}
+		parts.push(renderSectionText(section))
+		truncated ||= section.truncated
+	}
+	return { sections, parts, truncated }
+}
+
 function isExplicitEvidence(result: MemorySearchResult): boolean {
 	return isUserDerivation(resolveEvidenceDerivation(result))
 }
@@ -441,7 +517,7 @@ function isExplicitEvidence(result: MemorySearchResult): boolean {
 function toEvidenceItem(result: MemorySearchResult) {
 	return {
 		title: searchResultTitle(result),
-		summary: result.snippet.slice(0, 700),
+		summary: result.text ?? result.snippet,
 		path: result.path,
 		source: result.source,
 		canonicalId: result.canonicalId,
@@ -459,65 +535,150 @@ function toEvidenceItem(result: MemorySearchResult) {
 	}
 }
 
+type EvidenceEntry = {
+	result: MemorySearchResult
+	item: ReturnType<typeof toEvidenceItem>
+	line: string
+}
+
+function toEvidenceEntry(result: MemorySearchResult): EvidenceEntry {
+	const item = toEvidenceItem(result)
+	return { result, item, line: renderItem(item) }
+}
+
 /**
  * Split search results into explicit evidence (user-stated facts) and
  * derived insights (agent-extracted, inferred). Prevents retrieval dilution
  * where derived insights crowd out explicit facts in a single result set.
  * (Phase 3.2 — Multi-Level Prefetching, from Honcho two-pass pattern)
  */
-function buildQueryEvidenceSections(
-	searchResult: SearchBundleResult,
-): CandidateSection[] {
-	if (searchResult.results.length === 0) {
-		return []
-	}
-
-	const explicit: MemorySearchResult[] = []
-	const derived: MemorySearchResult[] = []
-	for (const result of searchResult.results) {
-		if (isExplicitEvidence(result)) {
-			explicit.push(result)
+function buildEvidenceSections(entries: EvidenceEntry[]) {
+	const turns: EvidenceEntry[] = []
+	const explicit: EvidenceEntry[] = []
+	const derived: EvidenceEntry[] = []
+	for (const entry of entries) {
+		if (turnPath(entry.result)) {
+			turns.push(entry)
+		} else if (isExplicitEvidence(entry.result)) {
+			explicit.push(entry)
 		} else {
-			derived.push(result)
+			derived.push(entry)
 		}
 	}
 
-	const sections: CandidateSection[] = []
-
-	if (explicit.length > 0) {
-		const items = explicit.map(toEvidenceItem)
-		const sourceSummary = summarizeSources(items)
+	const sections: Array<{ candidate: CandidateSection; lines: string[] }> = []
+	const add = (title: string, chosen: EvidenceEntry[], summary: string) => {
+		if (chosen.length === 0) return
 		sections.push({
-			kind: "query-evidence",
-			title: "Direct Evidence",
-			summary: `${items.length} user-stated fact${items.length === 1 ? "" : "s"} across ${sourceSummary}.`,
-			items,
+			candidate: {
+				kind: "query-evidence",
+				title,
+				summary,
+				items: chosen.map((entry) => entry.item),
+			},
+			lines: chosen.map((entry) => entry.line),
 		})
 	}
 
-	if (derived.length > 0) {
-		const items = derived.map(toEvidenceItem)
-		const sourceSummary = summarizeSources(items)
-		// RET-09: the derived bucket can hold cited reference spans (KB)
-		// alongside agent-generated text — say which, instead of labeling
-		// everything "agent-inferred".
-		const referenceCount = items.filter(
-			(item) => item.metadata?.derivation === "reference",
-		).length
-		const agentCount = items.length - referenceCount
-		const summary =
-			referenceCount > 0
-				? `${agentCount} agent-inferred insight${agentCount === 1 ? "" : "s"} and ${referenceCount} reference span${referenceCount === 1 ? "" : "s"} across ${sourceSummary}.`
-				: `${items.length} agent-inferred insight${items.length === 1 ? "" : "s"} across ${sourceSummary}.`
-		sections.push({
-			kind: "query-evidence",
-			title: "Derived Insights",
-			summary,
-			items,
-		})
-	}
+	turns.sort(
+		(a, b) =>
+			(a.result.timestamp?.getTime() ?? 0) -
+				(b.result.timestamp?.getTime() ?? 0) ||
+			(a.result.sessionId ?? "").localeCompare(b.result.sessionId ?? "") ||
+			a.result.path.localeCompare(b.result.path),
+	)
+	add(
+		"Conversation Evidence",
+		turns,
+		`${turns.length} conversation turn${turns.length === 1 ? "" : "s"}, oldest first.`,
+	)
+
+	add(
+		"Direct Evidence",
+		explicit,
+		`${explicit.length} user-stated fact${explicit.length === 1 ? "" : "s"} across ${summarizeSources(explicit.map((entry) => entry.item))}.`,
+	)
+
+	const sourceSummary = summarizeSources(derived.map((entry) => entry.item))
+	// RET-09: the derived bucket can hold cited reference spans (KB)
+	// alongside agent-generated text — say which, instead of labeling
+	// everything "agent-inferred".
+	const referenceCount = derived.filter(
+		(entry) => entry.item.metadata?.derivation === "reference",
+	).length
+	const agentCount = derived.length - referenceCount
+	add(
+		"Derived Insights",
+		derived,
+		referenceCount > 0
+			? `${agentCount} agent-inferred insight${agentCount === 1 ? "" : "s"} and ${referenceCount} reference span${referenceCount === 1 ? "" : "s"} across ${sourceSummary}.`
+			: `${derived.length} agent-inferred insight${derived.length === 1 ? "" : "s"} across ${sourceSummary}.`,
+	)
 
 	return sections
+}
+
+/**
+ * Hits are admitted in search order, each with its partner turn, for as long as
+ * the budget holds them. A partner never costs a hit its place.
+ */
+function admitEvidence(params: {
+	results: MemorySearchResult[]
+	partners?: ReadonlyMap<string, MemorySearchResult>
+	maxHits: number
+	committed: string[]
+	tokenBudget: number
+}): AdmittedSections & { shownTurns: Set<string> } {
+	const { committed, tokenBudget } = params
+	let admitted: EvidenceEntry[] = []
+	let truncated = false
+	const render = (entries: EvidenceEntry[]) =>
+		buildEvidenceSections(entries).map(({ candidate, lines }) =>
+			renderSectionText(candidate, lines),
+		)
+	const fits = (entries: EvidenceEntry[]) =>
+		estimateTokens([...committed, ...render(entries)].join("\n\n")) <=
+		tokenBudget
+
+	const shownTurns = new Set<string>()
+	let hits = 0
+	for (const result of params.results) {
+		if (hits >= params.maxHits) break
+		const turn = turnPath(result)
+		if (turn && shownTurns.has(turn)) {
+			hits++
+			continue
+		}
+		const partner = params.partners?.get(result.path)
+		const alone = [toEvidenceEntry(result)]
+		const units =
+			partner && !shownTurns.has(partner.path)
+				? [[...alone, toEvidenceEntry(partner)], alone]
+				: [alone]
+		const unit = units.find((entries) => fits([...admitted, ...entries]))
+		truncated ||= unit !== units[0]
+		if (!unit) continue
+		hits++
+		admitted = [...admitted, ...unit]
+		for (const entry of unit) {
+			const path = turnPath(entry.result)
+			if (path) shownTurns.add(path)
+		}
+	}
+
+	const sections: AdmittedSections["sections"] = new Map()
+	const parts: string[] = []
+	for (const { candidate, lines } of buildEvidenceSections(admitted)) {
+		const text = renderSectionText(candidate, lines)
+		sections.set(candidate, {
+			...candidate,
+			estimatedTokens: estimateTokens(text),
+			truncated,
+			partial: false,
+		})
+		parts.push(text)
+	}
+	return { sections, parts, truncated, shownTurns }
 }
 
 function buildSummarySection(
@@ -699,17 +860,20 @@ export async function buildContextBundle(params: {
 			typeof request.sessionId === "string" ? request.sessionId : undefined,
 	})
 	const sessionId = recentEventIdentity.sessionId
-	const tokenBudget = isWakeUp ? 250 : clampTokenBudget(request.tokenBudget)
+	const tokenBudget = isWakeUp
+		? 250
+		: clampTokenBudget(
+				request.tokenBudget,
+				query ? DEFAULT_QUERY_TOKEN_BUDGET : DEFAULT_TOKEN_BUDGET,
+			)
 	const maxActiveItems = isWakeUp
 		? 5
 		: clampCount(request.maxActiveItems, DEFAULT_MAX_ACTIVE_ITEMS, 6)
-	const maxEvidenceItems = isWakeUp
-		? 0
-		: clampCount(
-				request.maxEvidenceItems,
-				DEFAULT_MAX_EVIDENCE_ITEMS,
-				MAX_EVIDENCE_ITEMS,
-			)
+	const maxEvidenceItems = clampCount(
+		request.maxEvidenceItems,
+		DEFAULT_EVIDENCE_CANDIDATES,
+		MAX_EVIDENCE_ITEMS,
+	)
 	const maxRecentEvents = isWakeUp
 		? 1
 		: clampCount(
@@ -753,7 +917,10 @@ export async function buildContextBundle(params: {
 								query,
 								scope,
 								scopeRef,
-								maxResults: maxEvidenceItems,
+								maxResults: Math.max(
+									DEFAULT_EVIDENCE_CANDIDATES,
+									maxEvidenceItems,
+								),
 								sessionId,
 							}) ?? Promise.resolve({ results: [], pathsExecuted: [] }),
 					)
@@ -800,6 +967,8 @@ export async function buildContextBundle(params: {
 
 	const candidates: CandidateSection[] = []
 
+	// Evidence is admitted apart from these; it renders at this position.
+	let evidenceAt = 0
 	if (activeSlateResult.value) {
 		pathsExecuted.add("active-slate")
 		candidates.push({
@@ -833,13 +1002,11 @@ export async function buildContextBundle(params: {
 		)
 	}
 
+	evidenceAt = candidates.length
 	if (searchResult?.value) {
 		const evidence = searchResult.value
 		for (const path of evidence.pathsExecuted) {
 			pathsExecuted.add(path)
-		}
-		if (evidence.results.length > 0) {
-			candidates.push(...buildQueryEvidenceSections(evidence))
 		}
 		const evidenceFailures = sectionFailuresFromLaneOutcomes({
 			section: "query-evidence",
@@ -895,7 +1062,11 @@ export async function buildContextBundle(params: {
 					query,
 					scope,
 					scopeRef,
-					maxItems: maxEvidenceItems,
+					maxItems: clampCount(
+						request.maxEvidenceItems,
+						DEFAULT_MAX_PROJECTION_ITEMS,
+						MAX_PROJECTION_ITEMS,
+					),
 					timeRange: request.timeRange,
 				}),
 		)
@@ -943,38 +1114,42 @@ export async function buildContextBundle(params: {
 
 	collector.throwIfAllFailed()
 
+	// The other sections first claim at most their share, evidence takes all it
+	// can of the rest, and they then fill whatever evidence left.
+	const evidenceResults = searchResult?.value?.results ?? []
+	const reserved =
+		evidenceResults.length > 0
+			? admitSections(
+					candidates,
+					[],
+					Math.floor(tokenBudget * SUPPORT_BUDGET_SHARE),
+					new Set(),
+				).parts
+			: []
+	const evidence = admitEvidence({
+		results: evidenceResults,
+		partners: searchResult?.value?.partners,
+		maxHits: maxEvidenceItems,
+		committed: reserved,
+		tokenBudget,
+	})
+	const support = admitSections(
+		candidates,
+		evidence.parts,
+		tokenBudget,
+		query ? evidence.shownTurns : undefined,
+	)
+
 	const sections: MemoryContextBundleSection[] = []
-	const renderedParts: string[] = []
-	let truncated = false
-
-	for (const candidate of candidates) {
-		// Per-section estimates never see the "\n\n" join separators, so a
-		// summed budget can admit sections whose joined render overflows.
-		// Charge each pending separator before admitting the next section.
-		const committedText = renderedParts.join("\n\n")
-		const committedTokens = estimateTokens(
-			renderedParts.length > 0 ? `${committedText}\n\n` : committedText,
-		)
-		const section = materializeSection(
-			candidate,
-			Math.max(0, tokenBudget - committedTokens),
-		)
-		if (!section) {
-			truncated = true
-			continue
-		}
-		sections.push(section)
-		renderedParts.push(
-			renderSectionText({
-				title: section.title,
-				summary: section.summary,
-				items: section.items,
-			}),
-		)
-		truncated ||= section.truncated
+	for (const [index, candidate] of [...candidates, undefined].entries()) {
+		if (index === evidenceAt) sections.push(...evidence.sections.values())
+		const section = candidate && support.sections.get(candidate)
+		if (section) sections.push(section)
 	}
-
-	const rendered = renderedParts.join("\n\n")
+	const truncated = evidence.truncated || support.truncated
+	const rendered = sections
+		.map((section) => renderSectionText(section))
+		.join("\n\n")
 	// Report the joined render (separators included), not a per-section sum.
 	const estimatedTokensUsed = estimateTokens(rendered)
 
