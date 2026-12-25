@@ -6,6 +6,7 @@ import type {
 } from "@memongo/lib"
 import { similarityWithTextBonusExpression } from "./mongodb-hybrid.js"
 import { summarizeExplain } from "./mongodb-relevance.js"
+import { resolveScopeRef } from "./mongodb-scope.js"
 import { buildUnexpiredClause, mergeQueryClauses } from "./mongodb-temporal.js"
 import {
 	buildVectorSearchStage,
@@ -23,7 +24,7 @@ import {
 	type SearchTierOutcomeSink,
 	toTypedSearchError,
 } from "./search-outcomes.js"
-import type { MemorySearchResult } from "./types.js"
+import type { MemorySearchResult, MemoryScope } from "./types.js"
 
 // $rankFusion weights — the same 0.7/0.3 split the general search path uses,
 // kept as named constants so the score normalization and the pipeline can
@@ -35,7 +36,10 @@ const KB_FUSION_TEXT_WEIGHT = 0.3
 // Helpers
 // ---------------------------------------------------------------------------
 
-function toKBSearchResult(doc: Document): MemorySearchResult {
+function toKBSearchResult(
+	doc: Document,
+	sharedScopeRef?: string,
+): MemorySearchResult {
 	const rawPath = typeof doc.path === "string" ? doc.path : ""
 	return {
 		path: rawPath ? `kb:${rawPath}` : "kb:",
@@ -49,6 +53,11 @@ function toKBSearchResult(doc: Document): MemorySearchResult {
 		// RET-09: KB chunks are verbatim spans of ingested external
 		// documents — cited material, not conversation authorship.
 		derivation: "reference",
+		// Provenance, not `scopeRef`: trust reads a `scopeRef` that differs from
+		// the request's as a mismatch, and this ref was authorized.
+		...(sharedScopeRef && doc.scopeRef === sharedScopeRef
+			? { provenance: { scope: doc.scope, scopeRef: doc.scopeRef } }
+			: {}),
 		...(doc.updatedAt instanceof Date ? { timestamp: doc.updatedAt } : {}),
 		// Preserve the source retention deadline in result provenance.
 		...(doc.expiresAt instanceof Date ? { expiresAt: doc.expiresAt } : {}),
@@ -78,14 +87,31 @@ function normalizeKBFilter(raw?: {
 	}
 }
 
+/** The agent ref a `user` or `session` search may also read, if authorized. */
+export function sharedKBScopeRef(params: {
+	allowed: boolean | undefined
+	scope: MemoryScope | undefined
+	agentId: string
+}): string | undefined {
+	return params.allowed === true &&
+		(params.scope === "user" || params.scope === "session")
+		? resolveScopeRef({ scope: "agent", agentId: params.agentId })
+		: undefined
+}
+
 async function resolveKBChunkFilter(params: {
 	scopeRef: string
+	sharedScopeRef?: string
 	kbDocs?: Collection
 	filter?: { tags?: string[]; category?: string; source?: string }
 }): Promise<Document> {
 	// scopeRef is ALWAYS applied — it is the tenant isolation predicate, so a
 	// search can never return another tenant's KB chunks (issue #27).
-	const base: Document = { scopeRef: params.scopeRef }
+	const scopeRef =
+		params.sharedScopeRef && params.sharedScopeRef !== params.scopeRef
+			? { $in: [params.scopeRef, params.sharedScopeRef] }
+			: params.scopeRef
+	const base: Document = { scopeRef }
 	const normalized = normalizeKBFilter(params.filter)
 	if (!normalized) {
 		return base
@@ -100,7 +126,7 @@ async function resolveKBChunkFilter(params: {
 		})
 	}
 
-	const kbDocFilter: Document = { scopeRef: params.scopeRef }
+	const kbDocFilter: Document = { scopeRef }
 	if (normalized.tags?.length) {
 		kbDocFilter.tags = { $all: normalized.tags }
 	}
@@ -117,7 +143,7 @@ async function resolveKBChunkFilter(params: {
 		.limit(10_000)
 		.toArray()
 	const docIds = docs.map((doc) => String(doc._id))
-	return { scopeRef: params.scopeRef, docId: { $in: docIds } }
+	return { scopeRef, docId: { $in: docIds } }
 }
 
 // ---------------------------------------------------------------------------
@@ -140,6 +166,8 @@ export async function searchKB(
 		maxResults: number
 		minScore: number
 		scopeRef: string
+		/** A second ref the caller was authorized to read (see sharedKBScopeRef). */
+		sharedScopeRef?: string
 		filter?: { tags?: string[]; category?: string; source?: string }
 		/** Resolves `filter` to document ids; required whenever `filter` is set. */
 		kbDocs?: Collection
@@ -174,6 +202,7 @@ export async function searchKB(
 	try {
 		chunkFilter = await resolveKBChunkFilter({
 			scopeRef: opts.scopeRef,
+			sharedScopeRef: opts.sharedScopeRef,
 			kbDocs: opts.kbDocs,
 			filter: opts.filter,
 		})
@@ -295,6 +324,7 @@ export async function searchKB(
 					// was dead — no KB projection included the field.
 					expiresAt: 1,
 					updatedAt: 1,
+					...(opts.sharedScopeRef ? { scope: 1, scopeRef: 1 } : {}),
 					score: { $meta: "score" },
 				},
 			},
@@ -325,7 +355,9 @@ export async function searchKB(
 		const docs = await runSearchAggregateWithRetry(kbChunks, pipeline, {
 			stage,
 		})
-		const results = docs.map(toKBSearchResult)
+		const results = docs.map((doc) =>
+			toKBSearchResult(doc, opts.sharedScopeRef),
+		)
 		if (fusionMethod === "scoreFusion") {
 			// The expression stays in [0,1] — threshold directly.
 			return results.filter((r) => r.score >= opts.minScore)

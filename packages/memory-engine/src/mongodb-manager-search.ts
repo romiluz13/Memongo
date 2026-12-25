@@ -15,7 +15,7 @@ import { resolveDefaultScope } from "./backend-config.js"
 import type { ResolvedMongoDBConfig } from "./backend-config.js"
 import type { OperationRunContext } from "./mongodb-operation-accounting.js"
 import { assertLaneIndexesHealthy } from "./mongodb-index-health.js"
-import { searchKB } from "./mongodb-kb-search.js"
+import { searchKB, sharedKBScopeRef } from "./mongodb-kb-search.js"
 import {
 	openSearchBudget,
 	resolveSearchBudgetLimits,
@@ -1159,6 +1159,8 @@ export class MongoDBManagerSearchOps {
 			scope?: MemoryScope
 			sessionKey?: string
 			scopeRef?: string
+			/** Trusted boundary decision: this request may read the agent's documents. */
+			kbAgentRefAllowed?: boolean
 			filter?: { tags?: string[]; category?: string; source?: string }
 			/** Per-call override; defaults to the resolved config fusionMethod. */
 			fusionMethod?: MemoryMongoDBFusionMethod
@@ -1240,6 +1242,11 @@ export class MongoDBManagerSearchOps {
 						maxResults,
 						minScore,
 						scopeRef,
+						sharedScopeRef: sharedKBScopeRef({
+							allowed: opts?.kbAgentRefAllowed,
+							scope: opts?.scope,
+							agentId: this.host.agentId,
+						}),
 						filter: opts?.filter,
 						numCandidates: mongoCfg.numCandidates,
 						vectorIndexName: `${this.host.prefix}kb_chunks_vector`,
