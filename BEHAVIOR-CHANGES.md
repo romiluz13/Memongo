@@ -741,7 +741,7 @@ Fixes for the reviewer's blocking findings on #122. No index or collection is dr
 ## Facts are placed by date
 
 - **A late, older statement no longer wins.** A fact extracted from a conversation takes the date of that message. When an older message is processed after a newer one, its value goes to history and the current value stays. Before, the value written last was always current.
-- **An undated value counts from when it was written.** A later statement with an earlier `validFrom` therefore goes to history, also when you meant it as a correction. To correct a value, write it without `validFrom`, or with a start after the current one.
+- **Direct writes.** The current value is replaced by a later write that has no `validFrom`, or that starts after it. When the current value has a stated start, a write with an earlier start goes to history, also when you meant it as a correction. When the current value has no stated start, a later direct write replaces it, whatever its start.
 - **The approval receipt says so.** Promoting a held statement that is older than the current value returns `historyOnly: true`; `status` is still `promoted`.
 - **Limits.** Only one start date is stored per value, so three statements that arrive in an unusual order can leave a middle one current. Two writers without a transaction can store overlapping periods. A read as of a date before the current value started returns nothing, although history holds the older value.
 

@@ -1014,11 +1014,7 @@ async function searchV2WithBudget(
 		const notApplicable = (
 			lane: SearchLane,
 			stage: "plan" | "lane",
-			reason:
-				| "mode-disabled"
-				| "capability-absent"
-				| "source-disabled"
-				| "query-shape",
+			reason: "mode-disabled" | "capability-absent" | "source-disabled",
 		): MemorySearchResult[] => {
 			laneOutcomes.push({ lane, stage, outcome: "not-applicable", reason })
 			return []
@@ -2046,17 +2042,14 @@ async function searchV2WithBudget(
 		// evidence was asked for. Required, it is reserved right after the
 		// paths in either mode; optional, it reserves (parallel mode) only
 		// after every required reservation is held, from the remainder.
-		// A question about the conversation puts this evidence ahead of the other
-		// lanes. For any other question it is one more ranked lane, in parallel
-		// mode only: serial mode runs after the lanes are ranked.
-		const evidenceLeads = isConversationEvidenceQuery(
-			searchQuery,
-			context.searchOptions?.questionDate,
-		)
 		const evidenceRuns =
 			conversationRetrievalAvailable &&
 			(conversationEvidenceMode === "parallel" ||
-				(conversationEvidenceMode === "serial" && evidenceLeads))
+				conversationEvidenceMode === "serial") &&
+			isConversationEvidenceQuery(
+				searchQuery,
+				context.searchOptions?.questionDate,
+			)
 		const evidenceRequired = context.searchOptions?.needExactEvidence === true
 		const evidenceCompleted = evidenceRuns
 			? findCompletedSearchRetrieval<MemorySearchResult>(
@@ -2115,18 +2108,6 @@ async function searchV2WithBudget(
 				resultsByPath[path] = pathResults.length
 				perPathResults[path] = pathResults
 				results.push(...pathResults)
-			}
-		}
-
-		if (parallelConversationEvidence && !evidenceLeads) {
-			const outcome = await parallelConversationEvidence
-			if ("error" in outcome) {
-				throw outcome.error
-			}
-			if (outcome.results.length > 0) {
-				resultsByPath["conversation-evidence"] = outcome.results.length
-				perPathResults["conversation-evidence"] = outcome.results
-				results.push(...outcome.results)
 			}
 		}
 
@@ -2297,7 +2278,7 @@ async function searchV2WithBudget(
 		latencyByPath["phase:post-retrieval-scoring"] =
 			Date.now() - postRetrievalScoringStartedAt
 		let conversationEvidenceResults: MemorySearchResult[] = []
-		if (conversationEvidenceMode === "parallel" && evidenceLeads) {
+		if (conversationEvidenceMode === "parallel") {
 			const outcome = await parallelConversationEvidence
 			if (outcome && "error" in outcome) {
 				throw outcome.error
@@ -2305,21 +2286,15 @@ async function searchV2WithBudget(
 			conversationEvidenceResults = outcome?.results ?? []
 		} else if (
 			conversationEvidenceMode === "serial" &&
-			conversationRetrievalAvailable &&
-			evidenceLeads
+			conversationRetrievalAvailable
 		) {
 			conversationEvidenceResults = evidenceDenied
 				? conversationEvidenceDenied()
 				: await runConversationEvidence(evidenceReservation, evidenceCompleted)
 		} else if (conversationEvidenceMode === "serial") {
 			// V15: serial mode asked for conversation evidence but no
-			// conversation-capable lane is available, or the question is not about
-			// the conversation — record, don't imply it ran.
-			notApplicable(
-				"conversation-evidence",
-				"plan",
-				conversationRetrievalAvailable ? "query-shape" : "capability-absent",
-			)
+			// conversation-capable lane is available — record, don't imply it ran.
+			notApplicable("conversation-evidence", "plan", "capability-absent")
 		}
 		const temporalCoverageResults = isTemporalCoverageMode()
 			? await timeLane("phase:temporal-coverage", () =>

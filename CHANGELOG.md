@@ -29,19 +29,13 @@ change what is stored, what is returned and how much text is injected.
   run goes on.
 - Fix raw MongoDB error text reaching consolidation run records and logs when a
   graph write failed inside a transaction.
-- Search runs the conversation-evidence lane for every question, not only for
-  questions whose wording matched a list ("did I", "how many", "last week"). For
-  a question that does not match, its hits are ranked together with the other
-  lanes. Such a search now costs one more aggregation and one more query
-  embedding. `MEMONGO_CONVERSATION_EVIDENCE_MODE=serial` keeps the old rule and
-  `disabled` turns the lane off.
-- Search returns results in the order of their scores. The step that kept at
-  most three turns of a session in the first ten results of a conversation
-  question (one for "how many" and similar questions), and moved the others
-  behind every weaker result, is gone, with its lane caps and boosts. Several
-  turns of one session can now lead the results. `metadata.laneControls`, the
-  `phase:lane-controls` latency entry and the `session-evidence-boost` ablation
-  no longer exist.
+- `search` returns results in the order of their scores; `searchDetailed` still
+  reorders them for diversity at the end. The step that kept at most three turns
+  of a session in the first ten results of a conversation question (one for "how
+  many" and similar questions), and moved the others behind every weaker result,
+  is gone, with its lane caps and boosts. Several turns of one session can now
+  lead the results. `metadata.laneControls`, the `phase:lane-controls` latency
+  entry and the `session-evidence-boost` ablation no longer exist.
 - Fix knowledge-base search returning nothing when one chunk matched, and
   dropping the lowest match otherwise. `$scoreFusion` KB scores are now the raw
   vector score plus a bounded text bonus instead of a `minMaxScaler` blend, so

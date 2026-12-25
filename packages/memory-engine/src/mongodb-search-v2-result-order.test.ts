@@ -124,42 +124,4 @@ describe("searchV2: result order", () => {
 		const scores = results.map((entry) => entry.score)
 		expect(scores).toEqual(scores.toSorted((a, b) => b - a))
 	})
-
-	it("ranks the conversation evidence with the other lanes for any other question", async () => {
-		vi.mocked(searchConversationEvidenceEvents).mockResolvedValue([
-			turn("dog", 1, 1.1),
-			turn("cat", 1, 1.09),
-		])
-		vi.mocked(mongoSearch).mockResolvedValue([
-			turn("food", 1, 0.9),
-			turn("dog", 1, 0.8),
-		])
-
-		const { results, metadata } = await searchWithEvidence("what breed is Rex")
-
-		expect(results.map((entry) => entry.path)).toEqual([
-			"events/dog-1",
-			"events/food-1",
-			"events/cat-1",
-		])
-		expect(metadata.resultsByPath["conversation-evidence"]).toBe(2)
-	})
-
-	it("reports a failure of that evidence and keeps the other lanes", async () => {
-		vi.mocked(searchConversationEvidenceEvents).mockRejectedValue(
-			new Error("search node down"),
-		)
-		vi.mocked(mongoSearch).mockResolvedValue([turn("food", 1, 0.9)])
-
-		const { results, metadata } = await searchWithEvidence("what breed is Rex")
-
-		expect(results.map((entry) => entry.path)).toEqual(["events/food-1"])
-		expect(metadata.outcomeStatus).toBe("partial")
-		expect(metadata.laneOutcomes).toContainEqual({
-			lane: "conversation-evidence",
-			stage: "lane",
-			outcome: "failed",
-			reason: "internal-error",
-		})
-	})
 })
