@@ -14,9 +14,10 @@ change what is stored, what is returned and how much text is injected.
 - Facts are placed by the date they were stated. An older statement that is
   processed late is filed in history instead of replacing the current value, and
   a quarantine approval reports that with `historyOnly: true`.
-- Store far fewer junk facts: only user messages are promoted, a "remember"
-  instruction must open the message, and a statement is stored as one whole
-  sentence of at most 700 characters.
+- Store far fewer junk facts: the built-in patterns take facts only from user
+  messages, a "remember" instruction must open the message, critical words such as "war"
+  or "outage" no longer store a fact, and a stored statement is at most 700
+  characters.
 - Context expansion returns the turns next to a hit, not the oldest turns of the
   session.
 - Several processes can start on one database at the same time. A second start

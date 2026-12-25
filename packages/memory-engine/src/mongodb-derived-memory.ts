@@ -255,9 +255,10 @@ export async function heuristicEpisodeSummarizer(
 }
 
 const REMEMBER_INSTRUCTION =
-	/^\s*(?:please[\s,]+)?(?:remember|note|keep in mind)(?![\w'’-])(\s+(?:that|this)(?![\w'’])\s*[:,-]?|\s*:)?/i
-// Without "that", "this" or a colon, these open a to-do, a question or a memory
-// of the past instead of a statement to keep.
+	/^\s*(?:please[\s,]+)?(remember|note|keep in mind)(?![\w'’-])(\s+(?:that|this)(?![\w'’])\s*[:,-]?|\s*:)?/i
+// "note" and "keep in mind" also open requests about the answer, so only
+// "remember" works without "that", "this" or a colon. Even then, these open a
+// to-do, a question or a memory of the past instead of a statement to keep.
 const NOT_A_BARE_STATEMENT =
 	/^(?:to|not to|me|when|how|what|why|where|who|which|the (?:time|day) (?:when|we|you|i))\b/i
 
@@ -270,8 +271,12 @@ function rememberedStatement(body: string): string | undefined {
 	if (/^\s*[.!?]/.test(rest)) {
 		return undefined
 	}
-	if (instruction[1]) {
+	const [, verb, marker] = instruction
+	if (marker) {
 		return splitStatements(rest)[0]
+	}
+	if (verb.toLowerCase() !== "remember") {
+		return undefined
 	}
 	const bare = rest.replace(/^[\s,-]+/, "")
 	return NOT_A_BARE_STATEMENT.test(bare) || opensWithQuestion(bare)

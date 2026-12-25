@@ -181,6 +181,12 @@ describe("mongodb-derived-memory", () => {
 		"I live at No. 5 Herzl Street.",
 		"I work at Acme Inc. Europe.",
 		"my budget is approx. 500 dollars",
+		"Gen. Smith is my boss.",
+		"I am Capt. Jones.",
+		"my address is 5 Oak Ave. Boston.",
+		"my advisor is Assoc. Professor Levi.",
+		"I work at the dept. North wing.",
+		"I use Yahoo! Mail for work.",
 	])("keeps the whole statement past an abbreviation: %j", (value) => {
 		expect(extract("user", `Remember that ${value}`)).toEqual([
 			expect.objectContaining({ type: "fact", value }),
@@ -189,8 +195,10 @@ describe("mongodb-derived-memory", () => {
 
 	it.each([
 		["I moved to Oslo. The weather is nice.", "I moved to Oslo."],
+		["my boss is Dana. She is kind.", "my boss is Dana."],
+		["אני גר בחיפה. מה נשמע?", "אני גר בחיפה."],
 		["I moved to Oslo! the weather is nice.", "I moved to Oslo!"],
-		['my cat is Mitzi. "Mimi" is the dog.', "my cat is Mitzi."],
+		['my cat is Mitzi. "The boss" is her nickname.', "my cat is Mitzi."],
 		["\n1. Buy milk\n2. Call mom", "1. Buy milk"],
 	])("still ends the statement of %j at %j", (rest, value) => {
 		expect(extract("user", `Remember that ${rest}`)).toEqual([
@@ -206,7 +214,6 @@ describe("mongodb-derived-memory", () => {
 		["Remember I am allergic to peanuts", "I am allergic to peanuts"],
 		["Please remember my flight is LY 315.", "my flight is LY 315."],
 		["Remember, I'm vegetarian.", "I'm vegetarian."],
-		["Keep in mind the budget is 500.", "the budget is 500."],
 		["Remember the time zone is UTC+3.", "the time zone is UTC+3."],
 		[
 			"remember i am allergic to peanuts. what can i eat?",
@@ -235,6 +242,8 @@ describe("mongodb-derived-memory", () => {
 		"Remember our trip to Rome?",
 		"Remember me?",
 		"note that. ok",
+		"Note your answer in JSON.",
+		"Keep in mind the budget is 500.",
 		"I remember my first car",
 		"Do you remember my name?",
 		"remember to buy milk",
