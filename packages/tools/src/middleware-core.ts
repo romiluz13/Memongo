@@ -1,5 +1,10 @@
 import { MemongoClient, type MemongoScope } from "@memongo/client"
-import { formatErrorMessage } from "@memongo/lib"
+import {
+	formatErrorMessage,
+	normalizeUserId,
+	UserIdentityError,
+	userScopeRef,
+} from "@memongo/lib"
 import { sha256Hex } from "./cache-identity.js"
 
 /**
@@ -97,6 +102,15 @@ export interface MemongoMiddlewareCore {
 /** Only the tail distinguishes turns — system prefixes are shared. */
 const TURN_HASH_TAIL_LENGTH = 200
 
+function usableUserId(userId: unknown): string | undefined {
+	try {
+		return normalizeUserId(userId)
+	} catch (err) {
+		if (err instanceof UserIdentityError) return undefined
+		throw err
+	}
+}
+
 export function createMemongoMiddlewareCore(
 	options: MemongoCoreOptions,
 ): MemongoMiddlewareCore {
@@ -132,25 +146,39 @@ export function createMemongoMiddlewareCore(
 		)
 	}
 
+	let userIsAgentWarned = false
+	function warnUserIsAgent(): void {
+		if (userIsAgentWarned) return
+		userIsAgentWarned = true
+		console.warn(
+			"[memongo] userId without agentId uses the user id as the agent id. Set agentId to keep each user in user:<userId> under one agent.",
+		)
+	}
+
 	function resolveOwner(identity: MemongoRequestIdentity) {
 		const agentId = [identity.agentId, options.agentId].find((id) => id?.trim())
 		const userId = identity.userId ?? options.userId
 		const sessionId = identity.sessionId ?? options.sessionId
-		// Lone surrogates all become the same character once stored.
-		const user = /\p{Surrogate}/u.test(userId ?? "")
-			? undefined
-			: userId?.trim() || undefined
+		const user = usableUserId(userId)
+		if (user !== undefined && agentId === undefined) {
+			if (user === "main") {
+				throw new UserIdentityError(
+					'userId "main" without an agentId is the default agent\'s memory; set agentId or use another id',
+				)
+			}
+			warnUserIsAgent()
+		}
 		const optionsRef = options.scopeRef?.trim()
 		// A constructor ref that names one user must not serve another.
 		const defaultRef =
 			identity.userId !== undefined &&
 			optionsRef?.startsWith("user:") &&
-			optionsRef !== `user:${user}`
+			optionsRef !== userScopeRef(user ?? "")
 				? undefined
 				: optionsRef
 		// A request that names a user gets that user's memory unless the app
 		// names another owner. Without a usable id no ref is sent, and the API
-		// refuses the request instead of falling back to the agent's memory.
+		// refuses that user scope instead of falling back to the agent's memory.
 		// A user without an agent is already their own partition.
 		const namesUser =
 			userId !== undefined &&
@@ -166,8 +194,29 @@ export function createMemongoMiddlewareCore(
 		const scopeRef =
 			identity.scopeRef?.trim() ||
 			(inheritRef ? defaultRef : undefined) ||
-			(scope === "user" && user ? `user:${user}` : undefined)
-		return { agentId, userId, scope, scopeRef, sessionId }
+			(scope === "user" && user ? userScopeRef(user) : undefined)
+		// Any other owner would be accepted by the API, so nothing is sent.
+		if (
+			userId !== undefined &&
+			user === undefined &&
+			!(scope === "user" && scopeRef === undefined)
+		) {
+			normalizeUserId(userId)
+		}
+		const partition = agentId ?? user ?? userId
+		return { agentId, partition, userId, scope, scopeRef, sessionId }
+	}
+
+	function ownerOrReport(
+		identity: MemongoRequestIdentity,
+		phase: MemongoMiddlewareErrorPhase,
+	) {
+		try {
+			return resolveOwner(identity)
+		} catch (err) {
+			reportError(err, phase)
+			return undefined
+		}
 	}
 
 	async function getContextBundle(
@@ -175,8 +224,9 @@ export function createMemongoMiddlewareCore(
 		userQuery?: string,
 	): Promise<string> {
 		// Per-request identity wins; constructor values are defaults only.
-		const { agentId, userId, scope, scopeRef, sessionId } =
-			resolveOwner(identity)
+		const owner = ownerOrReport(identity, "inject")
+		if (!owner) return ""
+		const { partition, scope, scopeRef, sessionId } = owner
 		const modePref = identity.mode ?? options.mode
 		const mode =
 			userQuery && modePref !== "wake-up" ? "full" : (modePref ?? "wake-up")
@@ -184,7 +234,7 @@ export function createMemongoMiddlewareCore(
 		let rendered: string
 		try {
 			const bundle = await client.buildContextBundle({
-				agentId: agentId ?? userId,
+				agentId: partition,
 				mode,
 				query: mode === "full" && userQuery ? userQuery : undefined,
 				scope,
@@ -208,8 +258,9 @@ export function createMemongoMiddlewareCore(
 		if (options.capture === false) return
 		if (!parts.user && !parts.assistant) return
 
-		const { agentId, userId, scope, scopeRef, sessionId } =
-			resolveOwner(identity)
+		const owner = ownerOrReport(identity, "capture")
+		if (!owner) return
+		const { agentId, partition, userId, scope, scopeRef, sessionId } = owner
 
 		// Preserve legacy keys when no caller-supplied logical ID is available.
 		const source = hashSource ?? parts.user ?? parts.assistant ?? ""
@@ -256,7 +307,7 @@ export function createMemongoMiddlewareCore(
 				await client.writeEvent({
 					role: write.role,
 					body: write.body,
-					agentId: agentId ?? userId,
+					agentId: partition,
 					sessionId,
 					scope,
 					scopeRef,
