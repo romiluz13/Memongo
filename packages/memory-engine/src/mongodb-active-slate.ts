@@ -200,6 +200,7 @@ function toAnchorItem(doc: Document): MemoryActiveSlateItem {
 		provenance: {
 			lane: "recent-anchor",
 			...(typeof doc.eventId === "string" ? { eventId: doc.eventId } : {}),
+			...(typeof doc.role === "string" ? { role: doc.role } : {}),
 		},
 	}
 }

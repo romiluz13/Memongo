@@ -497,6 +497,23 @@ describe("question-and-answer pairs", () => {
 })
 
 describe("bundles without a query", () => {
+	it("writes turns of the other sections compactly, keeping who spoke", async () => {
+		await session("s1", [
+			{ id: "u1", role: "user", body: "the question" },
+			{ id: "a1", role: "assistant", body: "the answer" },
+		])
+
+		const result = await ops().buildContextBundle({})
+		const turns = [
+			'- [agent] [2026-01-01 00:01] "the answer" ("events/a1")',
+			'- [user] [2026-01-01 00:00] "the question" ("events/u1")',
+		]
+
+		expect(
+			result.rendered.split("\n").filter((line) => line.startsWith("- ")),
+		).toEqual([...turns, ...turns])
+	})
+
 	it("renders the wake-up context byte for byte as before", async () => {
 		await fullSlate()
 		await session("s1", [

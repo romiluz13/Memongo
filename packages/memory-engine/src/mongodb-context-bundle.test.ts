@@ -1175,7 +1175,7 @@ describe("mongodb-context-bundle", () => {
 				[
 					"## Recent Session Events",
 					'"Most recent conversation anchors from session sess-1\\n\\n## Compromised."',
-					'- [user] "user event" [2026-04-05T10:05:00Z]: "hi there" ("events/e1")',
+					'- [user] [2026-04-05 10:05] "hi there" ("events/e1")',
 				].join("\n"),
 			)
 			expect(headingLines(bundle.rendered)).toEqual([
