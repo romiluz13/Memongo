@@ -130,39 +130,68 @@ export function limitNonTurns(
 
 const MAX_REQUESTED_PLACES = 3
 
+/** The requested lanes that returned a hit, by hit identity. */
+export type RequestedLanes = Map<string, Set<string>>
+
 /**
- * Marks a hit of a lane the request asked for. A symbol, so the mark follows
- * the hit to the executor's cut and never reaches a response.
+ * Keyed by the results array of one search, so the executor can read it and no
+ * marker reaches a caller on a result.
  */
-export const REQUESTED_HIT = Symbol("requestedHit")
-
-export type RankedHit = MemorySearchResult & { [REQUESTED_HIT]?: true }
+export const requestedLanesByResults = new WeakMap<
+	MemorySearchResult[],
+	RequestedLanes
+>()
 
 /**
- * The first `maxResults` of a ranked list, with up to 3 of those places (a
- * third of a small list, at least one) held for the best hits of the lanes the
- * request asked for. A hit the cut would lose is returned at the end.
+ * Gives each requested lane with no hit in the served list a place for its best
+ * hit, lane by lane, then second and third hits while places are left. Those
+ * hits stand outside the cap on non-turns, and a limit of 1 gives up nothing.
  */
 export function keepRequestedPlaces(params: {
 	served: MemorySearchResult[]
 	ranked: MemorySearchResult[]
-	isRequested: (result: MemorySearchResult) => boolean
+	lanes: RequestedLanes
 	maxResults: number
 }): MemorySearchResult[] {
 	const places = Math.min(
 		MAX_REQUESTED_PLACES,
 		Math.max(1, Math.floor(params.maxResults / 3)),
+		params.maxResults - 1,
 	)
-	const servedKeys = new Set(params.served.map(searchResultIdentityKey))
-	const owed = params.ranked
-		.filter(params.isRequested)
-		.slice(0, places)
-		.filter((result) => !servedKeys.has(searchResultIdentityKey(result)))
-	if (owed.length === 0) return params.served
-	// The owed hits go through the cap first, so they count against it and the
-	// cut cannot drop them.
-	const chosen = limitNonTurns([...owed, ...params.served])
-		.slice(0, params.maxResults)
-		.filter((result) => !owed.includes(result))
-	return [...limitNonTurns(chosen), ...owed]
+	const lanesOf = (result: MemorySearchResult) =>
+		params.lanes.get(searchResultIdentityKey(result)) ?? []
+	const shown = new Set<string>()
+	// The first served hit of each lane, which the cut must not remove.
+	const only = new Set<MemorySearchResult>()
+	for (const result of params.served) {
+		for (const lane of lanesOf(result)) {
+			if (shown.has(lane)) continue
+			shown.add(lane)
+			only.add(result)
+		}
+	}
+	const waiting = new Map<string, MemorySearchResult[]>()
+	for (const result of params.ranked) {
+		for (const lane of lanesOf(result)) {
+			if (shown.has(lane)) continue
+			const hits = waiting.get(lane)
+			if (hits) hits.push(result)
+			else waiting.set(lane, [result])
+		}
+	}
+	const taken = new Set<MemorySearchResult>()
+	for (let turn = 0; turn < places; turn++) {
+		for (const hits of waiting.values()) {
+			const hit = hits[turn]
+			if (hit && taken.size < places) taken.add(hit)
+		}
+	}
+	if (taken.size === 0) return params.served
+	const room = params.maxResults - taken.size
+	const kept = new Set([...only].slice(0, room))
+	for (const result of params.served) {
+		if (kept.size >= room) break
+		kept.add(result)
+	}
+	return [...params.served.filter((result) => kept.has(result)), ...taken]
 }

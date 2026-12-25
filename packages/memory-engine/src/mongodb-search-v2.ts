@@ -19,8 +19,8 @@ import { derivationFromRole } from "./memory-derivation.js"
 import {
 	keepRequestedPlaces,
 	limitNonTurns,
-	REQUESTED_HIT,
-	type RankedHit,
+	requestedLanesByResults,
+	type RequestedLanes,
 	textOnlyScore,
 	UNKNOWN_VECTOR_SCORE,
 } from "./mongodb-hybrid.js"
@@ -2134,25 +2134,32 @@ async function searchV2WithBudget(
 				timeLane(path, () => executeRequiredPath(path)),
 			),
 		)
-		// Lanes without a similarity score that run because the request named
-		// them, gave a time range or needs exact evidence keep places in the cut.
+		// Lanes without a similarity score that keep places in the cut: graph and
+		// episodes when named, recent events under a time range, and any of them
+		// when exact evidence is needed.
 		const isRequestedPath = (path: RetrievalPath): boolean =>
 			evidenceRequired ||
 			(path === "raw-window"
 				? timeRange !== undefined
 				: (path === "graph" || path === "episodic") &&
-					(context.searchOptions?.sourcePreference?.includes(path) === true ||
-						(path === "episodic" && timeRange !== undefined)))
-		const requestedKeys = new Set<string>()
+					context.searchOptions?.sourcePreference?.includes(path) === true)
+		const requestedLanes: RequestedLanes = new Map()
+		const requestLane = (lane: string, hits: MemorySearchResult[]) => {
+			for (const hit of hits) {
+				const key = searchResultIdentityKey(hit)
+				requestedLanes.set(
+					key,
+					(requestedLanes.get(key) ?? new Set()).add(lane),
+				)
+			}
+		}
 		for (const [pathIndex, path] of pathsToExecute.entries()) {
 			const outcome = pathOutcomes[pathIndex] ?? []
 			const pathResults = NO_SIMILARITY_PATHS.has(path)
 				? withoutSimilarity(outcome)
 				: outcome
 			if (NO_SIMILARITY_PATHS.has(path) && isRequestedPath(path)) {
-				for (const result of pathResults) {
-					requestedKeys.add(searchResultIdentityKey(result))
-				}
+				requestLane(path, pathResults)
 			}
 			// RET-13: pathsExecuted is ATTEMPTED semantics — a path that ran
 			// empty or failed still executed (outcome ledger records which).
@@ -2219,9 +2226,7 @@ async function searchV2WithBudget(
 		}
 		conversationEvidenceResults = withoutSimilarity(conversationEvidenceResults)
 		if (evidenceRequired) {
-			for (const result of conversationEvidenceResults) {
-				requestedKeys.add(searchResultIdentityKey(result))
-			}
+			requestLane("conversation-evidence", conversationEvidenceResults)
 		}
 		const temporalCoverageHits = isTemporalCoverageMode()
 			? await timeLane("phase:temporal-coverage", () =>
@@ -2339,20 +2344,14 @@ async function searchV2WithBudget(
 				? insertRecalledTurns(capped, recalledTurns, maxResults)
 				: undefined
 		const finalResults = recallMerge?.results ?? capped
-		const isRequested = (result: MemorySearchResult) =>
-			requestedKeys.has(searchResultIdentityKey(result))
-
 		const finalNormalizeStartedAt = Date.now()
 		const normalized = normalizeFinalSearchScores(
 			keepRequestedPlaces({
 				served: finalResults.slice(0, maxResults),
 				ranked: capped,
-				isRequested,
+				lanes: requestedLanes,
 				maxResults,
 			}),
-		).map(
-			(result): RankedHit =>
-				isRequested(result) ? { ...result, [REQUESTED_HIT]: true } : result,
 		)
 		latencyByPath["phase:final-normalize"] =
 			Date.now() - finalNormalizeStartedAt
@@ -2386,6 +2385,7 @@ async function searchV2WithBudget(
 				? sliced.map((r) => ({ ...r, snippet: "" }))
 				: sliced
 		latencyByPath["phase:projection"] = Date.now() - projectionStartedAt
+		requestedLanesByResults.set(projected, requestedLanes)
 
 		return {
 			results: projected,

@@ -11,8 +11,8 @@ import { sortObject } from "./search-utils.js"
 import {
 	keepRequestedPlaces,
 	limitNonTurns,
-	REQUESTED_HIT,
-	type RankedHit,
+	requestedLanesByResults,
+	type RequestedLanes,
 } from "./mongodb-hybrid.js"
 import {
 	annotateResultsWithTrust,
@@ -1355,7 +1355,7 @@ export async function executeMongoSearchPlan(params: {
 		}
 	> = []
 	const allRejected: RejectedResultSummary[] = []
-	const acceptedById = new Map<string, RankedHit>()
+	const acceptedById = new Map<string, MemorySearchResult>()
 	const seenFollowUpKinds = new Set<string>()
 	// A follow-up narrows the paths; it must not turn on a lane nobody named.
 	const named: readonly string[] = namedSourcePreference(params.request) ?? []
@@ -1366,16 +1366,22 @@ export async function executeMongoSearchPlan(params: {
 		),
 	)
 	let lanesIncomplete = false
-	const accept = (result: RankedHit) => {
+	const accept = (result: MemorySearchResult) => {
 		const key = searchResultIdentity(result)
 		const kept = acceptedById.get(key)
-		const better = !kept || result.score > kept.score ? result : kept
-		acceptedById.set(
-			key,
-			kept?.[REQUESTED_HIT] || result[REQUESTED_HIT]
-				? { ...better, [REQUESTED_HIT]: true }
-				: better,
-		)
+		if (!kept || result.score > kept.score) acceptedById.set(key, result)
+	}
+	const requestedLanes: RequestedLanes = new Map()
+	const executePass: typeof params.executePass = async (input) => {
+		const executed = await params.executePass(input)
+		const lanes = requestedLanesByResults.get(executed.results) ?? []
+		for (const [key, names] of lanes) {
+			requestedLanes.set(
+				key,
+				new Set([...(requestedLanes.get(key) ?? []), ...names]),
+			)
+		}
+		return executed
 	}
 
 	for (let passIndex = 0; passIndex < passPlans.length; passIndex++) {
@@ -1388,7 +1394,7 @@ export async function executeMongoSearchPlan(params: {
 				? { preferredPaths: passPlan.preferredPaths }
 				: {}),
 		})
-		const executed = await params.executePass({
+		const executed = await executePass({
 			pass: passPlan.pass,
 			query: passPlan.query,
 			availablePaths: passPaths,
@@ -1550,7 +1556,7 @@ export async function executeMongoSearchPlan(params: {
 			correction.correction === "hybrid-evidence-relaxed"
 				? new Set(["hybrid" as const, ...params.availablePaths])
 				: params.availablePaths
-		const corrExec = await params.executePass({
+		const corrExec = await executePass({
 			pass: passes.length + 1,
 			query: normalized.query,
 			availablePaths: correctivePaths,
@@ -1640,7 +1646,7 @@ export async function executeMongoSearchPlan(params: {
 					needExactEvidence: false,
 				}
 			}
-			const relaxExec = await params.executePass({
+			const relaxExec = await executePass({
 				pass: passes.length + 1,
 				query: normalized.query,
 				availablePaths: params.availablePaths,
@@ -1778,7 +1784,7 @@ export async function executeMongoSearchPlan(params: {
 	const servedResults = keepRequestedPlaces({
 		served: ranked.slice(0, normalized.maxResults),
 		ranked,
-		isRequested: (result: RankedHit) => result[REQUESTED_HIT] === true,
+		lanes: requestedLanes,
 		maxResults: normalized.maxResults ?? ranked.length,
 	})
 	trustSummary = summarizeTrust(servedResults)

@@ -498,7 +498,8 @@ describe("searchV2: what a request asks for appears", () => {
 		[10, 3],
 		[6, 2],
 		[5, 1],
-		[1, 1],
+		[2, 1],
+		[1, 0],
 	])("keeps of %i places at most %i for such hits", async (maxResults, places) => {
 		vi.mocked(searchEpisodes).mockResolvedValue(episodes(5) as never)
 
@@ -524,7 +525,7 @@ describe("searchV2: what a request asks for appears", () => {
 		expect(paths(result).slice(7)).toContain("episode:e1")
 	})
 
-	it("lets a requested hit that is not a turn take a fact's place under the cap", async () => {
+	it("adds a requested hit outside the cap, and takes no fact from the top", async () => {
 		store({
 			turns: strongTurns,
 			facts: [0.99, 0.98, 0.97].map((score) => fact(`f${score}`, score)),
@@ -536,9 +537,107 @@ describe("searchV2: what a request asks for appears", () => {
 		expect(paths(result)).toEqual([
 			"structured:fact:f0.99",
 			"structured:fact:f0.98",
-			...first(7),
+			"structured:fact:f0.97",
+			...first(6),
 			"episode:e1",
 		])
+	})
+
+	it("keeps the facts when three requested episodes take places", async () => {
+		store({
+			turns: strongTurns,
+			facts: [0.99, 0.98, 0.97].map((score) => fact(`f${score}`, score)),
+		})
+		vi.mocked(searchEpisodes).mockResolvedValue(episodes(3) as never)
+
+		const result = await askEpisodes()
+
+		expect(paths(result)).toEqual([
+			"structured:fact:f0.99",
+			"structured:fact:f0.98",
+			"structured:fact:f0.97",
+			...first(4),
+			"episode:e1",
+			"episode:e2",
+			"episode:e3",
+		])
+	})
+
+	// Turns under the id the recent-events lane gives the same event.
+	const eventTurns = strongTurns.map((entry, i) => ({
+		...entry,
+		canonicalId: `event:t${i}`,
+		timestamp: new Date(),
+	}))
+	const repeated = ["t0", "t1", "t2"].map((eventId) => ({ ...event, eventId }))
+
+	it("gives the lane that shows nothing its place when another repeats the top turns", async () => {
+		store({ turns: eventTurns })
+		vi.mocked(searchRawWindowEvents).mockResolvedValue(repeated as never)
+		vi.mocked(searchEpisodes).mockResolvedValue(episodes(1) as never)
+
+		const response = await executeMongoSearchPlan({
+			request: {
+				query: "summarize the billing work",
+				searchConfig: { recipe: "temporal" },
+			},
+			availablePaths: new Set(EVERY_PATH),
+			executePass: async ({ query, availablePaths, timeRange }) =>
+				search(query, {
+					paths: [...availablePaths],
+					searchOptions: {
+						sourcePreference: ["conversation", "episodic"],
+						resolvedTimeRange: timeRange,
+					},
+				}),
+		})
+
+		expect(response.results.map((entry) => entry.path)).toEqual([
+			...first(9),
+			"episode:e1",
+		])
+	})
+
+	it("does not cut the only hit of one lane to make room for another", async () => {
+		store({ turns: eventTurns })
+		vi.mocked(searchRawWindowEvents).mockResolvedValue([
+			{ ...event, eventId: "t9" },
+		] as never)
+		vi.mocked(searchEpisodes).mockResolvedValue(episodes(1) as never)
+
+		const result = await search("what did we deploy yesterday", {
+			searchOptions: { sourcePreference: ["conversation", "episodic"] },
+		})
+
+		expect(paths(result)).toEqual([...first(8), "events/t9", "episode:e1"])
+	})
+
+	it("returns the best match for a limit of 1", async () => {
+		vi.mocked(searchRawWindowEvents).mockResolvedValue([event] as never)
+
+		const result = await search("what is the latest deploy target", {
+			maxResults: 1,
+		})
+
+		expect(paths(result)).toEqual(["events/t0"])
+	})
+
+	it("hands no marker to an in-process caller", async () => {
+		vi.mocked(searchEpisodes).mockResolvedValue(episodes(1) as never)
+
+		const direct = await askEpisodes()
+		const detailed = await executeMongoSearchPlan({
+			request: {
+				query: "summarize the billing work",
+				sourcePreference: ["conversation", "episodic"],
+			},
+			availablePaths: new Set(EVERY_PATH),
+			executePass: async () => askEpisodes(),
+		})
+
+		for (const entry of [...direct.results, ...detailed.results]) {
+			expect(Object.getOwnPropertySymbols(entry)).toEqual([])
+		}
 	})
 
 	it("leaves a plain search unchanged when such a lane only happens to run", async () => {
