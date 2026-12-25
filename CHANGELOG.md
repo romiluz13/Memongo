@@ -4,6 +4,13 @@ All notable changes to Memongo will be documented in this file.
 
 ## Unreleased
 
+- Fix consolidation stopping on one flagged text. With `llmDedup`, a merged
+  text that matched the prompt-injection patterns failed the run, and later runs
+  failed on it again; that merge is now skipped and both facts stay. A fact that
+  is flagged while it replaces a contradicted one is held for review, and the
+  run goes on.
+- Fix raw MongoDB error text reaching consolidation run records and logs when a
+  graph write failed inside a transaction.
 - Search returns results in the order of their scores. The step that kept at
   most three turns of a session in the first ten results of a conversation
   question (one for "how many" and similar questions), and moved the others
