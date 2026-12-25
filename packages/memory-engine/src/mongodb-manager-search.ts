@@ -24,7 +24,6 @@ import {
 import { kbLaneCost } from "./search-lane-cost.js"
 import { tryConsumeSearchAdmission } from "./mongodb-search-admission.js"
 import { recordRecallTrace } from "./mongodb-recall-traces.js"
-import { resolveSessionEvidenceMode } from "./mongodb-session-evidence.js"
 import { recordEmbeddingSpend } from "./mongodb-cost-ledger.js"
 import type { RetrievalPath } from "./mongodb-retrieval-planner.js"
 import { kbCollection, kbChunksCollection } from "./mongodb-schema.js"
@@ -154,12 +153,6 @@ export class MongoDBManagerSearchOps {
 		scopeRef: string
 	}): Document {
 		const sources = ["conversation", "sessions"]
-		const sessionMode = resolveSessionEvidenceMode(
-			process.env.MEMONGO_SESSION_EVIDENCE_MODE,
-		)
-		if (sessionMode === "A") {
-			sources.push("session-evidence")
-		}
 		// C-005: hide expired chunks immediately. The chunks TTL index
 		// (idx_chunks_ttl_expires_at) only sweeps about every 60s, so an
 		// expired chunk can still surface in reads until the sweep deletes

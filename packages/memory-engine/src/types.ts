@@ -1724,7 +1724,6 @@ export type BenchmarkRunIdentity = {
 	retrievalUnit: BenchmarkRetrievalUnit
 	configurationHash: string
 	executionProfile: "shipped" | "diagnostic"
-	retrievalLane: "native" | "raw-session"
 	maxResults: number
 	minScore: number
 	settings: Record<string, string | number | boolean | null>

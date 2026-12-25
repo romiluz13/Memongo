@@ -177,24 +177,6 @@ export function mapEventSearchDocToResult(
 export const RECOMMENDATION_MEMORY_QUERY_RE =
 	/\b(?:advice|tips?|suggest(?:ion)?s?|recommend(?:ation)?s?|accessor(?:y|ies)|complement|setup|prefer|preference)\b|(?:\bwhat\s+should\s+i\b|\bany\s+(?:tips?|suggestions?|recommendations?)\b)/i
 
-export function stripSessionSummaryTurnProvenance(
-	results: MemorySearchResult[],
-): MemorySearchResult[] {
-	return results.map((result) => {
-		if (!result.canonicalId?.startsWith("session-chunk/")) {
-			return result
-		}
-		const { sourceEventIds: _sourceEventIds, ...rest } = result
-		return {
-			...rest,
-			provenance: {
-				...(result.provenance ?? {}),
-				turnPrecisionSourceEventIdsSuppressed: true,
-			},
-		}
-	})
-}
-
 // Result dedup utility — exported for testing and reuse
 // ---------------------------------------------------------------------------
 

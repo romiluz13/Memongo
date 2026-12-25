@@ -183,7 +183,6 @@ describe("ensureSearchIndexes", () => {
 			"test_procedures",
 			"test_events",
 			"test_query_cache",
-			"test_session_chunks",
 		]) {
 			const col = db.collection(collectionName) as unknown as {
 				createSearchIndex: ReturnType<typeof vi.fn>
@@ -246,51 +245,6 @@ describe("ensureSearchIndexes", () => {
 		expect(autoEmbedField.model).toBe("voyage-4-large")
 	})
 
-	it("creates only the session_chunks vector index for raw-session benchmark profile", async () => {
-		const previousProfile = process.env.MEMONGO_BENCHMARK_SEARCH_INDEX_PROFILE
-		const previousLane = process.env.MEMONGO_BENCHMARK_RETRIEVAL_LANE
-		process.env.MEMONGO_BENCHMARK_RETRIEVAL_LANE = "raw-session"
-		try {
-			const db = mockDb()
-			const result = await ensureSearchIndexes(
-				db,
-				"test_",
-				"atlas-managed",
-				"automated",
-			)
-			expect(result).toEqual({ text: false, vector: true })
-
-			const sessionChunks = db.collection("test_session_chunks") as unknown as {
-				createSearchIndex: ReturnType<typeof vi.fn>
-			}
-			expect(sessionChunks.createSearchIndex).toHaveBeenCalledTimes(1)
-			const [call] = sessionChunks.createSearchIndex.mock.calls
-			expect((call[0] as Document).name).toBe("test_session_chunks_vector")
-			expect((call[0] as Document).type).toBe("vectorSearch")
-			const fields = (call[0] as Document).definition.fields as Document[]
-			expect(fields.find((field) => field.type === "autoEmbed")).toMatchObject({
-				path: "text",
-				model: "voyage-4-large",
-			})
-
-			const chunks = db.collection("test_chunks") as unknown as {
-				createSearchIndex: ReturnType<typeof vi.fn>
-			}
-			expect(chunks.createSearchIndex).not.toHaveBeenCalled()
-		} finally {
-			if (previousProfile === undefined) {
-				delete process.env.MEMONGO_BENCHMARK_SEARCH_INDEX_PROFILE
-			} else {
-				process.env.MEMONGO_BENCHMARK_SEARCH_INDEX_PROFILE = previousProfile
-			}
-			if (previousLane === undefined) {
-				delete process.env.MEMONGO_BENCHMARK_RETRIEVAL_LANE
-			} else {
-				process.env.MEMONGO_BENCHMARK_RETRIEVAL_LANE = previousLane
-			}
-		}
-	})
-
 	it("does not set unsupported indexingMethod on autoEmbed vector indexes", async () => {
 		const previousProfile = process.env.MEMONGO_BENCHMARK_SEARCH_INDEX_PROFILE
 		process.env.MEMONGO_BENCHMARK_SEARCH_INDEX_PROFILE = "longmemeval"
@@ -346,7 +300,6 @@ describe("ensureSearchIndexes", () => {
 				"test_procedures",
 				"test_events",
 				"test_query_cache",
-				"test_session_chunks",
 			]) {
 				const col = db.collection(collectionName) as unknown as {
 					createSearchIndex: ReturnType<typeof vi.fn>
@@ -449,25 +402,6 @@ describe("ensureSearchIndexes", () => {
 					"metadata.sourceEventIds",
 				],
 			})
-			expect(vectorDefFor("test_session_chunks").storedSource).toEqual({
-				include: [
-					"path",
-					"startLine",
-					"endLine",
-					"text",
-					"source",
-					"sessionId",
-					"sourceEventIds",
-					"updatedAt",
-					"timestamp",
-					"scope",
-					"scopeRef",
-					"canonicalId",
-					"unit",
-					"provenance",
-					"metadata.sourceEventIds",
-				],
-			})
 			expect(vectorDefFor("test_kb_chunks").storedSource).toEqual({
 				include: ["path", "startLine", "endLine", "text", "docId", "updatedAt"],
 			})
@@ -550,7 +484,6 @@ describe("ensureSearchIndexes", () => {
 			"test_procedures",
 			"test_events",
 			"test_query_cache",
-			"test_session_chunks",
 			"test_memory_evidence",
 		]) {
 			const col = db.collection(collectionName) as unknown as {
@@ -1113,10 +1046,6 @@ describe("search index readiness helpers", () => {
 				indexNames: ["test_events_text", "test_events_vector"],
 			},
 			{
-				collectionName: "test_session_chunks",
-				indexNames: ["test_session_chunks_text", "test_session_chunks_vector"],
-			},
-			{
 				collectionName: "test_entities",
 				indexNames: ["entity_autocomplete"],
 			},
@@ -1159,31 +1088,6 @@ describe("search index readiness helpers", () => {
 				delete process.env.MEMONGO_BENCHMARK_SEARCH_INDEX_PROFILE
 			} else {
 				process.env.MEMONGO_BENCHMARK_SEARCH_INDEX_PROFILE = previous
-			}
-		}
-	})
-
-	it("uses only session_chunks vector readiness for raw-session benchmark profile", () => {
-		const previousProfile = process.env.MEMONGO_BENCHMARK_SEARCH_INDEX_PROFILE
-		const previousLane = process.env.MEMONGO_BENCHMARK_RETRIEVAL_LANE
-		process.env.MEMONGO_BENCHMARK_RETRIEVAL_LANE = "raw-session"
-		try {
-			expect(getExpectedSearchIndexTargets("test_", "atlas-managed")).toEqual([
-				{
-					collectionName: "test_session_chunks",
-					indexNames: ["test_session_chunks_vector"],
-				},
-			])
-		} finally {
-			if (previousProfile === undefined) {
-				delete process.env.MEMONGO_BENCHMARK_SEARCH_INDEX_PROFILE
-			} else {
-				process.env.MEMONGO_BENCHMARK_SEARCH_INDEX_PROFILE = previousProfile
-			}
-			if (previousLane === undefined) {
-				delete process.env.MEMONGO_BENCHMARK_RETRIEVAL_LANE
-			} else {
-				process.env.MEMONGO_BENCHMARK_RETRIEVAL_LANE = previousLane
 			}
 		}
 	})

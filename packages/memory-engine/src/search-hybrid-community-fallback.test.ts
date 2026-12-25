@@ -46,7 +46,6 @@ beforeEach(() => {
 	for (const key of [
 		"MEMONGO_CONVERSATION_EVIDENCE_MODE",
 		"MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE",
-		"MEMONGO_SESSION_EVIDENCE_MODE",
 	])
 		vi.stubEnv(key, "disabled")
 	resetSearchAdmissionForTests(Date.now())
@@ -157,15 +156,4 @@ it("a successful no-match query remains empty", async () => {
 	const result = await search()
 	expect(aggregate).toHaveBeenCalledOnce()
 	expect(result.results).toEqual([])
-})
-it.each([
-	"session",
-	"mirror",
-	"both",
-])("keeps unsupported opt-in sibling queries disabled: %s", async (mode) => {
-	if (mode !== "mirror") vi.stubEnv("MEMONGO_SESSION_EVIDENCE_MODE", "B")
-	if (mode !== "session") vi.stubEnv("MEMONGO_EVIDENCE_MIRROR_MODE", "enabled")
-	await search()
-	expect(aggregate).toHaveBeenCalledOnce()
-	expect(unsupportedAggregate).not.toHaveBeenCalled()
 })

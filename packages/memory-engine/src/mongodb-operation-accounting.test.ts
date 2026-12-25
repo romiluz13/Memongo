@@ -6,7 +6,6 @@ import {
 
 const RUN_CONFIGURATION = {
 	executionProfile: "shipped",
-	retrievalLane: "native",
 	maxResults: 50,
 	minScore: 0.01,
 	settings: {},
@@ -18,7 +17,6 @@ describe("operation run accounting", () => {
 			runId: "run-resumed",
 			configuration: {
 				executionProfile: "shipped",
-				retrievalLane: "native",
 				maxResults: 50,
 				minScore: 0.01,
 				settings: {},
@@ -497,7 +495,6 @@ describe("operation run accounting", () => {
 	])("refuses a non-finite setting that would hash like null (%s)", (value) => {
 		const configuration = {
 			executionProfile: "shipped" as const,
-			retrievalLane: "native" as const,
 			maxResults: 10,
 			minScore: 0.01,
 			settings: { knob: value },

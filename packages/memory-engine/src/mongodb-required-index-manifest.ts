@@ -16,7 +16,6 @@ import {
 	autoEmbedVectorField,
 	buildAutoEmbedVectorDefinition,
 	isLongMemEvalSearchIndexProfile,
-	isRawSessionSearchIndexProfile,
 	withVectorStoredSource,
 } from "./mongodb-schema-search-definitions.js"
 import {
@@ -50,7 +49,6 @@ type Surface =
 	| "revisions"
 	| "procedures"
 	| "events"
-	| "session"
 	| "entities"
 	| "episodes"
 
@@ -94,17 +92,6 @@ const textSearchableIdentifier = (
 	ctx.identifierField.type === "token"
 		? tokenAndString(ctx)
 		: ctx.identifierField
-
-const SESSION_CHUNKS_FILTER_PATHS = [
-	"agentId",
-	"scope",
-	"scopeRef",
-	"sessionId",
-	// C-005: the Option B lane filters unexpired docs in its $vectorSearch filter.
-	"expiresAt",
-	// RET-02: the Option B lane composes the explicit-range occurrence-time guard.
-	"timestamp",
-]
 
 const REQUIRED_INDEX_ROWS: RequiredIndexRow[] = [
 	{
@@ -393,44 +380,6 @@ const REQUIRED_INDEX_ROWS: RequiredIndexRow[] = [
 		}),
 	},
 	{
-		surface: "session",
-		collection: "session_chunks",
-		name: "{prefix}session_chunks_text",
-		type: "search",
-		label: "session_chunks text",
-		definition: (ctx) => ({
-			mappings: {
-				dynamic: false,
-				fields: {
-					text: { type: "string", analyzer: ctx.textAnalyzer },
-					agentId: { type: "token" },
-					scope: { type: "token" },
-					scopeRef: { type: "token" },
-					sessionId: { type: "token" },
-				},
-			},
-		}),
-	},
-	{
-		surface: "session",
-		collection: "session_chunks",
-		name: "{prefix}session_chunks_vector",
-		type: "vectorSearch",
-		label: "session_chunks vector",
-		definition: (ctx) =>
-			withVectorStoredSource(
-				{
-					fields: [
-						autoEmbedVectorField("text", ctx.quantization),
-						...filterFields(SESSION_CHUNKS_FILTER_PATHS),
-					],
-				},
-				"session_chunks",
-				ctx.serverVersionArray,
-				ctx.deployment,
-			),
-	},
-	{
 		surface: "entities",
 		collection: "entities",
 		name: "entity_autocomplete",
@@ -498,7 +447,6 @@ function enabledSurfaces(env: NodeJS.ProcessEnv): Set<Surface> {
 		"revisions",
 		"procedures",
 		"events",
-		"session",
 		"entities",
 		"episodes",
 	])
@@ -524,11 +472,9 @@ export function buildRequiredIndexManifest(
 		serverVersionArray: options.serverVersionArray,
 		deployment: options.deployment,
 	}
-	const rows = isRawSessionSearchIndexProfile(env)
-		? REQUIRED_INDEX_ROWS.filter(
-				(row) => row.name === "{prefix}session_chunks_vector",
-			)
-		: REQUIRED_INDEX_ROWS.filter((row) => enabledSurfaces(env).has(row.surface))
+	const rows = REQUIRED_INDEX_ROWS.filter((row) =>
+		enabledSurfaces(env).has(row.surface),
+	)
 	return rows.map((row) => ({
 		collectionName: `${options.prefix}${row.collection}`,
 		name: row.name.replace("{prefix}", options.prefix),

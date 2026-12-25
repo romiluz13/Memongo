@@ -405,7 +405,6 @@ const LANE_COLLECTIONS: Partial<Record<SearchLane, readonly string[]>> = {
 	kb: ["kb_chunks"],
 	"raw-window": ["events"],
 	"hybrid:chunks": ["chunks"],
-	"hybrid:session_chunks": ["session_chunks", "chunks"],
 	"conversation-evidence": ["events", "chunks"],
 	"temporal-coverage": ["events", "chunks"],
 }

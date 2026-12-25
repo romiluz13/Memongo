@@ -96,8 +96,6 @@ export async function collectBenchmarkTenantStorage(params: {
 	}
 }
 
-export type BenchmarkRetrievalLane = "native" | "raw-session"
-
 export type BenchmarkExecutionProfile = "shipped" | "diagnostic"
 
 /**
@@ -106,16 +104,6 @@ export type BenchmarkExecutionProfile = "shipped" | "diagnostic"
  * we never hardcode the literal in two places.
  */
 export const BENCHMARK_RETRIEVAL_UNIT: BenchmarkRetrievalUnit = "turn"
-
-export function resolveBenchmarkRetrievalLane(
-	value?: string,
-): BenchmarkRetrievalLane {
-	const normalized = value?.trim().toLowerCase().replace(/_/g, "-")
-	if (normalized === "raw-session" || normalized === "session") {
-		return "raw-session"
-	}
-	return "native"
-}
 
 /**
  * Decides which execution profile a benchmark run uses.
@@ -133,38 +121,14 @@ export function resolveBenchmarkRetrievalLane(
  */
 export function resolveBenchmarkExecutionProfile(params: {
 	requested?: BenchmarkExecutionProfile
-	retrievalLane?: BenchmarkRetrievalLane
 	hasQualityContract?: boolean
 }): BenchmarkExecutionProfile {
-	const rawSessionLane = params.retrievalLane === "raw-session"
 	if (params.requested === "diagnostic" && params.hasQualityContract) {
 		throw new Error(
 			"a publication quality contract cannot run in the diagnostic execution profile",
 		)
 	}
-	if (params.requested === "shipped" && rawSessionLane) {
-		throw new Error(
-			"the raw-session retrieval lane retrieves over benchmark-only session evidence and cannot run in the shipped execution profile",
-		)
-	}
-	if (params.requested) {
-		return params.requested
-	}
-	// raw-session cannot describe the shipped pipeline by construction, so it is
-	// diagnostic by nature rather than by choice.
-	return rawSessionLane ? "diagnostic" : "shipped"
-}
-
-export function resolveRetrievalUnit(
-	_datasetKind?: MemoryBenchmarkDatasetKind | "legacy-query",
-	retrievalLane: BenchmarkRetrievalLane = resolveBenchmarkRetrievalLane(
-		process.env.MEMONGO_BENCHMARK_RETRIEVAL_LANE,
-	),
-): BenchmarkRetrievalUnit {
-	if (retrievalLane === "raw-session") {
-		return "session"
-	}
-	return BENCHMARK_RETRIEVAL_UNIT
+	return params.requested ?? "shipped"
 }
 
 // ---------------------------------------------------------------------------

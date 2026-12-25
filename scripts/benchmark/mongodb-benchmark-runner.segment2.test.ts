@@ -43,14 +43,11 @@ function benchmarkCost(
 	}
 }
 
-function benchmarkRunContext(
-	retrievalLane: "native" | "raw-session" = "native",
-) {
+function benchmarkRunContext() {
 	return createBenchmarkRunContext({
-		runId: `run-${retrievalLane}`,
+		runId: "run-native",
 		configuration: {
 			executionProfile: "diagnostic",
-			retrievalLane,
 			maxResults: 50,
 			minScore: 0.01,
 			settings: { numCandidates: 500, fusionMethod: "rankFusion" },
@@ -141,7 +138,6 @@ describe("mongodb benchmark runner", () => {
 				retrievalUnit: "turn",
 				configurationHash: "b".repeat(64),
 				executionProfile: "diagnostic",
-				retrievalLane: "native",
 				maxResults: 50,
 				minScore: 0.01,
 				settings: {},
@@ -238,7 +234,6 @@ describe("mongodb benchmark runner", () => {
 				retrievalUnit: "turn",
 				configurationHash: "d".repeat(64),
 				executionProfile: "diagnostic",
-				retrievalLane: "native",
 				maxResults: 50,
 				minScore: 0.01,
 				settings: {},
@@ -289,7 +284,6 @@ describe("mongodb benchmark runner", () => {
 				retrievalUnit: "turn",
 				configurationHash: "d".repeat(64),
 				executionProfile: "diagnostic",
-				retrievalLane: "native",
 				maxResults: 50,
 				minScore: 0.01,
 				settings: {},
@@ -386,39 +380,6 @@ describe("mongodb benchmark runner", () => {
 				}),
 			]),
 		)
-	})
-
-	it("projectBenchmarkParityFields records session retrieval for raw-session lane", async () => {
-		const { writeFileSync, mkdtempSync } = await import("node:fs")
-		const { tmpdir } = await import("node:os")
-		const path = await import("node:path")
-		const dir = mkdtempSync(path.join(tmpdir(), "memongo-parity-session-"))
-		const datasetPath = path.join(dir, "dataset.json")
-		writeFileSync(datasetPath, "raw-session-fixture")
-		const mockDb = {
-			command: async () => ({ size: 1024, totalIndexSize: 2048 }),
-		}
-
-		const projected = await projectBenchmarkParityFields({
-			db: mockDb as unknown as Parameters<
-				typeof projectBenchmarkParityFields
-			>[0]["db"],
-			collectionName: "memongo_bench_session_chunks",
-			datasetPath,
-			datasetKind: "longmemeval",
-			retrievalLane: "raw-session",
-			mongoEmbeddingConfig: {
-				numDimensions: 1024,
-				quantization: "none",
-			},
-			latencySamples: [10],
-			cost: benchmarkCost(),
-			runContext: benchmarkRunContext("raw-session"),
-		})
-
-		expect(projected.runIdentity?.retrievalUnit).toBe("session")
-		expect(projected.reranker?.stage).toBe("none")
-		expect(projected.reranker?.model).toBe("none")
 	})
 
 	it("projectBenchmarkParityFields returns null-with-reason storage when collStats throws (atlas-local)", async () => {

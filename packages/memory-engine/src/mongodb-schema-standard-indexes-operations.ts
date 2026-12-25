@@ -23,7 +23,6 @@ import {
 	memoryQuarantineCollection,
 	recallTracesCollection,
 	memoryJobsCollection,
-	sessionChunksCollection,
 	costLedgerCollection,
 } from "./mongodb-schema-collections.js"
 
@@ -455,42 +454,6 @@ export async function ensureOperationalStandardIndexes(
 		if (replace) await dropIndexesIfPresent(memoryQuarantine, [name])
 		applied++
 	}
-
-	// Session chunks (Option B session-evidence collection)
-	const sessionChunks = sessionChunksCollection(db, prefix)
-	try {
-		await sessionChunks.createIndex(
-			{ agentId: 1, sessionId: 1 },
-			{ name: "uq_session_chunks_agent_session", unique: true },
-		)
-		applied++
-	} catch (err) {
-		handleUniqueIndexCreationError(err, "uq_session_chunks_agent_session")
-		applied++
-	}
-	await sessionChunks.createIndex(
-		{ agentId: 1, scope: 1, scopeRef: 1 },
-		{ name: "idx_session_chunks_agent_scope" },
-	)
-	applied++
-	await sessionChunks.createIndex(
-		{ agentId: 1, timestamp: -1 },
-		{ name: "idx_session_chunks_agent_time" },
-	)
-	applied++
-	// C-005: session-evidence docs inherit the latest source-event expiry
-	// (absent = the session has a never-expiring event and never expires),
-	// so this collection needs the same partial TTL + read-guard pair as the
-	// chunks collection.
-	await sessionChunks.createIndex(
-		{ expiresAt: 1 },
-		{
-			name: "idx_session_chunks_ttl_expires_at",
-			expireAfterSeconds: 0,
-			partialFilterExpression: { expiresAt: { $exists: true } },
-		},
-	)
-	applied++
 
 	// -----------------------------------------------------------------------
 	// Cost ledger (C-017 per-tenant per-day spend accounting)

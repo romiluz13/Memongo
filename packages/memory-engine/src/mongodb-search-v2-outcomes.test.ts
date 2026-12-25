@@ -299,16 +299,10 @@ describe("searchV2 outcome rows (#101 section 1b)", () => {
 		expect(result.metadata.outcomeStatus).toBe("failed")
 	})
 
-	it("V11/V12: disabled hybrid sub-lanes are mode-disabled rows; hybrid aggregates its sub-lanes", async () => {
+	it("V11/V12: hybrid aggregates its sub-lanes", async () => {
 		plan(["hybrid"])
 		const result = await run("what did we decide", ["hybrid"])
 		const rows = result.metadata.laneOutcomes ?? []
-		expect(rows).toContainEqual({
-			lane: "hybrid:session_chunks",
-			stage: "lane",
-			outcome: "not-applicable",
-			reason: "mode-disabled",
-		})
 		expect(rowsFor(rows, "hybrid")).toEqual([
 			{
 				lane: "hybrid",

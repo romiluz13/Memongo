@@ -92,7 +92,6 @@ export async function runArmsFixture(options: {
 	runContext: ReturnType<typeof armsRunContext>
 	checkpointPath?: string
 	resumeCheckpoint?: BenchmarkCheckpoint
-	retrievalLane?: "native" | "raw-session"
 	datasetKind?: "longmemeval" | "locomo"
 }) {
 	vi.stubEnv("MEMONGO_ENRICHMENT_API_KEY", "synthetic")
@@ -166,7 +165,6 @@ export async function runArmsFixture(options: {
 		datasetSha256: "a".repeat(64),
 		maxResults: 10,
 		minScore: 0.01,
-		retrievalLane: options.retrievalLane ?? "native",
 		executionProfile: "shipped",
 		runContext: options.runContext,
 		arms: options.arms,

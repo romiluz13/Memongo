@@ -737,45 +737,20 @@ describe("benchmark event search convergence", () => {
 		vi.fn().mockReturnValue({
 			toArray: vi.fn().mockResolvedValue(values.map((body) => ({ body }))),
 		})
+	const chunksVectorLane = (agentId: string) => ({
+		agentId,
+		label: "chunks",
+		collection: chunksCollection(fakeDb, fakePrefix),
+		collectionName: "test_chunks",
+		indexName: "test_chunks_vector",
+		textPath: "text",
+		requireSearchableDocuments: true,
+	})
+
 	const makeSearchableTextFind = (values = ["alpha", "beta"]) =>
 		vi.fn().mockReturnValue({
 			toArray: vi.fn().mockResolvedValue(values.map((text) => ({ text }))),
 		})
-
-	it("performs exactly one measured raw-session retrieval attempt", async () => {
-		const previousAttempts =
-			process.env.MEMONGO_RAW_SESSION_VECTOR_RETRY_ATTEMPTS
-		const previousDelay = process.env.MEMONGO_RAW_SESSION_VECTOR_RETRY_MS
-		process.env.MEMONGO_RAW_SESSION_VECTOR_RETRY_ATTEMPTS = "10"
-		process.env.MEMONGO_RAW_SESSION_VECTOR_RETRY_MS = "0"
-		try {
-			const aggregate = vi.fn().mockReturnValue({
-				toArray: vi.fn().mockResolvedValue([]),
-			})
-			mocked(sessionChunksCollection).mockReturnValue({ aggregate } as never)
-			const manager = makeSearchConvergenceManager()
-
-			await expect(
-				benchmarkOps(manager).searchBenchmarkRawSession("missing result", {
-					maxResults: 5,
-					minScore: 0,
-				}),
-			).resolves.toEqual([])
-
-			expect(aggregate).toHaveBeenCalledTimes(1)
-		} finally {
-			if (previousAttempts === undefined) {
-				delete process.env.MEMONGO_RAW_SESSION_VECTOR_RETRY_ATTEMPTS
-			} else {
-				process.env.MEMONGO_RAW_SESSION_VECTOR_RETRY_ATTEMPTS = previousAttempts
-			}
-			if (previousDelay === undefined) {
-				delete process.env.MEMONGO_RAW_SESSION_VECTOR_RETRY_MS
-			} else {
-				process.env.MEMONGO_RAW_SESSION_VECTOR_RETRY_MS = previousDelay
-			}
-		}
-	})
 
 	it("bounds each MongoDB Search convergence probe with maxTimeMS", async () => {
 		const previousStrict = process.env.MEMONGO_BENCHMARK_STRICT
@@ -1179,7 +1154,7 @@ describe("benchmark event search convergence", () => {
 		}
 	})
 
-	it("probes raw-session readiness through the session_chunks vector index", async () => {
+	it("probes chunk readiness through the chunks vector index", async () => {
 		const previousStrict = process.env.MEMONGO_BENCHMARK_STRICT
 		const previousTimeout =
 			process.env.MEMONGO_BENCHMARK_VECTOR_SEARCH_SETTLE_TIMEOUT_MS
@@ -1196,20 +1171,21 @@ describe("benchmark event search convergence", () => {
 				kind: "ok",
 				status: "READY",
 				queryable: true,
-				indexName: "test_session_chunks_vector",
+				indexName: "test_chunks_vector",
 			})
 			const aggregate = vi.fn().mockReturnValue({
 				toArray: vi.fn().mockResolvedValue([{ count: 2 }]),
 			})
-			mocked(sessionChunksCollection).mockReturnValue({
+			mocked(chunksCollection).mockReturnValue({
 				find: makeSearchableTextFind(),
 				aggregate,
 			} as never)
 			const manager = makeSearchConvergenceManager()
 
-			await benchmarkOps(manager).waitForBenchmarkSearchConvergence({
-				agentId: "agent-raw",
-				retrievalLane: "raw-session",
+			await benchmarkOps(
+				manager,
+			).waitForBenchmarkVectorSearchCollectionConvergence({
+				...chunksVectorLane("agent-raw"),
 				scope: "user",
 				scopeRef: "user:bench-17",
 				sessionId: "bench-17",
@@ -1226,7 +1202,7 @@ describe("benchmark event search convergence", () => {
 								scopeRef: "user:bench-17",
 								sessionId: "bench-17",
 							},
-							index: "test_session_chunks_vector",
+							index: "test_chunks_vector",
 							model: "voyage-4-large",
 							path: "text",
 							query: { text: "benchmark vector readiness probe" },
@@ -1238,7 +1214,7 @@ describe("benchmark event search convergence", () => {
 			)
 			expect(
 				(
-					mocked(sessionChunksCollection).mock.results[0]?.value as {
+					mocked(chunksCollection).mock.results[0]?.value as {
 						find: ReturnType<typeof vi.fn>
 					}
 				).find,
@@ -1253,7 +1229,6 @@ describe("benchmark event search convergence", () => {
 				{ projection: { text: 1 } },
 			)
 			expect(eventsCollection).not.toHaveBeenCalled()
-			expect(chunksCollection).not.toHaveBeenCalled()
 		} finally {
 			if (previousStrict === undefined) {
 				delete process.env.MEMONGO_BENCHMARK_STRICT
@@ -1275,7 +1250,7 @@ describe("benchmark event search convergence", () => {
 		}
 	})
 
-	it("uses longer strict defaults for raw-session vector probes", async () => {
+	it("uses longer strict defaults for chunk vector probes", async () => {
 		const previousStrict = process.env.MEMONGO_BENCHMARK_STRICT
 		const previousTimeout =
 			process.env.MEMONGO_BENCHMARK_VECTOR_SEARCH_SETTLE_TIMEOUT_MS
@@ -1298,21 +1273,22 @@ describe("benchmark event search convergence", () => {
 				kind: "ok",
 				status: "READY",
 				queryable: true,
-				indexName: "test_session_chunks_vector",
+				indexName: "test_chunks_vector",
 			})
 			const aggregate = vi.fn().mockReturnValue({
 				toArray: vi.fn().mockResolvedValue([{ count: 2 }]),
 			})
-			mocked(sessionChunksCollection).mockReturnValue({
+			mocked(chunksCollection).mockReturnValue({
 				find: makeSearchableTextFind(),
 				aggregate,
 			} as never)
 			const manager = makeSearchConvergenceManager()
 
-			await benchmarkOps(manager).waitForBenchmarkSearchConvergence({
-				agentId: "agent-defaults",
-				retrievalLane: "raw-session",
-			})
+			await benchmarkOps(
+				manager,
+			).waitForBenchmarkVectorSearchCollectionConvergence(
+				chunksVectorLane("agent-defaults"),
+			)
 
 			expect(aggregate).toHaveBeenCalledWith(expect.any(Array), {
 				maxTimeMS: 30000,
@@ -1351,7 +1327,7 @@ describe("benchmark event search convergence", () => {
 		}
 	})
 
-	it("waits through pending raw-session vector readiness when aggregate results are visible", async () => {
+	it("waits through pending chunk vector readiness when aggregate results are visible", async () => {
 		const previousStrict = process.env.MEMONGO_BENCHMARK_STRICT
 		const previousTimeout =
 			process.env.MEMONGO_BENCHMARK_VECTOR_SEARCH_SETTLE_TIMEOUT_MS
@@ -1365,22 +1341,21 @@ describe("benchmark event search convergence", () => {
 				kind: "ok",
 				status: "PENDING",
 				queryable: false,
-				indexName: "test_session_chunks_vector",
+				indexName: "test_chunks_vector",
 			})
 			const aggregate = vi.fn().mockReturnValue({
 				toArray: vi.fn().mockResolvedValue([{ count: 2 }]),
 			})
-			mocked(sessionChunksCollection).mockReturnValue({
+			mocked(chunksCollection).mockReturnValue({
 				find: makeSearchableTextFind(),
 				aggregate,
 			} as never)
 			const manager = makeSearchConvergenceManager()
 
 			await expect(
-				benchmarkOps(manager).waitForBenchmarkSearchConvergence({
-					agentId: "agent-pending",
-					retrievalLane: "raw-session",
-				}),
+				benchmarkOps(manager).waitForBenchmarkVectorSearchCollectionConvergence(
+					chunksVectorLane("agent-pending"),
+				),
 			).resolves.toBeUndefined()
 			expect(aggregate).toHaveBeenCalled()
 		} finally {
@@ -1398,7 +1373,7 @@ describe("benchmark event search convergence", () => {
 		}
 	})
 
-	it("fails strict raw-session convergence when no session evidence documents exist", async () => {
+	it("fails strict chunk convergence when no searchable documents exist", async () => {
 		const previousStrict = process.env.MEMONGO_BENCHMARK_STRICT
 		process.env.MEMONGO_BENCHMARK_STRICT = "1"
 		try {
@@ -1409,22 +1384,21 @@ describe("benchmark event search convergence", () => {
 				kind: "ok",
 				status: "READY",
 				queryable: true,
-				indexName: "test_session_chunks_vector",
+				indexName: "test_chunks_vector",
 			})
 			const aggregate = vi.fn()
-			mocked(sessionChunksCollection).mockReturnValue({
+			mocked(chunksCollection).mockReturnValue({
 				find: makeSearchableTextFind([]),
 				aggregate,
 			} as never)
 			const manager = makeSearchConvergenceManager()
 
 			await expect(
-				benchmarkOps(manager).waitForBenchmarkSearchConvergence({
-					agentId: "agent-missing-session-evidence",
-					retrievalLane: "raw-session",
-				}),
+				benchmarkOps(manager).waitForBenchmarkVectorSearchCollectionConvergence(
+					chunksVectorLane("agent-missing-documents"),
+				),
 			).rejects.toThrow(
-				"benchmark session_chunks vector convergence has no searchable documents",
+				"benchmark chunks vector convergence has no searchable documents",
 			)
 			expect(aggregate).not.toHaveBeenCalled()
 		} finally {
@@ -1501,7 +1475,7 @@ describe("benchmark event search convergence", () => {
 			}
 		})
 
-		it("waits for raw-session vector convergence without strict mode or env overrides", async () => {
+		it("waits for chunk vector convergence without strict mode or env overrides", async () => {
 			const snapshot = readinessEnvSnapshot()
 			clearReadinessEnv()
 			try {
@@ -1512,21 +1486,22 @@ describe("benchmark event search convergence", () => {
 					kind: "ok",
 					status: "READY",
 					queryable: true,
-					indexName: "test_session_chunks_vector",
+					indexName: "test_chunks_vector",
 				})
 				const aggregate = vi.fn().mockReturnValue({
 					toArray: vi.fn().mockResolvedValue([{ count: 2 }]),
 				})
-				mocked(sessionChunksCollection).mockReturnValue({
+				mocked(chunksCollection).mockReturnValue({
 					find: makeSearchableTextFind(),
 					aggregate,
 				} as never)
 				const manager = makeSearchConvergenceManager()
 
-				await benchmarkOps(manager).waitForBenchmarkSearchConvergence({
-					agentId: "agent-b4-vector",
-					retrievalLane: "raw-session",
-				})
+				await benchmarkOps(
+					manager,
+				).waitForBenchmarkVectorSearchCollectionConvergence(
+					chunksVectorLane("agent-b4-vector"),
+				)
 
 				expect(aggregate).toHaveBeenCalledWith(
 					expect.any(Array),
@@ -1653,7 +1628,7 @@ describe("benchmark event search convergence", () => {
 					kind: "ok",
 					status: "READY",
 					queryable: true,
-					indexName: "test_session_chunks_vector",
+					indexName: "test_chunks_vector",
 				})
 				let calls = 0
 				const aggregate = vi.fn().mockImplementation(() => {
@@ -1669,16 +1644,17 @@ describe("benchmark event search convergence", () => {
 								: vi.fn().mockResolvedValue([{ count: 2 }]),
 					}
 				})
-				mocked(sessionChunksCollection).mockReturnValue({
+				mocked(chunksCollection).mockReturnValue({
 					find: makeSearchableTextFind(),
 					aggregate,
 				} as never)
 				const manager = makeSearchConvergenceManager()
 
-				await benchmarkOps(manager).waitForBenchmarkSearchConvergence({
-					agentId: "agent-b4-transient-vector",
-					retrievalLane: "raw-session",
-				})
+				await benchmarkOps(
+					manager,
+				).waitForBenchmarkVectorSearchCollectionConvergence(
+					chunksVectorLane("agent-b4-transient-vector"),
+				)
 
 				expect(aggregate).toHaveBeenCalledTimes(3)
 			} finally {
@@ -1735,24 +1711,25 @@ describe("benchmark event search convergence", () => {
 					kind: "ok",
 					status: "READY",
 					queryable: true,
-					indexName: "test_session_chunks_vector",
+					indexName: "test_chunks_vector",
 				})
 				const aggregate = vi.fn().mockReturnValue({
 					toArray: vi
 						.fn()
 						.mockRejectedValue(new Error("mongot temporarily unavailable")),
 				})
-				mocked(sessionChunksCollection).mockReturnValue({
+				mocked(chunksCollection).mockReturnValue({
 					find: makeSearchableTextFind(),
 					aggregate,
 				} as never)
 				const manager = makeSearchConvergenceManager()
 
 				await expect(
-					benchmarkOps(manager).waitForBenchmarkSearchConvergence({
-						agentId: "agent-b4-timeout-vector",
-						retrievalLane: "raw-session",
-					}),
+					benchmarkOps(
+						manager,
+					).waitForBenchmarkVectorSearchCollectionConvergence(
+						chunksVectorLane("agent-b4-timeout-vector"),
+					),
 				).rejects.toThrow(/vector convergence timed out.*lastError=/s)
 			} finally {
 				restoreReadinessEnv(snapshot)
@@ -1803,22 +1780,23 @@ describe("benchmark event search convergence", () => {
 					kind: "ok",
 					status: "READY",
 					queryable: true,
-					indexName: "test_session_chunks_vector",
+					indexName: "test_chunks_vector",
 				})
 				const aggregate = vi.fn().mockReturnValue({
 					toArray: vi.fn().mockRejectedValue({ codeName: "IndexNotFound" }),
 				})
-				mocked(sessionChunksCollection).mockReturnValue({
+				mocked(chunksCollection).mockReturnValue({
 					find: makeSearchableTextFind(),
 					aggregate,
 				} as never)
 				const manager = makeSearchConvergenceManager()
 
 				await expect(
-					benchmarkOps(manager).waitForBenchmarkSearchConvergence({
-						agentId: "agent-b4-permanent-vector",
-						retrievalLane: "raw-session",
-					}),
+					benchmarkOps(
+						manager,
+					).waitForBenchmarkVectorSearchCollectionConvergence(
+						chunksVectorLane("agent-b4-permanent-vector"),
+					),
 				).rejects.toThrow(/vector convergence probe failed permanently/)
 				expect(aggregate).toHaveBeenCalledTimes(1)
 			} finally {
@@ -1837,22 +1815,23 @@ describe("benchmark event search convergence", () => {
 					kind: "ok",
 					status: "FAILED",
 					queryable: false,
-					indexName: "test_session_chunks_vector",
+					indexName: "test_chunks_vector",
 				})
 				const aggregate = vi.fn().mockReturnValue({
 					toArray: vi.fn().mockResolvedValue([{ count: 2 }]),
 				})
-				mocked(sessionChunksCollection).mockReturnValue({
+				mocked(chunksCollection).mockReturnValue({
 					find: makeSearchableTextFind(),
 					aggregate,
 				} as never)
 				const manager = makeSearchConvergenceManager()
 
 				await expect(
-					benchmarkOps(manager).waitForBenchmarkSearchConvergence({
-						agentId: "agent-b4-failed-index",
-						retrievalLane: "raw-session",
-					}),
+					benchmarkOps(
+						manager,
+					).waitForBenchmarkVectorSearchCollectionConvergence(
+						chunksVectorLane("agent-b4-failed-index"),
+					),
 				).rejects.toThrow(/index-not-ready: vector index .* FAILED/)
 				expect(aggregate).not.toHaveBeenCalled()
 			} finally {
@@ -1897,17 +1876,17 @@ describe("benchmark event search convergence", () => {
 
 				await ops.waitForBenchmarkSearchCollectionConvergence({
 					agentId: "agent-b4-empty-optional",
-					label: "session_chunks",
+					label: "chunks",
 					collection: { find } as unknown as Collection<Document>,
-					collectionName: "test_session_chunks",
-					indexName: "test_session_chunks_text",
+					collectionName: "test_chunks",
+					indexName: "test_chunks_text",
 					textPath: "text",
 				})
 
 				expect(ops.readinessSkips).toEqual([
 					{
-						lane: "session_chunks",
-						index: "test_session_chunks_text",
+						lane: "chunks",
+						index: "test_chunks_text",
 						reason: "no-searchable-docs",
 					},
 				])
@@ -1935,15 +1914,14 @@ describe("benchmark event search convergence", () => {
 				) as MongoDBMemoryManager
 				const ops = benchmarkOps(manager)
 
-				await ops.waitForBenchmarkSearchConvergence({
-					agentId: "agent-b4-no-autoembed",
-					retrievalLane: "raw-session",
-				})
+				await ops.waitForBenchmarkVectorSearchCollectionConvergence(
+					chunksVectorLane("agent-b4-no-autoembed"),
+				)
 
 				expect(ops.readinessSkips).toEqual([
 					{
-						lane: "session_chunks",
-						index: "test_session_chunks_vector",
+						lane: "chunks",
+						index: "test_chunks_vector",
 						reason: "no-autoembed-capability",
 					},
 				])

@@ -101,7 +101,6 @@ beforeEach(() => {
 	vi.stubEnv("MEMONGO_CONVERSATION_EVIDENCE_MODE", "disabled")
 	vi.stubEnv("MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE", "disabled")
 	vi.stubEnv("MEMONGO_TEMPORAL_COVERAGE_MODE", "disabled")
-	vi.stubEnv("MEMONGO_SESSION_EVIDENCE_MODE", "")
 	vi.stubEnv("MEMONGO_EVIDENCE_MIRROR_MODE", "")
 	resetSearchAdmissionForTests(Date.now())
 	vi.spyOn(console, "warn").mockImplementation(() => {})

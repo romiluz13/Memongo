@@ -22,48 +22,14 @@ import {
 	percentile50And95,
 	resolveBenchmarkEmbeddingConfig,
 	resolveBenchmarkExecutionProfile,
-	resolveBenchmarkRetrievalLane,
 	resolveBenchmarkRerankerConfig,
 	resolveDatasetSha256,
-	resolveRetrievalUnit,
 } from "./benchmark-parity-envelope.js"
 import type { MemoryBenchmarkDatasetKind } from "../../packages/memory-engine/src/types.js"
 
 describe("BENCHMARK_RETRIEVAL_UNIT constant", () => {
 	it("is a single source of truth exported as 'turn' at engine level", () => {
 		expect(BENCHMARK_RETRIEVAL_UNIT).toBe("turn")
-	})
-})
-
-describe("resolveRetrievalUnit", () => {
-	it("returns 'turn' for longmemeval", () => {
-		expect(resolveRetrievalUnit("longmemeval")).toBe("turn")
-	})
-
-	it("returns 'turn' for locomo (dialog-level evaluation)", () => {
-		expect(resolveRetrievalUnit("locomo")).toBe("turn")
-	})
-
-	it("returns 'turn' for unknown dataset kinds — safe default", () => {
-		expect(
-			resolveRetrievalUnit(undefined as unknown as MemoryBenchmarkDatasetKind),
-		).toBe("turn")
-	})
-
-	it("returns 'session' for the raw-session benchmark lane", () => {
-		expect(resolveRetrievalUnit("longmemeval", "raw-session")).toBe("session")
-	})
-})
-
-describe("resolveBenchmarkRetrievalLane", () => {
-	it("normalizes raw-session aliases", () => {
-		expect(resolveBenchmarkRetrievalLane("raw_session")).toBe("raw-session")
-		expect(resolveBenchmarkRetrievalLane("session")).toBe("raw-session")
-	})
-
-	it("defaults unknown values to native", () => {
-		expect(resolveBenchmarkRetrievalLane(undefined)).toBe("native")
-		expect(resolveBenchmarkRetrievalLane("nope")).toBe("native")
 	})
 })
 
@@ -394,7 +360,6 @@ describe("createBenchmarkRunContext", () => {
 	it("hashes an immutable configuration snapshot and rejects drift", () => {
 		const configuration = {
 			executionProfile: "shipped" as const,
-			retrievalLane: "native" as const,
 			maxResults: 50,
 			minScore: 0.01,
 			settings: {
@@ -429,7 +394,6 @@ describe("createBenchmarkRunContext", () => {
 	it("keeps overlapping run accounting isolated and reports unobservable embeddings as unknown", () => {
 		const configuration = {
 			executionProfile: "diagnostic" as const,
-			retrievalLane: "native" as const,
 			maxResults: 10,
 			minScore: 0.01,
 			settings: {},
@@ -541,7 +505,6 @@ describe("createBenchmarkRunContext", () => {
 			runId: "variant-run",
 			configuration: {
 				executionProfile: "diagnostic",
-				retrievalLane: "native",
 				maxResults: 10,
 				minScore: 0.01,
 				settings: {},
@@ -578,7 +541,6 @@ describe("instrumentBenchmarkProvider", () => {
 			runId: "derived-run",
 			configuration: {
 				executionProfile: "shipped",
-				retrievalLane: "native",
 				maxResults: 50,
 				minScore: 0.01,
 				settings: {},
@@ -625,24 +587,12 @@ describe("benchmark execution profile default", () => {
 	// opt-in, never a forgotten flag.
 	it("defaults to the shipped profile", () => {
 		expect(resolveBenchmarkExecutionProfile({})).toBe("shipped")
-		expect(resolveBenchmarkExecutionProfile({ retrievalLane: "native" })).toBe(
-			"shipped",
-		)
 	})
 
 	it("honors an explicit diagnostic opt-in", () => {
 		expect(resolveBenchmarkExecutionProfile({ requested: "diagnostic" })).toBe(
 			"diagnostic",
 		)
-	})
-
-	it("defaults the raw-session lane to diagnostic", () => {
-		// raw-session retrieves over benchmark-only session evidence documents.
-		// It cannot describe the shipped pipeline by construction, so it is
-		// diagnostic by nature rather than by choice.
-		expect(
-			resolveBenchmarkExecutionProfile({ retrievalLane: "raw-session" }),
-		).toBe("diagnostic")
 	})
 
 	it("refuses a publication contract on a diagnostic run", () => {
@@ -652,15 +602,6 @@ describe("benchmark execution profile default", () => {
 				hasQualityContract: true,
 			}),
 		).toThrow(/publication quality contract/i)
-	})
-
-	it("refuses to call the raw-session lane shipped", () => {
-		expect(() =>
-			resolveBenchmarkExecutionProfile({
-				requested: "shipped",
-				retrievalLane: "raw-session",
-			}),
-		).toThrow(/raw-session/i)
 	})
 
 	it("keeps a publication contract on the shipped profile", () => {

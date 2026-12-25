@@ -405,7 +405,7 @@ describe("prepare-mongodb-runtime --schema-only mode", () => {
 		const report = await runSchemaOnly(db, schemaOnlyOptions())
 		// Drift tripwire mirroring the accepted migration oracle: today's
 		// initializer creates 28 plain + 2 ordinary diagnostic collections.
-		expect(created).toHaveLength(30)
+		expect(created).toHaveLength(29)
 		for (const c of created) {
 			expect(c.name.startsWith("prep_")).toBe(true)
 		}

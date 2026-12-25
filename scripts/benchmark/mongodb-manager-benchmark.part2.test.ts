@@ -528,7 +528,6 @@ describe("benchmark scenario queue settling", () => {
 			datasetVersion: "dataset-v1",
 			maxResults: 50,
 			minScore: 0.01,
-			retrievalLane: "native",
 			executionProfile: "shipped",
 			runContext: testOperationRunContext("worker-cleanup"),
 		})
@@ -662,7 +661,6 @@ describe("benchmark scenario queue settling", () => {
 			datasetVersion: "dataset-v1",
 			maxResults: 50,
 			minScore: 0.01,
-			retrievalLane: "native",
 			executionProfile: "shipped",
 			runContext: testOperationRunContext("measurement-passes"),
 		})) as { result: RelevanceBenchmarkResult }
@@ -764,7 +762,6 @@ describe("benchmark scenario queue settling", () => {
 			datasetVersion: "dataset-v1",
 			maxResults: 50,
 			minScore: 0.01,
-			retrievalLane: "native",
 			executionProfile: "shipped",
 			runContext: testOperationRunContext("single-pass"),
 		})) as { result: RelevanceBenchmarkResult }

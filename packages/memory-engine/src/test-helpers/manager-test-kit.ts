@@ -25,7 +25,6 @@ export function testOperationRunContext(runId: string) {
 		runId,
 		configuration: {
 			executionProfile: "diagnostic",
-			retrievalLane: "native",
 			maxResults: 50,
 			minScore: 0.01,
 			settings: {},
@@ -35,7 +34,6 @@ export function testOperationRunContext(runId: string) {
 
 export function testBenchmarkRunConfiguration(params: {
 	executionProfile: "shipped" | "diagnostic"
-	retrievalLane: "native" | "raw-session"
 	maxResults: number
 	minScore: number
 }) {

@@ -258,26 +258,6 @@ describe("paired benchmark arms", () => {
 		)
 		expect(answerCalls?.succeeded).toBe(6)
 	})
-
-	it("refuses arms on the raw-session lane and on a dataset without judged answers before any work", async () => {
-		await expect(
-			runArmsFixture({
-				arms: parseBenchmarkArms(ARMS),
-				log: probe.state.log,
-				runContext: armsRunContext(ARMS),
-				retrievalLane: "raw-session",
-			}),
-		).rejects.toThrow("paired arms require the native retrieval lane")
-		await expect(
-			runArmsFixture({
-				arms: parseBenchmarkArms(ARMS),
-				log: probe.state.log,
-				runContext: armsRunContext(ARMS),
-				datasetKind: "locomo",
-			}),
-		).rejects.toThrow("paired arms require a LongMemEval dataset")
-		expect(probe.state.log).toEqual([])
-	})
 })
 
 describe("paired arms checkpoint and resume", () => {

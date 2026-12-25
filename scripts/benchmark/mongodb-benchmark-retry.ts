@@ -39,10 +39,9 @@ const DIAGNOSTIC_OPERATIONS = [
 	"benchmark event evidence",
 	"event evidence",
 	"search convergence",
-	"raw-session search",
 	"relevance search",
 	"search",
-	...["events", "chunks", "session_chunks"].flatMap((collection) =>
+	...["events", "chunks"].flatMap((collection) =>
 		[
 			"vector convergence source read",
 			"vector index readiness",
@@ -69,7 +68,7 @@ function reportTerminalFailure(
 			: "UnknownError"
 	const convergence =
 		error instanceof Error
-			? /^benchmark (?:events|chunks|session_chunks|search convergence) (vector|search) convergence timed out:/.exec(
+			? /^benchmark (?:events|chunks|search convergence) (vector|search) convergence timed out:/.exec(
 					error.message,
 				)
 			: null

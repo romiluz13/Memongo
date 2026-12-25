@@ -234,7 +234,6 @@ function snapshot() {
 		host,
 	).snapshotBenchmarkRunConfiguration({
 		executionProfile: "shipped",
-		retrievalLane: "native",
 		maxResults: 50,
 		minScore: 0.01,
 	})

@@ -1,7 +1,3 @@
-import {
-	writeSessionEvidenceOptionA,
-	writeSessionEvidenceOptionB,
-} from "../../packages/memory-engine/src/mongodb-session-evidence.js"
 import { describe, expect, it } from "vitest"
 import {
 	parseBenchmarkTimestamp,
@@ -91,53 +87,4 @@ describe("pinned LoCoMo grammar with literal twelve-hour labels", () => {
 	])("refuses %s", (raw) => {
 		expect(parseBenchmarkTimestamp("locomo", raw).ok).toBe(false)
 	})
-})
-
-it.each([
-	"A",
-	"B",
-])("session evidence option %s persists the same parsed instant", async (mode) => {
-	const source = [
-		{
-			sessionId: "s",
-			turns: [
-				{
-					role: "user" as const,
-					body: "synthetic",
-					timestamp: "12:05 am on 8 May, 2023",
-				},
-			],
-		},
-	]
-	const conversations = normalizeBenchmarkConversationTimestamps(
-		source,
-		"locomo",
-	)
-	const written: Array<{ timestamp: Date }> = []
-	const collection = {
-		insertMany: async (documents: Array<{ timestamp: Date }>) => {
-			written.push(...documents)
-		},
-	}
-	const params = {
-		conversations,
-		agentId: "a",
-		scope: "agent" as const,
-		scopeRef: "a",
-		eventIds: new Map([["s", ["event"]]]),
-	}
-	if (mode === "A")
-		await writeSessionEvidenceOptionA({
-			...params,
-			chunksCollection: collection as never,
-		})
-	else
-		await writeSessionEvidenceOptionB({
-			...params,
-			sessionChunksCollection: collection as never,
-		})
-	expect(written.map((doc) => doc.timestamp.toISOString())).toEqual([
-		"2023-05-08T00:05:00.000Z",
-	])
-	expect(source[0]?.turns[0]?.timestamp).toBe("12:05 am on 8 May, 2023")
 })

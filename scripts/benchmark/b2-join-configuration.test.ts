@@ -112,7 +112,6 @@ async function produceRun(
 		runId: `run-${label}`,
 		configuration: ops.snapshotBenchmarkRunConfiguration({
 			executionProfile: "shipped",
-			retrievalLane: "native",
 			maxResults: 10,
 			minScore: 0.01,
 		}),

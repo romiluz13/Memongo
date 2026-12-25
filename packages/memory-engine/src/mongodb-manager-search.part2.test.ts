@@ -118,7 +118,6 @@ const {
 	proceduresCollection,
 	chunksCollection,
 	structuredMemCollection,
-	sessionChunksCollection,
 } = await import("./mongodb-schema.js")
 const { getLaneCoverage } = await import("./mongodb-lane-coverage.js")
 // M2 T6: raw-window candidates come from its $search aggregate.
@@ -961,127 +960,6 @@ describe("scope-safe cache writes", () => {
 			]),
 		)
 	})
-
-	it("never queries session_chunks unless the lane is explicitly enabled", async () => {
-		// The session_chunks lane is written only by benchmark ingest, so for a
-		// real user it is an empty collection whose results the scorer then
-		// boosts 1.24x. A query-shape regex must not be able to enable it.
-		const previousMode = process.env.MEMONGO_SESSION_EVIDENCE_MODE
-		delete process.env.MEMONGO_SESSION_EVIDENCE_MODE
-		try {
-			mocked(planRetrieval).mockReturnValue({
-				paths: ["hybrid"],
-				confidence: "high",
-				reasoning: "test session lane opt-in",
-			})
-			mocked(chunksCollection).mockReturnValue({
-				aggregate: vi.fn().mockReturnValue({
-					toArray: vi.fn().mockResolvedValue([]),
-				}),
-			} as never)
-			const sessionAggregate = vi.fn().mockReturnValue({
-				toArray: vi.fn().mockResolvedValue([]),
-			})
-			mocked(sessionChunksCollection).mockReturnValue({
-				aggregate: sessionAggregate,
-			} as never)
-
-			await searchV2(
-				fakeDb,
-				fakePrefix,
-				"any tips or recommendations for my espresso setup?",
-				"agent-1",
-				{
-					availablePaths: new Set(["hybrid"]),
-					searchOptions: {
-						scope: "agent",
-						scopeRef: "agent:agent-1",
-						capabilities: {
-							vectorSearch: false,
-							textSearch: true,
-							rankFusion: false,
-							storedSource: false,
-							vectorIndexMethod: false,
-							scoreFusion: false,
-						},
-						fusionMethod: "rankFusion",
-						embeddingMode: "automated",
-					},
-				},
-			)
-
-			expect(sessionAggregate).not.toHaveBeenCalled()
-		} finally {
-			if (previousMode === undefined) {
-				delete process.env.MEMONGO_SESSION_EVIDENCE_MODE
-			} else {
-				process.env.MEMONGO_SESSION_EVIDENCE_MODE = previousMode
-			}
-		}
-	})
-
-	it("filters session_chunks by scope and scopeRef even for agent scope", async () => {
-		const previousMode = process.env.MEMONGO_SESSION_EVIDENCE_MODE
-		process.env.MEMONGO_SESSION_EVIDENCE_MODE = "B"
-		try {
-			mocked(planRetrieval).mockReturnValue({
-				paths: ["hybrid"],
-				confidence: "high",
-				reasoning: "test session chunk isolation",
-			})
-			mocked(chunksCollection).mockReturnValue({
-				aggregate: vi.fn().mockReturnValue({
-					toArray: vi.fn().mockResolvedValue([]),
-				}),
-			} as never)
-			const sessionAggregate = vi.fn().mockReturnValue({
-				toArray: vi.fn().mockResolvedValue([]),
-			})
-			mocked(sessionChunksCollection).mockReturnValue({
-				aggregate: sessionAggregate,
-			} as never)
-
-			await searchV2(fakeDb, fakePrefix, "agent scoped answer", "agent-1", {
-				availablePaths: new Set(["hybrid"]),
-				searchOptions: {
-					scope: "agent",
-					scopeRef: "agent:agent-1",
-					capabilities: {
-						vectorSearch: false,
-						textSearch: true,
-						rankFusion: false,
-						storedSource: false,
-						vectorIndexMethod: false,
-						scoreFusion: false,
-					},
-					fusionMethod: "rankFusion",
-					embeddingMode: "automated",
-				},
-			})
-
-			expect(sessionAggregate).toHaveBeenCalled()
-			const pipeline = sessionAggregate.mock.calls
-				.map((call) => call[0] as Record<string, any>[])
-				.find((candidate) => candidate[0]?.$rankFusion)
-			expect(pipeline).toBeDefined()
-			expect(
-				pipeline?.[0]?.$rankFusion?.input?.pipelines?.text?.[0]?.$search
-					?.compound?.filter,
-			).toEqual(
-				expect.arrayContaining([
-					{ equals: { path: "agentId", value: "agent-1" } },
-					{ equals: { path: "scope", value: "agent" } },
-					{ equals: { path: "scopeRef", value: "agent:agent-1" } },
-				]),
-			)
-		} finally {
-			if (previousMode === undefined) {
-				delete process.env.MEMONGO_SESSION_EVIDENCE_MODE
-			} else {
-				process.env.MEMONGO_SESSION_EVIDENCE_MODE = previousMode
-			}
-		}
-	})
 })
 
 describe("searchV2 lane latency instrumentation", () => {
@@ -1118,56 +996,6 @@ describe("searchV2 lane latency instrumentation", () => {
 		expect(
 			result.metadata.latencyByPath?.["raw-window"],
 		).toBeGreaterThanOrEqual(0)
-	})
-
-	it("records a latency sample for each enabled hybrid sub-lane, with the bridge folded into the chunks lane", async () => {
-		const previousSessionMode = process.env.MEMONGO_SESSION_EVIDENCE_MODE
-		process.env.MEMONGO_SESSION_EVIDENCE_MODE = "B"
-		try {
-			mocked(planRetrieval).mockReturnValue({
-				paths: ["hybrid"],
-				confidence: "high",
-				reasoning: "hybrid sub-lane latency probe",
-			})
-			const emptyAggregate = () =>
-				({
-					aggregate: vi.fn().mockReturnValue({
-						toArray: vi.fn().mockResolvedValue([]),
-					}),
-				}) as never
-			mocked(chunksCollection).mockReturnValue(emptyAggregate())
-			mocked(sessionChunksCollection).mockReturnValue(emptyAggregate())
-
-			const result = await searchV2(fakeDb, fakePrefix, "espresso", "agent-1", {
-				availablePaths: new Set(["hybrid"]),
-				searchOptions: {
-					scope: "agent",
-					scopeRef: "agent:agent-1",
-					bridgeFilter: { agentId: "agent-1", source: { $in: ["files"] } },
-					capabilities: {
-						vectorSearch: false,
-						textSearch: true,
-						rankFusion: false,
-						storedSource: false,
-						vectorIndexMethod: false,
-						scoreFusion: false,
-					},
-					fusionMethod: "rankFusion",
-					embeddingMode: "automated",
-				},
-			})
-
-			const laneKeys = Object.keys(result.metadata.latencyByPath ?? {})
-			expect(laneKeys).toContain("hybrid:chunks")
-			expect(laneKeys).not.toContain("hybrid:bridge")
-			expect(laneKeys).toContain("hybrid:session_chunks")
-		} finally {
-			if (previousSessionMode === undefined) {
-				delete process.env.MEMONGO_SESSION_EVIDENCE_MODE
-			} else {
-				process.env.MEMONGO_SESSION_EVIDENCE_MODE = previousSessionMode
-			}
-		}
 	})
 
 	it("search() hands the lane breakdown to the caller's onLaneLatency sink", async () => {
@@ -2198,67 +2026,6 @@ describe("searchV2 resolved time range and chunk identity guards (RET-02/RET-06)
 			$gte: RANGE_START,
 			$lte: questionDate,
 		})
-	})
-
-	it("arms the Option B session-evidence lane timestamp guard (RET-02)", async () => {
-		const previousMode = process.env.MEMONGO_SESSION_EVIDENCE_MODE
-		process.env.MEMONGO_SESSION_EVIDENCE_MODE = "B"
-		try {
-			mocked(planRetrieval).mockReturnValue({
-				paths: ["hybrid"],
-				confidence: "high",
-				reasoning: "session lane probe",
-			})
-			mocked(chunksCollection).mockReturnValue({
-				aggregate: vi.fn().mockReturnValue({
-					toArray: vi.fn().mockResolvedValue([]),
-				}),
-			} as never)
-			const sessionAggregate = vi.fn().mockReturnValue({
-				toArray: vi.fn().mockResolvedValue([]),
-			})
-			mocked(sessionChunksCollection).mockReturnValue({
-				aggregate: sessionAggregate,
-			} as never)
-
-			await searchWithRange({
-				timeRange: { start: RANGE_START, end: RANGE_END },
-				capabilities: {
-					vectorSearch: true,
-					textSearch: false,
-					scoreFusion: false,
-					rankFusion: false,
-					storedSource: false,
-					vectorIndexMethod: false,
-				},
-				searchConfig: { hybridMode: "vector-only" },
-			})
-
-			expect(sessionAggregate).toHaveBeenCalled()
-			const pipelines = sessionAggregate.mock.calls.map(
-				(call) => call[0] as Document[],
-			)
-			const vectorPipeline = pipelines.find(
-				(candidate) => candidate[0]?.$vectorSearch,
-			)
-			expect(vectorPipeline).toBeDefined()
-			const filter = vectorPipeline?.[0]?.$vectorSearch?.filter
-			expect(filter.agentId).toBe("agent-1")
-			expect(filter.scope).toBe("agent")
-			expect(filter.scopeRef).toBe("agent:agent-1")
-			// Occurrence-time guard on session evidence docs (first user
-			// turn time), same explicit-range semantics as the chunk lanes.
-			expect(filter.timestamp).toEqual({
-				$gte: RANGE_START,
-				$lte: RANGE_END,
-			})
-		} finally {
-			if (previousMode === undefined) {
-				delete process.env.MEMONGO_SESSION_EVIDENCE_MODE
-			} else {
-				process.env.MEMONGO_SESSION_EVIDENCE_MODE = previousMode
-			}
-		}
 	})
 })
 

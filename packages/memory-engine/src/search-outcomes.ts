@@ -16,7 +16,6 @@ export type SearchLane =
 	| "kb"
 	| "hybrid"
 	| "hybrid:chunks"
-	| "hybrid:session_chunks"
 	| "conversation-evidence"
 	| "temporal-coverage"
 	| "round-partner"

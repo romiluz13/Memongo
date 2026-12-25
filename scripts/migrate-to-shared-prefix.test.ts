@@ -845,9 +845,9 @@ describe("discoverSources vs the real schema initializer", () => {
 	it("discovers every collection the real initializer creates, for every agent", async () => {
 		const bases = await recordInitializerBases()
 		// Drift tripwire (see the describe header): today's initializer
-		// creates 28 plain collections + 2 ordinary diagnostics (W13
+		// creates 27 plain collections + 2 ordinary diagnostics (W13
 		// routes fresh diagnostic sinks to ordinary collections).
-		expect(bases).toHaveLength(30)
+		expect(bases).toHaveLength(29)
 		const agents = ["alice", "bob"]
 		const names = bases.flatMap((base) => [
 			...agents.map((agent) => `probe_${agent}_${base}`),

@@ -210,16 +210,6 @@ export {
 	type CapabilityGateContext,
 } from "./mongodb-capability-registry.js"
 export {
-	resolveSessionEvidenceMode,
-	buildSessionEvidenceDocuments,
-	truncateAtSentenceBoundary,
-	writeSessionEvidenceOptionA,
-	writeSessionEvidenceOptionB,
-	extractSessionIdFromCanonicalId,
-	type SessionEvidenceMode,
-	type SessionEvidenceDocument,
-} from "./mongodb-session-evidence.js"
-export {
 	resolveEnrichmentProvider,
 	createHttpProvider,
 	extractSessionEnrichment,

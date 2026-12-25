@@ -187,7 +187,6 @@ describe("benchmark artifacts and errors under synthetic credentials", () => {
 			runId: `run-${label}`,
 			configuration: ops.snapshotBenchmarkRunConfiguration({
 				executionProfile: "shipped",
-				retrievalLane: "native",
 				maxResults: 10,
 				minScore: 0.01,
 			}),
@@ -287,7 +286,6 @@ describe("benchmark artifacts and errors under synthetic credentials", () => {
 				retrievalUnit: "session",
 				configurationHash: runContext.configurationHash,
 				executionProfile: runContext.configuration.executionProfile,
-				retrievalLane: runContext.configuration.retrievalLane,
 				maxResults: runContext.configuration.maxResults,
 				minScore: runContext.configuration.minScore,
 				settings: { ...runContext.configuration.settings },

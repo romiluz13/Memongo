@@ -32,13 +32,11 @@ import {
 	assertBenchmarkRunConfiguration,
 	collectBenchmarkTenantStorage,
 	resolveDatasetSha256,
-	resolveBenchmarkRetrievalLane,
 	resolveBenchmarkExecutionProfile,
 	percentile50And95,
 } from "./benchmark-parity-envelope.js"
 import type {
 	BenchmarkExecutionProfile,
-	BenchmarkRetrievalLane,
 	BenchmarkRunContext,
 	BenchmarkRunConfiguration,
 } from "./benchmark-parity-envelope.js"
@@ -129,18 +127,7 @@ import {
 	summarizeBenchmarkCases,
 	type RelevanceBenchmarkResult,
 } from "./benchmark-relevance.js"
-import {
-	chunksCollection,
-	sessionChunksCollection,
-} from "../../packages/memory-engine/src/mongodb-schema.js"
-import { resolveScopeRef } from "../../packages/memory-engine/src/mongodb-scope.js"
 import { isBenchmarkStrictMode } from "../../packages/memory-engine/src/mongodb-search-ranking.js"
-import {
-	resolveSessionEvidenceMode,
-	resolveSessionEvidenceExpiresAt,
-	writeSessionEvidenceOptionA,
-	writeSessionEvidenceOptionB,
-} from "../../packages/memory-engine/src/mongodb-session-evidence.js"
 import type {
 	BenchmarkE2eQaEnvelope,
 	BenchmarkQualityThresholds,
@@ -370,7 +357,6 @@ export class MongoDBManagerBenchmarkOps {
 			version: string | null
 			stage: "post-fusion" | "pre-fusion" | "none"
 		}
-		retrievalLane?: BenchmarkRetrievalLane
 		qualityThresholds?: BenchmarkQualityThresholds
 		/**
 		 * #70: real outcome of the conversation-recall regression suite executed
@@ -418,14 +404,6 @@ export class MongoDBManagerBenchmarkOps {
 					datasetSha256,
 				})
 			: undefined
-		const retrievalLane = resolveBenchmarkRetrievalLane(
-			params?.retrievalLane ?? process.env.MEMONGO_BENCHMARK_RETRIEVAL_LANE,
-		)
-		if (qualityThresholds && retrievalLane !== "native") {
-			throw new Error(
-				"publication quality contracts require the shipped native retrieval lane",
-			)
-		}
 		if (qualityThresholds && maxResults < 50) {
 			throw new Error(
 				"publication quality contracts require maxResults >= 50 so @50 metrics use a complete candidate budget",
@@ -440,12 +418,10 @@ export class MongoDBManagerBenchmarkOps {
 		}
 		const executionProfile = resolveBenchmarkExecutionProfile({
 			requested: params?.executionProfile,
-			retrievalLane,
 			hasQualityContract: Boolean(qualityThresholds),
 		})
 		const runConfiguration = this.snapshotBenchmarkRunConfiguration({
 			executionProfile,
-			retrievalLane,
 			maxResults,
 			minScore,
 			qualityContractId: qualityThresholds?.contractId,
@@ -484,7 +460,6 @@ export class MongoDBManagerBenchmarkOps {
 			const parity = await this.buildBenchmarkParityBundle({
 				datasetPath: resolvedDatasetPath,
 				datasetKind: legacy.result.datasetKind,
-				retrievalLane,
 				datasetSha256Override: params?.datasetSha256,
 				latencySamples: legacy.latencySamples,
 				runContext,
@@ -528,7 +503,6 @@ export class MongoDBManagerBenchmarkOps {
 			const parity = await this.buildBenchmarkParityBundle({
 				datasetPath: resolvedDatasetPath,
 				datasetKind: legacy.result.datasetKind,
-				retrievalLane,
 				datasetSha256Override: params?.datasetSha256,
 				latencySamples: legacy.latencySamples,
 				runContext,
@@ -573,7 +547,6 @@ export class MongoDBManagerBenchmarkOps {
 			datasetVersion,
 			maxResults,
 			minScore,
-			retrievalLane,
 			executionProfile,
 			publicationRun: Boolean(qualityThresholds),
 			checkpointPath,
@@ -586,7 +559,6 @@ export class MongoDBManagerBenchmarkOps {
 		const parity = await this.buildBenchmarkParityBundle({
 			datasetPath: resolvedDatasetPath,
 			datasetKind: scenario.result.datasetKind,
-			retrievalLane,
 			datasetSha256Override: params?.datasetSha256,
 			latencySamples: scenario.latencySamples,
 			runContext,
@@ -622,7 +594,6 @@ export class MongoDBManagerBenchmarkOps {
 	async buildBenchmarkParityBundle(params: {
 		datasetPath: string
 		datasetKind?: MemoryBenchmarkDatasetKind | "legacy-query"
-		retrievalLane?: BenchmarkRetrievalLane
 		datasetSha256Override?: string
 		latencySamples: number[]
 		runContext: BenchmarkRunContext
@@ -636,7 +607,6 @@ export class MongoDBManagerBenchmarkOps {
 		cost: import("../../packages/memory-engine/src/types.js").BenchmarkCostAccounting
 	}> {
 		const mongoCfg = this.host.config.mongodb!
-		const retrievalLane = params.retrievalLane ?? "native"
 		const qualityContractId =
 			typeof params.runContext.configuration.settings.qualityContractId ===
 			"string"
@@ -651,7 +621,6 @@ export class MongoDBManagerBenchmarkOps {
 			params.runContext,
 			this.snapshotBenchmarkRunConfiguration({
 				executionProfile: params.runContext.configuration.executionProfile,
-				retrievalLane: params.runContext.configuration.retrievalLane,
 				maxResults: params.runContext.configuration.maxResults,
 				minScore: params.runContext.configuration.minScore,
 				qualityContractId,
@@ -660,16 +629,12 @@ export class MongoDBManagerBenchmarkOps {
 		)
 		return await projectBenchmarkParityFields({
 			db: this.host.db,
-			collectionName:
-				retrievalLane === "raw-session"
-					? `${this.host.prefix}session_chunks`
-					: `${this.host.prefix}events`,
+			collectionName: `${this.host.prefix}events`,
 			collectionNames: BENCHMARK_SCENARIO_COLLECTION_SUFFIXES.map(
 				(suffix) => `${this.host.prefix}${suffix}`,
 			),
 			datasetPath: params.datasetPath,
 			datasetKind: params.datasetKind,
-			retrievalLane,
 			datasetSha256Override: params.datasetSha256Override,
 			mongoEmbeddingConfig: {
 				numDimensions: mongoCfg.numDimensions,
@@ -814,7 +779,6 @@ export class MongoDBManagerBenchmarkOps {
 		datasetVersion: string
 		maxResults: number
 		minScore: number
-		retrievalLane?: BenchmarkRetrievalLane
 		executionProfile?: "shipped" | "diagnostic"
 		publicationRun?: boolean
 		checkpointPath?: string
@@ -836,12 +800,13 @@ export class MongoDBManagerBenchmarkOps {
 		storage: BenchmarkTenantStorageMeasurement
 	}> {
 		const scenarios = params.dataset.scenarios ?? []
-		const normalizedConversations = scenarios.map((scenario) =>
+		// Rejects a malformed turn timestamp before anything is ingested.
+		for (const scenario of scenarios) {
 			normalizeBenchmarkConversationTimestamps(
 				scenario.conversations,
 				params.dataset.datasetKind,
-			),
-		)
+			)
+		}
 		const questionDates = new WeakMap<object, Date>()
 		for (const [index, scenario] of scenarios.entries())
 			for (const evaluation of scenario.evaluations) {
@@ -912,7 +877,6 @@ export class MongoDBManagerBenchmarkOps {
 		if (armRuns) {
 			assertArmsRunnable({
 				datasetKind: params.dataset.datasetKind,
-				retrievalLane: params.retrievalLane,
 				scenarios,
 			})
 			const setup = resolveJudgedAnswerSetup(process.env)
@@ -941,7 +905,6 @@ export class MongoDBManagerBenchmarkOps {
 			BenchmarkScenarioCleanupReport["scenarios"][number]
 		>()
 		const runToken = randomUUID().slice(0, 8)
-		const rawSessionLane = params.retrievalLane === "raw-session"
 		// C-039: QA material for LLM-judged answer accuracy, captured from the
 		// pass-0 (gate) retrieval loop — the same results the published
 		// retrieval metrics are computed from, so the answer half and the
@@ -1305,7 +1268,6 @@ export class MongoDBManagerBenchmarkOps {
 					totalScenarios: scenarios.length,
 					conversations: scenario.conversations.length,
 					evaluations: scenario.evaluations.length,
-					retrievalLane: params.retrievalLane ?? "native",
 				})
 				if (scenario.conversations.length > 0) {
 					const scenarioAgentId = `benchmark-${this.host.agentId}-${runToken}-${createHash("sha256").update(`${index}:${scenario.scenarioId}`).digest("hex").slice(0, 12)}`
@@ -1380,156 +1342,11 @@ export class MongoDBManagerBenchmarkOps {
 						() => this.listBenchmarkEventEvidence(scenarioManager.agentId),
 					)
 
-					// Session evidence: create session-level documents for retrieval
-					const sessionEvidenceMode = resolveSessionEvidenceMode(
-						process.env.MEMONGO_SESSION_EVIDENCE_MODE,
-					)
-					const effectiveSessionEvidenceMode =
-						params.executionProfile === "shipped"
-							? "none"
-							: rawSessionLane
-								? "B"
-								: sessionEvidenceMode
-					let sessionEvidenceDocsWritten = 0
-					let sessionEventCount = 0
-					if (effectiveSessionEvidenceMode !== "none") {
-						try {
-							// Invert eventId->sessionId to sessionId->[eventIds]
-							const sessionEventMap = new Map<string, string[]>()
-							for (const [eventId, sessionId] of eventEvidence.sessionIds) {
-								const existing = sessionEventMap.get(sessionId)
-								if (existing) {
-									existing.push(eventId)
-								} else {
-									sessionEventMap.set(sessionId, [eventId])
-								}
-							}
-							sessionEventCount = sessionEventMap.size
-							const scopeRef = resolveScopeRef({
-								scope: "agent",
-								agentId: scenarioManager.agentId,
-							})
-							// C-005: session-evidence docs embed their source
-							// events, so they inherit the latest source-event
-							// expiry and expire with them (TTL index + read
-							// guard). Sessions with a never-expiring event stay
-							// permanent.
-							const sessionExpiresAt = await resolveSessionEvidenceExpiresAt({
-								db: this.host.db,
-								prefix: this.host.prefix,
-								agentId: scenarioManager.agentId,
-								scope: "agent",
-								scopeRef,
-								sessionEventMap,
-							})
-
-							if (effectiveSessionEvidenceMode === "A") {
-								await writeSessionEvidenceOptionA({
-									chunksCollection: chunksCollection(
-										this.host.db,
-										this.host.prefix,
-									),
-									conversations: normalizedConversations[index],
-									agentId: scenarioManager.agentId,
-									scope: "agent",
-									scopeRef,
-									eventIds: sessionEventMap,
-									sessionExpiresAt,
-								})
-							} else if (effectiveSessionEvidenceMode === "B") {
-								sessionEvidenceDocsWritten = await writeSessionEvidenceOptionB({
-									sessionChunksCollection: sessionChunksCollection(
-										this.host.db,
-										this.host.prefix,
-									),
-									conversations: normalizedConversations[index],
-									agentId: scenarioManager.agentId,
-									scope: "agent",
-									scopeRef,
-									eventIds: sessionEventMap,
-									sessionExpiresAt,
-								})
-							}
-						} catch (err) {
-							log.warn("benchmark evidence creation failed", {
-								sessionMode: effectiveSessionEvidenceMode,
-								scenarioId: scenario.scenarioId,
-								error: err instanceof Error ? err.message : String(err),
-							})
-							if (isBenchmarkStrictMode()) {
-								const message = err instanceof Error ? err.message : String(err)
-								throw new Error(
-									`benchmark evidence creation failed in strict mode: scenario=${scenario.scenarioId}: ${message}`,
-								)
-							}
-						}
-						// Allow auto-embed to index enrichment docs before evaluation.
-						// MongoDB auto-embed is eventually consistent — mongot processes
-						// docs async via change streams + Voyage API. Empirically 5-15s
-						// for ~40 docs on Atlas Local. Fixed delay + write queue settle.
-						await this.settleBenchmarkScenarioManager(scenarioManager)
-						const [chunkEvidenceCount, sessionEvidenceCount] =
-							await Promise.all([
-								chunksCollection(this.host.db, this.host.prefix).countDocuments(
-									{
-										agentId: scenarioManager.agentId,
-										source: "session-evidence",
-									},
-								),
-								sessionChunksCollection(
-									this.host.db,
-									this.host.prefix,
-								).countDocuments({
-									agentId: scenarioManager.agentId,
-									source: "session-evidence",
-								}),
-							])
-						const evidenceCount = chunkEvidenceCount + sessionEvidenceCount
-						if (rawSessionLane) {
-							const nonAbstentionEvaluations = scenario.evaluations.filter(
-								(evaluation) => !evaluation.abstention,
-							).length
-							if (
-								nonAbstentionEvaluations > 0 &&
-								sessionEvidenceDocsWritten === 0
-							) {
-								throw new Error(
-									`raw-session benchmark evidence creation produced zero session documents: scenario=${scenario.scenarioId} agentId=${scenarioManager.agentId} conversations=${scenario.conversations.length} nonAbstentionEvaluations=${nonAbstentionEvaluations}`,
-								)
-							}
-							if (sessionEvidenceCount < sessionEvidenceDocsWritten) {
-								throw new Error(
-									`raw-session benchmark session_chunks persistence mismatch: scenario=${scenario.scenarioId} agentId=${scenarioManager.agentId} written=${sessionEvidenceDocsWritten} persisted=${sessionEvidenceCount}`,
-								)
-							}
-							log.info("raw-session benchmark evidence ready", {
-								scenarioId: scenario.scenarioId,
-								agentId: scenarioManager.agentId,
-								writtenSessionDocs: sessionEvidenceDocsWritten,
-								persistedSessionDocs: sessionEvidenceCount,
-								sessionEventCount,
-								nonAbstentionEvaluations,
-							})
-						}
-						if (chunkEvidenceCount > 0 && !rawSessionLane) {
-							const settleMs =
-								Number(process.env.MEMONGO_EVIDENCE_SETTLE_MS) || 15_000
-							log.info(
-								`waiting ${settleMs}ms for auto-embed convergence (${chunkEvidenceCount} chunk evidence docs)`,
-								{
-									scenarioId: scenario.scenarioId,
-									evidenceCount: chunkEvidenceCount,
-								},
-							)
-							await new Promise((r) => setTimeout(r, settleMs))
-						}
-					}
 					await runForegroundRead(
 						`search convergence for ${scenario.scenarioId}`,
 						() =>
 							this.waitForBenchmarkSearchConvergence({
 								agentId: scenarioManager.agentId,
-								retrievalLane: params.retrievalLane,
 							}),
 					)
 				} else {
@@ -1568,55 +1385,44 @@ export class MongoDBManagerBenchmarkOps {
 								let latencyByLane: Record<string, number> | undefined
 								let roundPartnerRequested = false
 
-								if (rawSessionLane) {
-									results = await runForegroundRead(
-										`raw-session search for ${evaluation.caseId}`,
-										() =>
-											scenarioOps.searchBenchmarkRawSession(evaluation.query, {
-												maxResults: params.maxResults,
-												minScore: params.minScore,
-											}),
-									)
-								} else {
-									const relevanceScope =
-										evaluation.sourceScope &&
-										scenarioManager.relevance &&
-										evaluation.sourceScope !== "all"
-											? evaluation.sourceScope
-											: undefined
-									roundPartnerRequested =
-										!relevanceScope && isReaderBudgetProtocol(qaProtocol)
-									results = relevanceScope
-										? (
-												await runForegroundRead(
-													`relevance search for ${evaluation.caseId}`,
-													() =>
-														scenarioManager.relevanceExplain({
-															query: evaluation.query,
-															sourceScope: relevanceScope,
-															maxResults: params.maxResults,
-															minScore: params.minScore,
-															deep: false,
-															questionDate: searchableQuestionDate,
-														}),
-												)
-											).results
-										: await runForegroundRead(
-												`search for ${evaluation.caseId}`,
+								const relevanceScope =
+									evaluation.sourceScope &&
+									scenarioManager.relevance &&
+									evaluation.sourceScope !== "all"
+										? evaluation.sourceScope
+										: undefined
+								roundPartnerRequested =
+									!relevanceScope && isReaderBudgetProtocol(qaProtocol)
+								results = relevanceScope
+									? (
+											await runForegroundRead(
+												`relevance search for ${evaluation.caseId}`,
 												() =>
-													scenarioManager.search(evaluation.query, {
+													scenarioManager.relevanceExplain({
+														query: evaluation.query,
+														sourceScope: relevanceScope,
 														maxResults: params.maxResults,
 														minScore: params.minScore,
+														deep: false,
 														questionDate: searchableQuestionDate,
-														onLaneLatency: (lanes) => {
-															latencyByLane = lanes
-														},
-														...(roundPartnerRequested
-															? { includeRoundPartner: true }
-															: {}),
 													}),
 											)
-								}
+										).results
+									: await runForegroundRead(
+											`search for ${evaluation.caseId}`,
+											() =>
+												scenarioManager.search(evaluation.query, {
+													maxResults: params.maxResults,
+													minScore: params.minScore,
+													questionDate: searchableQuestionDate,
+													onLaneLatency: (lanes) => {
+														latencyByLane = lanes
+													},
+													...(roundPartnerRequested
+														? { includeRoundPartner: true }
+														: {}),
+												}),
+										)
 								passExecutions.push(
 									evaluateRankingCase({
 										caseId: evaluation.caseId,
@@ -1996,7 +1802,6 @@ export class MongoDBManagerBenchmarkOps {
 			summarizeBenchmarkExecutions({
 				datasetName: params.dataset.name,
 				datasetKind: params.dataset.datasetKind,
-				retrievalLane: params.retrievalLane,
 				scenarios: scenarios.length,
 				executions: passExecutions,
 				ingest,
@@ -2246,7 +2051,6 @@ export class MongoDBManagerBenchmarkOps {
 
 	snapshotBenchmarkRunConfiguration(params: {
 		executionProfile: "shipped" | "diagnostic"
-		retrievalLane: BenchmarkRetrievalLane
 		maxResults: number
 		minScore: number
 		qualityContractId?: string
@@ -2287,7 +2091,6 @@ export class MongoDBManagerBenchmarkOps {
 
 	async waitForBenchmarkSearchConvergence(params: {
 		agentId: string
-		retrievalLane?: BenchmarkRetrievalLane
 		scope?: MemoryScope
 		scopeRef?: string
 		sessionId?: string
@@ -2296,7 +2099,6 @@ export class MongoDBManagerBenchmarkOps {
 	}
 
 	async waitForBenchmarkSearchReadiness(params?: {
-		retrievalLane?: BenchmarkRetrievalLane
 		scope?: MemoryScope
 		scopeRef?: string
 		sessionId?: string
@@ -2450,15 +2252,5 @@ export class MongoDBManagerBenchmarkOps {
 
 	async buildBenchmarkDatasetVersion(datasetPath: string): Promise<string> {
 		return this.scenario.buildBenchmarkDatasetVersion(datasetPath)
-	}
-
-	async searchBenchmarkRawSession(
-		query: string,
-		opts: {
-			maxResults: number
-			minScore: number
-		},
-	): Promise<MemorySearchResult[]> {
-		return this.scenario.searchBenchmarkRawSession(query, opts)
 	}
 }

@@ -48,7 +48,6 @@ function produce(env: Record<string, string>) {
 			host as never,
 		).snapshotBenchmarkRunConfiguration({
 			executionProfile: "shipped",
-			retrievalLane: "native",
 			maxResults: 10,
 			minScore: 0.01,
 		})

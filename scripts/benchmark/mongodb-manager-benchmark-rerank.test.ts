@@ -4,10 +4,7 @@ import type { Db } from "mongodb"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { resolveMemoryBackendConfig } from "../../packages/memory-engine/src/backend-config.js"
 import type { MongoDBManagerHost } from "../../packages/memory-engine/src/mongodb-manager-host.js"
-import {
-	createBenchmarkRunContext,
-	type BenchmarkRetrievalLane,
-} from "./benchmark-parity-envelope.js"
+import { createBenchmarkRunContext } from "./benchmark-parity-envelope.js"
 import { SYNTHETIC_FINGERPRINT_KEY } from "./benchmark-run-configuration.fixture.js"
 import { MongoDBManagerBenchmarkOps } from "./mongodb-manager-benchmark.js"
 
@@ -50,11 +47,10 @@ function setup() {
 	return { ops: new MongoDBManagerBenchmarkOps(host) }
 }
 
-async function project(lane: BenchmarkRetrievalLane) {
+async function project() {
 	const { ops } = setup()
 	const configuration = ops.snapshotBenchmarkRunConfiguration({
 		executionProfile: "shipped",
-		retrievalLane: lane,
 		maxResults: 50,
 		minScore: 0.01,
 	})
@@ -65,18 +61,14 @@ async function project(lane: BenchmarkRetrievalLane) {
 	return ops.buildBenchmarkParityBundle({
 		datasetPath: fileURLToPath(import.meta.url),
 		datasetKind: "longmemeval",
-		retrievalLane: lane,
 		latencySamples: [],
 		runContext,
 	})
 }
 
 describe("benchmark parity records that no reranker exists (M2)", () => {
-	it.each([
-		"native",
-		"raw-session",
-	] as const)("reports a disabled reranker with no model for the %s lane", async (lane) => {
-		const parity = await project(lane)
+	it("reports a disabled reranker with no model", async () => {
+		const parity = await project()
 		expect(parity.reranker).toEqual({
 			model: "none",
 			stage: "none",

@@ -2,12 +2,11 @@ import type { Db } from "mongodb"
 import {
 	collectStorageFootprint,
 	percentile50And95,
-	type BenchmarkRetrievalLane,
 	type BenchmarkRunContext,
 	resolveBenchmarkEmbeddingConfig,
 	resolveBenchmarkRerankerConfig,
 	resolveDatasetSha256,
-	resolveRetrievalUnit,
+	BENCHMARK_RETRIEVAL_UNIT,
 } from "./benchmark-parity-envelope.js"
 import type { BenchmarkExecutableIdentity } from "./benchmark-executable-identity.js"
 import type { BenchmarkReadinessSkip } from "./mongodb-manager-benchmark-scenario.js"
@@ -1022,7 +1021,6 @@ export async function projectBenchmarkParityFields(params: {
 	collectionNames?: string[]
 	datasetPath?: string
 	datasetKind?: MemoryBenchmarkDatasetKind | "legacy-query"
-	retrievalLane?: BenchmarkRetrievalLane
 	datasetSha256Override?: string
 	mongoEmbeddingConfig: {
 		numDimensions: number
@@ -1044,10 +1042,7 @@ export async function projectBenchmarkParityFields(params: {
 		datasetPath: params.datasetPath,
 		override: params.datasetSha256Override,
 	})
-	const retrievalUnit = resolveRetrievalUnit(
-		params.datasetKind,
-		params.retrievalLane,
-	)
+	const retrievalUnit = BENCHMARK_RETRIEVAL_UNIT
 	const embedding = resolveBenchmarkEmbeddingConfig(params.mongoEmbeddingConfig)
 	const reranker = resolveBenchmarkRerankerConfig()
 	const storage = await collectStorageFootprint({
@@ -1064,7 +1059,6 @@ export async function projectBenchmarkParityFields(params: {
 			retrievalUnit,
 			configurationHash: params.runContext.configurationHash,
 			executionProfile: params.runContext.configuration.executionProfile,
-			retrievalLane: params.runContext.configuration.retrievalLane,
 			maxResults: params.runContext.configuration.maxResults,
 			minScore: params.runContext.configuration.minScore,
 			settings: { ...params.runContext.configuration.settings },
@@ -1185,13 +1179,6 @@ function inferCandidateLane(result: MemorySearchResult): string {
 	if (result.path.startsWith("relation:")) return "graph"
 	if (result.path.startsWith("procedure:")) return "procedural"
 	if (result.path.startsWith("episode:")) return "episodic"
-	if (
-		result.path.startsWith("session-chunk/") ||
-		result.path.startsWith("session_chunks/") ||
-		result.canonicalId?.startsWith("session-chunk/")
-	) {
-		return "session-evidence"
-	}
 	if (result.source === "structured") return "structured"
 	if (result.source === "reference") return "reference"
 	return "conversation"
@@ -1714,7 +1701,6 @@ function averageOfficialRetrievalMetrics(
 function summarizeOfficialMetrics(
 	datasetKind: MemoryBenchmarkDatasetKind | "legacy-query" | undefined,
 	executions: BenchmarkCaseExecution[],
-	retrievalLane: BenchmarkRetrievalLane = "native",
 ): MemoryBenchmarkOfficialMetrics | undefined {
 	if (datasetKind === "longmemeval") {
 		const longMemEvalExecutions = executions.filter(
@@ -1747,15 +1733,9 @@ function summarizeOfficialMetrics(
 			longMemEval: {
 				evaluator: {
 					...LONGMEMEVAL_EVALUATOR_SOURCE,
-					candidateProjection:
-						retrievalLane === "raw-session"
-							? "one-session-document-one-label"
-							: "native-source-attribution-flattened",
-					// Both lanes are canonical: raw-session candidates ARE dataset
-					// documents, and the native lane expands each memory's dataset
-					// attribution one label per rank slot (see
-					// projectCanonicalRankedGroups). Publication additionally requires
-					// the native lane — the shipped pipeline — via the parity envelope.
+					candidateProjection: "native-source-attribution-flattened",
+					// Each memory's dataset attribution expands one label per rank
+					// slot (see projectCanonicalRankedGroups).
 					comparability: "canonical",
 				},
 				totalCases: longMemEvalExecutions.length,
@@ -2029,7 +2009,6 @@ export function buildCaseDiagnostics(params: {
 export function summarizeBenchmarkExecutions(params: {
 	datasetName?: string
 	datasetKind?: MemoryBenchmarkDatasetKind | "legacy-query"
-	retrievalLane?: BenchmarkRetrievalLane
 	scenarios?: number
 	executions: BenchmarkCaseExecution[]
 	ingest?: BenchmarkSummary["ingest"]
@@ -2042,7 +2021,6 @@ export function summarizeBenchmarkExecutions(params: {
 	const officialMetrics = summarizeOfficialMetrics(
 		params.datasetKind,
 		executions,
-		params.retrievalLane,
 	)
 	const execution: MemoryBenchmarkExecutionSummary = {
 		attemptedCases: executions.length,

@@ -35,7 +35,6 @@ import {
 	findExactProcedureMatches,
 	searchProcedures,
 } from "./mongodb-procedures.js"
-import { resolveSessionEvidenceMode } from "./mongodb-session-evidence.js"
 import { INDEX_AUTOEMBED_MODEL } from "./mongodb-schema-search-definitions.js"
 import {
 	planRetrieval,
@@ -50,14 +49,12 @@ import {
 	kbChunksCollection,
 	proceduresCollection,
 	structuredMemCollection,
-	sessionChunksCollection,
 } from "./mongodb-schema.js"
 import { sharedKBScopeRef, resolveScopeIdentity } from "./mongodb-scope.js"
 import { mongoSearch, vectorSearch } from "./mongodb-search.js"
 import {
 	findCompletedSearchRetrieval,
 	getSearchBudgetSnapshot,
-	grantOptInSearchEmbed,
 	hasActiveSearchBudget,
 	isSearchBudgetAdmitted,
 	markSearchBudgetAdmitted,
@@ -72,7 +69,6 @@ import {
 	tryReserveSearchBudget,
 } from "./mongodb-search-budget.js"
 import {
-	addSearchCosts,
 	conversationEvidenceLaneCost,
 	episodicLaneCost,
 	GRAPH_LANE_MAX_LOOKUPS,
@@ -128,7 +124,6 @@ import {
 	normalizeStructuredSalience,
 	normalizeStructuredState,
 	searchResultIdentityKey,
-	stripSessionSummaryTurnProvenance,
 } from "./mongodb-search-ranking.js"
 import {
 	attachRoundPartners,
@@ -561,13 +556,7 @@ async function searchV2WithBudget(
 			scope,
 			agentId,
 		})
-		const sessionMode = resolveSessionEvidenceMode(
-			process.env.MEMONGO_SESSION_EVIDENCE_MODE,
-		)
 		const chunkSources = ["conversation", "sessions"]
-		if (sessionMode === "A") {
-			chunkSources.push("session-evidence")
-		}
 		// B14: one reference clock per request. Benchmarks stamp
 		// searchOptions.questionDate so fixed-clock ranking is deterministic;
 		// live traffic falls back to the wall clock. Every relative-time
@@ -1424,96 +1413,6 @@ async function searchV2WithBudget(
 							),
 						),
 					)
-					// Option B: parallel search on session_chunks collection (vector +
-					// text hybrid). Strictly opt-in: only benchmark ingest writes this
-					// collection, so for a real user it is empty. No query-shape
-					// heuristic may enable it.
-					const sessionMode = resolveSessionEvidenceMode(
-						process.env.MEMONGO_SESSION_EVIDENCE_MODE,
-					)
-					if (
-						sessionMode === "B" &&
-						(capabilities.vectorSearch || capabilities.textSearch)
-					) {
-						const requestedMaxResults = context.maxResults ?? 10
-						const sessionEvidenceMaxResults = Math.max(
-							requestedMaxResults,
-							requestedMaxResults * 4,
-						)
-						const sessionFilter: Document = {
-							agentId,
-							scope,
-							scopeRef: agentScopeRef,
-							// C-005: hide expired session-evidence docs
-							// during the TTL sweep lag. The "missing
-							// field" arm uses $eq null (null equality
-							// matches missing fields under $match
-							// semantics). $vectorSearch filters do support
-							// $exists (MongoDB changelog, 06 Nov 2025); the
-							// null arm is kept deliberately since it also
-							// covers explicit nulls.
-							$or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
-							// RET-02 (wave 3b): occurrence-time guard for
-							// the session-evidence lane — same
-							// explicit-range semantics as the chunk
-							// lanes. `timestamp` (first user turn time)
-							// is declared as a filter path on
-							// session_chunks_vector.
-							...(explicitTimeRange
-								? {
-										timestamp: {
-											$gte: explicitTimeRange.start,
-											$lte: explicitTimeRange.end,
-										},
-									}
-								: {}),
-						}
-						searches.push(
-							timeLane("hybrid:session_chunks", () =>
-								runLane("hybrid:session_chunks", (onTierOutcome) =>
-									hybridMode === "vector-only"
-										? vectorSearch(sessionChunksCollection(db, prefix), null, {
-												maxResults: sessionEvidenceMaxResults,
-												minScore,
-												numCandidates,
-												sessionKey: context.searchOptions?.sessionKey,
-												filter: sessionFilter,
-												indexName: `${prefix}session_chunks_vector`,
-												queryText: query,
-												embeddingMode,
-												queryEmbeddingModel,
-												onTierOutcome,
-											})
-										: mongoSearch(
-												sessionChunksCollection(db, prefix),
-												query,
-												null,
-												{
-													maxResults: sessionEvidenceMaxResults,
-													minScore,
-													numCandidates,
-													sessionKey: context.searchOptions?.sessionKey,
-													filter: sessionFilter,
-													fusionMethod,
-													vectorIndexName: `${prefix}session_chunks_vector`,
-													textIndexName: `${prefix}session_chunks_text`,
-													vectorWeight: 0.7,
-													textWeight: 0.3,
-													embeddingMode,
-													queryEmbeddingModel,
-													onTierOutcome,
-												},
-											),
-								),
-							),
-						)
-					} else {
-						notApplicable(
-							"hybrid:session_chunks",
-							"lane",
-							sessionMode === "B" ? "capability-absent" : "mode-disabled",
-						)
-					}
 					if (searches.length === 0) {
 						notApplicable("hybrid", "lane", "source-disabled")
 						break
@@ -1611,7 +1510,6 @@ async function searchV2WithBudget(
 		// asked for) reserve their cost-table estimate before anything
 		// optional starts, and run inside that reservation; optional work
 		// spends only the unreserved remainder.
-		const vectorOrText = capabilities.vectorSearch || capabilities.textSearch
 		// Each chunk-family read is ONE native aggregate (decision 18): one
 		// aggregation plus every embedded vector input. Chunk filters that cannot
 		// merge ride as a sibling input pair, so they add an embed, not an
@@ -1622,10 +1520,6 @@ async function searchV2WithBudget(
 		)
 			? 1
 			: 2
-		const hybridSubLaneInputs = [
-			chunkVectorInputs,
-			...(sessionMode === "B" && vectorOrText ? [1] : []),
-		]
 		const laneCost = (lane: SearchLane): SearchWorkCost => {
 			switch (lane) {
 				case "active-critical":
@@ -1644,13 +1538,12 @@ async function searchV2WithBudget(
 				case "kb":
 					return kbLaneCost({ embeddingMode })
 				case "hybrid":
-					return addSearchCosts(
-						...hybridSubLaneInputs.map((vectorInputs) =>
-							hybridMode === "vector-only"
-								? vectorLeafCost({ embeddingMode })
-								: nativeFusionCost({ embeddingMode, vectorInputs }),
-						),
-					)
+					return hybridMode === "vector-only"
+						? vectorLeafCost({ embeddingMode })
+						: nativeFusionCost({
+								embeddingMode,
+								vectorInputs: chunkVectorInputs,
+							})
 				case "conversation-evidence":
 					return conversationEvidenceLaneCost({ capabilities, embeddingMode })
 				case "raw-window":
@@ -1662,12 +1555,6 @@ async function searchV2WithBudget(
 				default:
 					return NO_SEARCH_COST
 			}
-		}
-		const hybridTurnLanes = pathsToExecute.includes("hybrid") && vectorOrText
-		for (const [lane, turnedOn] of [
-			["hybrid:session_chunks", hybridTurnLanes && sessionMode === "B"],
-		] as const) {
-			if (turnedOn) grantOptInSearchEmbed(lane)
 		}
 		const isCharged = (cost: SearchWorkCost): boolean =>
 			cost.aggregations > 0 || cost.embeds > 0
@@ -1716,7 +1603,6 @@ async function searchV2WithBudget(
 						fusionMethod,
 						hybridMode,
 						chunkSources,
-						sessionMode,
 					},
 				},
 				clockRelative: {
@@ -2095,7 +1981,7 @@ async function searchV2WithBudget(
 							deduplicateSearchResults([
 								...conversationEvidenceResults,
 								...temporalEventResults,
-								...stripSessionSummaryTurnProvenance(ordered),
+								...ordered,
 								...timelineResults,
 							]).toSorted((a, b) => b.score - a.score),
 						)
@@ -2103,7 +1989,7 @@ async function searchV2WithBudget(
 				: conversationEvidenceResults.length > 0
 					? deduplicateSearchResults([
 							...conversationEvidenceResults,
-							...stripSessionSummaryTurnProvenance(ordered),
+							...ordered,
 						]).toSorted((a, b) => b.score - a.score)
 					: ordered
 		latencyByPath["phase:precision-merge"] =

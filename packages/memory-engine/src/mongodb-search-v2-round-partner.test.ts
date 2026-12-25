@@ -150,7 +150,6 @@ describe("searchV2 round partner option", () => {
 		).toMatchInlineSnapshot(`
 			[
 			  "conversation-evidence:plan",
-			  "hybrid:session_chunks:lane",
 			  "hybrid:chunks:lane",
 			  "hybrid:lane",
 			  "temporal-coverage:plan",

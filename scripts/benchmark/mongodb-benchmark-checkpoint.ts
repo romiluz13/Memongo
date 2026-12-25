@@ -76,7 +76,6 @@ const CONFIGURATION_FIELDS = [
 	"executionProfile",
 	"maxResults",
 	"minScore",
-	"retrievalLane",
 	"settings",
 ]
 
@@ -99,8 +98,6 @@ export function parseBoundRunConfiguration(
 		Object.keys(value).sort().join() !== CONFIGURATION_FIELDS.join() ||
 		(value.executionProfile !== "shipped" &&
 			value.executionProfile !== "diagnostic") ||
-		(value.retrievalLane !== "native" &&
-			value.retrievalLane !== "raw-session") ||
 		!finiteNumber(value.maxResults) ||
 		!finiteNumber(value.minScore) ||
 		!isRecord(value.settings) ||

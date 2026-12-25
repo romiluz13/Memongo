@@ -87,25 +87,4 @@ describe("searchV2: query embeddings per search", () => {
 		expect(embeds.length).toBeLessThanOrEqual(DEFAULT_SEARCH_BUDGET.maxEmbeds)
 		expect(result.metadata.outcomeStatus).toBe("complete")
 	})
-
-	const turn = {
-		path: "events/e1",
-		startLine: 0,
-		endLine: 0,
-		text: "we went on a trip",
-		score: 0.8,
-		source: "conversation",
-		sessionId: "s1",
-	}
-
-	it("gives each configured turn lane its own embed", async () => {
-		vi.stubEnv("MEMONGO_SESSION_EVIDENCE_MODE", "B")
-
-		const { embeds, result } = await search("how many trips did we discuss", {
-			chunks: [turn],
-		})
-
-		expect(embeds).toHaveLength(DEFAULT_SEARCH_BUDGET.maxEmbeds + 1)
-		expect(result.metadata.outcomeStatus).toBe("complete")
-	})
 })

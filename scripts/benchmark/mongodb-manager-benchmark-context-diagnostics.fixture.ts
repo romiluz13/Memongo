@@ -430,7 +430,6 @@ export async function runFixture(
 		datasetVersion: "context-diagnostics-v1",
 		maxResults: 50,
 		minScore: 0.01,
-		retrievalLane: "native",
 		executionProfile: "shipped",
 		runContext: testOperationRunContext("context-diagnostics"),
 	})

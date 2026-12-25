@@ -48,14 +48,11 @@ function _benchmarkCost(
 	}
 }
 
-function _benchmarkRunContext(
-	retrievalLane: "native" | "raw-session" = "native",
-) {
+function _benchmarkRunContext() {
 	return createBenchmarkRunContext({
-		runId: `run-${retrievalLane}`,
+		runId: "run-native",
 		configuration: {
 			executionProfile: "diagnostic",
-			retrievalLane,
 			maxResults: 50,
 			minScore: 0.01,
 			settings: { numCandidates: 500, fusionMethod: "rankFusion" },

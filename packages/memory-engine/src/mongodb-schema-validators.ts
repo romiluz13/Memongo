@@ -123,7 +123,6 @@ export async function ensureCollections(db: Db, prefix: string): Promise<void> {
 		"consolidation_runs",
 		"recall_traces",
 		"memory_jobs",
-		"session_chunks",
 		"memory_quarantine",
 		// C-017: per-tenant per-day spend ledger (LLM tokens + embedding
 		// units). Plain collection — see mongodb-cost-ledger.ts.

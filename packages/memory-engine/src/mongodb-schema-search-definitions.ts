@@ -76,18 +76,6 @@ export function isLongMemEvalSearchIndexProfile(
 	)
 }
 
-export function isRawSessionSearchIndexProfile(
-	env: NodeJS.ProcessEnv = process.env,
-): boolean {
-	const profile = env.MEMONGO_BENCHMARK_SEARCH_INDEX_PROFILE?.trim()
-	const lane = env.MEMONGO_BENCHMARK_RETRIEVAL_LANE?.trim()
-	return [profile, lane].some((value) =>
-		["raw-session", "raw_session", "session"].includes(
-			value?.toLowerCase() ?? "",
-		),
-	)
-}
-
 /**
  * Opt-in vector index structure. `flat` is the documented fit for
  * selective-prefilter multitenant queries (filters matching <5% of
@@ -159,23 +147,6 @@ export function autoEmbedVectorField(
  */
 export const VECTOR_STORED_SOURCE_INCLUDE: Record<string, string[]> = {
 	chunks: [
-		"path",
-		"startLine",
-		"endLine",
-		"text",
-		"source",
-		"sessionId",
-		"sourceEventIds",
-		"updatedAt",
-		"timestamp",
-		"scope",
-		"scopeRef",
-		"canonicalId",
-		"unit",
-		"provenance",
-		"metadata.sourceEventIds",
-	],
-	session_chunks: [
 		"path",
 		"startLine",
 		"endLine",

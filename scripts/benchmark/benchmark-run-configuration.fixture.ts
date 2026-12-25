@@ -69,7 +69,6 @@ export function producedRunConfiguration(env: Record<string, string> = {}): {
 			SYNTHETIC_BENCHMARK_HOST as never,
 		).snapshotBenchmarkRunConfiguration({
 			executionProfile: "shipped",
-			retrievalLane: "native",
 			maxResults: 10,
 			minScore: 0.01,
 		})

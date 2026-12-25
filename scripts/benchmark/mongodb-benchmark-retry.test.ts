@@ -119,12 +119,10 @@ describe("MongoDB benchmark retry boundary", () => {
 	it.each([
 		"benchmark event evidence",
 		"event evidence",
-		"raw-session search",
 		"relevance search",
 		"search",
 		"events vector convergence source read",
 		"chunks text convergence source read",
-		"session_chunks text index readiness",
 	])("retains the known operation %s", async (label) => {
 		const output = vi.spyOn(console, "error").mockImplementation(() => {})
 		const error = new Error("PRIVATE")

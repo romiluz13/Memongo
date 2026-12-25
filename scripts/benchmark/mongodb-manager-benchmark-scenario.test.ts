@@ -353,7 +353,6 @@ describe("benchmark run configuration identity", () => {
 				host,
 			).snapshotBenchmarkRunConfiguration({
 				executionProfile: "shipped",
-				retrievalLane: "native",
 				maxResults: 50,
 				minScore: 0.01,
 			})
@@ -449,7 +448,6 @@ describe("runScenarioBenchmarkDataset", () => {
 				runId: "run-shipped-engine",
 				configuration: {
 					executionProfile: "shipped",
-					retrievalLane: "native",
 					maxResults: 10,
 					minScore: 0.1,
 					settings: {},
@@ -487,7 +485,6 @@ describe("runScenarioBenchmarkDataset", () => {
 			runId: "run-resume",
 			configuration: {
 				executionProfile: "shipped",
-				retrievalLane: "native",
 				maxResults: 10,
 				minScore: 0.1,
 				settings: {},
@@ -725,7 +722,6 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 			runId,
 			configuration: {
 				executionProfile: "shipped",
-				retrievalLane: "native",
 				maxResults: 10,
 				minScore: 0.1,
 				settings: producedRunConfiguration().configuration.settings,

@@ -42,7 +42,6 @@ function produce(overrides: MongoOverrides = {}) {
 			host as never,
 		).snapshotBenchmarkRunConfiguration({
 			executionProfile: "shipped",
-			retrievalLane: "native",
 			maxResults: 10,
 			minScore: 0.01,
 		})
