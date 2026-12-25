@@ -6,10 +6,7 @@ import { MongoDBManagerSyncOps } from "./mongodb-manager-sync.js"
 import { MongoDBManagerJobsOps } from "./mongodb-manager-jobs.js"
 import { MongoDBManagerWriteOps } from "./mongodb-manager-write.js"
 import type { MongoDBManagerHost } from "./mongodb-manager-host.js"
-import {
-	writeEvent,
-	writeEventsBatch,
-} from "./mongodb-events.js"
+import { writeEvent, writeEventsBatch } from "./mongodb-events.js"
 import { ensureCollections } from "./mongodb-schema.js"
 import { deleteAllForAgent } from "./mongodb-erasure.js"
 import {

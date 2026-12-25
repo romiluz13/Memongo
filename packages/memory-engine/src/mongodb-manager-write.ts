@@ -1434,6 +1434,16 @@ export class MongoDBManagerWriteOps {
 			// Set before the commit: a running drain can claim a job as soon as
 			// it is visible.
 			const runContext = jobsEnabled ? operationRunContext : undefined
+			const forgetRunContexts = (written: ReadonlySet<PreparedBatchItem>) => {
+				if (!runContext) return
+				for (const item of prepared) {
+					if (!written.has(item)) {
+						this.host.memoryJobOperationContexts.delete(
+							`extraction-${item.event.eventId}`,
+						)
+					}
+				}
+			}
 			if (runContext) {
 				for (const item of prepared) {
 					this.host.memoryJobOperationContexts.set(
@@ -1701,6 +1711,7 @@ export class MongoDBManagerWriteOps {
 						continue
 					}
 					if (err instanceof ErasureGateConflictError) {
+						forgetRunContexts(new Set())
 						throw err
 					}
 					if (err instanceof BatchBodyAbort) {
@@ -1770,16 +1781,7 @@ export class MongoDBManagerWriteOps {
 			const pending = prepared.filter((item) =>
 				attemptedIndexes.has(item.index),
 			)
-			if (runContext) {
-				const written = new Set(writtenPrepared)
-				for (const item of prepared) {
-					if (!written.has(item)) {
-						this.host.memoryJobOperationContexts.delete(
-							`extraction-${item.event.eventId}`,
-						)
-					}
-				}
-			}
+			forgetRunContexts(new Set(writtenPrepared))
 			await this.afterEventsWritten({
 				events: writtenPrepared.map((item) => item.event),
 				chunksCreated,

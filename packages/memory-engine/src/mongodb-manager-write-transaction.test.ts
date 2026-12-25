@@ -290,4 +290,24 @@ describe("writeConversationEventsBatch", () => {
 		expect(wake).not.toHaveBeenCalled()
 		expect(contexts.size).toBe(0)
 	})
+
+	it("keeps no run context when an erasure refuses the batch", async () => {
+		const { fake, manager, contexts } = setup()
+		let release = () => {}
+		Object.assign(manager, {
+			writeQueue: new Promise<void>((resolve) => {
+				release = resolve
+			}),
+		})
+		const write = manager.writeConversationEventsBatch(BATCH, RUN_CONTEXT)
+		const rejected = expect(write).rejects.toMatchObject({
+			name: "ErasureGateConflictError",
+		})
+		await beginErasure({ db: fake.db, prefix: PREFIX, agentId: "agent-1" })
+		release()
+
+		await rejected
+		expect(stored(fake)).toEqual([])
+		expect(contexts.size).toBe(0)
+	})
 })
