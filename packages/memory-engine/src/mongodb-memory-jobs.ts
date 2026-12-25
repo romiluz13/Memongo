@@ -293,10 +293,12 @@ export async function claimMemoryJob(params: {
 			jobType: params.jobType,
 			$or: [
 				{ status: "pending", stagedAt: { $exists: false } },
-				// W05: a running row marked `tracking: true` is a LIVE synchronous
-				// run's audit row (explicit consolidate), not queued work — never
-				// claimable, even lease-less. Legacy pre-lease rows (no tracking
-				// field) remain reclaimable as abandoned.
+				// W05: a running row marked `tracking: true` is the audit row of a
+				// synchronous run (explicit consolidate), not queued work. The run
+				// renews its lease, so an expired one means its process died and
+				// the worker takes it over. A tracking row without a lease may be a
+				// live run of an older version and is never claimed. Legacy
+				// pre-lease rows (no tracking field) remain reclaimable.
 				// W18: reclaiming lease-expired (or lease-less) running work is
 				// bounded by the same attempt budget as failed retries, so a
 				// crash/lease-expiry loop cannot pay for work forever.
@@ -304,7 +306,6 @@ export async function claimMemoryJob(params: {
 					status: "running",
 					leaseExpiresAt: { $lte: now },
 					attempts: { $lt: MEMORY_JOB_MAX_ATTEMPTS },
-					tracking: { $ne: true },
 				},
 				{
 					status: "running",
@@ -755,22 +756,19 @@ async function finishClaimedMemoryJob(
 		log.error(
 			`memory job dead-lettered after ${params.attempts ?? 1} attempts: jobId=${params.jobId} jobType=${params.jobType ?? "unknown"} error=${params.error ?? ""}`,
 		)
-		const telemetry = {
-			meta: {
-				agentId: params.agentId,
-				operation: "memory-job-dead-letter",
-			},
-			durationMs: params.durationMs ?? 0,
-			ok: false,
-			itemCount: params.attempts ?? 1,
-			eventType: params.jobType ?? "unknown",
-		} as const
-		if (params.session) {
-			await emitTelemetry(params.db, params.prefix, telemetry, {
-				session: params.session,
+		// No telemetry in a transaction: a retained time-series sink refuses it,
+		// which left the job running. The job row holds the same figures.
+		if (!params.session) {
+			emitTelemetry(params.db, params.prefix, {
+				meta: {
+					agentId: params.agentId,
+					operation: "memory-job-dead-letter",
+				},
+				durationMs: params.durationMs ?? 0,
+				ok: false,
+				itemCount: params.attempts ?? 1,
+				eventType: params.jobType ?? "unknown",
 			})
-		} else {
-			emitTelemetry(params.db, params.prefix, telemetry)
 		}
 	}
 	return result.matchedCount === 1

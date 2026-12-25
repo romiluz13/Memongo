@@ -1122,12 +1122,10 @@ export type MemoryJob = {
 	heartbeatAt?: Date
 	/**
 	 * W05: set on rows that TRACK a live synchronous run (explicit
-	 * consolidate) rather than queueing work. Nonclaimable by the worker's
-	 * claim filter and excluded from the expired-lease dead-letter sweep;
-	 * the synchronous runner owns the row's terminal transition. When a
-	 * failed tracking row is claimed for retry, the claim clears this
-	 * marker atomically: ownership moves to the worker, so a post-claim
-	 * crash recovers via normal lease expiry.
+	 * consolidate) rather than queueing work. The runner renews the row's
+	 * lease and owns its terminal transition; the worker claims it only once
+	 * that lease expired, or after it failed. The claim clears this marker
+	 * atomically, so a post-claim crash recovers via normal lease expiry.
 	 */
 	tracking?: boolean
 }
@@ -1807,7 +1805,6 @@ export type BenchmarkOperationName =
 	| "embedding"
 	| "rerank"
 	| "enrichment"
-	| "query-decomposition"
 	| "answer-generation"
 	| "answer-judge"
 	| "decoy-judge"

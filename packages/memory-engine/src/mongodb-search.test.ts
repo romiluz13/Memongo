@@ -9,7 +9,6 @@ import {
 import {
 	isSearchIndexWarmupError,
 	vectorSearch,
-	hybridSearchRankFusion,
 	hybridSearchScoreFusion,
 	mongoSearch,
 	splitAtlasSearchFilter,
@@ -695,39 +694,31 @@ describe("mongoSearch dispatcher", () => {
 		const col = mockCollectionWithResults(rrfDocs)
 
 		// 0.004918 is 30% of the 1/61 ceiling, so it survives a 0.1 threshold.
-		const results = await hybridSearchRankFusion(
-			col,
-			"test query",
-			[0.1, 0.2],
-			{
-				maxResults: 10,
-				minScore: 0.1,
-				vectorIndexName: "chunks_vector",
-				textIndexName: "chunks_text",
-				vectorWeight: 0.7,
-				textWeight: 0.3,
-				embeddingMode: "automated",
-			},
-		)
+		const results = await mongoSearch(col, "test query", [0.1, 0.2], {
+			fusionMethod: "rankFusion",
+			maxResults: 10,
+			minScore: 0.1,
+			vectorIndexName: "chunks_vector",
+			textIndexName: "chunks_text",
+			vectorWeight: 0.7,
+			textWeight: 0.3,
+			embeddingMode: "automated",
+		})
 
 		expect(results).toHaveLength(1)
 		expect(results[0]?.score).toBeCloseTo(0.3, 3)
 
 		// ...and a threshold above it still filters, so minScore is not inert.
-		const results2 = await hybridSearchRankFusion(
-			col,
-			"test query",
-			[0.1, 0.2],
-			{
-				maxResults: 10,
-				minScore: 0.5,
-				vectorIndexName: "chunks_vector",
-				textIndexName: "chunks_text",
-				vectorWeight: 0.7,
-				textWeight: 0.3,
-				embeddingMode: "automated",
-			},
-		)
+		const results2 = await mongoSearch(col, "test query", [0.1, 0.2], {
+			fusionMethod: "rankFusion",
+			maxResults: 10,
+			minScore: 0.5,
+			vectorIndexName: "chunks_vector",
+			textIndexName: "chunks_text",
+			vectorWeight: 0.7,
+			textWeight: 0.3,
+			embeddingMode: "automated",
+		})
 
 		expect(results2).toHaveLength(0)
 	})
@@ -751,24 +742,20 @@ describe("mongoSearch dispatcher", () => {
 			},
 		])
 
-		const results = await hybridSearchRankFusion(
-			col,
-			"test query",
-			[0.1, 0.2],
-			{
-				maxResults: 10,
-				minScore: 0,
-				vectorIndexName: "chunks_vector",
-				textIndexName: "chunks_text",
-				vectorWeight: 0.7,
-				textWeight: 0.3,
-				embeddingMode: "automated",
-				explain: {
-					enabled: true,
-					includeScoreDetails: true,
-				},
+		const results = await mongoSearch(col, "test query", [0.1, 0.2], {
+			fusionMethod: "rankFusion",
+			maxResults: 10,
+			minScore: 0,
+			vectorIndexName: "chunks_vector",
+			textIndexName: "chunks_text",
+			vectorWeight: 0.7,
+			textWeight: 0.3,
+			embeddingMode: "automated",
+			explain: {
+				enabled: true,
+				includeScoreDetails: true,
 			},
-		)
+		})
 
 		const pipeline = (col.aggregate as ReturnType<typeof vi.fn>).mock
 			.calls[0][0]

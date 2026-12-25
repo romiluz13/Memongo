@@ -15,7 +15,6 @@ function _benchmarkCost(
 		operation:
 			| "rerank"
 			| "enrichment"
-			| "query-decomposition"
 			| "answer-generation"
 			| "answer-judge"
 			| "decoy-judge"

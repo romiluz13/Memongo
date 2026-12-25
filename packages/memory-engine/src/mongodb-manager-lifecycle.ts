@@ -17,8 +17,13 @@ import {
 	createMemoryJob,
 	getMemoryJob,
 	listMemoryJobs,
+	renewMemoryJobLease,
 	updateMemoryJob,
 } from "./mongodb-memory-jobs.js"
+import {
+	MEMORY_JOB_HEARTBEAT_MS,
+	MEMORY_JOB_LEASE_MS,
+} from "./mongodb-manager-jobs.js"
 import { scanNovelty } from "./mongodb-novelty.js"
 import type {
 	ProcedureEntry,
@@ -945,6 +950,9 @@ export class MongoDBManagerLifecycleOps {
 			admissionEpoch: admission.epoch,
 			// Tracking prevents the standing worker from claiming a live synchronous run.
 			tracking: true,
+			leaseOwner: this.host.memoryJobWorkerId,
+			leaseToken: runId,
+			leaseExpiresAt: new Date(startedAt.getTime() + MEMORY_JOB_LEASE_MS),
 			metadata: params ? { ...params } : undefined,
 		}
 		try {
@@ -968,6 +976,21 @@ export class MongoDBManagerLifecycleOps {
 				`createMemoryJob failed for ${jobId}: ${err instanceof Error ? err.message : String(err)}`,
 			)
 		}
+		// A run whose process dies stops renewing, and the worker takes it over.
+		const heartbeat = setInterval(() => {
+			renewMemoryJobLease({
+				db: this.host.db,
+				prefix: this.host.prefix,
+				jobId,
+				agentId: this.host.agentId,
+				leaseOwner: job.leaseOwner,
+				leaseToken: job.leaseToken,
+				leaseMs: MEMORY_JOB_LEASE_MS,
+			}).catch((err: unknown) => {
+				log.warn(`consolidation heartbeat failed for ${jobId}: ${String(err)}`)
+			})
+		}, MEMORY_JOB_HEARTBEAT_MS)
+		heartbeat.unref?.()
 		try {
 			const result = await consolidateMemory({
 				db: this.host.db,
@@ -1054,6 +1077,8 @@ export class MongoDBManagerLifecycleOps {
 				}
 			}
 			throw err
+		} finally {
+			clearInterval(heartbeat)
 		}
 	}
 
