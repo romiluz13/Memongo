@@ -4,6 +4,13 @@ All notable changes to Memongo will be documented in this file.
 
 ## Unreleased
 
+- Search returns results in the order of their scores. The step that kept at
+  most three turns of a session in the first ten results of a conversation
+  question (one for "how many" and similar questions), and moved the others
+  behind every weaker result, is gone, with its lane caps and boosts. Several
+  turns of one session can now lead the results. `metadata.laneControls`, the
+  `phase:lane-controls` latency entry and the `session-evidence-boost` ablation
+  no longer exist.
 - Fix knowledge-base search returning nothing when one chunk matched, and
   dropping the lowest match otherwise. `$scoreFusion` KB scores are now the raw
   vector score plus a bounded text bonus instead of a `minMaxScaler` blend, so
