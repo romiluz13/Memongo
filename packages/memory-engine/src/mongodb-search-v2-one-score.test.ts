@@ -637,3 +637,37 @@ describe("searchV2: with session turn recall", () => {
 		expect(paths(result).at(-1)).toBe("episode:e1")
 	})
 })
+
+describe("executeMongoSearchPlan: a hit that two passes return", () => {
+	it("keeps the higher score", async () => {
+		const good = turn("t0", 0.9)
+		const passes = [
+			[good, { ...fact("old", 0.6), state: "invalidated", validTo: new Date(0) }],
+			[{ ...good, score: 0.5 }],
+		]
+
+		const response = await executeMongoSearchPlan({
+			request: {
+				query: "who is the owner of the deploy",
+				searchMode: "agentic",
+				needExactEvidence: false,
+				maxPasses: 2,
+			},
+			availablePaths: new Set(EVERY_PATH),
+			executePass: async ({ pass }) => ({
+				results: passes[pass - 1] ?? [],
+				metadata: {
+					backend: "mongodb",
+					plan: { paths: ["hybrid"], confidence: "high", reasoning: "" },
+					pathsExecuted: ["hybrid"],
+					resultsByPath: {},
+				},
+			}),
+		})
+
+		expect(response.metadata.passes).toHaveLength(2)
+		expect(
+			response.results.find((entry) => entry.path === "events/t0")?.score,
+		).toBe(0.9)
+	})
+})

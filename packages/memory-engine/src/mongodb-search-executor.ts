@@ -1358,6 +1358,17 @@ export async function executeMongoSearchPlan(params: {
 	const acceptedById = new Map<string, MemorySearchResult>()
 	const seenFollowUpKinds = new Set<string>()
 	let lanesIncomplete = false
+	const accept = (result: RankedHit) => {
+		const key = searchResultIdentity(result)
+		const kept: RankedHit | undefined = acceptedById.get(key)
+		const better = !kept || result.score > kept.score ? result : kept
+		acceptedById.set(
+			key,
+			kept?.[REQUESTED_HIT] || result[REQUESTED_HIT]
+				? { ...better, [REQUESTED_HIT]: true }
+				: better,
+		)
+	}
 
 	for (let passIndex = 0; passIndex < passPlans.length; passIndex++) {
 		const passPlan = passPlans[passIndex]
@@ -1382,7 +1393,7 @@ export async function executeMongoSearchPlan(params: {
 		})
 		allRejected.push(...filtered.rejected)
 		for (const result of filtered.accepted) {
-			acceptedById.set(searchResultIdentity(result), result)
+			accept(result)
 		}
 		passes.push({
 			pass: passPlan.pass,
@@ -1552,7 +1563,7 @@ export async function executeMongoSearchPlan(params: {
 		})
 		allRejected.push(...corrFiltered.rejected)
 		for (const result of corrFiltered.accepted) {
-			acceptedById.set(searchResultIdentity(result), result)
+			accept(result)
 		}
 		passes.push({
 			pass: passes.length + 1,
@@ -1633,7 +1644,7 @@ export async function executeMongoSearchPlan(params: {
 				...(relaxedTimeRange ? { timeRange: relaxedTimeRange } : {}),
 			})
 			for (const result of relaxFiltered.accepted) {
-				acceptedById.set(searchResultIdentity(result), result)
+				accept(result)
 			}
 			passes.push({
 				pass: passes.length + 1,
