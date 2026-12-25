@@ -303,7 +303,10 @@ describe("jobs take one index-health snapshot each (#122 R2)", () => {
 		})
 		const job = await seedJob(fake, jobRow())
 
-		await new MongoDBManagerJobsOps(host).runClaimedBackgroundExtractionJob(job)
+		await new MongoDBManagerJobsOps(host).runClaimedBackgroundExtractionJob(
+			job,
+			["I prefer concise answers with direct tradeoffs."],
+		)
 
 		expect(jobDoc(fake, job.jobId)).toMatchObject({
 			status: "failed",
