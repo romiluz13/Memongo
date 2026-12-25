@@ -385,3 +385,21 @@ describe("forget stays inside its scope", () => {
 		expect(receipt.related.map((row) => row.id)).toEqual(["procedure:collect"])
 	})
 })
+
+describe("literal copies", () => {
+	const body = "$500 (cash) is in DRAWER *7."
+
+	it("relates a repeat in another case, and reads no text as a pattern", async () => {
+		const fake = forgetFake()
+		await seedMessages(
+			fake,
+			message("m1", body),
+			message("m2", `Again: ${body.toLowerCase()}`),
+			message("m3", "$500 cash is in drawer 77."),
+		)
+
+		const receipt = await forget(fake, ["events/m1"])
+
+		expect(receipt.related.map((row) => row.id)).toEqual(["events/m2"])
+	})
+})

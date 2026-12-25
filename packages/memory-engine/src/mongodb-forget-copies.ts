@@ -3,8 +3,9 @@ import type { ForgetContext } from "./mongodb-forget-delete.js"
 import {
 	citedEventIds,
 	derivedKinds,
+	repeats,
+	repeatsFilter,
 	strings,
-	textPattern,
 } from "./mongodb-forget-plan.js"
 import {
 	entitiesCollection,
@@ -31,16 +32,16 @@ export type Forgotten = {
 const MIN_QUOTE = 12
 
 function copyTests(forgotten: Forgotten) {
-	const patterns = forgotten.bodies.filter(Boolean).map(textPattern)
+	const bodies = forgotten.bodies.filter(Boolean)
 	const repeatsBody = (text: unknown) =>
-		typeof text === "string" && patterns.some((p) => p.test(text))
+		bodies.some((body) => repeats(text, body))
 	const quotes = (text: unknown) =>
 		typeof text === "string" &&
 		(forgotten.values.has(text) ||
 			repeatsBody(text) ||
 			(text.length >= MIN_QUOTE &&
 				forgotten.bodies.some((body) => body.includes(text))))
-	return { patterns, repeatsBody, quotes }
+	return { bodies, repeatsBody, quotes }
 }
 
 /** A snapshot whose own sources, new since the one before it, are all gone. */
@@ -67,7 +68,7 @@ export async function scrubHistory(ctx: ForgetContext, forgotten: Forgotten) {
 	const { eventIds } = forgotten
 	if (eventIds.length === 0) return
 	const gone = new Set(eventIds)
-	const { patterns, repeatsBody } = copyTests(forgotten)
+	const { bodies, repeatsBody } = copyTests(forgotten)
 	for (const kind of derivedKinds(db, prefix)) {
 		const citing = {
 			agentId: partition.agentId,
@@ -96,9 +97,9 @@ export async function scrubHistory(ctx: ForgetContext, forgotten: Forgotten) {
 			}
 		}
 		const field = kind.kind === "fact" ? "value" : "searchText"
-		if (patterns.length > 0)
+		if (bodies.length > 0)
 			await kind.revisions.deleteMany(
-				{ ...partition, $or: patterns.map((p) => ({ [field]: p })) },
+				{ ...partition, $or: bodies.map((body) => repeatsFilter(field, body)) },
 				{ session },
 			)
 	}
@@ -181,7 +182,7 @@ export async function scrubAudit(
 	const { agentId, scope, scopeRef } = partition
 	const audit = mutationsCollection(db, prefix)
 	const gone = new Set(forgotten.eventIds)
-	const { patterns, repeatsBody } = copyTests(forgotten)
+	const { bodies, repeatsBody } = copyTests(forgotten)
 	const onSide = (side: string, fields: Document) =>
 		Object.fromEntries(
 			Object.entries(fields).map(([k, v]) => [`${side}.${k}`, v]),
@@ -216,10 +217,11 @@ export async function scrubAudit(
 		...(gone.size > 0
 			? [{ [`${side}.sourceEventIds`]: { $in: forgotten.eventIds } }]
 			: []),
-		...patterns.flatMap((p) =>
-			["value", "searchText"].map((field) =>
-				onSide(side, { scope, scopeRef, [field]: p }),
-			),
+		...bodies.flatMap((body) =>
+			["value", "searchText"].map((field) => ({
+				...onSide(side, { scope, scopeRef }),
+				...repeatsFilter(`${side}.${field}`, body),
+			})),
 		),
 	])
 	if (snapshots.length > 0) {
@@ -440,7 +442,7 @@ export async function deleteDerivedText(
 				agentId,
 				scope: { $in: [partition.scope, null] },
 				scopeRef: { $in: [partition.scopeRef, null] },
-				$or: texts.map((text) => ({ query: textPattern(text) })),
+				$or: texts.map((text) => repeatsFilter("query", text)),
 			},
 			{ session },
 		)

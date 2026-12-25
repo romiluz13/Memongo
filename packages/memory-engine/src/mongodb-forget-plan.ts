@@ -45,7 +45,7 @@ export type ForgetPlan = {
 
 // A shorter text such as "yes" occurs inside unrelated rows.
 const MIN_CONTAINED_TEXT = 12
-const MAX_PATTERN_TEXT = 1000
+const MAX_COMPARED_TEXT = 1000
 
 export const strings = (value: unknown): string[] =>
 	Array.isArray(value) ? value.map((item) => String(item)) : []
@@ -57,14 +57,40 @@ export function citedEventIds(doc: Document): string[] {
 	]
 }
 
-export function textPattern(text: string): RegExp {
-	const escaped = text
-		.slice(0, MAX_PATTERN_TEXT)
-		.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-	return new RegExp(
-		text.length >= MIN_CONTAINED_TEXT ? escaped : `^${escaped}$`,
-		"i",
-	)
+// ASCII only, as MongoDB's $toLower is, so both tests below fold alike.
+const fold = (text: string) =>
+	text.replace(/[A-Z]+/g, (run) => run.toLowerCase())
+
+const needleOf = (original: string) => ({
+	wanted: fold(original.slice(0, MAX_COMPARED_TEXT)),
+	contained: original.length >= MIN_CONTAINED_TEXT,
+})
+
+/** Whether `text` repeats `original`: contains it, or for a short one equals it. */
+export function repeats(text: unknown, original: string): boolean {
+	if (typeof text !== "string") return false
+	const { wanted, contained } = needleOf(original)
+	return contained ? fold(text).includes(wanted) : fold(text) === wanted
+}
+
+/**
+ * `repeats` as a filter: a literal scan inside the transaction, where Search
+ * cannot be read and would lag behind the writes anyway.
+ */
+export function repeatsFilter(field: string, original: string): Document {
+	const { wanted, contained } = needleOf(original)
+	const value = {
+		$toLower: {
+			$cond: [{ $eq: [{ $type: `$${field}` }, "string"] }, `$${field}`, ""],
+		},
+	}
+	// $literal: a text that starts with "$" is not a field path.
+	const needle = { $literal: wanted }
+	return {
+		$expr: contained
+			? { $gte: [{ $indexOfCP: [value, needle] }, 0] }
+			: { $eq: [value, needle] },
+	}
 }
 
 function textOf(kind: ForgetKind, doc: Document): string {
@@ -372,7 +398,8 @@ export async function planForget(params: {
 				.filter(Boolean),
 		),
 	]
-	const patterns = texts.map(textPattern)
+	const repeatsForgotten = (text: unknown) =>
+		texts.some((original) => repeats(text, original))
 
 	if (eventIds.length > 0) {
 		const quarantined = await quarantine
@@ -386,18 +413,14 @@ export async function planForget(params: {
 				true,
 			)
 	}
-	if (patterns.length > 0) {
+	if (texts.length > 0) {
 		const identities = new Set([...items.keys()])
 		for (const row of await quarantine.find({ agentId }, options).toArray()) {
 			if (!inPartition(partition, row)) continue
 			const candidate = row.structuredCandidate
-			const repeats = [row.content, candidate?.value].some(
-				(text) =>
-					typeof text === "string" &&
-					patterns.some((pattern) => pattern.test(text)),
-			)
 			if (
-				repeats ||
+				repeatsForgotten(row.content) ||
+				repeatsForgotten(candidate?.value) ||
 				(candidate &&
 					identities.has(factId(String(candidate.type), String(candidate.key))))
 			)
@@ -445,13 +468,13 @@ export async function planForget(params: {
 			relate(messageTarget(reply), reply, "the reply to a forgotten message")
 	}
 
-	if (patterns.length > 0) {
+	if (texts.length > 0) {
 		const repeatedIn = async (collection: Collection, field: string) =>
 			collection
 				.find(
 					{
 						...partition,
-						$or: patterns.map((pattern) => ({ [field]: pattern })),
+						$or: texts.map((original) => repeatsFilter(field, original)),
 					},
 					options,
 				)

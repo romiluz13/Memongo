@@ -321,6 +321,10 @@ export function matchesFilter(doc: Document, filter: Document): boolean {
 			}
 			continue
 		}
+		if (key === "$expr") {
+			if (!evalPipelineExpression(condition, doc)) return false
+			continue
+		}
 		if (!matchesCondition(doc, key, condition)) {
 			return false
 		}
@@ -421,6 +425,37 @@ function evalPipelineExpression(expr: unknown, doc: Document): unknown {
 						: maximum,
 				null,
 			)
+		}
+		if (keys.length === 1 && keys[0] === "$literal") {
+			return record.$literal
+		}
+		if (keys.length === 1 && keys[0] === "$type") {
+			const value = evalPipelineExpression(record.$type, doc)
+			return typeof value === "string" ? "string" : "other"
+		}
+		if (keys.length === 1 && keys[0] === "$toLower") {
+			return String(evalPipelineExpression(record.$toLower, doc) ?? "").replace(
+				/[A-Z]+/g,
+				(run) => run.toLowerCase(),
+			)
+		}
+		if (keys.length === 1 && keys[0] === "$cond") {
+			const [test, then, otherwise] = record.$cond as unknown[]
+			return evalPipelineExpression(
+				evalPipelineExpression(test, doc) ? then : otherwise,
+				doc,
+			)
+		}
+		if (
+			keys.length === 1 &&
+			(keys[0] === "$eq" || keys[0] === "$gte" || keys[0] === "$indexOfCP")
+		) {
+			const [left, right] = (record[keys[0]] as unknown[]).map((entry) =>
+				evalPipelineExpression(entry, doc),
+			)
+			if (keys[0] === "$eq") return deepEqual(left, right)
+			if (keys[0] === "$gte") return compareValues(left, right) >= 0
+			return String(left).indexOf(String(right))
 		}
 		if (keys.length === 1 && keys[0] === "$ifNull") {
 			const [candidate, fallback] = (record.$ifNull as unknown[]).map((entry) =>
