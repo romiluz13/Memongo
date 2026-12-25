@@ -6,6 +6,15 @@ import {
 	testOperationRunContext,
 } from "./test-helpers/manager-test-kit.js"
 
+// These tests mock the data layer: every source row is still there. The recheck
+// itself is tested in mongodb-forget-late-writers.test.ts.
+vi.mock("./mongodb-source-events.js", () => ({
+	readSourceEvents: vi.fn(
+		async ({ eventIds }: { eventIds: string[] }) =>
+			new Map(eventIds.map((id) => [id, {}])),
+	),
+}))
+
 vi.mock("./mongodb-events.js", async () =>
 	(await import("./test-helpers/manager-test-kit.js")).eventsModuleMock(),
 )

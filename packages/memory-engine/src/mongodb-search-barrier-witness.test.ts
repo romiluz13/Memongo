@@ -1,6 +1,15 @@
 import type { Collection, Db, Document } from "mongodb"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
+// These tests mock the data layer: every source row is still there. The recheck
+// itself is tested in mongodb-forget-late-writers.test.ts.
+vi.mock("./mongodb-source-events.js", () => ({
+	readSourceEvents: vi.fn(
+		async ({ eventIds }: { eventIds: string[] }) =>
+			new Map(eventIds.map((id) => [id, {}])),
+	),
+}))
+
 vi.mock("./mongodb-schema.js", () => ({
 	eventsCollection: vi.fn(),
 	chunksCollection: vi.fn(),
