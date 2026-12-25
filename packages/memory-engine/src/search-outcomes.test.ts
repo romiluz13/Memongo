@@ -180,7 +180,7 @@ describe("summarizeSearchOutcomes (matrix section 5)", () => {
 	it("optional lanes make a request partial, never failed", () => {
 		const rows: SearchLaneOutcome[] = [
 			{
-				lane: "turn-precision",
+				lane: "temporal-coverage",
 				stage: "lane",
 				outcome: "failed",
 				reason: "query-error",

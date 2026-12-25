@@ -35,10 +35,7 @@ import {
 	findExactProcedureMatches,
 	searchProcedures,
 } from "./mongodb-procedures.js"
-import {
-	extractSessionIdFromCanonicalId,
-	resolveSessionEvidenceMode,
-} from "./mongodb-session-evidence.js"
+import { resolveSessionEvidenceMode } from "./mongodb-session-evidence.js"
 import { isEvidenceMirrorEnabled } from "./mongodb-evidence-mirror.js"
 import { resolveUserfactEvidenceMode } from "./mongodb-userfact-evidence.js"
 import { INDEX_AUTOEMBED_MODEL } from "./mongodb-schema-search-definitions.js"
@@ -130,7 +127,6 @@ import {
 	clampSearchQuery,
 	deduplicateSearchResults,
 	isBenchmarkStrictMode,
-	isBenchmarkTurnPrecisionMode,
 	isTemporalCoverageMode,
 	normalizeProcedureState,
 	normalizeStructuredSalience,
@@ -157,7 +153,6 @@ import {
 	searchConversationEvidenceEvents,
 	searchRawWindowEvents,
 	searchTemporalCoverageEvents,
-	searchTurnEventsWithinSessions,
 } from "./mongodb-search-lanes.js"
 import { extractTemporalWindow } from "./mongodb-retrieval-planner.js"
 
@@ -1778,7 +1773,6 @@ async function searchV2WithBudget(
 		for (const [lane, turnedOn] of [
 			["hybrid:session_chunks", hybridTurnLanes && sessionMode === "B"],
 			["hybrid:memory_evidence", hybridTurnLanes && isEvidenceMirrorEnabled()],
-			["turn-precision", isBenchmarkTurnPrecisionMode()],
 		] as const) {
 			if (turnedOn) grantOptInSearchEmbed(lane)
 		}
@@ -2195,40 +2189,9 @@ async function searchV2WithBudget(
 				: ordered
 		latencyByPath["phase:temporal-candidate-merge"] =
 			Date.now() - temporalCandidateMergeStartedAt
-		const turnPrecisionResults = isBenchmarkTurnPrecisionMode()
-			? await timeLane("phase:turn-precision", () =>
-					runLane("turn-precision", (onTierOutcome) =>
-						searchTurnEventsWithinSessions({
-							onTierOutcome,
-							db,
-							prefix,
-							query,
-							questionDate: context.searchOptions?.questionDate,
-							agentId,
-							scope,
-							scopeRef: agentScopeRef,
-							sessionIds: temporalCandidateBase
-								.slice(0, 15)
-								.flatMap((result) => {
-									const ids: string[] = []
-									if (result.sessionId) ids.push(result.sessionId)
-									const sessionIdFromCanonical =
-										extractSessionIdFromCanonicalId(result.canonicalId)
-									if (sessionIdFromCanonical) ids.push(sessionIdFromCanonical)
-									return ids
-								}),
-							maxResults: Math.min(maxResults, 20),
-							numCandidates,
-							capabilities,
-							embeddingMode,
-							queryEmbeddingModel,
-						}),
-					),
-				)
-			: notApplicable("turn-precision", "plan", "mode-disabled")
 		const precisionMergeStartedAt = Date.now()
 		const precisionScored =
-			turnPrecisionResults.length > 0 || temporalCoverageResults.length > 0
+			temporalCoverageResults.length > 0
 				? (() => {
 						const timelineResults = temporalCoverageResults.filter(
 							(result) => result.provenance?.temporalTimeline === true,
@@ -2238,7 +2201,6 @@ async function searchV2WithBudget(
 						)
 						return orderTimelineAfterSourceEvidence(
 							deduplicateSearchResults([
-								...turnPrecisionResults,
 								...conversationEvidenceResults,
 								...temporalEventResults,
 								...stripSessionSummaryTurnProvenance(ordered),

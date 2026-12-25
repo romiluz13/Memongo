@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
 	searchConversationEvidenceEvents,
 	searchTemporalCoverageEvents,
-	searchTurnEventsWithinSessions,
 } from "./mongodb-search-lanes.js"
 import { runWithSearchBudget } from "./mongodb-search-budget.js"
 import {
@@ -149,68 +148,6 @@ describe("temporal coverage rows (#101 L2-L6)", () => {
 			{ stage: "plan", outcome: "not-applicable", reason: "no-candidates" },
 		])
 		expect(find).not.toHaveBeenCalled()
-	})
-})
-
-describe("turn-precision rows (#101 L7-L10)", () => {
-	const turns = (
-		db: Db,
-		rows: SearchTierOutcome[],
-		sessionIds: string[],
-		capabilities = fullCapabilities,
-	) =>
-		searchTurnEventsWithinSessions({
-			db,
-			...owner(),
-			query: "we discussed the plan",
-			sessionIds,
-			maxResults: 5,
-			numCandidates: 20,
-			capabilities,
-			embeddingMode: "automated",
-			queryEmbeddingModel: "voyage-4-large",
-			onTierOutcome: (row) => rows.push(row),
-		})
-
-	it("L7: no session ids is a no-candidates row", async () => {
-		const { db, aggregate } = database()
-		const rows: SearchTierOutcome[] = []
-		expect(await turns(db, rows, [" "])).toEqual([])
-		expect(rows).toEqual([
-			{ stage: "plan", outcome: "not-applicable", reason: "no-candidates" },
-		])
-		expect(aggregate).not.toHaveBeenCalled()
-	})
-
-	it("L9: no textSearch makes the fused lane capability-absent; no single vector branch runs", async () => {
-		const { db, aggregate } = database()
-		const rows: SearchTierOutcome[] = []
-		await turns(db, rows, ["s1"], { ...fullCapabilities, textSearch: false })
-		expect(aggregate).not.toHaveBeenCalled()
-		expect(rows).toEqual([
-			{
-				stage: "rank-fusion",
-				outcome: "not-applicable",
-				reason: "capability-absent",
-			},
-		])
-	})
-
-	it("L8/L10: an embed refusal denies the fused lane typed and runs nothing", async () => {
-		const { db, aggregate } = database()
-		const rows: SearchTierOutcome[] = []
-		const { value, budget } = await runWithSearchBudget(
-			{ maxAggregations: 4, maxEmbeds: 0 },
-			() => turns(db, rows, ["s1"]).catch((err: unknown) => err),
-		)
-		expect(value).toBeInstanceOf(SearchBudgetDeniedError)
-		expect(value).toMatchObject({
-			stage: "rank-fusion",
-			reason: "budget-embeds",
-		})
-		expect(aggregate).not.toHaveBeenCalled()
-		expect(budget).toMatchObject({ aggregations: 0, embeds: 0 })
-		expect(rows).toEqual([])
 	})
 })
 

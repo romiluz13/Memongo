@@ -20,7 +20,6 @@ export type SearchLane =
 	| "hybrid:memory_evidence"
 	| "conversation-evidence"
 	| "temporal-coverage"
-	| "turn-precision"
 	| "round-partner"
 	| "recall"
 	| "backstop:procedural-exact"

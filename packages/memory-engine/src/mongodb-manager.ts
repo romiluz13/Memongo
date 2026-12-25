@@ -164,7 +164,6 @@ export {
 	hasRelevanceCapability,
 	hasWriteCapability,
 	resolveExplainSources,
-	scorePreferenceGroundingSignalBoost,
 	searchResultIdentityKey,
 } from "./mongodb-search-ranking.js"
 export type { RelevanceExplainResult } from "./mongodb-search-ranking.js"

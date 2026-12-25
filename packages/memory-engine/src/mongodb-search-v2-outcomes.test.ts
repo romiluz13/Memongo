@@ -48,7 +48,6 @@ vi.mock("./mongodb-search-lanes.js", async (original) => ({
 	...(await original<typeof import("./mongodb-search-lanes.js")>()),
 	searchConversationEvidenceEvents: vi.fn(),
 	searchTemporalCoverageEvents: vi.fn(),
-	searchTurnEventsWithinSessions: vi.fn(),
 	searchRawWindowEvents: vi.fn(async () => []),
 }))
 
@@ -129,7 +128,6 @@ beforeEach(() => {
 	vi.clearAllMocks()
 	vi.stubEnv("MEMONGO_BENCHMARK_STRICT", "false")
 	vi.stubEnv("MEMONGO_CONVERSATION_EVIDENCE_MODE", "disabled")
-	vi.stubEnv("MEMONGO_BENCHMARK_TURN_PRECISION_MODE", "disabled")
 	vi.stubEnv("MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE", "disabled")
 	vi.stubEnv("MEMONGO_TEMPORAL_COVERAGE_MODE", "disabled")
 	resetSearchAdmissionForTests(Date.now())
@@ -464,18 +462,5 @@ describe("searchV2 outcome rows (#101 section 1b)", () => {
 			},
 		])
 		expect(on.metadata.outcomeStatus).toBe("partial")
-	})
-
-	it("V21: turn-precision off is a mode-disabled row", async () => {
-		plan(["structured"])
-		const result = await run("what did we decide", ["structured"])
-		expect(rowsFor(result.metadata.laneOutcomes, "turn-precision")).toEqual([
-			{
-				lane: "turn-precision",
-				stage: "plan",
-				outcome: "not-applicable",
-				reason: "mode-disabled",
-			},
-		])
 	})
 })

@@ -7,10 +7,7 @@ vi.mock("./mongodb-telemetry.js", () => ({
 vi.mock("./mongodb-lane-coverage.js", () => ({
 	getLaneCoverage: vi.fn().mockResolvedValue(null),
 }))
-import {
-	searchConversationEvidenceEvents,
-	searchTurnEventsWithinSessions,
-} from "./mongodb-search-lanes.js"
+import { searchConversationEvidenceEvents } from "./mongodb-search-lanes.js"
 import { resetSearchAdmissionForTests } from "./mongodb-search-admission.js"
 import { runWithSearchBudget } from "./mongodb-search-budget.js"
 import {
@@ -76,7 +73,7 @@ afterEach(() => {
 	vi.unstubAllEnvs()
 })
 
-for (const seam of ["session", "conversation"] as const) {
+for (const seam of ["conversation"] as const) {
 	const run = (
 		db: Db,
 		extra: {
@@ -99,9 +96,7 @@ for (const seam of ["session", "conversation"] as const) {
 			queryEmbeddingModel: "voyage-4-large" as const,
 			...extra,
 		}
-		return seam === "session"
-			? searchTurnEventsWithinSessions({ ...params, sessionIds: ["s1"] })
-			: searchConversationEvidenceEvents(params)
+		return searchConversationEvidenceEvents(params)
 	}
 
 	describe(`${seam} event lane is one native $rankFusion`, () => {

@@ -800,12 +800,10 @@ export class MongoDBManagerSearchOps {
 			const measuredInsideTotal = [
 				"phase:plan",
 				"phase:lanes",
-				"phase:rewrite",
 				"phase:result-normalization",
 				"phase:conversation-evidence",
 				"phase:temporal-coverage",
 				"phase:temporal-candidate-merge",
-				"phase:turn-precision",
 				"phase:precision-merge",
 				"phase:final-normalize",
 				"phase:projection",

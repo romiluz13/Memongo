@@ -99,10 +99,6 @@ export type RelevanceExplainResult = {
 	results: MemorySearchResult[]
 }
 
-export function isBenchmarkTurnPrecisionMode(): boolean {
-	return process.env.MEMONGO_BENCHMARK_TURN_PRECISION_MODE === "enabled"
-}
-
 /**
  * #66: how many times the measurement (evaluation) loop runs over one
  * already-ingested scenario corpus. Ingest costs ~48 minutes and dominates a
@@ -180,44 +176,6 @@ export function mapEventSearchDocToResult(
 
 export const RECOMMENDATION_MEMORY_QUERY_RE =
 	/\b(?:advice|tips?|suggest(?:ion)?s?|recommend(?:ation)?s?|accessor(?:y|ies)|complement|setup|prefer|preference)\b|(?:\bwhat\s+should\s+i\b|\bany\s+(?:tips?|suggestions?|recommendations?)\b)/i
-
-const FIRST_PERSON_MEMORY_SIGNAL_RE =
-	/\b(?:i(?:'m| am|'ve| have|'d| would)?|my|we(?:'re| are|'ve| have|'d| would)?|our)\b/i
-const PREFERENCE_CONTEXT_SIGNAL_RE =
-	/\b(?:like|love|prefer|favorite|enjoy|use|using|used|have|own|bought|purchased|consider(?:ing)?|try(?:ing)?|attend(?:ed|ing)?|learn(?:ed|ing)?|made|make|harvest(?:ed|ing)?|grew|grow(?:n|ing)?|garden(?:ing)?|class|course|travel|accessor(?:y|ies)|ingredient(?:s)?|setup|routine|habit)\b/i
-const FIRST_PERSON_ACTIVITY_SIGNAL_RE =
-	/\b(?:i(?:'ve| have| am|'m)?|we(?:'ve| have| are|'re)?|my|our)\b.{0,96}\b(?:like|love|prefer|enjoy|use|using|used|have|own|bought|purchased|consider(?:ing)?|try(?:ing)?|attend(?:ed|ing)?|learn(?:ed|ing)?|made|make|harvest(?:ed|ing)?|grew|grow(?:n|ing)?|garden(?:ing)?|class|course|travel|setup|routine|habit)\b/i
-
-export function scorePreferenceGroundingSignalBoost(
-	query: string,
-	result: MemorySearchResult,
-): number {
-	if (!RECOMMENDATION_MEMORY_QUERY_RE.test(query)) {
-		return 0
-	}
-	if (result.provenance?.eventRole !== "user") {
-		return 0
-	}
-	const snippet = result.snippet.toLowerCase()
-	let boost = 0.04
-	if (
-		FIRST_PERSON_MEMORY_SIGNAL_RE.test(snippet) &&
-		PREFERENCE_CONTEXT_SIGNAL_RE.test(snippet)
-	) {
-		boost += 0.16
-	}
-	if (FIRST_PERSON_ACTIVITY_SIGNAL_RE.test(snippet)) {
-		boost += 0.08
-	}
-	if (
-		/\b(?:compatible|specifically designed|designed for|as a .* user)\b/i.test(
-			snippet,
-		)
-	) {
-		boost += 0.08
-	}
-	return Math.min(boost, 0.32)
-}
 
 export function stripSessionSummaryTurnProvenance(
 	results: MemorySearchResult[],

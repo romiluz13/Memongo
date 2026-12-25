@@ -132,7 +132,6 @@ function search(
 
 beforeEach(() => {
 	vi.stubEnv("MEMONGO_BENCHMARK_STRICT", "false")
-	vi.stubEnv("MEMONGO_BENCHMARK_TURN_PRECISION_MODE", "disabled")
 	vi.stubEnv("MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE", "disabled")
 	vi.stubEnv("MEMONGO_CONVERSATION_EVIDENCE_MODE", "disabled")
 	resetSearchAdmissionForTests(Date.now())

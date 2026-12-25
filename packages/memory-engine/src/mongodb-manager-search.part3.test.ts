@@ -145,13 +145,10 @@ describe("searchV2 non-lane phase latency instrumentation", () => {
 		)
 	})
 
-	it("attributes conditional temporal and turn-precision phases when enabled", async () => {
+	it("attributes the conditional temporal phase when enabled", async () => {
 		const previousTemporalMode =
 			process.env.MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE
-		const previousTurnPrecisionMode =
-			process.env.MEMONGO_BENCHMARK_TURN_PRECISION_MODE
 		process.env.MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE = "enabled"
-		process.env.MEMONGO_BENCHMARK_TURN_PRECISION_MODE = "enabled"
 		try {
 			mocked(planRetrieval).mockReturnValue({
 				paths: ["episodic"],
@@ -168,7 +165,6 @@ describe("searchV2 non-lane phase latency instrumentation", () => {
 			expect(result.metadata.latencyByPath).toEqual(
 				expect.objectContaining({
 					"phase:temporal-coverage": expect.any(Number),
-					"phase:turn-precision": expect.any(Number),
 				}),
 			)
 		} finally {
@@ -177,12 +173,6 @@ describe("searchV2 non-lane phase latency instrumentation", () => {
 			} else {
 				process.env.MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE =
 					previousTemporalMode
-			}
-			if (previousTurnPrecisionMode === undefined) {
-				delete process.env.MEMONGO_BENCHMARK_TURN_PRECISION_MODE
-			} else {
-				process.env.MEMONGO_BENCHMARK_TURN_PRECISION_MODE =
-					previousTurnPrecisionMode
 			}
 		}
 	})
@@ -288,12 +278,10 @@ describe("search() phase latency reporting", () => {
 		const measuredInsideTotal = [
 			"phase:plan",
 			"phase:lanes",
-			"phase:rewrite",
 			"phase:result-normalization",
 			"phase:conversation-evidence",
 			"phase:temporal-coverage",
 			"phase:temporal-candidate-merge",
-			"phase:turn-precision",
 			"phase:precision-merge",
 			"phase:final-normalize",
 			"phase:projection",

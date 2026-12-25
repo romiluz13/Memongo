@@ -8,7 +8,7 @@ import {
 	runWithSearchBudget,
 	tryConsumeSearchAggregation,
 } from "./mongodb-search-budget.js"
-import { searchTurnEventsWithinSessions } from "./mongodb-search-lanes.js"
+import { searchConversationEvidenceEvents } from "./mongodb-search-lanes.js"
 import { SearchBudgetDeniedError } from "./search-outcomes.js"
 
 const capabilities = {
@@ -99,14 +99,14 @@ it("an event fusion whose embed is refused never spends its aggregation", async 
 	const { budget } = await runWithSearchBudget(
 		{ maxAggregations: 10, maxEmbeds: 0 },
 		async () => {
-			failure = await searchTurnEventsWithinSessions({
+			failure = await searchConversationEvidenceEvents({
 				db,
 				prefix: "test_",
-				query: "what did we plan",
+				query: "how many trips did we discuss",
+				questionDate: new Date("2026-03-01T00:00:00Z"),
 				agentId: "agent-1",
 				scope: "agent",
 				scopeRef: "agent:agent-1",
-				sessionIds: ["s1"],
 				maxResults: 5,
 				numCandidates: 100,
 				capabilities: { ...capabilities, rankFusion: true },

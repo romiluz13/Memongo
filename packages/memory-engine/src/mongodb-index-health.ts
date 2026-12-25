@@ -409,7 +409,6 @@ const LANE_COLLECTIONS: Partial<Record<SearchLane, readonly string[]>> = {
 	"hybrid:memory_evidence": ["memory_evidence", "chunks"],
 	"conversation-evidence": ["events", "chunks"],
 	"temporal-coverage": ["events", "chunks"],
-	"turn-precision": ["events", "chunks"],
 }
 
 /**

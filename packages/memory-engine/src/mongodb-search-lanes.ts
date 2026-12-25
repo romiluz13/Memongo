@@ -28,7 +28,6 @@ import {
 	buildSearchFilterEquals,
 	deduplicateSearchResults,
 	mapEventSearchDocToResult,
-	scorePreferenceGroundingSignalBoost,
 } from "./mongodb-search-ranking.js"
 import {
 	buildTemporalCoverageTimelineResult,
@@ -274,107 +273,6 @@ export async function searchTemporalCoverageEvents(params: {
 	)
 	const eventResults = timelineEvidence.slice(0, params.maxResults)
 	return timeline ? [timeline, ...eventResults] : eventResults
-}
-
-export async function searchTurnEventsWithinSessions(params: {
-	db: Db
-	prefix: string
-	query: string
-	/** Optional caller question clock for the validity window
-	 * (validAt/invalidAt); defaults to wall-now. expiresAt retention always
-	 * uses wall-now. Benchmark evaluations carry a fixed historical date. */
-	questionDate?: Date
-	agentId: string
-	scope: MemoryScope
-	scopeRef: string
-	sessionIds: string[]
-	maxResults: number
-	numCandidates: number
-	capabilities: DetectedCapabilities
-	embeddingMode: ResolvedMongoDBConfig["embeddingMode"]
-	queryEmbeddingModel: ResolvedMongoDBConfig["queryEmbeddingModel"]
-	onTierOutcome?: SearchTierOutcomeSink
-}): Promise<MemorySearchResult[]> {
-	const sessionIds = Array.from(new Set(params.sessionIds)).filter(
-		(value) => value.trim().length > 0,
-	)
-	if (sessionIds.length === 0) {
-		params.onTierOutcome?.({
-			stage: "plan",
-			outcome: "not-applicable",
-			reason: "no-candidates",
-		})
-		return []
-	}
-
-	// The Search stages run against the indexed copy, which can lag a
-	// retraction (invalidAt), an expiry (expiresAt), or an owner/scope/
-	// session mutation. Post-stage, the full request filter AND the
-	// lifecycle window are re-checked against the hydrated document so a
-	// stale index admission cannot reach authoritative results.
-	// Historical validity (validAt/invalidAt) uses the caller's question
-	// clock when supplied; expiresAt is RETENTION and is always evaluated
-	// at wall-now so a historical question cannot revive a turn awaiting
-	// physical TTL deletion.
-	const validityTime =
-		params.questionDate && !Number.isNaN(params.questionDate.getTime())
-			? params.questionDate
-			: new Date()
-	const lifecycleMatch: Document = {
-		$and: [
-			{
-				$or: [
-					{ validAt: { $exists: false } },
-					{ validAt: { $lte: validityTime } },
-				],
-			},
-			{ $or: [{ invalidAt: null }, { invalidAt: { $gt: validityTime } }] },
-			{
-				$or: [
-					{ expiresAt: { $exists: false } },
-					{ expiresAt: { $gt: new Date() } },
-				],
-			},
-		],
-	}
-	const vectorFilter: Document = {
-		agentId: params.agentId,
-		scope: params.scope,
-		scopeRef: params.scopeRef,
-		sessionId: { $in: sessionIds },
-	}
-	const textFilters = [
-		buildSearchFilterEquals("agentId", params.agentId),
-		buildSearchFilterEquals("scope", params.scope),
-		buildSearchFilterEquals("scopeRef", params.scopeRef),
-		buildSearchFilterEquals("sessionId", sessionIds),
-	].filter((value): value is Document => Boolean(value))
-
-	const fused = await runEventRankFusion({
-		db: params.db,
-		prefix: params.prefix,
-		query: params.query,
-		maxResults: params.maxResults,
-		numCandidates: params.numCandidates,
-		capabilities: params.capabilities,
-		embeddingMode: params.embeddingMode,
-		queryEmbeddingModel: params.queryEmbeddingModel,
-		canonicalFilter: vectorFilter,
-		textFilters,
-		lifecycleMatch,
-		consumeWork: tryConsumeSearchWork,
-		denialReason: searchWorkDenialReason,
-		onTierOutcome: params.onTierOutcome,
-	})
-	return fused
-		.map((result, index) => ({
-			...result,
-			score:
-				Math.max(result.score, 1 - index * 0.01) +
-				scorePreferenceGroundingSignalBoost(params.query, result),
-		}))
-		.toSorted((left, right) => right.score - left.score)
-		.slice(0, params.maxResults)
 }
 
 export async function searchConversationEvidenceEvents(params: {
