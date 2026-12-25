@@ -1,0 +1,96 @@
+import { MemongoClient, UserIdentityError } from "@memongo/client"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { createMemongoTools } from "./index.js"
+
+let sent: Array<Record<string, unknown>>
+
+beforeEach(() => {
+	sent = []
+	vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+		sent.push(init?.body ? JSON.parse(String(init.body)) : {})
+		return Response.json({ ok: true, results: [] })
+	})
+})
+afterEach(() => vi.unstubAllGlobals())
+
+const options = { toolCallId: "call1", messages: [] }
+const event = { role: "user" as const, body: "my salary" }
+type Schema = {
+	shape?: Record<string, unknown>
+	safeParse: (input: unknown) => { success: boolean }
+}
+
+describe("createMemongoTools pinned to a user", () => {
+	const tools = () =>
+		createMemongoTools(new MemongoClient(), { userId: "dana" })
+
+	it("offers the model no agent, scope or ref field", () => {
+		for (const [name, tool] of Object.entries(tools())) {
+			const fields = Object.keys((tool.inputSchema as Schema).shape ?? {})
+			expect(
+				fields.filter((field) =>
+					["agentId", "userId", "scope", "scopeRef"].includes(field),
+				),
+				name,
+			).toEqual([])
+		}
+	})
+
+	it("writes to the user's memory", async () => {
+		await tools().memongo_write_event.execute?.(event, options)
+		expect(sent[0]).toMatchObject({ scope: "user", scopeRef: "user:dana" })
+	})
+
+	it.each([
+		["memongo_write_event", { ...event, agentId: "bob" }],
+		["memongo_write_event", { ...event, userId: "bob" }],
+		["memongo_search_kb", { query: "q", userId: "bob" }],
+		["memongo_search", { query: "q", scopeRef: "user:bob" }],
+		["memongo_status", { agentId: "bob" }],
+	])("%s refuses %j", async (name, input) => {
+		const tool = tools()[name]
+		expect((tool?.inputSchema as Schema).safeParse(input).success).toBe(false)
+		await expect(
+			(async () => tool?.execute?.(input, options))(),
+		).rejects.toThrow()
+		expect(sent).toEqual([])
+	})
+
+	it("refuses another user's handle", async () => {
+		const handle = {
+			family: "structured",
+			id: "m1",
+			agentId: "main",
+			scope: "user",
+			scopeRef: "user:bob",
+			revision: 1,
+			state: "active",
+			structured: { type: "fact", key: "salary" },
+		}
+		await expect(
+			(async () =>
+				tools().memongo_lifecycle_get.execute?.({ handle }, options))(),
+		).rejects.toThrow(UserIdentityError)
+		expect(sent).toEqual([])
+	})
+
+	it("takes the pin of an already pinned client", () => {
+		const pinned = createMemongoTools(new MemongoClient({ userId: "dana" }))
+		expect(
+			(pinned.memongo_search?.inputSchema as Schema).shape,
+		).not.toHaveProperty("agentId")
+	})
+
+	it.each([undefined, "", null])("is never built with %j", (userId) => {
+		expect(() =>
+			createMemongoTools(new MemongoClient(), { userId: userId as string }),
+		).toThrow(UserIdentityError)
+	})
+
+	it("keeps every field when nothing is pinned", () => {
+		const open = createMemongoTools(new MemongoClient())
+		expect((open.memongo_search?.inputSchema as Schema).shape).toHaveProperty(
+			"agentId",
+		)
+	})
+})

@@ -1,4 +1,4 @@
-import type { MemongoClient } from "@memongo/client"
+import type { MemongoClient, MemongoUserId } from "@memongo/client"
 /**
  * Vercel AI SDK–compatible tool definitions that call the Memongo HTTP API
  * (same integration role as @supermemory/tools).
@@ -323,7 +323,53 @@ const accessSummariesSchema = z.object({
 
 export type MemongoToolSet = Record<string, Tool>
 
-export function createMemongoTools(client: MemongoClient): MemongoToolSet {
+const OWNER_FIELDS = ["agentId", "scope", "scopeRef"]
+
+/**
+ * A pinned model is not offered an owner to choose, and an argument it was not
+ * offered is refused rather than dropped. Handles have no top-level owner and
+ * are checked by the client.
+ */
+function withoutOwnerFields(tools: MemongoToolSet): MemongoToolSet {
+	return Object.fromEntries(
+		Object.entries(tools).map(([name, definition]) => {
+			const { inputSchema, execute } = definition
+			if (!(inputSchema instanceof z.ZodObject) || !execute) {
+				return [name, definition]
+			}
+			const owned = OWNER_FIELDS.filter((field) => field in inputSchema.shape)
+			const schema = inputSchema
+				.omit(Object.fromEntries(owned.map((field) => [field, true])))
+				.strict()
+			return [
+				name,
+				{
+					...definition,
+					inputSchema: schema,
+					execute: async (
+						input: unknown,
+						options: Parameters<typeof execute>[1],
+					) => execute(schema.parse(input), options),
+				} as Tool,
+			]
+		}),
+	)
+}
+
+/**
+ * `userId` pins the tools to one user's memory, as does a client that is
+ * already pinned. A missing or blank id throws; it is never an unpinned set.
+ */
+export function createMemongoTools(
+	client: MemongoClient,
+	options?: { userId: MemongoUserId },
+): MemongoToolSet {
+	const bound = options ? client.withUser(options.userId) : client
+	const tools = memoryTools(bound)
+	return bound.userId === undefined ? tools : withoutOwnerFields(tools)
+}
+
+function memoryTools(client: MemongoClient): MemongoToolSet {
 	return {
 		memongo_search: tool({
 			description: "Search Memongo memory (MongoDB-backed hybrid retrieval).",
