@@ -4,6 +4,24 @@ All notable changes to Memongo will be documented in this file.
 
 ## Unreleased
 
+Read [Behavior changes](BEHAVIOR-CHANGES.md) before you upgrade: these entries
+change what is stored, what is returned and how much text is injected.
+
+- A context bundle with a query now delivers the evidence that search found:
+  4,000 estimated tokens by default (was 450), at most 16,000 (was 4,000), with
+  conversation turns in full and as question-and-answer pairs. A caller that
+  sets no `tokenBudget` injects up to about nine times more text.
+- Facts are placed by the date they were stated. An older statement that is
+  processed late is filed in history instead of replacing the current value, and
+  a quarantine approval reports that with `historyOnly: true`.
+- Store far fewer junk facts: only user messages are promoted, a "remember"
+  instruction must open the message, and a statement is stored as one whole
+  sentence of at most 700 characters.
+- Context expansion returns the turns next to a hit, not the oldest turns of the
+  session.
+- Several processes can start on one database at the same time. A second start
+  sends no schema change.
+- The local and CI image is `mongodb-atlas-local:9.0.9` (was a `preview` build).
 - Fix consolidation stopping on one flagged text. With `llmDedup`, a merged
   text that matched the prompt-injection patterns failed the run, and later runs
   failed on it again; that merge is now skipped and both facts stay. A fact that

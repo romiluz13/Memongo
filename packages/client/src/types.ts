@@ -1118,8 +1118,10 @@ export type MemongoContextBundleInput = {
 	scope?: MemongoScope
 	scopeRef?: string
 	sessionId?: string
+	/** Estimated tokens for the rendered bundle, at most 16,000. Default: 4,000 with a query, 450 without one, 250 in wake-up mode. */
 	tokenBudget?: number
 	maxActiveItems?: number
+	/** Search hits to show, at most 50. Default: as many as the budget holds. */
 	maxEvidenceItems?: number
 	maxRecentEvents?: number
 	includeDiscoveryProjection?: boolean

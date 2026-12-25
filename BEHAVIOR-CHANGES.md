@@ -13,7 +13,7 @@ M2 is an intentional breaking change. There is no compatibility mode, and Memong
 5. **Update callers.** `memongoBridgeSearch()` and `memongoBridgeSearchKB()` return `{ results, outcomes?, degradation? }` (T10). A search whose lanes failed is a non-2xx: 500 `SEARCH_LANES_FAILED`, 503 `SEARCH_LANES_UNAVAILABLE` or 503 `SEARCH_BUDGET_EXHAUSTED`, with `outcomes` in the body, and `Retry-After` when an admission denial carries a hint (T11). A refused `readFile` is 409 `ERASURE_IN_PROGRESS`. An invalid `timezone` is 400. Recall, `readFile`, chain-trace and the quarantine list now require `scope` and `scopeRef`; a reopened search result passes its own `scope` and `scopeRef`, and rows stored without them are no longer visible to these reads (T13).
 6. **Expect different retrieval.** A healthy zero-hit answer is final: no second path runs after it. There is no `$regex`, `$text` or substring matching; lookups match whole analyzed terms. Search is eventually consistent, so a document written moments ago is not found until mongot has indexed it; the write barrier waits for visibility.
 7. **Expect no reranking until M4.** Keyed deployments lose the default Voyage rerank (T5). Benchmark manifests from earlier runs do not verify and must not be pooled (T5, T11).
-8. **Roll back by swapping the binary.** Nothing in M2 boot drops a Search index or a collection, so there is no data step to reverse.
+8. **Roll back by swapping the binary.** Nothing in M2 boot drops a Search index or a collection, so no data has to be restored. One index may have to be dropped first: see [Rolling back](docs/platform/self-host.md#rolling-back-to-the-prior-binary).
 9. **Not changed.** Boot still drops a fixed list of retired standard (non-Search) indexes, as the 2.x releases did. That ruling is open (Decision needed 1 in the failure matrix).
 
 ## T1: startup contract (#110)
@@ -737,6 +737,26 @@ Fixes for the reviewer's blocking findings on #122. No index or collection is dr
 ### Lead follow-ups at merge
 
 - **Manager creation errors are scrubbed.** A driver or boot error raised while `getMemorySearchManager` creates a manager, and a failure while it closes one, is logged and returned with any URI, host or database removed, as configuration refusals already were.
+
+## Facts are placed by date
+
+- **A late, older statement no longer wins.** A fact extracted from a conversation takes the date of that message. When an older message is processed after a newer one, its value goes to history and the current value stays. Before, the value written last was always current.
+- **An undated value counts from when it was written.** A later statement with an earlier `validFrom` therefore goes to history, also when you meant it as a correction. To correct a value, write it without `validFrom`, or with a start after the current one.
+- **The approval receipt says so.** Promoting a held statement that is older than the current value returns `historyOnly: true`; `status` is still `promoted`.
+- **Limits.** Only one start date is stored per value, so three statements that arrive in an unusual order can leave a middle one current. Two writers without a transaction can store overlapping periods. A read as of a date before the current value started returns nothing, although history holds the older value.
+
+## Fewer facts are stored from conversations
+
+- Only messages from the user are promoted, one statement per message, at most 700 characters.
+- "Remember", "note" or "keep in mind" must open the message. "Remember to buy milk", "Remember when we met?" and "Do you remember my name?" store nothing.
+- The words "critical", "always" or "never" alone no longer make a message a critical fact.
+- Statements stored by an earlier version stay stored. The old critical-word rows no longer appear in the Active Slate.
+
+## Startup and indexes
+
+- An index drop that fails for any reason other than a missing index now fails boot.
+- A database whose `idx_memory_quarantine_ttl_pending` index has the older filter gets `idx_memory_quarantine_ttl_pending_v2` instead. Rolling back then needs one step: see [Rolling back](docs/platform/self-host.md#rolling-back-to-the-prior-binary).
+- On a volume from an older local image, search indexes are rebuilt once after the image upgrade, and the feature compatibility version stays at 8.3 until you raise it.
 
 ## The context bundle delivers the evidence search found
 
