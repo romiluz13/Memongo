@@ -11,7 +11,7 @@ import { hydrateActiveSlate } from "./mongodb-active-slate.js"
 import { synthesizeProfile, type ProfileSynthesis } from "./mongodb-profile.js"
 import { resolveTimeRangePreset } from "./mongodb-retrieval-planner.js"
 import { episodesCollection, eventsCollection } from "./mongodb-schema.js"
-import { resolveScopeRef } from "./mongodb-scope.js"
+import { sharedDocumentOrigin, resolveScopeRef } from "./mongodb-scope.js"
 import { emitTelemetry, type TelemetryDocument } from "./mongodb-telemetry.js"
 import {
 	ErasureGateConflictError,
@@ -532,6 +532,7 @@ function isExplicitEvidence(result: MemorySearchResult): boolean {
 }
 
 function toEvidenceItem(result: MemorySearchResult) {
+	const shared = sharedDocumentOrigin(result)
 	return {
 		title: searchResultTitle(result),
 		summary: result.text ?? result.snippet,
@@ -539,8 +540,8 @@ function toEvidenceItem(result: MemorySearchResult) {
 		source: result.source,
 		canonicalId: result.canonicalId,
 		timestamp: result.timestamp,
-		scope: result.scope,
-		scopeRef: result.scopeRef,
+		scope: result.scope ?? shared?.scope,
+		scopeRef: result.scopeRef ?? shared?.scopeRef,
 		sourceEventIds: result.sourceEventIds,
 		trust: result.trust,
 		// RET-09: surface the classification basis so bundle consumers (and

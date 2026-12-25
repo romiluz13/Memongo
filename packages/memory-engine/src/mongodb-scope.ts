@@ -2,6 +2,17 @@ import { createHash } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import type { MemoryScope } from "@memongo/lib"
+import type { MemorySearchResult } from "./types.js"
+
+/** Set on a document result that came from the shared agent ref. */
+export function sharedDocumentOrigin(
+	result: MemorySearchResult,
+): { scope?: MemoryScope; scopeRef: string } | undefined {
+	return result.source === "reference" &&
+		typeof result.provenance?.scopeRef === "string"
+		? (result.provenance as { scope?: MemoryScope; scopeRef: string })
+		: undefined
+}
 
 type ScopeRefParams = {
 	scope?: MemoryScope

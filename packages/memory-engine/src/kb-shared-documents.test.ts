@@ -155,9 +155,11 @@ describe("document search and the agent's own documents", () => {
 			"user:dana",
 			"user:bob",
 		]) {
-			await fake.db
-				.collection("test_knowledge_base")
-				.insertOne({ _id: `doc-${scopeRef}` as never, scopeRef, category: "hr" })
+			await fake.db.collection("test_knowledge_base").insertOne({
+				_id: `doc-${scopeRef}` as never,
+				scopeRef,
+				category: "hr",
+			})
 		}
 
 		const results = await manager.searchKB("architecture", {
@@ -192,14 +194,30 @@ describe("document search and the agent's own documents", () => {
 })
 
 describe.each([
-	["search", (manager: MongoDBMemoryManager, request: SearchRequest) =>
-		manager.search("architecture", request)],
-	["searchDetailed", async (manager: MongoDBMemoryManager, request: SearchRequest) =>
-		(await manager.searchDetailed({ query: "architecture", ...request })).results],
-	["buildContextBundle", async (manager: MongoDBMemoryManager, request: SearchRequest) =>
-		(await manager.buildContextBundle({ query: "architecture", sessionId: "run", ...request }))
-			.sections.filter((section) => section.kind === "query-evidence")
-			.flatMap((section) => section.items as Array<{ path: string }>)],
+	[
+		"search",
+		(manager: MongoDBMemoryManager, request: SearchRequest) =>
+			manager.search("architecture", request),
+	],
+	[
+		"searchDetailed",
+		async (manager: MongoDBMemoryManager, request: SearchRequest) =>
+			(await manager.searchDetailed({ query: "architecture", ...request }))
+				.results,
+	],
+	[
+		"buildContextBundle",
+		async (manager: MongoDBMemoryManager, request: SearchRequest) =>
+			(
+				await manager.buildContextBundle({
+					query: "architecture",
+					sessionId: "run",
+					...request,
+				})
+			).sections
+				.filter((section) => section.kind === "query-evidence")
+				.flatMap((section) => section.items as Array<{ path: string }>),
+	],
 ] as const)("%s and the agent's own documents", (_name, run) => {
 	it.each([
 		["user", "user:dana"],
@@ -249,5 +267,73 @@ describe.each([
 
 		expect(results).toEqual([])
 		expect(double.pipelines).toEqual([])
+	})
+})
+
+// Two refs can hold different documents at the same path and lines.
+const SAME_PATH = [
+	{ ...chunk("agent", "agent:owner", "company handbook"), path: "handbook.md" },
+	{ ...chunk("user", "user:dana", "dana handbook"), path: "handbook.md" },
+]
+
+describe("what happens to a shared document after the search", () => {
+	const request = {
+		scope: "user",
+		scopeRef: "user:dana",
+		kbAgentRefAllowed: true,
+	} as const
+	const snippets = (results: Array<{ snippet: string }>) =>
+		results.map((result) => result.snippet).toSorted()
+
+	it("keeps both documents of one path in search", async () => {
+		const { manager } = fixture(SAME_PATH)
+
+		const results = await manager.search("architecture", request)
+
+		expect(snippets(results)).toEqual(["company handbook", "dana handbook"])
+	})
+
+	it("keeps both documents of one path in searchDetailed", async () => {
+		const { manager } = fixture(SAME_PATH)
+
+		const { results } = await manager.searchDetailed({
+			query: "architecture",
+			...request,
+		})
+
+		expect(snippets(results)).toEqual(["company handbook", "dana handbook"])
+	})
+
+	it("trusts a document from the agent's ref as much as the caller's", async () => {
+		const { manager } = fixture()
+
+		const { results } = await manager.searchDetailed({
+			query: "architecture",
+			...request,
+		})
+
+		const [shared, own] = ["kb:agent:owner.md", "kb:user:dana.md"].map(
+			(path) => results.find((result) => result.path === path)?.trust,
+		)
+		expect(shared).toEqual(own)
+	})
+
+	it("names the agent's scope and ref on the context bundle item", async () => {
+		const { manager } = fixture()
+
+		const bundle = await manager.buildContextBundle({
+			query: "architecture",
+			...request,
+		})
+
+		const items = bundle.sections
+			.filter((section) => section.kind === "query-evidence")
+			.flatMap((section) => section.items)
+		expect(
+			items.map((item) => [item.path, item.scope, item.scopeRef]).toSorted(),
+		).toEqual([
+			["kb:agent:owner.md", "agent", "agent:owner"],
+			["kb:user:dana.md", undefined, undefined],
+		])
 	})
 })
