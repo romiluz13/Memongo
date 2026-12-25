@@ -353,6 +353,20 @@ describe("searchV2 outcome rows (#101 section 1b)", () => {
 		expect(result.metadata.outcomeStatus).toBe("failed")
 	})
 
+	it("records a query-shape row when serial mode gets a question that is not about the conversation", async () => {
+		plan(["raw-window"])
+		const result = await run("what is my favorite color", ["raw-window"], {
+			conversationEvidenceMode: "serial",
+		})
+		expect(searchConversationEvidenceEvents).not.toHaveBeenCalled()
+		expect(result.metadata.laneOutcomes).toContainEqual({
+			lane: "conversation-evidence",
+			stage: "plan",
+			outcome: "not-applicable",
+			reason: "query-shape",
+		})
+	})
+
 	it("V13: a failed serial conversation-evidence lane is a failed row; planned lanes stand", async () => {
 		plan(["raw-window"])
 		vi.mocked(searchConversationEvidenceEvents).mockRejectedValue(

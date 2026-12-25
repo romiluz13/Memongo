@@ -180,6 +180,7 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 			{
 				availablePaths: new Set(["hybrid"]),
 				searchOptions: {
+					conversationEvidenceMode: "disabled",
 					scope: "workspace",
 					scopeRef: "workspace:agent-1",
 					conversationFilter,
@@ -403,6 +404,7 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 			{
 				availablePaths: new Set(["hybrid"]),
 				searchOptions: {
+					conversationEvidenceMode: "disabled",
 					scope: "agent",
 					scopeRef: "agent:agent-1",
 					conversationFilter: {
@@ -585,7 +587,7 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 			{
 				availablePaths: new Set(["structured", "hybrid", "procedural"]),
 				maxResults: 10,
-				searchOptions: {},
+				searchOptions: { conversationEvidenceMode: "disabled" },
 			},
 		)
 
@@ -2306,6 +2308,7 @@ describe("searchV2 resolved time range and chunk identity guards (RET-02/RET-06)
 		await searchWithRange(
 			{
 				timeRange: { start: RANGE_START, end: RANGE_END },
+				conversationEvidenceMode: "disabled",
 			},
 			"what happened in the deployment window",
 			["raw-window"],
