@@ -291,25 +291,42 @@ describe("mongodb-ops", () => {
 			"relations",
 			"structured-promotion",
 			"procedures",
-		] as const)("uses the extraction pending marker for the %s lane", async (projectionType) => {
-			const eventsCol = createMockCollection({
-				findOne: vi.fn().mockResolvedValue(null),
+		] as const)("reads the extraction jobs for the %s lane", async (projectionType) => {
+			const eventsCol = createMockCollection()
+			const jobsCol = createMockCollection({
+				aggregate: vi.fn().mockReturnValue({
+					toArray: vi.fn().mockResolvedValue([]),
+				}),
 			})
-			const db = createMockDb({ [`${PREFIX}events`]: eventsCol })
+			const db = createMockDb({
+				[`${PREFIX}events`]: eventsCol,
+				[`${PREFIX}memory_jobs`]: jobsCol,
+			})
 
-			await getProjectionLag({
+			const lag = await getProjectionLag({
 				db,
 				prefix: PREFIX,
 				agentId: "agent-1",
 				projectionType,
 			})
 
-			const [filter] = (eventsCol.findOne as ReturnType<typeof vi.fn>).mock
-				.calls[0]
-			expect(filter).toMatchObject({
-				agentId: "agent-1",
-				extractionJobPendingAt: { $exists: true },
-			})
+			expect(lag).toBeNull()
+			expect(eventsCol.findOne).toHaveBeenCalledWith(
+				expect.objectContaining({
+					agentId: "agent-1",
+					extractionJobPendingAt: { $type: "date" },
+				}),
+				expect.objectContaining({ sort: { extractionJobPendingAt: 1 } }),
+			)
+			expect(jobsCol.findOne).toHaveBeenCalledWith(
+				{
+					agentId: "agent-1",
+					jobType: "extraction",
+					status: { $in: ["pending", "running", "failed"] },
+					deadLetterAt: { $exists: false },
+				},
+				expect.objectContaining({ sort: { createdAt: 1 } }),
+			)
 		})
 
 		it("uses the dreamer pending marker for the episodes lane", async () => {

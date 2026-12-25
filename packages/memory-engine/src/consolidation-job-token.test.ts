@@ -88,6 +88,46 @@ describe("new consolidation jobs preserve admission and legacy boundaries", () =
 				epoch,
 			})
 	})
+	it("counts the inferred facts as the output of both kinds of job", async () => {
+		const { f, host } = fixture()
+		const inferred = {
+			runId: "result",
+			eventsProcessed: 3,
+			factsPromoted: 0,
+			factsInferred: 2,
+			factsPruned: 0,
+			conflictsResolved: 0,
+			durationMs: 0,
+			candidates: [],
+		}
+		vi.mocked(consolidateMemory)
+			.mockResolvedValueOnce(inferred as never)
+			.mockResolvedValueOnce(inferred as never)
+		await new MongoDBManagerLifecycleOps(host).consolidate({ maxEvents: 1 })
+		const job = {
+			jobId: "queued",
+			agentId: "agent1",
+			jobType: "consolidation",
+			status: "running",
+			createdAt: new Date(),
+			attempts: 1,
+			leaseOwner: "worker",
+			leaseToken: "lease",
+			leaseExpiresAt: new Date(Date.now() + 60000),
+			admissionEpoch: 0,
+		} as ClaimedMemoryJob
+		await f.collection("memory_jobs").insertOne(job)
+		await (
+			new MongoDBManagerJobsOps(host) as unknown as {
+				runClaimedConsolidationJob(
+					job: ClaimedMemoryJob,
+					epoch: number,
+				): Promise<void>
+			}
+		).runClaimedConsolidationJob(job, 0)
+
+		expect(f.all("memory_jobs").map((row) => row.outputCount)).toEqual([2, 2])
+	})
 	it("captures before tracking and forwards the same epoch", async () => {
 		const { f, host } = fixture()
 		await new MongoDBManagerLifecycleOps(host).consolidate({ maxEvents: 1 })

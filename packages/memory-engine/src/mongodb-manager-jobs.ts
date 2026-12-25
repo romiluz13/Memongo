@@ -1502,7 +1502,7 @@ export class MongoDBManagerJobsOps {
 				completedAt: new Date(),
 				durationMs: result.durationMs,
 				inputCount: result.eventsProcessed,
-				outputCount: result.factsPromoted,
+				outputCount: result.factsInferred,
 				jobType: job.jobType,
 				metadata: {
 					auto: true,
