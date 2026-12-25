@@ -884,7 +884,7 @@ describe("turns sent in one batch at one time", () => {
 				}
 			}
 			// Order is known from the caller's times, and within one write.
-			const before = (a: string, b: string) => {
+			const precedes = (a: string, b: string) => {
 				const x = written.get(a) as { write: number; at: number; time: number }
 				const y = written.get(b) as typeof x
 				return (
@@ -914,12 +914,12 @@ describe("turns sent in one batch at one time", () => {
 					([id, turn]) =>
 						turn.role === "user" &&
 						id !== question &&
-						!before(id, question) &&
-						!before(reply, id),
+						!precedes(id, question) &&
+						!precedes(reply, id),
 				)
 				expect({
 					seed,
-					ordered: before(question, reply),
+					ordered: precedes(question, reply),
 					between: between.map(([id]) => id),
 				}).toEqual({ seed, ordered: true, between: [] })
 				paired++
