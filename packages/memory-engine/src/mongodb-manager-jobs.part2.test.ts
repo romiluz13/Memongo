@@ -141,7 +141,6 @@ describe("MongoDBMemoryManager background extraction", () => {
 		} as unknown as import("mongodb").Collection)
 		mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 			structuredCreated: 1,
-			proceduresCreated: 0,
 			skipped: false,
 		})
 		mocked(extractAndUpsertEntities).mockResolvedValue({
@@ -678,7 +677,6 @@ describe("MongoDBMemoryManager background extraction", () => {
 		} as unknown as import("mongodb").Collection)
 		mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 			structuredCreated: 1,
-			proceduresCreated: 0,
 			skipped: false,
 		})
 
@@ -760,7 +758,6 @@ describe("MongoDBMemoryManager background extraction", () => {
 		} as unknown as import("mongodb").Collection)
 		mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 			structuredCreated: 1,
-			proceduresCreated: 0,
 			skipped: false,
 		})
 
@@ -864,7 +861,6 @@ describe("MongoDBMemoryManager background extraction", () => {
 						resolvePromotion = () =>
 							resolve({
 								structuredCreated: 1,
-								proceduresCreated: 0,
 								skipped: false,
 							})
 					}),
@@ -973,7 +969,6 @@ describe("MongoDBMemoryManager background extraction", () => {
 						resolvePromotion = () =>
 							resolve({
 								structuredCreated: 1,
-								proceduresCreated: 0,
 								skipped: false,
 							})
 					}),
@@ -1367,7 +1362,6 @@ describe("MongoDBMemoryManager background extraction", () => {
 			})
 			mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 				structuredCreated: 0,
-				proceduresCreated: 0,
 				skipped: false,
 			})
 			mocked(completeClaimedMemoryJob).mockResolvedValue(true)
@@ -1819,7 +1813,6 @@ describe("MongoDBMemoryManager background extraction", () => {
 		} as unknown as import("mongodb").Collection)
 		mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 			structuredCreated: 1,
-			proceduresCreated: 0,
 			skipped: false,
 		})
 
@@ -1920,7 +1913,6 @@ describe("MongoDBMemoryManager background extraction", () => {
 		} as unknown as import("mongodb").Collection)
 		mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 			structuredCreated: 1,
-			proceduresCreated: 0,
 			skipped: false,
 		})
 

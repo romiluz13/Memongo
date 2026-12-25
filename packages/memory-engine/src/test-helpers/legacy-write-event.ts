@@ -6,7 +6,6 @@ import { writeEvent, projectEventChunk } from "../mongodb-events.js"
 import { extractAndUpsertEntities } from "../mongodb-graph.js"
 import {
 	extractStructuredCandidatesFromEvent,
-	extractProcedureCandidatesFromEvent,
 	promoteDerivedMemoryFromEvent,
 	heuristicEpisodeSummarizer,
 } from "../mongodb-derived-memory.js"
@@ -183,20 +182,6 @@ export async function writeEventAndProject(
 			})
 			if (candidates.length > 0) {
 				increments.structured = candidates.length
-			}
-			// Procedure lane: use candidate count from re-extraction
-			const procedureCandidates = extractProcedureCandidatesFromEvent({
-				eventId: written.eventId,
-				agentId: event.agentId,
-				role: event.role as "user" | "assistant" | "system" | "tool",
-				body: event.body,
-				timestamp: written.timestamp,
-				sessionId: event.sessionId,
-				scope: event.scope as MemoryScope,
-				scopeRef: written.scopeRef,
-			})
-			if (procedureCandidates.length > 0) {
-				increments.procedural = procedureCandidates.length
 			}
 			// Episodic lane: from captured checkAutoEpisodeTriggers result
 			if (episodeTriggered) {

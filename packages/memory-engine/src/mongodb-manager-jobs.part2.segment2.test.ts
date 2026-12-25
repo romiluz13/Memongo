@@ -263,7 +263,6 @@ describe("MongoDBMemoryManager background extraction", () => {
 		} as unknown as import("mongodb").Collection)
 		mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 			structuredCreated: 0,
-			proceduresCreated: 0,
 			skipped: true,
 			skipReason: "already-promoted",
 		})
@@ -668,7 +667,6 @@ describe("MongoDBMemoryManager background extraction", () => {
 				})
 				return {
 					structuredCreated: 0,
-					proceduresCreated: 0,
 					skipped: false,
 				}
 			},

@@ -1006,7 +1006,6 @@ describe("P3.9 lane-coverage counting is regex-only (no per-candidate findOne)",
 		)
 		const {
 			extractStructuredCandidatesFromEvent,
-			extractProcedureCandidatesFromEvent,
 			resolveStructuredCandidatesForPromotion,
 		} = await import("./mongodb-derived-memory.js")
 		const { eventsCollection, structuredMemCollection } = await import(
@@ -1051,9 +1050,6 @@ describe("P3.9 lane-coverage counting is regex-only (no per-candidate findOne)",
 				promotionPolicy: "requires-reinforcement",
 			},
 		] as never)
-		mocked(extractProcedureCandidatesFromEvent).mockReturnValue([
-			{ procedureId: "procedure-a" },
-		] as never)
 
 		const manager = makeManager()
 		await manager.writeConversationEvent({
@@ -1075,7 +1071,6 @@ describe("P3.9 lane-coverage counting is regex-only (no per-candidate findOne)",
 					"raw-window": 1,
 					hybrid: 0,
 					structured: 2,
-					procedural: 1,
 				},
 			}),
 		)

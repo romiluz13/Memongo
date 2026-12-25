@@ -6,7 +6,6 @@ import {
 } from "./best-effort.js"
 import {
 	extractLlmStructuredCandidates,
-	extractProcedureCandidatesFromEvent,
 	extractStructuredCandidatesFromEvent,
 	heuristicEpisodeSummarizer,
 	persistPreparedDerivedMemoryPromotion,
@@ -568,7 +567,6 @@ describe("mongodb-derived-memory", () => {
 			event,
 			prepared: {
 				structuredCandidates: [candidate],
-				procedureCandidates: [],
 				promotionGuards: {
 					[`${candidate.type}\0${candidate.key}`]: {
 						kind: "existing",
@@ -581,7 +579,6 @@ describe("mongodb-derived-memory", () => {
 
 		expect(result).toEqual({
 			structuredCreated: 0,
-			proceduresCreated: 0,
 			skipped: false,
 		})
 		expect(findOne).toHaveBeenCalledWith(
@@ -626,7 +623,6 @@ describe("mongodb-derived-memory", () => {
 			event,
 			prepared: {
 				structuredCandidates: [candidate],
-				procedureCandidates: [],
 				promotionGuards: {
 					[`${candidate.type}\0${candidate.key}`]: {
 						kind: "evidence",
@@ -795,64 +791,30 @@ describe("mongodb-derived-memory", () => {
 		expect(writeStructuredMemory).not.toHaveBeenCalled()
 	})
 
-	it("extracts procedures from assistant workflow-style responses", () => {
-		const procedures = extractProcedureCandidatesFromEvent({
-			eventId: "evt-3",
-			agentId: "agent-1",
-			role: "assistant",
-			body: [
-				"For incident response:",
-				"1. Check current service status.",
-				"2. Notify the team lead.",
-				"3. Escalate if customer impact continues.",
-			].join("\n"),
-			timestamp: new Date("2026-03-21T10:00:00Z"),
-			scope: "agent",
-			scopeRef: "agent:agent-1",
+	it.each([
+		"For incident response:\n1. Check service status.\n2. Notify the lead.",
+		"For incident response: 1. Check service status. 2. Notify the lead.",
+		"Packing list:\n- passport\n- charger",
+		"Process for releases: tag the build -> publish -> announce",
+	])("stores no procedure from an assistant message %j", async (body) => {
+		const { writeProcedure } = await import("./mongodb-procedures.js")
+
+		await promoteDerivedMemoryFromEvent({
+			db: createMockDb({}),
+			prefix: "test_",
+			embeddingMode: "automated",
+			event: {
+				eventId: "evt-list-1",
+				agentId: "agent-1",
+				role: "assistant",
+				body,
+				timestamp: new Date("2026-03-21T10:00:00Z"),
+				scope: "agent",
+				scopeRef: "agent:agent-1",
+			},
 		})
 
-		expect(procedures).toHaveLength(1)
-		expect(procedures[0]?.name).toBe("incident response")
-		expect(procedures[0]?.steps).toEqual([
-			"Check current service status.",
-			"Notify the team lead.",
-			"Escalate if customer impact continues.",
-		])
-	})
-
-	it("extracts procedures from flattened inline numbered assistant responses", () => {
-		const procedures = extractProcedureCandidatesFromEvent({
-			eventId: "evt-3b",
-			agentId: "agent-1",
-			role: "assistant",
-			body: "For incident response: 1. Check current service status. 2. Notify the team lead. 3. Escalate if customer impact continues.",
-			timestamp: new Date("2026-03-21T10:00:00Z"),
-			scope: "agent",
-			scopeRef: "agent:agent-1",
-		})
-
-		expect(procedures).toHaveLength(1)
-		expect(procedures[0]?.steps).toEqual([
-			"Check current service status.",
-			"Notify the team lead.",
-			"Escalate if customer impact continues.",
-		])
-	})
-
-	it("does not turn assistant procedures into active critical facts just because they mention incidents", () => {
-		const candidates = extractStructuredCandidatesFromEvent({
-			eventId: "evt-4",
-			agentId: "agent-1",
-			role: "assistant",
-			body: "For incident response: 1. Check current service status. 2. Notify the team lead.",
-			timestamp: new Date("2026-03-21T10:00:00Z"),
-			scope: "agent",
-			scopeRef: "agent:agent-1",
-		})
-
-		expect(
-			candidates.some((candidate) => candidate.salience === "critical"),
-		).toBe(false)
+		expect(writeProcedure).not.toHaveBeenCalled()
 	})
 
 	it("builds deterministic heuristic episode summaries", async () => {
@@ -906,7 +868,6 @@ describe("mongodb-derived-memory", () => {
 
 		expect(result).toEqual({
 			structuredCreated: 0,
-			proceduresCreated: 0,
 			skipped: true,
 			skipReason: "already-promoted",
 		})
@@ -951,54 +912,9 @@ describe("mongodb-derived-memory", () => {
 
 		expect(result).toEqual({
 			structuredCreated: 0,
-			proceduresCreated: 0,
 			skipped: false,
 		})
 		expect(writeStructuredMemory).not.toHaveBeenCalled()
-	})
-
-	it("recovers missing procedure promotion when structured memory already exists", async () => {
-		const { writeStructuredMemory } = await import(
-			"./mongodb-structured-memory.js"
-		)
-		const { writeProcedure } = await import("./mongodb-procedures.js")
-
-		const db = createMockDb({
-			test_structured_mem: createMockCollection({
-				findOne: vi.fn(async () => ({ key: "fact-existing" })),
-			}),
-			test_procedures: createMockCollection({
-				findOne: vi.fn(async () => null),
-			}),
-		})
-
-		const result = await promoteDerivedMemoryFromEvent({
-			db,
-			prefix: "test_",
-			embeddingMode: "automated",
-			event: {
-				eventId: "evt-partial-1",
-				agentId: "agent-1",
-				role: "assistant",
-				body: [
-					"Remember this: legal review is the current blocker.",
-					"For release checklist:",
-					"1. Check CI status.",
-					"2. Confirm reviewer approval.",
-				].join("\n"),
-				timestamp: new Date("2026-03-21T10:00:00Z"),
-				scope: "agent",
-				scopeRef: "agent:agent-1",
-			},
-		})
-
-		expect(result).toEqual({
-			structuredCreated: 0,
-			proceduresCreated: 1,
-			skipped: false,
-		})
-		expect(writeStructuredMemory).not.toHaveBeenCalled()
-		expect(writeProcedure).toHaveBeenCalledTimes(1)
 	})
 
 	it("retries only the missing structured candidate after a partial failure", async () => {
@@ -1066,7 +982,6 @@ describe("mongodb-derived-memory", () => {
 			}),
 		).resolves.toEqual({
 			structuredCreated: 1,
-			proceduresCreated: 0,
 			skipped: false,
 		})
 		expect(writeStructuredMemory).toHaveBeenCalledTimes(3)
@@ -1106,7 +1021,6 @@ describe("mongodb-derived-memory", () => {
 
 		expect(result).toEqual({
 			structuredCreated: 1,
-			proceduresCreated: 0,
 			skipped: false,
 		})
 		expect(loggerMocks.warn).toHaveBeenCalledWith(

@@ -157,7 +157,6 @@ for (const path of ["worker", "direct"] as const) {
 					sourceEventIds: [eventId],
 				},
 			],
-			procedureCandidates: [],
 			promotionGuards: {
 				"fact\0relocation":
 					kind === "guard-rejected"

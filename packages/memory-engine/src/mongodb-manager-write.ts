@@ -4,10 +4,7 @@ import type { OperationRunContext } from "./mongodb-operation-accounting.js"
 import { isDuplicateKeyError } from "./internal.js"
 import { settledFailureMeta } from "./query-diagnostics.js"
 import { recordEmbeddingSpend } from "./mongodb-cost-ledger.js"
-import {
-	extractStructuredCandidatesFromEvent,
-	extractProcedureCandidatesFromEvent,
-} from "./mongodb-derived-memory.js"
+import { extractStructuredCandidatesFromEvent } from "./mongodb-derived-memory.js"
 import {
 	buildCanonicalEventDocument,
 	classifyBulkInsertError,
@@ -1265,21 +1262,6 @@ export class MongoDBManagerWriteOps {
 				if (candidates.length > 0) {
 					increments.structured = candidates.length
 				}
-				const procedureCandidates = postWriteDerivedWorkEnabled
-					? extractProcedureCandidatesFromEvent({
-							eventId: written.eventId,
-							agentId: this.host.agentId,
-							role: event.role,
-							body: event.body,
-							timestamp: written.timestamp,
-							sessionId: event.sessionId,
-							scope,
-							scopeRef: written.scopeRef,
-						})
-					: []
-				if (procedureCandidates.length > 0) {
-					increments.procedural = procedureCandidates.length
-				}
 				await withFencedWrite({
 					db: this.host.db,
 					prefix: this.host.prefix,
@@ -1976,19 +1958,6 @@ export class MongoDBManagerWriteOps {
 							scopeRef: item.scopeRef,
 						})
 						bump("structured", candidates.length)
-						bump(
-							"procedural",
-							extractProcedureCandidatesFromEvent({
-								eventId: item.eventId,
-								agentId: this.host.agentId,
-								role: item.input.role,
-								body: item.input.body,
-								timestamp: item.timestamp,
-								sessionId: item.input.sessionId,
-								scope: item.scope,
-								scopeRef: item.scopeRef,
-							}).length,
-						)
 					}
 				}
 				if (written.length > 0) {

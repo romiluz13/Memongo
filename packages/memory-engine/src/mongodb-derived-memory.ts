@@ -12,12 +12,7 @@ import {
 	type EnrichmentProvider,
 	extractSessionEnrichment,
 } from "./mongodb-llm-enrichment.js"
-import { type ProcedureEntry, writeProcedure } from "./mongodb-procedures.js"
-import {
-	eventsCollection,
-	proceduresCollection,
-	structuredMemCollection,
-} from "./mongodb-schema.js"
+import { eventsCollection, structuredMemCollection } from "./mongodb-schema.js"
 import { invalidateContradictedFacts } from "./mongodb-contradiction.js"
 import {
 	buildCurrentValidityClause,
@@ -99,7 +94,7 @@ async function recordProjectionRunBestEffort(params: {
 	prefix: string
 	run: {
 		agentId: string
-		projectionType: "structured-promotion" | "procedures"
+		projectionType: "structured-promotion"
 		status: "ok" | "failed"
 		itemsProjected: number
 		durationMs: number
@@ -207,17 +202,6 @@ function buildStructuredProvenance(
 					: "ingestion",
 		sessionId: event.sessionId,
 		extractorVersion: "structured-promoter-v1",
-		writtenAt: event.timestamp.toISOString(),
-	}
-}
-
-function buildProcedureProvenance(
-	event: ConversationEvent,
-): Record<string, unknown> {
-	return {
-		origin: event.role === "assistant" ? "assistant_event" : "agent_tool",
-		sessionId: event.sessionId,
-		extractorVersion: "procedure-promoter-v1",
 		writtenAt: event.timestamp.toISOString(),
 	}
 }
@@ -756,95 +740,8 @@ export async function resolveStructuredCandidatesForPromotion(params: {
 	return promotable
 }
 
-function extractStepsFromProcedureBody(body: string): string[] {
-	const numbered = [
-		...body.matchAll(
-			/(?:^|\n)\s*(?:\d+[.)]|[-*])\s+(.+?)(?=(?:\n\s*(?:\d+[.)]|[-*])\s+)|$)/g,
-		),
-	]
-		.map((match) => normalizeWhitespace(match[1] ?? ""))
-		.filter(Boolean)
-	if (numbered.length >= 2) {
-		return numbered
-	}
-
-	const inlineNumbered = [
-		...body.matchAll(
-			/(?:^|:\s*|\s+)(?:\d+[.)])\s+(.+?)(?=(?:\s+\d+[.)]\s+)|$)/g,
-		),
-	]
-		.map((match) => normalizeWhitespace(match[1] ?? ""))
-		.filter(Boolean)
-	if (inlineNumbered.length >= 2) {
-		return inlineNumbered
-	}
-
-	const colonIndex = body.indexOf(":")
-	if (colonIndex === -1) {
-		return []
-	}
-	const tail = body.slice(colonIndex + 1)
-	const inline = tail
-		.split(/(?:->|>| then )/i)
-		.map((part) => normalizeWhitespace(part))
-		.filter(Boolean)
-	return inline.length >= 2 ? inline.slice(0, 6) : []
-}
-
-export function extractProcedureCandidatesFromEvent(
-	event: ConversationEvent,
-): ProcedureEntry[] {
-	if (event.role !== "assistant") {
-		return []
-	}
-
-	const body = normalizeWhitespace(event.body)
-	if (!body) {
-		return []
-	}
-
-	const introMatch =
-		event.body.match(
-			/\b(?:for|when handling|workflow for|process for)\s+([^:\n]{6,120}):/i,
-		) ?? event.body.match(/^([^:\n]{6,120}):/i)
-	const steps = extractStepsFromProcedureBody(event.body)
-	if (!introMatch?.[1] || steps.length < 2) {
-		return []
-	}
-
-	const intent = normalizeWhitespace(introMatch[1])
-	if (!intent) {
-		return []
-	}
-
-	return [
-		{
-			procedureId: `procedure-${shortHash(intent.toLowerCase())}`,
-			name: intent,
-			intentTags: pickTopTerms(intent, 4),
-			triggerQueries: [intent],
-			steps,
-			confidence: 0.76,
-			state: "active",
-			provenance: buildProcedureProvenance(event),
-			sourceEventIds: [event.eventId],
-			agentId: event.agentId,
-			scope: event.scope,
-			scopeRef: event.scopeRef,
-			workspaceDir: event.workspaceDir,
-			sessionId: event.sessionId,
-			sourceAgent: {
-				id: event.agentId,
-				name: "extractor",
-				runId: event.eventId,
-			},
-		},
-	]
-}
-
 export type PreparedDerivedMemoryPromotion = {
 	structuredCandidates: StructuredMemoryEntry[]
-	procedureCandidates: ProcedureEntry[]
 	promotionGuards: Record<
 		string,
 		| { kind: "immediate" }
@@ -1037,7 +934,6 @@ async function prepareDerivedMemoryPromotionImpl(
 			(candidate) =>
 				promotionGuards[structuredCandidateIdentity(candidate)] !== undefined,
 		),
-		procedureCandidates: extractProcedureCandidatesFromEvent(params.event),
 		promotionGuards,
 	}
 }
@@ -1102,7 +998,6 @@ export async function persistPreparedDerivedMemoryPromotion(params: {
 	prepared: PreparedDerivedMemoryPromotion
 }): Promise<{
 	structuredCreated: number
-	proceduresCreated: number
 	skipped: boolean
 	skipReason?: string
 }> {
@@ -1134,11 +1029,9 @@ async function persistPreparedDerivedMemoryPromotionImpl(
 ): ReturnType<typeof persistPreparedDerivedMemoryPromotion> {
 	const { db, prefix, client, session, embeddingMode, event, prepared } = params
 	let structuredCreated = 0
-	let proceduresCreated = 0
 	let existingCandidateCount = 0
 	let firstError: unknown
 	const structuredCollection = structuredMemCollection(db, prefix)
-	const procedureCollection = proceduresCollection(db, prefix)
 
 	let structuredFailed = false
 	for (const candidate of prepared.structuredCandidates) {
@@ -1229,84 +1122,21 @@ async function persistPreparedDerivedMemoryPromotionImpl(
 		}
 	}
 
-	let procedureFailed = false
-	for (const candidate of prepared.procedureCandidates) {
-		const receipt = await procedureCollection.findOne(
-			{
-				agentId: candidate.agentId,
-				scope: candidate.scope,
-				scopeRef: candidate.scopeRef,
-				procedureId: candidate.procedureId,
-				sourceEventIds: event.eventId,
-			},
-			{
-				projection: { _id: 1 },
-				...(session ? { session } : {}),
-			},
-		)
-		if (receipt) {
-			existingCandidateCount += 1
-			continue
-		}
-		try {
-			const result = await writeProcedure({
-				db,
-				prefix,
-				entry: candidate,
-				embeddingMode,
-				...(session ? { session, transactionalSideEffects: "inline" } : {}),
-				...(!session && client ? { client } : {}),
-				eventReceiptIds: [event.eventId],
-			})
-			if (result.upserted) {
-				proceduresCreated += 1
-			}
-		} catch (err) {
-			if (session) throw err
-			procedureFailed = true
-			firstError ??= err
-			log.warn(
-				`procedure candidate promotion failed for ${event.eventId} id=${candidate.procedureId}: ${String(err)}`,
-			)
-		}
-	}
-	if (prepared.procedureCandidates.length > 0) {
-		const run = {
-			agentId: event.agentId,
-			projectionType: "procedures" as const,
-			status: procedureFailed ? ("failed" as const) : ("ok" as const),
-			itemsProjected: proceduresCreated,
-			durationMs: 0,
-		}
-		if (session) {
-			await recordProjectionRun({ db, prefix, run, session })
-		} else {
-			await recordProjectionRunBestEffort({
-				db,
-				prefix,
-				run,
-				context: "procedure promotion",
-			})
-		}
-	}
-
 	if (firstError !== undefined) {
 		throw firstError
 	}
-	const totalCandidateCount =
-		prepared.structuredCandidates.length + prepared.procedureCandidates.length
+	const totalCandidateCount = prepared.structuredCandidates.length
 	if (
 		totalCandidateCount > 0 &&
 		existingCandidateCount === totalCandidateCount
 	) {
 		return {
 			structuredCreated,
-			proceduresCreated,
 			skipped: true,
 			skipReason: "already-promoted",
 		}
 	}
-	return { structuredCreated, proceduresCreated, skipped: false }
+	return { structuredCreated, skipped: false }
 }
 
 export async function promoteDerivedMemoryFromEvent(params: {
@@ -1329,7 +1159,6 @@ export async function promoteDerivedMemoryFromEvent(params: {
 	skipContradictions?: boolean
 }): Promise<{
 	structuredCreated: number
-	proceduresCreated: number
 	skipped: boolean
 	skipReason?: string
 }> {
