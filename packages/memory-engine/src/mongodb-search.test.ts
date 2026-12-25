@@ -1370,16 +1370,42 @@ describe("mongoSearch: turns are scored on the similarity scale", () => {
 			fusionMethod: "scoreFusion",
 		})
 
-	// v + 0.25 * (1 - v) * t / (t + 2), where v is the raw vector similarity
+	// v + 0.25 * (1 - v) * t / (t + 20), where v is the raw vector similarity
 	// (0.5 when only the text input found the turn) and t the text score.
 	it.each([
 		["vector only", { vectorScore: 0.7 }, 0.7],
-		["vector and text", { vectorScore: 0.84, textScore: 2 }, 0.86],
-		["text only", { textScore: 2 }, 0.5625],
+		["vector and text", { vectorScore: 0.84, textScore: 20 }, 0.86],
+		["text only", { textScore: 20 }, 0.5625],
 	])("scores a %s turn", async (_name, raw, expected) => {
 		const [result] = await search([chunk("turn", raw)])
 
 		expect(result?.score).toBeCloseTo(expected, 6)
+	})
+
+	// Scores as MongoDB returned them for "What breed is my dog?": most turns
+	// share "what", "is" or "my", few share a word that names the subject.
+	it("ranks a turn nearer in meaning above one that shares only common words", async () => {
+		const results = await search([
+			chunk("common words", { vectorScore: 0.662, textScore: 4.1 }),
+			chunk("nearer", { vectorScore: 0.684 }),
+		])
+
+		expect(results.map((result) => result.path)).toEqual([
+			"nearer",
+			"common words",
+		])
+	})
+
+	it("ranks a turn that shares the rare words above one slightly nearer in meaning", async () => {
+		const results = await search([
+			chunk("nearer", { vectorScore: 0.69 }),
+			chunk("rare words", { vectorScore: 0.66, textScore: 20 }),
+		])
+
+		expect(results.map((result) => result.path)).toEqual([
+			"rare words",
+			"nearer",
+		])
 	})
 
 	it("applies minScore to that scale", async () => {

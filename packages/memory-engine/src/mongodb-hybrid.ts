@@ -22,8 +22,10 @@ import type { MemorySearchResult } from "./types.js"
 // Small enough that a weak double hit stays below a clearly stronger
 // semantic-only hit.
 const TEXT_BONUS_SHARE = 0.25
-// The BM25 score that earns half of the bonus.
-const TEXT_BONUS_MIDPOINT = 2
+// The BM25 score that earns half of the bonus. Words most turns share ("what",
+// "is", "my") score up to about 6, a name or a rare word 10 and more: a low
+// midpoint pays both alike and lifts chatter above the turn that answers.
+const TEXT_BONUS_MIDPOINT = 20
 // What an item with no vector score counts as: orthogonal to the query, which
 // Atlas scores 0.5 — not 0, or minScore would drop a text match that a deeper
 // vector pool pushed out, or that is not embedded yet.
