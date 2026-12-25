@@ -2,7 +2,7 @@
 
 All notable changes to Memongo will be documented in this file.
 
-## 4.0.0 — [[date]]
+## 4.0.0 — 2026-12-25
 
 A major version: whose memory a `userId` means, what is stored without a language
 model, and how results are ordered all changed. Read
