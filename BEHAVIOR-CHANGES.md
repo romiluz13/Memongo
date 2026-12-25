@@ -789,8 +789,8 @@ A bundle with a query changes. A wake-up bundle is unchanged, at 250 tokens. A b
 - **No heading without items.** A query bundle omits a section none of whose items fit.
 - **A single item larger than the budget is skipped**, not cut.
 - **Small budgets.** Pairs are complete, so a budget near 2,000 tokens holds only a few turns and can miss evidence that 8 shortened items held. The default is 4,000.
-- **More is searched than before.** A query bundle searches 20 candidates (was 4) and shows as many as the budget holds.
-- **`maxEvidenceItems`** caps the search hits shown, at most 50 (was 8); above 20 that many are searched. A hit's partner does not count against it.
+- **More is searched than before.** A query bundle searches 50 candidates (4 before 4.0, 20 up to 4.1.0) and shows as many as the budget holds.
+- **`maxEvidenceItems`** caps the search hits shown, at most 50 (was 8); 50 are searched whatever it is. A hit's partner does not count against it.
 - **Trust summary and hit totals** count hits, not their partners.
 - **Middleware.** `withMemongo` and `createOpenAIMiddleware` accept `tokenBudget`.
 
@@ -849,7 +849,7 @@ A query bundle changes how it fills the budget with conversation turns, and ever
 ## Search reads four kinds and orders them on one score
 
 - **All four, every time.** A search reads conversation turns, facts, procedures and documents in parallel, within the caller's scope and source filters. The keyword planner no longer chooses among them, and no longer narrows facts by type or documents by source or category. `structuredScope` and `referenceScope` still apply.
-- **One score.** Turns and documents score `v + 0.25 × (1 − v) × t / (t + 2)`, where `v` is the raw vector similarity (0.5 when only text found the item) and `t` the text score. Facts and procedures keep their raw vector similarity; when only text search found them they score `0.5 + 0.125 × t / (t + 2)`. Rank fusion across lanes, the heuristic re-rank, the keyword, date, entity and quote boosts, and the second read for high-salience facts are gone.
+- **One score.** Turns and documents score `v + 0.25 × (1 − v) × t / (t + m)`, where `v` is the raw vector similarity (0.5 when only text found the item), `t` the text score and `m` the text score three unique words would earn: `m = 3 × ln(1 + (N − 0.5) / 1.5) / 2.2` for the `N` documents of the collection, all tenants counted, so about 5.7 for 100, 9.8 for 2,000 and 12.3 for 12,000. Up to 4.1.0 `m` was 2, so common words earned almost the whole bonus. Facts and procedures keep their raw vector similarity; when only text search found them they score `0.5 + 0.125 × t / (t + m)`. Rank fusion across lanes, the heuristic re-rank, the keyword, date, entity and quote boosts, and the second read for high-salience facts are gone.
 - **Turns keep their places.** At most 3 of the top 10 results are not conversation turns. The others follow, so a request for one kind, or a memory with few turns, is still filled. Because of this the list is not always in score order.
 - **`searchDetailed` still re-orders.** Its duplicate and trust re-rank runs after this order, and the cap is applied again afterward. A hit found by two passes keeps its higher score.
 - **Graph and episodes only when named.** A request reads them when it lists `graph` or `episodic` in `sourcePreference`, or uses a recipe that does (`temporal`), and a follow-up pass does not add them on its own. Plain `search()` and `/v1/search` take no source preference, so they no longer return them.

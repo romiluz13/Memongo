@@ -5,7 +5,7 @@
  * package barrels are unchanged.
  */
 
-import type { Db, Document } from "mongodb"
+import type { Collection, Db, Document } from "mongodb"
 import { createSubsystemLogger, type MemoryScope } from "@memongo/lib"
 import { settledFailureMeta } from "./query-diagnostics.js"
 import type { ResolvedMongoDBConfig } from "./backend-config.js"
@@ -20,6 +20,7 @@ import {
 	limitNonTurns,
 	requestedLanesByResults,
 	type RequestedLanes,
+	textBonusMidpoint,
 	textOnlyScore,
 	UNKNOWN_VECTOR_SCORE,
 } from "./mongodb-hybrid.js"
@@ -175,6 +176,7 @@ function withoutSimilarity(
  * their text tier found hits: those carry unbounded BM25 scores.
  */
 async function onSharedScale(
+	collection: Collection,
 	search: (sink: SearchTierOutcomeSink) => Promise<MemorySearchResult[]>,
 	onTierOutcome: SearchTierOutcomeSink,
 	minScore: number,
@@ -186,9 +188,10 @@ async function onSharedScale(
 		}
 		onTierOutcome(row)
 	})
-	if (!fromTextTier) return hits
+	if (!fromTextTier || hits.length === 0) return hits
+	const midpoint = await textBonusMidpoint(collection)
 	return hits
-		.map((hit) => ({ ...hit, score: textOnlyScore(hit.score) }))
+		.map((hit) => ({ ...hit, score: textOnlyScore(hit.score, midpoint) }))
 		.filter((hit) => hit.score >= minScore)
 }
 
@@ -987,6 +990,7 @@ async function searchV2WithBudget(
 				case "active-critical": {
 					const limit = context.maxResults ?? 10
 					const criticalHits = await onSharedScale(
+						structuredMemCollection(db, prefix),
 						(sink) =>
 							searchStructuredMemory(
 								structuredMemCollection(db, prefix),
@@ -1023,6 +1027,7 @@ async function searchV2WithBudget(
 				}
 				case "structured": {
 					const structuredHits = await onSharedScale(
+						structuredMemCollection(db, prefix),
 						(sink) =>
 							searchStructuredMemory(
 								structuredMemCollection(db, prefix),
@@ -1309,6 +1314,7 @@ async function searchV2WithBudget(
 				}
 				case "procedural": {
 					const procedureHits = await onSharedScale(
+						proceduresCollection(db, prefix),
 						(sink) =>
 							searchProcedures(proceduresCollection(db, prefix), query, null, {
 								maxResults: context.maxResults ?? 10,

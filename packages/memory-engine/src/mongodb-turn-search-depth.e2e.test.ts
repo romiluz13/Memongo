@@ -17,6 +17,11 @@ import { chunksCollection } from "./mongodb-schema.js"
 import { detectServerVersionArray } from "./mongodb-schema-search-readiness.js"
 import { mongoSearch } from "./mongodb-search.js"
 import {
+	DEPTH_ANSWER,
+	DEPTH_QUERY,
+	DEPTH_TEXTS,
+} from "./test-helpers/search-depth-corpus.js"
+import {
 	resolvePreviewMongoTestUri,
 	resolvePreviewVoyageApiKey,
 } from "./test-helpers/preview-env.js"
@@ -26,39 +31,13 @@ const TEST_URI = resolvePreviewMongoTestUri(
 	"mongodb://127.0.0.1:27019/?directConnection=true",
 )
 const PREFIX = "depth_"
-const QUERY = "How many fish are there in total in both of my aquariums?"
-const TANK =
-	"There are ten neon tetras, five golden honey gouramis and a small pleco catfish in my 20-gallon tank."
-const TOPICS = [
-	"chairs in the hall",
-	"pages in this report",
-	"stairs in the tower",
-	"songs on the album",
-	"invoices for March",
-	"players in the squad",
-	"parking spaces downtown",
-	"tiles for the kitchen",
-	"seats on the coach",
-	"lessons in the course",
-	"stops on the bus line",
-	"letters in the alphabet",
-]
-const TURNS = [
-	TANK,
-	"Bubbles the betta swims alone in the old 10-gallon aquarium.",
-	...TOPICS.flatMap((topic) => [
-		`How many ${topic} are there in total?`,
-		`Are there many ${topic}, and how many in total in both of my lists?`,
-		`In total, how many ${topic} are there in both of my notes?`,
-	]),
-]
 
 let client: MongoClient
 let db: Db
 
 const search = async (maxResults: number) =>
 	(
-		await mongoSearch(chunksCollection(db, PREFIX), QUERY, null, {
+		await mongoSearch(chunksCollection(db, PREFIX), DEPTH_QUERY, null, {
 			maxResults,
 			minScore: 0.1,
 			fusionMethod: "scoreFusion",
@@ -88,7 +67,7 @@ describe.skipIf(!resolvePreviewVoyageApiKey())(
 			})
 			if (!ready.ready) throw new Error("turn search indexes never ready")
 			await chunks.insertMany(
-				TURNS.map((text, index) => ({
+				DEPTH_TEXTS.map((text, index) => ({
 					path: `events/${index}`,
 					agentId: "depth",
 					source: "conversation",
@@ -112,14 +91,14 @@ describe.skipIf(!resolvePreviewVoyageApiKey())(
 						$vectorSearch: {
 							index: `${PREFIX}chunks_vector`,
 							path: "text",
-							query: { text: QUERY },
+							query: { text: DEPTH_QUERY },
 							filter: { agentId: "depth" },
 							numCandidates: 500,
 							limit: 500,
 						},
 					}),
 				)
-			while ((await inBoth()) < TURNS.length) {
+			while ((await inBoth()) < DEPTH_TEXTS.length) {
 				if (Date.now() > deadline) throw new Error("turns never searchable")
 				await new Promise((resolve) => setTimeout(resolve, 500))
 			}
@@ -132,7 +111,8 @@ describe.skipIf(!resolvePreviewVoyageApiKey())(
 
 		it("scores a turn the same when five results are asked for as when fifty are", async () => {
 			const tank = async (maxResults: number) =>
-				(await search(maxResults)).find((hit) => hit.snippet === TANK)?.score
+				(await search(maxResults)).find((hit) => hit.snippet === DEPTH_ANSWER)
+					?.score
 			const fifty = await tank(50)
 			const five = await tank(5)
 			// One query embedded twice moves a score by about 0.001.

@@ -27,8 +27,6 @@ const TEXT_BONUS_SHARE = 0.25
 // word earns when a single message of the collection has it. Words most messages
 // share ("what", "is", "my") add up to less, a name or a code to more.
 const TEXT_BONUS_MIDPOINT_WORDS = 3
-// The same for a hit that only a text search found, on a fixed scale.
-const TEXT_ONLY_MIDPOINT = 2
 // What an item with no vector score counts as: orthogonal to the query, which
 // Atlas scores 0.5 — not 0, or minScore would drop a text match that a deeper
 // vector pool pushed out, or that is not embedded yet.
@@ -37,6 +35,7 @@ export const UNKNOWN_VECTOR_SCORE = 0.5
 // How deep the two inputs are read. An item past the end of either list loses its
 // similarity or its word match, so the depth must not follow the number of
 // results asked for, or one item scores differently in a short and a long answer.
+// A caller's lower numCandidates still shortens the list by meaning.
 // The word list is the longer: common words match most turns.
 export const SCORED_BY_MEANING = 500
 export const SCORED_BY_WORDS = 2000
@@ -89,12 +88,12 @@ export function similarityWithTextBonusExpression(
 }
 
 /** The same scale for a hit that only a text search found. */
-export function textOnlyScore(textScore: number): number {
+export function textOnlyScore(textScore: number, midpoint: number): number {
 	return (
 		UNKNOWN_VECTOR_SCORE +
 		TEXT_BONUS_SHARE *
 			(1 - UNKNOWN_VECTOR_SCORE) *
-			(textScore / (textScore + TEXT_ONLY_MIDPOINT))
+			(textScore / (textScore + midpoint))
 	)
 }
 

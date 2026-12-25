@@ -179,7 +179,7 @@ describe("searchKB: one configured native fusion", () => {
 		expect(depths).toEqual({ numCandidates: 500, vector: 5, words: 20 })
 	})
 
-	it("scoreFusion examines no more candidates than the caller allows", async () => {
+	it("scoreFusion keeps to the caller's candidates, down to four times the results", async () => {
 		expect(
 			await inputDepths({ maxResults: 5, numCandidates: 100 }),
 		).toMatchObject({ numCandidates: 100, vector: 100 })

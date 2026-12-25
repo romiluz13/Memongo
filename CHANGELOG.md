@@ -4,16 +4,18 @@ All notable changes to Memongo will be documented in this file.
 
 ## Unreleased
 
-- Fixed, with the default `scoreFusion`: messages that only share everyday words
-  with the question ("what", "is", "my") no longer rank above messages closer to
-  it in meaning. Names, codes and rare words still count. Scores of conversation
-  turns and documents that match by words are lower than before: check a
-  `minScore` you tuned.
+- Fixed, with the default `scoreFusion`: messages that share only everyday words
+  with the question ("what", "is", "my") rarely rank above messages closer to it
+  in meaning now. Names, codes and rare words still count. Scores of hits that
+  match by words are lower than before and depend on how many documents the
+  collection holds: check a `minScore` you tuned. The formula is in
+  [`BEHAVIOR-CHANGES.md`](BEHAVIOR-CHANGES.md#search-reads-four-kinds-and-orders-them-on-one-score).
 - Changed: the context bundle picks from the 50 best search hits, not 20, so
   short messages fill the token budget instead of leaving most of it unused.
 - Fixed, with the default `scoreFusion`: a conversation turn or a knowledge-base
-  chunk could score differently in a short and a long answer. Both searches now
-  read to the same depth however many results you ask for.
+  chunk could score differently in a short and a long answer. With the default
+  `numCandidates` both searches now read to the same depth for up to 60 results;
+  a lower `numCandidates`, or a recipe that sets one, still reads less.
 
 ## 4.1.0 — 2026-12-25
 

@@ -10,8 +10,12 @@ vi.mock("./mongodb-lane-coverage.js", () => ({
 vi.mock("./mongodb-schema.js", async (original) => ({
 	...(await original<typeof import("./mongodb-schema.js")>()),
 	chunksCollection: vi.fn(() => ({})),
-	structuredMemCollection: vi.fn(() => ({})),
-	proceduresCollection: vi.fn(() => ({})),
+	structuredMemCollection: vi.fn(() => ({
+		estimatedDocumentCount: async () => 12_000,
+	})),
+	proceduresCollection: vi.fn(() => ({
+		estimatedDocumentCount: async () => 12_000,
+	})),
 	kbChunksCollection: vi.fn(() => ({})),
 	kbCollection: vi.fn(() => ({})),
 	memoryEvidenceCollection: vi.fn(() => ({})),
@@ -397,11 +401,13 @@ describe("searchV2: every score on the similarity scale", () => {
 
 			const result = await search("billing")
 
-			// 0.5 + 0.25 * (1 - 0.5) * 6 / (6 + 2)
-			expect(result.results.map((entry) => [entry.path, entry.score])).toEqual([
-				["events/t1", 0.82],
-				["structured:fact:fresh", 0.59375],
+			// 0.5 + 0.25 * (1 - 0.5) * 6 / (6 + m), m = 12.26 among 12,000: what
+			// the turn and document searches give the same word match.
+			expect(result.results.map((entry) => entry.path)).toEqual([
+				"events/t1",
+				"structured:fact:fresh",
 			])
+			expect(result.results[1]?.score).toBeCloseTo(0.5411, 4)
 		},
 	)
 })

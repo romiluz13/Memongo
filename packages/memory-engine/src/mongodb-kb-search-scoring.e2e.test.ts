@@ -15,6 +15,11 @@
 import { randomUUID } from "node:crypto"
 import { type Db, MongoClient } from "mongodb"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import {
+	DEPTH_ANSWER,
+	DEPTH_QUERY,
+	DEPTH_TEXTS,
+} from "./test-helpers/search-depth-corpus.js"
 import { hashText } from "./internal.js"
 import { reconcileRequiredIndex } from "./mongodb-boot-contract.js"
 import { ingestToKB } from "./mongodb-kb.js"
@@ -55,40 +60,13 @@ const FAILOVER =
 const CARD_READER =
 	"Lunch allowance changes: see note ERR_4471 about the new cafeteria card reader."
 
-// Many chunks share the question's common words; the one that answers it does not.
-const DEPTH_QUERY = "How many fish are there in total in both of my aquariums?"
-const TANK =
-	"There are ten neon tetras, five golden honey gouramis and a small pleco catfish in my 20-gallon tank."
-const TOPICS = [
-	"chairs in the hall",
-	"pages in this report",
-	"stairs in the tower",
-	"songs on the album",
-	"invoices for March",
-	"players in the squad",
-	"parking spaces downtown",
-	"tiles for the kitchen",
-	"seats on the coach",
-	"lessons in the course",
-	"stops on the bus line",
-	"letters in the alphabet",
-]
-
 const TENANTS = {
 	one: [ROTATE],
 	two: [ROTATE, LEAK],
 	three: [ROTATE, LEAK, EXPIRY],
 	order: [RESTORE, LEAK],
 	exact: [ROTATE, LEAK, EXPIRY, RESTORE, FAILOVER, CARD_READER],
-	depth: [
-		TANK,
-		"Bubbles the betta swims alone in the old 10-gallon aquarium.",
-		...TOPICS.flatMap((topic) => [
-			`How many ${topic} are there in total?`,
-			`Are there many ${topic}, and how many in total in both of my lists?`,
-			`In total, how many ${topic} are there in both of my notes?`,
-		]),
-	],
+	depth: DEPTH_TEXTS,
 }
 
 let client: MongoClient
@@ -247,7 +225,7 @@ describe.skipIf(!resolvePreviewVoyageApiKey())(
 						// What the manager passes by default.
 						numCandidates: 500,
 					})
-				).find((result) => result.text === TANK)?.score
+				).find((result) => result.text === DEPTH_ANSWER)?.score
 
 			const fifty = await tank(50)
 			const five = await tank(5)
