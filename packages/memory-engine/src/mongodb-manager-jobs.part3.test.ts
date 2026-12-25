@@ -340,7 +340,7 @@ describe("P3.9 extraction worker concurrency + session-batched LLM", () => {
 			async (params: { event: { eventId: string } }) => {
 				started.push(params.event.eventId)
 				await gate
-				return { structuredCreated: 0, proceduresCreated: 0, skipped: false }
+				return { structuredCreated: 0, skipped: false }
 			},
 		)
 
@@ -373,7 +373,6 @@ describe("P3.9 extraction worker concurrency + session-batched LLM", () => {
 			.mockResolvedValue(null)
 		mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 			structuredCreated: 0,
-			proceduresCreated: 0,
 			skipped: false,
 		})
 
@@ -426,7 +425,6 @@ describe("P3.9 extraction worker concurrency + session-batched LLM", () => {
 				.mockResolvedValue(null)
 			mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 				structuredCreated: 1,
-				proceduresCreated: 0,
 				skipped: false,
 			})
 
@@ -489,7 +487,6 @@ describe("P3.9 extraction worker concurrency + session-batched LLM", () => {
 				.mockResolvedValue(null)
 			mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 				structuredCreated: 0,
-				proceduresCreated: 0,
 				skipped: false,
 			})
 
@@ -545,7 +542,6 @@ describe("P3.9 extraction worker concurrency + session-batched LLM", () => {
 				.mockResolvedValue(null)
 			mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 				structuredCreated: 0,
-				proceduresCreated: 0,
 				skipped: false,
 			})
 
@@ -628,7 +624,6 @@ describe("P3.9 extraction worker concurrency + session-batched LLM", () => {
 			mocked(claimMemoryJob).mockResolvedValue(null)
 			mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 				structuredCreated: 1,
-				proceduresCreated: 0,
 				skipped: false,
 			})
 
@@ -691,7 +686,6 @@ describe("P3.9 extraction worker concurrency + session-batched LLM", () => {
 				.mockResolvedValue(null)
 			mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 				structuredCreated: 1,
-				proceduresCreated: 0,
 				skipped: false,
 			})
 
@@ -765,7 +759,6 @@ describe("P3.9 extraction worker concurrency + session-batched LLM", () => {
 			)
 			mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 				structuredCreated: 1,
-				proceduresCreated: 0,
 				skipped: false,
 			})
 
@@ -840,7 +833,6 @@ describe("P3.9 extraction worker concurrency + session-batched LLM", () => {
 					await gate
 					return {
 						structuredCreated: 1,
-						proceduresCreated: 0,
 						skipped: false,
 					}
 				},
@@ -978,7 +970,6 @@ describe("C3: typed-relation failure surfacing", () => {
 		} as unknown as import("mongodb").Collection)
 		mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 			structuredCreated: 1,
-			proceduresCreated: 0,
 			skipped: false,
 		})
 

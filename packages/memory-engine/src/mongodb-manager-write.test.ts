@@ -168,7 +168,6 @@ describe("MongoDBMemoryManager write idempotency (P0.1)", () => {
 		mocked(claimMemoryJob).mockResolvedValue(null)
 		mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 			structuredCreated: 0,
-			proceduresCreated: 0,
 			skipped: true,
 			skipReason: "already-promoted",
 		})
@@ -2222,7 +2221,6 @@ describe("Receipts parity: batch vs single write (UU-3)", () => {
 		})
 		mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 			structuredCreated: 0,
-			proceduresCreated: 0,
 			skipped: true,
 			skipReason: "already-promoted",
 		})
@@ -2448,7 +2446,6 @@ describe("MongoDBMemoryManager write TTL defaults (P4.4.1)", () => {
 		mocked(claimMemoryJob).mockResolvedValue(null)
 		mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 			structuredCreated: 0,
-			proceduresCreated: 0,
 			skipped: true,
 			skipReason: "already-promoted",
 		})
@@ -2656,7 +2653,6 @@ describe("MongoDBMemoryManager workspace-scope identity (W06)", () => {
 		mocked(claimMemoryJob).mockResolvedValue(null)
 		mocked(promoteDerivedMemoryFromEvent).mockResolvedValue({
 			structuredCreated: 0,
-			proceduresCreated: 0,
 			skipped: true,
 			skipReason: "already-promoted",
 		})

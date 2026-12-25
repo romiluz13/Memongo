@@ -952,11 +952,10 @@ export class MongoDBManagerJobsOps {
 					completedAt: new Date(),
 					durationMs: elapsedMsSince(startedAt),
 					inputCount: 1,
-					outputCount: result.structuredCreated + result.proceduresCreated,
+					outputCount: result.structuredCreated,
 					metadata: {
 						eventId,
 						structuredCreated: result.structuredCreated,
-						proceduresCreated: result.proceduresCreated,
 						...(result.skipped
 							? { skipped: true, skipReason: result.skipReason }
 							: {}),

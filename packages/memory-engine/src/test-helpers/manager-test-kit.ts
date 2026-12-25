@@ -560,13 +560,11 @@ export function derivedMemoryModuleMock() {
 		})),
 		prepareDerivedMemoryPromotion: vi.fn(async () => ({
 			structuredCandidates: [],
-			procedureCandidates: [],
 			promotionGuards: {},
 		})),
 		promoteDerivedMemoryFromEvent: vi.fn(),
 		extractStructuredCandidatesFromEvent: vi.fn(() => []),
 		resolveStructuredCandidatesForPromotion: vi.fn(async () => []),
-		extractProcedureCandidatesFromEvent: vi.fn(() => []),
 	}
 }
 
