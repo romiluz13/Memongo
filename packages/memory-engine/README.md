@@ -83,7 +83,7 @@ Direct manager search telemetry uses admission captured before source reads, inc
 
 Legacy `emitTelemetry` calls retain their void return and capture a new diagnostic intent; they cannot certify an earlier external read. The existing session overload stays awaited by its caller and propagates insert failures. Disabled or sampled-out emissions do not touch MongoDB. Retained time-series telemetry sinks skip these non-session writes with a warning; conversion of retained data remains separate work.
 
-`searchV2` accepts original admission in its context and reuses it for input-clamp, throttle, and rewrite-clamp telemetry, including recursive backstops. Both search paths, context bundles, and relevance explanations pass the pre-read token. Relevance-explanation admission failure prevents source reads. External calls without admission retain new-intent telemetry and cannot certify an earlier external read.
+`searchV2` accepts original admission in its context and reuses it for input-clamp, throttle, and rewrite-clamp telemetry. Both search paths, context bundles, and relevance explanations pass the pre-read token. Relevance-explanation admission failure prevents source reads. External calls without admission retain new-intent telemetry and cannot certify an earlier external read.
 
 Query-rewriter telemetry also inherits `searchV2` admission. Its telemetry failures remain asynchronous and leave provider results and strict provider errors unchanged. Direct leaf calls without admission retain new-intent telemetry and cannot certify an earlier external read. Provider error-log privacy and other diagnostic writers remain separate work.
 
@@ -216,7 +216,7 @@ Structured search with `currentOnly` now honors a non-empty requested state or s
 
 A deployment with neither Vector Search nor Atlas Search does not boot, so no chunk lane has a `$text` path and boot creates no ordinary text index. The opt-in session and evidence-mirror lanes report `not-applicable` when their mode is disabled or their capability is absent.
 
-Plain queries without retrieval signals prioritize structured memory before procedures within the three primary lanes, while retaining the dedicated high-salience lane. Procedures keep their exact-match backstop. The sparse-result semantic backstop runs only for an agent whose lane coverage marks procedures as present; only the removed list extraction set that mark, so a new agent does not get it. These backstops can add reads, and non-exact procedures may remain unsearched. This makes ordinary facts reachable; it does not establish an accuracy improvement. Equal-score lane ordering also changes for other tied plans.
+Every search reads conversation turns, facts, procedures and documents in parallel and orders them by one score; the retrieval planner only adds other lanes. Turns and documents add a bounded text bonus to raw vector similarity, facts and procedures keep theirs, and at most 3 of the top 10 results are not turns. Graph and episodic lanes run only when `sourcePreference` names them. Procedures keep their exact-match backstop. This makes every kind reachable; it does not establish an accuracy improvement.
 
 KB search is one native fusion over `kb_chunks`: `$scoreFusion` over raw scores (vector similarity plus a bounded text bonus), or `$rankFusion`. A failure or a budget denial is a typed failure. No sibling branch stands in for it, and no weaker tier follows a zero-hit answer.
 

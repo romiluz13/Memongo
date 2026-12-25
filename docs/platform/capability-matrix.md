@@ -82,17 +82,23 @@ surface runs one native operation per lane: `$search`, `$vectorSearch`,
 fused by the server. There is no classic `$text` stage, no `$regex` retrieval,
 no merge of one collection's text and vector results in application code and
 no tier ladder that answers with a weaker query when the planned one is
-unavailable. The planner still ranks the results of different lanes against
-each other with rank-based scores after each lane has answered.
+unavailable.
+
+Every search reads conversation memory, structured memory, procedures and the
+knowledge base, and orders the merged list by one score: raw vector similarity,
+with a bounded text bonus for conversation turns and documents. At most 3 of the
+top 10 results are not conversation turns. Graph and episodic lanes run only when
+the request names them. Scores and `minScore` are described in
+[`BEHAVIOR-CHANGES.md`](../../BEHAVIOR-CHANGES.md#search-reads-four-kinds-and-orders-them-on-one-score).
 
 | Surface | Lanes | Required Search indexes (default profile) | Native operation |
 |---|---|---|---|
-| Conversation memory | `hybrid:chunks`, `backstop:hybrid` | `chunks_text`, `chunks_vector` | `$scoreFusion` or `$rankFusion` over `$search` and `$vectorSearch`, chosen by `fusionMethod` |
+| Conversation memory | `hybrid:chunks` | `chunks_text`, `chunks_vector` | `$scoreFusion` (vector score plus bounded text bonus) or `$rankFusion` over `$search` and `$vectorSearch`, chosen by `fusionMethod` |
 | Session chunks | `hybrid:session_chunks` | `session_chunks_text`, `session_chunks_vector` | same fusion |
 | Evidence mirror (when enabled) | `hybrid:memory_evidence` | `memory_evidence_text`, `memory_evidence_vector` | same fusion |
 | Events | `raw-window`, `conversation-evidence`, `temporal-coverage`, `turn-precision` | `events_text`, `events_vector` | One `$search`, `$vectorSearch` or `$rankFusion` aggregate per lane |
 | Structured memory | `structured`, `active-critical` | `structured_mem_text`, `structured_mem_vector`, `structured_mem_revisions_text` | `$vectorSearch`, then the planned `$search` follow-up below |
-| Procedures | `procedural`, `backstop:procedural-exact`, `backstop:procedural` | `procedures_text`, `procedures_vector` | `$vectorSearch`, then the planned `$search` follow-up below |
+| Procedures | `procedural`, `backstop:procedural-exact` | `procedures_text`, `procedures_vector` | `$vectorSearch`, then the planned `$search` follow-up below |
 | Knowledge base | `kb` | `kb_chunks_text`, `kb_chunks_vector` | `$scoreFusion` (vector score plus bounded text bonus) or `$rankFusion` |
 | Graph entities | `graph` | `entity_autocomplete` | `$search` autocomplete |
 | Episodes | `episodic` | `episode_autocomplete` | `$search` autocomplete |
@@ -140,8 +146,6 @@ after a failure or a budget denial.
 | Structured `$search` tier | The `$vectorSearch` tier succeeded with zero hits | The vector tier row `ok-empty` with `zero-hits`, then an `atlas-search` tier row |
 | Procedure `$search` tier | The `$vectorSearch` tier succeeded with zero hits | Same pair of rows |
 | `backstop:procedural-exact` | The procedural path was available and no procedure hit was found, with no lane failed | A lane row of that name |
-| `backstop:procedural` | The procedural path was not planned, the answer is short of `max(2, ceil(maxResults / 3))` results, the lane holds data and no lane failed | A lane row of that name |
-| `backstop:hybrid` | The hybrid path did not run, the answer is short of `max(2, ceil(maxResults / 3))` results, the lane holds data, no lane failed, and the request is not itself a backstop | A lane row of that name |
 
 ## AutoEmbed quantization
 

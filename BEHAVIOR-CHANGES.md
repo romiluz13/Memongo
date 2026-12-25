@@ -811,3 +811,17 @@ A query bundle changes how it fills the budget with conversation turns, and ever
   ```
 
   The event path is the only id (the `event:<id>`, `"user event"` and `"user anchor"` titles are gone). The time is UTC to the minute. `{trust:medium}` or `{trust:low}` appears before the id; `{trust:high}` is no longer written for a turn. `sections[]` still carries each item's title, full timestamp and trust. An Active Slate anchor now carries its `role`, so its line says `[user]` or `[agent]` where it said `[unattributed]`. Lines that are not turns, turns with no recorded author and discovery projection lines are unchanged.
+
+## Search reads four kinds and orders them on one score
+
+- **All four, every time.** A search reads conversation turns, facts, procedures and documents in parallel, within the caller's scope and source filters. The keyword planner no longer chooses among them, and no longer narrows facts by type or documents by source or category. `structuredScope` and `referenceScope` still apply.
+- **One score.** Turns and documents score `v + 0.25 × (1 − v) × t / (t + 2)`, where `v` is the raw vector similarity (0.5 when only text found the item) and `t` the text score. Facts and procedures keep their raw vector similarity; when only text search found them they score `0.5 + 0.125 × t / (t + 2)`. Rank fusion across lanes, the heuristic re-rank, the keyword, date, entity and quote boosts, and the second read for high-salience facts are gone.
+- **Turns keep their places.** At most 3 of the top 10 results are not conversation turns. The others follow, so a request for one kind, or a memory with few turns, is still filled. Because of this the list is not always in score order.
+- **`searchDetailed` still re-orders.** Its duplicate and trust re-rank runs after this order, and the cap is applied again afterward.
+- **Graph and episodes only when named.** A request reads them when it lists `graph` or `episodic` in `sourcePreference`, or uses a recipe that does (`temporal`). Plain `search()` and `/v1/search` take no source preference, so they no longer return them.
+- **Hits with no similarity score.** Recent-event, graph, episode and conversation-evidence hits are scaled to at most 0.5, so they follow the measured hits.
+- **Score range and `minScore`.** Merged scores are now mostly between 0.5 and 1. Before, a search over several lanes returned rank scores near 0.02 to 0.05, so the relevance report called it degraded (top score under 0.2); it no longer does. The defaults (0.01 for `search()`, 0.1 for `searchDetailed`) filtered nothing before and filter nothing now. A `minScore` you set now applies to the new scale for turns; retune it.
+- **`rankFusion` is unchanged.** With `fusionMethod: "rankFusion"`, turns and documents keep rank-based scores, which do not compare with the similarity of facts and procedures.
+- **Backstops.** `backstop:hybrid` and `backstop:procedural` are gone, and `allowHybridBackstop` is accepted and does nothing. `backstop:procedural-exact` stays.
+- **Cost.** A search makes four reads and four query embeddings, five with the conversation-evidence lane, against a limit of five per request. With both opt-in turn lanes on (session chunks and the evidence mirror) the limit denies documents and the answer is partial; raise `memory.mongodb.searchBudget.maxEmbeds`.
+
