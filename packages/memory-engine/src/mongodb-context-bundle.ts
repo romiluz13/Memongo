@@ -667,7 +667,7 @@ type PackingStep = {
 	/** The line characters it adds at most. */
 	chars: number
 	/** A step that comes directly after this one, wherever this one is placed. */
-	then?: PackingStep
+	next?: PackingStep
 }
 
 const lineChars = (result: MemorySearchResult, cut = false) =>
@@ -715,7 +715,7 @@ function packingSteps(
 		}
 		// The text of a user hit is what was found; a question that only came
 		// with its reply waits until everything else is in.
-		if (questionFound) cut.then = full
+		if (questionFound) cut.next = full
 		else fullQuestions.push(full)
 	}
 	for (const result of results) {
@@ -750,7 +750,7 @@ function packingSteps(
 	}
 	return byRankAndLength
 		.sort((a, b) => (place.get(a) ?? 0) - (place.get(b) ?? 0))
-		.flatMap((each) => (each.then ? [each, each.then] : [each]))
+		.flatMap((each) => (each.next ? [each, each.next] : [each]))
 }
 
 /**
