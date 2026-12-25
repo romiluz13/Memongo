@@ -1,9 +1,12 @@
-import type { Db, Document } from "mongodb"
+import type { Collection, Db, Document } from "mongodb"
 import { type MemoryScope, createSubsystemLogger } from "@memongo/lib"
 import { derivationFromRole } from "./memory-derivation.js"
 import { renderEventChunkText } from "./mongodb-events.js"
 import { eventsCollection } from "./mongodb-schema.js"
-import { buildEventLifecycleClause } from "./mongodb-temporal.js"
+import {
+	buildEventLifecycleClause,
+	mergeQueryClauses,
+} from "./mongodb-temporal.js"
 import {
 	SectionFailureCollector,
 	type SectionFailure,
@@ -13,16 +16,48 @@ import type { MemorySearchResult } from "./types.js"
 const log = createSubsystemLogger("memory:mongodb:context-expansion")
 
 /**
- * WS-16 (C-033): the per-session neighbor fetches run in parallel under
- * this cap instead of a sequential N+1 that multiplied hot-path latency by
- * session count. Eight keeps the pool wide enough to cover a typical
- * result set's sessions while bounding events-collection load.
+ * WS-16 (C-033): neighbor lookups run in parallel under this cap instead of a
+ * sequential N+1 on the search hot path, while bounding events-collection load.
  */
 export const CONTEXT_EXPANSION_MAX_CONCURRENCY = 8
 
+// Code point order, which is how the server sorts strings.
+function compareTurns(a: Document, b: Document): number {
+	return (
+		a.timestamp.getTime() - b.timestamp.getTime() ||
+		Buffer.compare(Buffer.from(a.eventId), Buffer.from(b.eventId))
+	)
+}
+
+/** The `take` turns matching `filter` nearest to the hit, nearest first. */
+async function readNearest(
+	collection: Collection,
+	filter: Document,
+	direction: 1 | -1,
+	take: number,
+): Promise<Document[]> {
+	// No eventId in this sort: no events index covers it, so the server would
+	// read the whole side of the session to sort it.
+	let rows: Document[] = await collection
+		.find(filter)
+		.sort({ timestamp: direction })
+		.limit(take + 1)
+		.toArray()
+	const edge: number | undefined = rows[take - 1]?.timestamp.getTime()
+	if (edge !== undefined && rows[take]?.timestamp.getTime() === edge) {
+		const tied = await collection
+			.find({ ...filter, timestamp: new Date(edge) })
+			.sort({ eventId: direction })
+			.limit(take)
+			.toArray()
+		rows = [...rows.filter((row) => row.timestamp.getTime() !== edge), ...tied]
+	}
+	return rows.sort((a, b) => direction * compareTurns(a, b)).slice(0, take)
+}
+
 /**
- * Expand search results by fetching neighbor events (N-1, N+1 by timestamp)
- * from the same session for event-based chunks.
+ * Expand search results by fetching neighbor events (N-1, N+1 by timestamp,
+ * then eventId) from the same session for event-based chunks.
  *
  * Only expands results that have a `sessionId` field and path matching `events/{eventId}`.
  * Results without sessionId are passed through unchanged.
@@ -35,7 +70,7 @@ export const CONTEXT_EXPANSION_MAX_CONCURRENCY = 8
  *
  * Collection: Queries the EVENTS collection (not chunks) because:
  *   - Events have sessionId natively
- *   - The idx_events_agent_session_ts index supports efficient neighbor lookups
+ *   - The events timestamp indexes support bounded neighbor lookups
  *   - Neighbor text is rendered via renderEventChunkText() for consistency with chunk text
  *
  * Expansion is declared optional enrichment of an already-successful search:
@@ -43,10 +78,9 @@ export const CONTEXT_EXPANSION_MAX_CONCURRENCY = 8
  * `context-expansion` failure row (one per distinct stage and reason), never
  * as a silent empty list.
  *
- * Performance: Batches all neighbor lookups. For each unique sessionId in results,
- * queries events collection ONCE with sessionId + timestamp range to find neighbors;
- * the per-session queries run in parallel under CONTEXT_EXPANSION_MAX_CONCURRENCY
- * (WS-16 / C-033) instead of a sequential N+1 on the search hot path.
+ * Performance: one index range query per hit and side, limited to the window,
+ * whatever the session length. A second query runs only when turns sharing a
+ * timestamp are cut by that limit.
  */
 export async function expandSearchContext(params: {
 	db: Db
@@ -109,179 +143,110 @@ export async function expandSearchContext(params: {
 		return { results, failures: [] }
 	}
 
-	// Group by sessionId for batched lookups
-	const bySession = new Map<
-		string,
-		Array<{ result: MemorySearchResult; timestamp: Date }>
-	>()
-	for (const item of expandable) {
-		let group = bySession.get(item.sessionId)
-		if (!group) {
-			group = []
-			bySession.set(item.sessionId, group)
-		}
-		group.push({ result: item.result, timestamp: item.timestamp })
-	}
-
-	// Fetch neighbors for each session (one query per session).
-	//
-	// WS-16 (C-033): the per-session queries run in PARALLEL under the
-	// CONTEXT_EXPANSION_MAX_CONCURRENCY cap instead of sequentially, so the
-	// stage costs roughly one fetch of wall-clock time instead of N. Each
-	// worker's neighbor-selection section is synchronous, so the shared
-	// `existingPaths` dedup set stays race-free; per-session arrays are
-	// merged back in the original session order so the output is
-	// deterministic regardless of fetch completion order.
-	const neighbors: MemorySearchResult[] = []
 	const collection = eventsCollection(db, prefix)
+	const lifecycle = buildEventLifecycleClause()
 
-	const fetchSessionNeighbors = async (
-		sessionId: string,
-		items: Array<{ result: MemorySearchResult; timestamp: Date }>,
-	): Promise<MemorySearchResult[]> => {
-		// Find the min and max timestamps in this session's results
-		const timestamps = items.map((i) => i.timestamp.getTime())
-		const minTs = Math.min(...timestamps)
-		const maxTs = Math.max(...timestamps)
-
-		// Build a time-window query that captures neighbors around all results in this session
-		const windowMs = 24 * 60 * 60 * 1000 // 24h default window for neighbor fetch
-		const filter: Document = {
-			agentId,
-			scope,
-			scopeRef,
-			sessionId,
-			timestamp: {
-				$gte: new Date(minTs - windowMs),
-				$lte: new Date(maxTs + windowMs),
+	const fetchSide = async (
+		{ result, sessionId, timestamp }: (typeof expandable)[number],
+		direction: 1 | -1,
+	): Promise<Document[]> => {
+		const eventId = result.path.slice("events/".length)
+		const [from, past] = direction === 1 ? ["$gte", "$gt"] : ["$lte", "$lt"]
+		const namespace = { agentId, scope, scopeRef, sessionId }
+		// RET-10: neighbor candidates are events — apply the same lifecycle
+		// guard the events search lanes apply so an expired, invalidated, or
+		// not-yet-valid turn cannot re-enter context as an expanded neighbor.
+		const fromHit = await readNearest(
+			collection,
+			{
+				...namespace,
+				timestamp: { [from]: timestamp },
+				...mergeQueryClauses(lifecycle, {
+					$or: [
+						{ timestamp: { [past]: timestamp } },
+						{ eventId: { [from]: eventId } },
+					],
+				}),
 			},
-			// RET-10: neighbor candidates are events — apply the same
-			// lifecycle guard the events search lanes apply so an expired,
-			// invalidated, or not-yet-valid turn cannot re-enter context as
-			// an expanded neighbor.
-			...buildEventLifecycleClause(),
-		}
-
-		let sessionEvents: Document[]
-		try {
-			sessionEvents = await collection
-				.find(filter)
-				.sort({ timestamp: 1 })
-				.limit(100)
-				.toArray()
-		} catch (err) {
-			collector.fail("context-expansion", "lane", err, {
-				lane: "raw-window",
-			})
-			return []
-		}
-
-		const sessionNeighbors: MemorySearchResult[] = []
-		sessionEvents = sessionEvents.filter(
-			(event) => event.timestamp instanceof Date,
+			direction,
+			windowSize + 1,
 		)
-		// ID ties make turns available deterministically, not chronologically.
-		sessionEvents.sort((a, b) => {
-			const timeDifference = a.timestamp.getTime() - b.timestamp.getTime()
-			if (timeDifference !== 0) return timeDifference
-			return a.eventId < b.eventId ? -1 : a.eventId > b.eventId ? 1 : 0
-		})
-
-		// For each expandable result, find its N-1 and N+1 neighbors
-		for (const item of items) {
-			const parentTimestamp = item.timestamp.getTime()
-			const parentScore = item.result.score
-			const parentIndex = sessionEvents.findIndex(
-				(event) => `events/${event.eventId}` === item.result.path,
-			)
-
-			// Find events immediately before and after this one
-			const before: typeof sessionEvents = []
-			const after: typeof sessionEvents = []
-
-			for (const [index, event] of sessionEvents.entries()) {
-				const eventTs = event.timestamp.getTime()
-				if (
-					eventTs < parentTimestamp ||
-					(eventTs === parentTimestamp &&
-						parentIndex >= 0 &&
-						index < parentIndex)
-				) {
-					before.push(event)
-				} else if (
-					eventTs > parentTimestamp ||
-					(eventTs === parentTimestamp &&
-						parentIndex >= 0 &&
-						index > parentIndex)
-				) {
-					after.push(event)
-				}
-			}
-
-			// Take the closest N before and after
-			const nearestBefore = before.slice(-windowSize)
-			const nearestAfter = after.slice(0, windowSize)
-
-			for (const event of [...nearestBefore, ...nearestAfter]) {
-				if (!event.sessionId || typeof event.sessionId !== "string") continue
-				if (!event.timestamp || !(event.timestamp instanceof Date)) continue
-
-				const eventPath = `events/${event.eventId}`
-				if (existingPaths.has(eventPath)) {
-					continue // Already in results, skip
-				}
-				existingPaths.add(eventPath)
-
-				const neighborScore = parentScore * 0.95
-				const snippet = renderEventChunkText({
-					role: event.role,
-					body: event.body,
-				})
-
-				sessionNeighbors.push({
-					path: eventPath,
-					filePath: eventPath,
-					startLine: 0,
-					endLine: 0,
-					score: neighborScore,
-					snippet,
-					source: "conversation",
-					sourceType: "conversation",
-					// RET-09: neighboring turns carry their authoring role —
-					// expanded context should classify like the lane results.
-					role: event.role,
-					derivation: derivationFromRole(event.role),
-					sessionId: event.sessionId,
-					timestamp: event.timestamp,
-				})
-			}
+		if (fromHit[0]?.eventId === eventId) return fromHit.slice(1)
+		if (
+			!fromHit.some((row) => row.timestamp.getTime() === timestamp.getTime())
+		) {
+			return fromHit.slice(0, windowSize)
 		}
-
-		return sessionNeighbors
+		// The hit itself is not visible, so its place among same-time turns is
+		// unknown: take only strictly earlier or later ones.
+		return readNearest(
+			collection,
+			{ ...namespace, timestamp: { [past]: timestamp }, ...lifecycle },
+			direction,
+			windowSize,
+		)
 	}
 
-	const sessionEntries = [...bySession.entries()]
-	const neighborsBySession = new Map<string, MemorySearchResult[]>()
-	let nextSessionIndex = 0
-	const workerCount = Math.min(
-		CONTEXT_EXPANSION_MAX_CONCURRENCY,
-		sessionEntries.length,
+	// Hits in first-appearance session order, so the output is deterministic
+	// regardless of fetch completion order.
+	const sessionOrder = [...new Set(expandable.map((hit) => hit.sessionId))]
+	const hits = sessionOrder.flatMap((sessionId) =>
+		expandable.filter((hit) => hit.sessionId === sessionId),
 	)
-	const workers = Array.from({ length: workerCount }, async () => {
-		while (nextSessionIndex < sessionEntries.length) {
-			const [sessionId, items] = sessionEntries[nextSessionIndex]
-			nextSessionIndex += 1
-			neighborsBySession.set(
-				sessionId,
-				await fetchSessionNeighbors(sessionId, items),
-			)
-		}
-	})
+	const lookups = hits.flatMap((hit) =>
+		([-1, 1] as const).map((direction) => ({ hit, direction })),
+	)
+	const found: Document[][] = lookups.map(() => [])
+	let nextLookup = 0
+	const workers = Array.from(
+		{ length: Math.min(CONTEXT_EXPANSION_MAX_CONCURRENCY, lookups.length) },
+		async () => {
+			while (nextLookup < lookups.length) {
+				const index = nextLookup++
+				const { hit, direction } = lookups[index]
+				try {
+					found[index] = await fetchSide(hit, direction)
+				} catch (err) {
+					collector.fail("context-expansion", "lane", err, {
+						lane: "raw-window",
+					})
+				}
+			}
+		},
+	)
 	await Promise.all(workers)
 
-	// Deterministic merge: original session order, not fetch completion order.
-	for (const [sessionId] of bySession) {
-		neighbors.push(...(neighborsBySession.get(sessionId) ?? []))
+	const neighbors: MemorySearchResult[] = []
+	for (const [index, { direction, hit }] of lookups.entries()) {
+		// Each side arrives nearest first; emit both in chronological order.
+		const turns = direction === -1 ? found[index].reverse() : found[index]
+		for (const event of turns) {
+			const eventPath = `events/${event.eventId}`
+			if (existingPaths.has(eventPath)) {
+				continue // Already in results, skip
+			}
+			existingPaths.add(eventPath)
+
+			neighbors.push({
+				path: eventPath,
+				filePath: eventPath,
+				startLine: 0,
+				endLine: 0,
+				score: hit.result.score * 0.95,
+				snippet: renderEventChunkText({
+					role: event.role,
+					body: event.body,
+				}),
+				source: "conversation",
+				sourceType: "conversation",
+				// RET-09: neighboring turns carry their authoring role —
+				// expanded context should classify like the lane results.
+				role: event.role,
+				derivation: derivationFromRole(event.role),
+				sessionId: event.sessionId,
+				timestamp: event.timestamp,
+			})
+		}
 	}
 
 	if (neighbors.length === 0) {

@@ -4,6 +4,7 @@ import {
 	CONTEXT_EXPANSION_MAX_CONCURRENCY,
 	expandSearchContext as expandWithFailures,
 } from "./mongodb-context-expansion.js"
+import { createStatefulMongoFake } from "./test-helpers/stateful-mongo-fake.js"
 import type { MemorySearchResult } from "./types.js"
 
 async function expandSearchContext(
@@ -36,19 +37,17 @@ function createMockDb(
 		timestamp: Date
 	}>,
 ) {
-	const toArrayFn = vi.fn().mockResolvedValue(events)
-	const limitFn = vi.fn().mockReturnValue({ toArray: toArrayFn })
-	const sortFn = vi.fn().mockReturnValue({ limit: limitFn })
-	const findFn = vi.fn().mockReturnValue({
-		sort: sortFn,
-	})
-	const collectionFn = vi.fn().mockReturnValue({ find: findFn })
+	const fake = createStatefulMongoFake()
+	const collection = fake.collection("events")
+	collection.docs.push(
+		...events.map((event) => ({
+			scope: "session",
+			scopeRef: "agent:agent1:session:s1",
+			...event,
+		})),
+	)
 
-	return {
-		db: { collection: collectionFn } as unknown as import("mongodb").Db,
-		findFn,
-		toArrayFn,
-	}
+	return { db: fake.db, findFn: vi.spyOn(collection, "find") }
 }
 
 describe("expandSearchContext", () => {
@@ -159,13 +158,15 @@ describe("expandSearchContext", () => {
 				}),
 			],
 		})
-		expect(findFn).toHaveBeenCalledTimes(1)
-		expect(findFn.mock.calls[0][0]).toMatchObject({
-			agentId: "agent1",
-			scope: "user",
-			scopeRef: "agent:agent1:user:alice",
-			sessionId: "s1",
-		})
+		expect(findFn).toHaveBeenCalledTimes(2)
+		for (const [filter] of findFn.mock.calls) {
+			expect(filter).toMatchObject({
+				agentId: "agent1",
+				scope: "user",
+				scopeRef: "agent:agent1:user:alice",
+				sessionId: "s1",
+			})
+		}
 	})
 
 	it("assigns neighbor score as parentScore * 0.95", async () => {
@@ -395,12 +396,11 @@ describe("expandSearchContext", () => {
 	})
 
 	// -------------------------------------------------------------------------
-	// WS-16 (C-033): the per-session neighbor fetches run in parallel under
-	// a bounded concurrency cap, removing the sequential N+1 from the search
-	// hot path.
+	// WS-16 (C-033): the neighbor lookups run in parallel under a bounded
+	// concurrency cap, removing the sequential N+1 from the search hot path.
 	// -------------------------------------------------------------------------
 
-	it("runs per-session fetches concurrently (no sequential N+1)", async () => {
+	it("runs neighbor lookups concurrently (no sequential N+1)", async () => {
 		// Each session's fetch resolves only once ALL sessions' fetches are
 		// in flight (or a short fallback fires). Sequential execution can
 		// never raise the in-flight count past 1, so this test is red
@@ -460,9 +460,9 @@ describe("expandSearchContext", () => {
 			results,
 		})
 
-		// All sessionCount fetches were in flight simultaneously.
+		// A full cap of fetches was in flight simultaneously.
 		expect(maxConcurrentFetches).toBe(sessionCount)
-		expect(findFn).toHaveBeenCalledTimes(sessionCount)
+		expect(findFn).toHaveBeenCalledTimes(sessionCount * 2)
 	}, 10_000)
 
 	it("caps concurrent fetches at CONTEXT_EXPANSION_MAX_CONCURRENCY", async () => {
@@ -506,7 +506,7 @@ describe("expandSearchContext", () => {
 			results,
 		})
 
-		expect(findFn).toHaveBeenCalledTimes(sessionCount)
+		expect(findFn).toHaveBeenCalledTimes(sessionCount * 2)
 		expect(peakInFlight).toBeLessThanOrEqual(CONTEXT_EXPANSION_MAX_CONCURRENCY)
 	}, 10_000)
 
