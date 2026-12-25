@@ -847,26 +847,32 @@ describeIfMongo(
 
 		describe("Phase 3: Read-Path Quality", () => {
 			it("all searchV2 scores are in [0,1] after RRF normalization", async () => {
-				const { results, metadata } = await searchV2(
-					db,
-					PREFIX,
-					"Sarah Kubernetes migration Helm deployment",
-					AGENT_ID,
-					{
-						availablePaths: new Set<RetrievalPath>([
-							"raw-window",
-							"graph",
-							"episodic",
-						]),
-						knownEntityNames: ["Sarah"],
-						hasGraphData: true,
-						hasEpisodes: true,
-						maxResults: 20,
-					},
+				const search = () =>
+					searchV2(
+						db,
+						PREFIX,
+						"Sarah Kubernetes migration Helm deployment",
+						AGENT_ID,
+						{
+							availablePaths: new Set<RetrievalPath>([
+								"raw-window",
+								"graph",
+								"episodic",
+							]),
+							knownEntityNames: ["Sarah"],
+							hasGraphData: true,
+							hasEpisodes: true,
+							maxResults: 20,
+						},
+					)
+				// The events text index is eventually consistent after the writes. The
+				// loop below must have hits to check.
+				await vi.waitFor(
+					async () =>
+						expect((await search()).results.length).toBeGreaterThan(0),
+					{ timeout: 30_000, interval: 500 },
 				)
-
-				// Guard: ensure loop body is not vacuous
-				expect(results.length).toBeGreaterThan(0)
+				const { results, metadata } = await search()
 
 				// All scores must be in [0,1]
 				for (const r of results) {
