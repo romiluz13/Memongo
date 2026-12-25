@@ -188,7 +188,8 @@ export function keepRequestedPlaces(params: {
 	}
 	if (taken.size === 0) return params.served
 	const room = params.maxResults - taken.size
-	const kept = new Set([...only].slice(0, room))
+	// The first served hit always stays, ahead of any lane's only hit.
+	const kept = new Set([...params.served.slice(0, 1), ...only].slice(0, room))
 	for (const result of params.served) {
 		if (kept.size >= room) break
 		kept.add(result)
