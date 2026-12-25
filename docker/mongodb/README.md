@@ -1,12 +1,12 @@
 # Memongo MongoDB Setup
 
-Atlas Local preview is the canonical Memongo MongoDB stack.
+Atlas Local is the canonical Memongo MongoDB stack.
 
 Memongo uses MongoDB Automated Embedding, which MongoDB currently labels
 [Preview](https://www.mongodb.com/docs/vector-search/crud-embeddings/automated-embedding/).
 The upstream deployment requirements and provider configuration apply.
 
-## Recommended: Preview (Single Container)
+## Recommended: Atlas Local (Single Container)
 
 The fastest way to run Memongo's full MongoDB stack:
 
@@ -21,7 +21,7 @@ VOYAGE_API_KEY=al-your-atlas-model-api-key ./docker/mongodb/start-preview.sh
 ./docker/mongodb/start-preview.sh stop
 ```
 
-This uses `mongodb/mongodb-atlas-local:preview@sha256:ff75fd47e918952cc91094e888e8aeb7529aeb70f987b075aeef3944c9bd8014`, the preview image pinned by digest (the same pin as `docker/docker-compose.yml` and CI). Memongo's startup contract requires MongoDB 8.3 or later, so the older `8.2.6` override is gone; change the digest deliberately and in every file at once. The container includes:
+This uses `mongodb/mongodb-atlas-local:9.0.9@sha256:db2837cf73c51510939b832edd4a6a78e0fec7c2395a08e10f2b3aa0b90ebab6`, the image pinned by version tag and digest (the same pin as `docker/docker-compose.yml` and CI). Memongo's startup contract requires MongoDB 8.3 or later, so the older `8.2.6` override is gone; change the digest deliberately and in every file at once. The container includes:
 
 - mongod (single-node replica set)
 - mongot (community search engine)
@@ -38,13 +38,13 @@ For most users, this is all you need. The multi-container setup below is for adv
 
 ## Advanced: Multi-Container Setup
 
-> **Note:** Most users should use the [Preview single container](#recommended-preview-single-container) above.
+> **Note:** Most users should use the [Atlas Local single container](#recommended-atlas-local-single-container) above.
 > The multi-container setup is for users who need separate mongod/mongot control, custom auth, or specific MongoDB versions.
 
 Adapted from [mdb-community-search](https://github.com/JohnGUnderwood/mdb-community-search) (MongoDB engineer reference implementation).
 
-The advanced stack uses MongoDB Community Server 9.0.0-rc0 and MongoDB Search
-1.70.4. Automated Embedding requires Community Edition 8.2 or later with
+The advanced stack uses MongoDB Community Server 9.0.9 and MongoDB Search
+1.80.0. Automated Embedding requires Community Edition 8.2 or later with
 `mongot` and configured provider keys.
 
 The startup commands below initialize fresh data volumes. For existing volumes,
@@ -158,7 +158,7 @@ To enable server-side automatic embeddings (no application-level embedding code 
    export VOYAGE_API_KEY=al-your-atlas-model-api-key
    ./docker/mongodb/start-preview.sh
    ```
-3. The preview container enables the auto-embed path when the key is present at startup.
+3. The Atlas Local container enables the auto-embed path when the key is present at startup.
 
 Use the multi-container stack below only if you specifically need separate mongod/mongot orchestration.
 
@@ -204,7 +204,7 @@ docker logs memongo-mongod
 docker compose -f docker/mongodb/docker-compose.mongodb.yml --profile setup run --rm setup-generator
 ```
 
-### Preview container exits after recreating it (replica set name mismatch)
+### Atlas Local container exits after recreating it (replica set name mismatch)
 
 **Symptom:** After `docker rm` + re-create of `memongo-preview` while keeping
 the existing data volume, the container reaches `healthy` briefly and then
@@ -223,7 +223,7 @@ starts, and the supervisor panics on its health check.
 ```bash
 # 1. Read the persisted name (start a standalone mongod on the volume)
 docker run --rm -d --name rs-probe -v mongodb_memongo_preview_data:/data/db \
-  -p 27021:27017 --entrypoint mongod mongodb/mongodb-atlas-local:preview@sha256:ff75fd47e918952cc91094e888e8aeb7529aeb70f987b075aeef3944c9bd8014 \
+  -p 27021:27017 --entrypoint mongod mongodb/mongodb-atlas-local:9.0.9@sha256:db2837cf73c51510939b832edd4a6a78e0fec7c2395a08e10f2b3aa0b90ebab6 \
   --dbpath /data/db --bind_ip_all
 mongosh "mongodb://127.0.0.1:27021/?directConnection=true" --quiet \
   --eval 'db.getSiblingDB("local").system.replset.findOne()._id'
@@ -234,7 +234,7 @@ docker run -d --name memongo-preview --hostname <THAT_NAME> -p 27019:27017 \
   -e VOYAGE_API_KEY=al-... -e MONGODB_ATLAS_TELEMETRY_ENABLE=false \
   -v mongodb_memongo_preview_data:/data/db \
   -v mongodb_memongo_preview_config:/data/configdb \
-  mongodb/mongodb-atlas-local:preview@sha256:ff75fd47e918952cc91094e888e8aeb7529aeb70f987b075aeef3944c9bd8014
+  mongodb/mongodb-atlas-local:9.0.9@sha256:db2837cf73c51510939b832edd4a6a78e0fec7c2395a08e10f2b3aa0b90ebab6
 ```
 
 Alternatively, discard the volume (`start-preview.sh clean`) and let the new
@@ -263,7 +263,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://ai.mongodb.com/v1/embed
 ```
 
 `200` is the only healthy answer. Keys must be Atlas Model keys (`al-...`):
-the preview image routes embeddings through `ai.mongodb.com`, so direct Voyage
+the Atlas Local image routes embeddings through `ai.mongodb.com`, so direct Voyage
 keys (`pa-...`) are rejected.
 
 ### mongot fails to start
@@ -316,7 +316,7 @@ docker port memongo-mongod
 
 ```bash
 # Verify mongot is healthy
-docker exec memongo-mongot wget -qO- http://localhost:9946/metrics | head -5
+docker exec memongo-mongot curl -s http://memongo-mongot.memongo-net:9946/metrics | head -5
 
 # Check mongot sync status
 docker logs memongo-mongot | tail -20

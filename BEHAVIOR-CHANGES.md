@@ -4,7 +4,7 @@ Each M2 ticket lists the behavior it removed or changed, under its own heading. 
 
 ## Upgrading to M2
 
-M2 is an intentional breaking change. There is no compatibility mode, and Memongo never serves weaker retrieval while indexes build. The deployment contract, the preflight command, the pinned preview image and the rollback steps are in [docs/platform/self-host.md](docs/platform/self-host.md#deployment-contract). Per-entry-point failure behavior and its tests are in [docs/m2/FAILURE-MATRIX.md](docs/m2/FAILURE-MATRIX.md).
+M2 is an intentional breaking change. There is no compatibility mode, and Memongo never serves weaker retrieval while indexes build. The deployment contract, the preflight command, the pinned local image and the rollback steps are in [docs/platform/self-host.md](docs/platform/self-host.md#deployment-contract). Per-entry-point failure behavior and its tests are in [docs/m2/FAILURE-MATRIX.md](docs/m2/FAILURE-MATRIX.md).
 
 1. **Check the target first.** Run `bun run --filter @memongo/api preflight` with the service's environment. It writes nothing and exits 1 with one JSON entry per unmet requirement.
 2. **Meet the contract.** MongoDB 8.3 or later, Search index management and the privileges to use it, Automated Embedding, and a replica set (writes run in transactions). The server refuses to start otherwise, with a typed boot code (T1).
@@ -88,7 +88,7 @@ Each of these settings now fails boot with `config-invalid`, naming the setting:
 
 ### Deployment
 
-- The `mongodb-atlas-local` image is pinned to `preview@sha256:ff75fd47e918952cc91094e888e8aeb7529aeb70f987b075aeef3944c9bd8014` in CI, the nightly workflow and Docker Compose. The `8.2.6` local override is replaced, because boot requires 8.3. `publish.yml` pins the same digest for its MongoDB service.
+- The `mongodb-atlas-local` image is pinned to `9.0.9@sha256:db2837cf73c51510939b832edd4a6a78e0fec7c2395a08e10f2b3aa0b90ebab6` in CI, the nightly workflow and Docker Compose. The `8.2.6` local override is replaced, because boot requires 8.3. `publish.yml` pins the same digest for its MongoDB service.
 
 ### Review fixes (F1, F3, F5, F6 of review 1232)
 

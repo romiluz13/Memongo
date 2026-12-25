@@ -38,7 +38,7 @@ Version 2.2.0 is available on npm, as verified downloadable packages, and as an 
 Prerequisites:
 
 - Node.js and Bun versions specified by `engines.node` and `packageManager` in [package.json](package.json)
-- Docker (for the local MongoDB path — uses MongoDB Atlas Local Preview with mongot for Atlas Search)
+- Docker (for the local MongoDB path — uses MongoDB Atlas Local with mongot for Atlas Search)
 - MongoDB 8.3 or later with Search index management and Automated Embedding.
   Memongo refuses to start on anything less, and says which requirement is
   unmet. See the [deployment contract](docs/platform/self-host.md#deployment-contract).
@@ -68,7 +68,7 @@ export MEMONGO_API_KEY="local-dev-secret"
 export VOYAGE_API_KEY="al-your-atlas-model-api-key"
 ```
 
-The default Docker file uses MongoDB Atlas Local Preview, pinned by digest.
+The default Docker file uses MongoDB Atlas Local 9.0.9, pinned by digest.
 Set `VOYAGE_API_KEY` to a MongoDB Atlas Model API key with the `al-...` prefix:
 every vector index uses MongoDB auto-embeddings.
 
@@ -195,7 +195,7 @@ require provider-specific headers can set
 newer completion token naming can set
 `MEMONGO_ENRICHMENT_TOKEN_PARAM=max_completion_tokens`.
 
-For managed Atlas and Atlas Local Preview notes, see [Configuration](apps/docs/guides/memory-config.mdx) and [Self-hosting](docs/platform/self-host.md).
+For managed Atlas and Atlas Local notes, see [Configuration](apps/docs/guides/memory-config.mdx) and [Self-hosting](docs/platform/self-host.md).
 
 ## Benchmarks
 

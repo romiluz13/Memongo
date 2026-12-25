@@ -421,7 +421,7 @@ describe("mongodb benchmark runner", () => {
 		expect(projected.reranker?.model).toBe("none")
 	})
 
-	it("projectBenchmarkParityFields returns null-with-reason storage when collStats throws (atlas-local:preview)", async () => {
+	it("projectBenchmarkParityFields returns null-with-reason storage when collStats throws (atlas-local)", async () => {
 		const { writeFileSync, mkdtempSync } = await import("node:fs")
 		const { tmpdir } = await import("node:os")
 		const path = await import("node:path")

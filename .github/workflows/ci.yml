@@ -73,7 +73,7 @@ jobs:
       # Keyless on purpose: tier A never embeds, and the search-barrier suite
       # expects a service without a provider key.
       mongodb:
-        image: mongodb/mongodb-atlas-local:preview@sha256:ff75fd47e918952cc91094e888e8aeb7529aeb70f987b075aeef3944c9bd8014
+        image: mongodb/mongodb-atlas-local:9.0.9@sha256:db2837cf73c51510939b832edd4a6a78e0fec7c2395a08e10f2b3aa0b90ebab6
         ports:
           - 27017:27017
         env:
@@ -141,7 +141,7 @@ jobs:
     timeout-minutes: 25
     services:
       mongodb:
-        image: mongodb/mongodb-atlas-local:preview@sha256:ff75fd47e918952cc91094e888e8aeb7529aeb70f987b075aeef3944c9bd8014
+        image: mongodb/mongodb-atlas-local:9.0.9@sha256:db2837cf73c51510939b832edd4a6a78e0fec7c2395a08e10f2b3aa0b90ebab6
         ports:
           - 27017:27017
         env:
@@ -179,7 +179,7 @@ jobs:
         run: >
           docker run -d --name memongo-no-search -p 27018:27017
           --entrypoint mongod
-          mongodb/mongodb-atlas-local:preview@sha256:ff75fd47e918952cc91094e888e8aeb7529aeb70f987b075aeef3944c9bd8014
+          mongodb/mongodb-atlas-local:9.0.9@sha256:db2837cf73c51510939b832edd4a6a78e0fec7c2395a08e10f2b3aa0b90ebab6
           --bind_ip_all
 
       - name: Startup contract controls
@@ -211,7 +211,7 @@ jobs:
     timeout-minutes: 25
     services:
       mongodb:
-        image: mongodb/mongodb-atlas-local:preview@sha256:ff75fd47e918952cc91094e888e8aeb7529aeb70f987b075aeef3944c9bd8014
+        image: mongodb/mongodb-atlas-local:9.0.9@sha256:db2837cf73c51510939b832edd4a6a78e0fec7c2395a08e10f2b3aa0b90ebab6
         ports:
           - 27017:27017
         env:

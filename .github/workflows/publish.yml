@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       mongodb:
-        image: mongodb/mongodb-atlas-local:preview@sha256:ff75fd47e918952cc91094e888e8aeb7529aeb70f987b075aeef3944c9bd8014
+        image: mongodb/mongodb-atlas-local:9.0.9@sha256:db2837cf73c51510939b832edd4a6a78e0fec7c2395a08e10f2b3aa0b90ebab6
         ports:
           - 27017:27017
         env:

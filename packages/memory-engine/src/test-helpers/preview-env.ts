@@ -26,8 +26,8 @@ function resolvePreviewContainerName(): string {
 	}
 	for (const line of raw.split("\n")) {
 		const [name, image] = line.split("\t")
-		// Prefix match: docker stacks pin the atlas-local image to dated tags
-		// (P1.6), so an exact ":preview" comparison silently misses the
+		// Prefix match: docker stacks pin the atlas-local image to version tags
+		// and digests (P1.6), so an exact tag comparison silently misses the
 		// container and falls back to a localhost URI nobody targeted.
 		if (image?.startsWith("mongodb/mongodb-atlas-local")) {
 			return name ?? ""

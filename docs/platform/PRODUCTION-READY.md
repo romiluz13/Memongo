@@ -52,7 +52,7 @@ export VOYAGE_API_KEY="al-your-atlas-model-api-key"
 bun run mongodb:parity
 ```
 
-Atlas Local Preview remains the local reproducibility lane:
+Atlas Local remains the local reproducibility lane:
 
 ```bash
 export VOYAGE_API_KEY="al-your-atlas-model-api-key"

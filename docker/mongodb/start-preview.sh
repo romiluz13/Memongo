@@ -1,5 +1,5 @@
 #!/bin/bash
-# Memongo Atlas Local Preview Quick Start
+# Memongo Atlas Local Quick Start
 # One command to start the canonical Memongo MongoDB stack
 #
 # Usage:
@@ -19,7 +19,7 @@ NC='\033[0m'
 
 case "${1:-start}" in
   start|up)
-    echo -e "${GREEN}Starting Memongo Atlas Local preview stack...${NC}"
+    echo -e "${GREEN}Starting Memongo Atlas Local stack...${NC}"
     docker compose -f "$COMPOSE_FILE" up -d
 
     echo ""
@@ -52,7 +52,7 @@ case "${1:-start}" in
         if [[ "${VOYAGE_API_KEY}" == al-* ]]; then
           echo -e "  + ${GREEN}Auto-embeddings enabled (Atlas Model key detected)${NC}"
         else
-          echo -e "  - ${YELLOW}VOYAGE_API_KEY is set, but preview auto-embeddings require an Atlas Model key with the al-... prefix${NC}"
+          echo -e "  - ${YELLOW}VOYAGE_API_KEY is set, but auto-embeddings require an Atlas Model key with the al-... prefix${NC}"
         fi
       else
         echo -e "  - ${YELLOW}Auto-embeddings disabled (set VOYAGE_API_KEY=al-... to enable)${NC}"

@@ -163,7 +163,7 @@ and [List Search Indexes](https://www.mongodb.com/docs/manual/reference/operator
 
 ## Proof path
 
-- MongoDB runtime parity: `bun run mongodb:parity` with managed Atlas cloud, Atlas Local Preview, or both configured.
+- MongoDB runtime parity: `bun run mongodb:parity` with managed Atlas cloud, Atlas Local, or both configured.
 - `repo-foundation`: `bun run check-types`, `bun run lint`, `bun run build`, `bun run test`
 - `api-contract`: `bun run proof-pack`
 - `package-publishability`: `bun run check-publishability`

@@ -331,7 +331,7 @@ describe("collectStorageFootprint", () => {
 		])
 	})
 
-	it("returns null-with-reason when collStats throws (atlas-local:preview)", async () => {
+	it("returns null-with-reason when collStats throws (atlas-local)", async () => {
 		const mockDb = {
 			command: async () => {
 				throw new Error("collStats command is not supported")

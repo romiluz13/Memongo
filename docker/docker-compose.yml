@@ -1,7 +1,7 @@
 # docker-compose.yml - Memongo one-command setup
-# Uses mongodb/mongodb-atlas-local, pinned by digest (the preview image line
-# with auto-embedding support — plain mongo/mongo:7 does NOT work). M2: the
-# startup contract requires MongoDB 8.3+; update the digest deliberately.
+# Uses mongodb/mongodb-atlas-local, pinned by version tag and digest (it has
+# mongot with auto-embedding support — plain mongo/mongo:7 does NOT work). M2:
+# the startup contract requires MongoDB 8.3+; update the pin deliberately.
 #
 # Usage:
 #   docker compose -f docker/docker-compose.yml up -d
@@ -13,14 +13,14 @@
 # See: https://www.mongodb.com/docs/voyageai/management/api-keys/
 #
 # What's included (single container):
-#   - mongod (MongoDB 8.x, single-node replica set)
+#   - mongod (MongoDB 9.0, single-node replica set)
 #   - mongot (community search engine)
 #   - Atlas Search + Atlas Vector Search
 #   - Auto-embeddings via Voyage AI (when VOYAGE_API_KEY is set)
 
 services:
   mongodb:
-    image: mongodb/mongodb-atlas-local:preview@sha256:ff75fd47e918952cc91094e888e8aeb7529aeb70f987b075aeef3944c9bd8014
+    image: mongodb/mongodb-atlas-local:9.0.9@sha256:db2837cf73c51510939b832edd4a6a78e0fec7c2395a08e10f2b3aa0b90ebab6
     container_name: memongo-preview
     # Pin the hostname: the atlas-local image derives the replica-set name
     # (and member host) from the container hostname. Without a pin, Docker

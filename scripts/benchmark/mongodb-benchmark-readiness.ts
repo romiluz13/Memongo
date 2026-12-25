@@ -96,7 +96,7 @@ function classifyError(err: unknown): "command-not-found" | "unsupported" {
  *   - `{ kind: "ok", status, queryable, indexName }` when the command succeeds.
  *     `status === "DOES_NOT_EXIST"` when no matching index is returned.
  *   - `{ kind: "fallback", reason }` when the command is unsupported on this
- *     server (atlas-local:preview < 8.3 or older self-hosted). Callers
+ *     server (atlas-local < 8.3 or older self-hosted). Callers
  *     should use the hardened aggregate `$search` fallback probe.
  *
  * Never throws for control-flow reasons; only the aggregate call itself can

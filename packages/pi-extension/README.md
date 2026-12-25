@@ -23,7 +23,7 @@ cd /path/to/memongo
 # Optional automated semantic search (Preview; Atlas Model API key):
 export VOYAGE_API_KEY="al-..."
 
-# Start MongoDB (Atlas Local Preview — includes mongod + mongot + Atlas Search + auto-embed)
+# Start MongoDB (Atlas Local — includes mongod + mongot + Atlas Search + auto-embed)
 docker compose -f docker/docker-compose.yml up -d
 
 # Start the HTTP API

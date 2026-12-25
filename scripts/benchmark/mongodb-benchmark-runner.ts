@@ -1006,7 +1006,7 @@ export function buildBenchmarkRunReport(
  *
  * Inputs:
  *   - `db` + `collectionName` — used for `collStats`; null-with-reason on
- *     atlas-local:preview when unsupported.
+ *     atlas-local when unsupported.
  *   - `datasetPath` — always hashed from its bytes. Any declared digest is
  *     verified as an assertion against those bytes.
  *   - `datasetKind` — determines retrieval unit (currently always "turn").

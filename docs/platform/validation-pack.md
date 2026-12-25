@@ -1,6 +1,6 @@
 # Memongo Validation Pack
 
-Use this pack to prove that the supported Memongo core is healthy on managed MongoDB Atlas cloud, Atlas Local Preview, and the repo's official gates.
+Use this pack to prove that the supported Memongo core is healthy on managed MongoDB Atlas cloud, Atlas Local, and the repo's official gates.
 
 ## Release-blocking lanes
 
@@ -67,7 +67,7 @@ export VOYAGE_API_KEY="al-your-atlas-model-api-key"
 bun run mongodb:parity
 ```
 
-Use Atlas Local Preview for the local parity lane:
+Use Atlas Local for the local parity lane:
 
 ```bash
 export VOYAGE_API_KEY="al-your-atlas-model-api-key"
