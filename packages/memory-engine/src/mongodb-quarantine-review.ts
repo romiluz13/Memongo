@@ -114,6 +114,11 @@ export type QuarantineReviewReceipt = {
 	reviewNotes?: string
 	/** structured_mem document id; promote only. */
 	memoryId?: string
+	/**
+	 * The approved statement was older than the current value: it was filed in
+	 * history and the record at `memoryId` still holds the current value.
+	 */
+	historyOnly?: true
 	/** Rejection recovered a promotion claim; structured memory may remain. */
 	memoryMayRemain?: true
 	/** Audit record id in memory_mutations. */
@@ -411,7 +416,7 @@ export async function promoteQuarantined(params: {
 			})
 		: await claimPromotion()
 
-	let writeResult: { upserted: boolean; id: string }
+	let writeResult: { upserted: boolean; id: string; historyOnly?: boolean }
 	try {
 		writeResult = await writeStructuredMemory({
 			db,
@@ -503,6 +508,7 @@ export async function promoteQuarantined(params: {
 		...(params.reviewerId ? { reviewerId: params.reviewerId } : {}),
 		...(params.reviewNotes ? { reviewNotes: params.reviewNotes } : {}),
 		memoryId: writeResult.id,
+		...(writeResult.historyOnly ? { historyOnly: true as const } : {}),
 		...(finalizeError ? { finalizeError } : {}),
 	}
 

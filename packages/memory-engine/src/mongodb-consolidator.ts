@@ -1270,28 +1270,55 @@ async function runConsolidation(
 					if (heldForReview || preparedContradictions.length === 0) return
 					const scope = (candidateScope ?? "agent") as MemoryScope
 					const scopeRef = candidateScopeRef ?? `agent:${agentId}`
-					const source = await structuredCol.findOne(
-						{
-							agentId,
-							scope,
-							scopeRef,
-							type: match.type,
-							key: match.key,
-							value: match.value,
-							state: "active",
-							...buildCurrentValidityClause(),
-							...buildUnexpiredClause(),
-						},
-						{ session },
-					)
-					if (
-						!source ||
-						!Number.isInteger(source.revision) ||
-						source.revision < 1
-					)
-						throw new Error(
-							"contradiction candidate was not persisted as an active source",
+					let retiring = preparedContradictions
+					if (written.historyOnly) {
+						// An older statement is filed in history, so there is no current
+						// row to verify, and it cannot retire a fact dated after it.
+						const newer = await structuredCol
+							.find(
+								{
+									agentId,
+									scope,
+									scopeRef,
+									type: "fact",
+									key: { $in: retiring.map((d) => d.target.key) },
+									"provenance.validTimeSource": { $exists: true },
+									validFrom: { $gt: candidate.timestamp },
+								},
+								{ projection: { key: 1 }, session },
+							)
+							.toArray()
+						for (const fact of newer)
+							log.warn(
+								`event=${candidate.eventId} contradicts ${fact.key} but is older than it: left current`,
+							)
+						retiring = retiring.filter(
+							(d) => !newer.some((fact) => fact.key === d.target.key),
 						)
+					} else {
+						const source = await structuredCol.findOne(
+							{
+								agentId,
+								scope,
+								scopeRef,
+								type: match.type,
+								key: match.key,
+								value: match.value,
+								state: "active",
+								...buildCurrentValidityClause(),
+								...buildUnexpiredClause(),
+							},
+							{ session },
+						)
+						if (
+							!source ||
+							!Number.isInteger(source.revision) ||
+							source.revision < 1
+						)
+							throw new Error(
+								"contradiction candidate was not persisted as an active source",
+							)
+					}
 					const retired = await persistPreparedContradictionInvalidations({
 						db,
 						prefix,
@@ -1300,12 +1327,12 @@ async function runConsolidation(
 						scopeRef,
 						session,
 						runId,
-						prepared: preparedContradictions.map((decision) => ({
+						prepared: retiring.map((decision) => ({
 							...decision,
 							newFact: { key: match.key, value: match.value, revision: 0 },
 						})),
 					})
-					if (retired !== preparedContradictions.length)
+					if (retired !== retiring.length)
 						throw new Error(
 							"prepared contradiction targets changed before candidate commit",
 						)

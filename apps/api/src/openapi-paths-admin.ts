@@ -316,7 +316,7 @@ export const adminPaths = {
 				},
 				"200": {
 					description:
-						"Review receipt with the written memory and mutation ids",
+						"Review receipt with the written memory and mutation ids. historyOnly is true when the approved statement was older than the current value: it was filed in history and the current value did not change.",
 				},
 			},
 		},
