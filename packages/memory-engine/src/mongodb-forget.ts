@@ -3,6 +3,7 @@ import type { Db } from "mongodb"
 import type { Unverified } from "./mongodb-forget-copies.js"
 import { deleteForgotten } from "./mongodb-forget-delete.js"
 import {
+	elsewhereRows,
 	type ForgetEntry,
 	type ForgetItem,
 	itemDigest,
@@ -147,6 +148,7 @@ export async function forgetMemories(params: {
 				entries.filter(
 					(entry) => requested.has(entry.id) || (entry.copy && touched(entry)),
 				),
+				current.touched,
 				accessSink?.type !== "timeseries",
 			)
 			const deleted = new Set(forgotten)
@@ -159,7 +161,7 @@ export async function forgetMemories(params: {
 						(row) => !deleted.has(row.id),
 					),
 				),
-				unverified,
+				unverified: [...unverified, ...elsewhereRows(current.elsewhere)],
 			}
 		},
 	})

@@ -359,7 +359,7 @@ describe("forget stays inside its scope", () => {
 		expect(fake.all("recall_traces")).toHaveLength(1)
 	})
 
-	it("names the scope of a fact elsewhere built from the message", async () => {
+	it("counts a fact elsewhere built from the message, and leaves it", async () => {
 		const fake = forgetFake()
 		await seedMessages(fake, message("m1", BODY))
 		await add(fake, "structured_mem", {
@@ -369,8 +369,9 @@ describe("forget stays inside its scope", () => {
 
 		const receipt = await forget(fake, ["events/m1"])
 
-		expect(receipt.related.map((row) => row.id)).toEqual([
-			"structured:fact:label?scope=user&scopeRef=user%3Ab",
+		expect(receipt.related).toEqual([])
+		expect(receipt.unverified.map((row) => row.collection)).toEqual([
+			"structured_mem",
 		])
 		expect(fake.all("structured_mem")).toHaveLength(1)
 	})

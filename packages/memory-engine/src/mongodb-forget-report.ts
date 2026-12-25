@@ -4,10 +4,11 @@ import type { Collection, Db, Document } from "mongodb"
 import type { Unverified } from "./mongodb-forget-copies.js"
 import {
 	derivedKinds,
+	elsewhereRows,
 	type ForgetItem,
 	type ForgetPlan,
 	inPartition,
-	relatedEntry,
+	noteElsewhere,
 	textOf,
 } from "./mongodb-forget-plan.js"
 import {
@@ -28,7 +29,6 @@ import {
 	mutationsCollection,
 	recallTracesCollection,
 	relationsCollection,
-	relevanceRunsCollection,
 	sessionChunksCollection,
 } from "./mongodb-schema.js"
 
@@ -59,6 +59,10 @@ function repeats(field: string, original: string): Document {
 	}
 }
 
+/**
+ * Text is matched in the caller's scope and ref only: files on disk, and rows
+ * that carry no scope (relevance runs among them), are not checked.
+ */
 export async function reportForget(params: {
 	db: Db
 	prefix: string
@@ -74,16 +78,17 @@ export async function reportForget(params: {
 	const events = eventsCollection(db, prefix)
 	const entries = [...plan.items.values()]
 	const related = new Map(plan.related)
+	const elsewhere = new Map(
+		[...plan.elsewhere].map(([name, rows]) => [name, new Set(rows)]),
+	)
 	let moreRelated = false
 
 	const relate = (
 		row: Pick<ForgetItem, "id" | "kind" | "text">,
-		doc: Document,
 		reason: string,
 	) => {
-		const entry = relatedEntry(partition, row, doc, reason)
-		if (!plan.items.has(entry.id) && !related.has(entry.id))
-			related.set(entry.id, entry)
+		if (!plan.items.has(row.id) && !related.has(row.id))
+			related.set(row.id, { ...row, reason })
 	}
 
 	for (const { kind, doc } of entries) {
@@ -107,7 +112,6 @@ export async function reportForget(params: {
 					kind: "message",
 					text: textOf("message", reply),
 				},
-				reply,
 				"the reply to a forgotten message",
 			)
 	}
@@ -125,9 +129,9 @@ export async function reportForget(params: {
 		),
 	]
 
-	// Other scopes keep their graph and evidence rows too; only say so.
+	// Other scopes keep their graph and evidence rows too; only count them.
 	if (eventIds.length > 0) {
-		const elsewhere = [
+		const holders = [
 			["entities", entitiesCollection, ["sourceEventIds"]],
 			["relations", relationsCollection, ["sourceEventIds"]],
 			["entity_links", entityLinksCollection, ["sourceEventIds"]],
@@ -138,23 +142,18 @@ export async function reportForget(params: {
 			],
 			["session_chunks", sessionChunksCollection, ["metadata.sourceEventIds"]],
 		] as const
-		for (const [name, collection, fields] of elsewhere) {
+		for (const [name, collection, fields] of holders) {
 			const rows = await collection(db, prefix)
-				.find({
-					agentId,
-					$or: fields.map((field) => ({ [field]: { $in: eventIds } })),
-				})
+				.find(
+					{
+						agentId,
+						$or: fields.map((field) => ({ [field]: { $in: eventIds } })),
+					},
+					{ projection: { scope: 1, scopeRef: 1 } },
+				)
 				.toArray()
 			for (const row of rows.filter((r) => !inPartition(partition, r)))
-				relate(
-					{
-						id: `${name}:${String(row.entityId ?? row.relationId ?? row.canonicalId ?? row._id)}`,
-						kind: "derived",
-						text: "",
-					},
-					row,
-					"cites a forgotten message, in another scope",
-				)
+				noteElsewhere(elsewhere, name, String(row._id))
 		}
 	}
 
@@ -185,7 +184,6 @@ export async function reportForget(params: {
 					kind: "message",
 					text: textOf("message", doc),
 				},
-				doc,
 				reason,
 			)
 
@@ -201,7 +199,6 @@ export async function reportForget(params: {
 						kind: "fact",
 						text: textOf("fact", doc),
 					},
-					doc,
 					why,
 				)
 		for (const collection of [procedures.current, procedures.revisions])
@@ -212,25 +209,22 @@ export async function reportForget(params: {
 						kind: "procedure",
 						text: textOf("procedure", doc),
 					},
-					doc,
 					reason,
 				)
 
 		for (const doc of await scan(
 			memoryQuarantineCollection(db, prefix),
-			{ agentId },
+			partition,
 			["content", "structuredCandidate.value"],
 		))
-			if (inPartition(partition, doc))
-				relate(
-					{
-						id: quarantineEntryId(String(doc.quarantineId)),
-						kind: "quarantine",
-						text: textOf("quarantine", doc),
-					},
-					doc,
-					"a pending entry that repeats a forgotten text",
-				)
+			relate(
+				{
+					id: quarantineEntryId(String(doc.quarantineId)),
+					kind: "quarantine",
+					text: textOf("quarantine", doc),
+				},
+				"a pending entry that repeats a forgotten text",
+			)
 
 		// Memory files and knowledge documents are restored by their source, so
 		// the source is what has to change. Message chunks go with their event.
@@ -239,14 +233,15 @@ export async function reportForget(params: {
 				"chunks",
 				chunksCollection(db, prefix),
 				{
-					agentId,
+					...partition,
 					$or: [{ path: { $lt: "events/" } }, { path: { $gte: "events0" } }],
 				},
 			],
 			[
 				"kb_chunks",
 				kbChunksCollection(db, prefix),
-				{ $or: [{ agentId }, { scopeRef }] },
+				// A shared scope holds other agents' documents too.
+				{ scope, scopeRef },
 			],
 		] as const)
 			for (const doc of await scan(collection, filter, ["text"]))
@@ -256,12 +251,9 @@ export async function reportForget(params: {
 						kind: "document",
 						text: String(doc.text),
 					},
-					doc,
 					"a file or document that repeats a forgotten text",
 				)
 
-		const own = { $in: [scope, null] }
-		const ownRef = { $in: [scopeRef, null] }
 		const hits = [...chosen]
 		const uncounted = [
 			{
@@ -286,19 +278,8 @@ export async function reportForget(params: {
 			{
 				collection: "recall_traces",
 				rows: recallTracesCollection(db, prefix),
-				filter: {
-					agentId,
-					scope: own,
-					scopeRef: ownRef,
-					topHitIds: { $nin: hits },
-				},
+				filter: { ...partition, topHitIds: { $nin: hits } },
 				fields: ["query"],
-			},
-			{
-				collection: "relevance_runs",
-				rows: relevanceRunsCollection(db, prefix),
-				filter: { agentId },
-				fields: ["queryRedacted"],
 			},
 		]
 		for (const { collection, rows, filter, fields } of uncounted) {
@@ -317,6 +298,6 @@ export async function reportForget(params: {
 	return {
 		related: [...related.values()],
 		moreRelated,
-		unverified,
+		unverified: [...unverified, ...elsewhereRows(elsewhere)],
 	}
 }
