@@ -27,16 +27,14 @@ Agents forget everything between sessions. Memongo keeps every conversation turn
 ```ts
 import { MemongoClient } from "@memongo/client"
 
-const memory = new MemongoClient({ baseUrl: "http://127.0.0.1:3847", apiKey: "local-dev-secret" })
-const dana = { scope: "user", scopeRef: "user:dana" } as const
+const memory = new MemongoClient({ baseUrl: "http://127.0.0.1:3847", apiKey: "local-dev-secret", userId: "dana" })
 
 // March, April and June: three separate conversations.
-await memory.writeEvent({ ...dana, role: "user", body: "I live in Haifa and work as a nurse.", timestamp: "2026-03-02T09:00:00Z" })
-await memory.writeEvent({ ...dana, role: "user", body: "I'm allergic to peanuts, so check every recipe.", timestamp: "2026-04-11T18:00:00Z" })
-await memory.writeEvent({ ...dana, role: "user", body: "Big news: I moved to Berlin last week and started at the Charité hospital.", timestamp: "2026-06-20T08:00:00Z" })
+await memory.writeEvent({ sessionId: "march", role: "user", body: "I live in Haifa and work as a nurse.", timestamp: "2026-03-02T09:00:00Z" })
+await memory.writeEvent({ sessionId: "april", role: "user", body: "I'm allergic to peanuts, so check every recipe.", timestamp: "2026-04-11T18:00:00Z" })
+await memory.writeEvent({ sessionId: "june", role: "user", body: "Big news: I moved to Berlin last week and started at the Charité hospital.", timestamp: "2026-06-20T08:00:00Z" })
 
 const { rendered } = await memory.buildContextBundle({
-  ...dana,
   query: "Where does the user live now, and what must dinner avoid?",
 })
 ```
@@ -64,6 +62,8 @@ npm install @memongo/client
 ```
 
 MongoDB and the Memongo API now run on `127.0.0.1:3847`, and the snippet above works as it stands. MongoDB embeds and indexes a new memory in the background, so give it a few seconds before you search for it (we saw 7 to 13 seconds on a busy laptop).
+
+**Pass a `userId` to remember across conversations.** It makes one memory per user, over all of their sessions. A `sessionId` without a `userId` or `scope` keeps the memory inside that one session, so the next conversation does not find it.
 
 **Vercel AI SDK**: give a model memory without changing your prompts. See [@memongo/tools](packages/tools/README.md).
 

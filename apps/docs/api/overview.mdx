@@ -46,6 +46,11 @@ and MCP server.
 
 ## Users and shared documents
 
+Pass a `userId` to remember across conversations. A write with a `sessionId` and
+no `userId`, `scope`, or `scopeRef` is stored in `session` scope, so only a call
+that names the same session finds it: `sessionId` on a context bundle,
+`sessionKey` on a search.
+
 A `userId` without a `scope` or `scopeRef` means that user's memory: scope
 `user`, ref `user:<userId>`. With an explicit `session`, `agent`, `workspace`,
 `tenant`, or `global` scope, the `userId` is only a label. The API answers 400

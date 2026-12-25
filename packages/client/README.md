@@ -21,18 +21,20 @@ import { MemongoClient } from "@memongo/client"
 
 const client = new MemongoClient({
 	baseUrl: "http://127.0.0.1:3847",
+	userId: "dana",
 })
 
 await client.add({
 	content: "The user prefers concise release notes.",
-	sessionId: "main",
+	sessionId: "monday",
 })
 
 const results = await client.search({
 	query: "What does the user prefer?",
-	sessionKey: "main",
 })
 ```
+
+A new memory is searchable a few seconds after the write. Without a `userId` or `scope`, a `sessionId` keeps the memory inside that one session, and only a call that names the same session finds it.
 
 ## One memory per user
 
