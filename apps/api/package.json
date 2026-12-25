@@ -17,7 +17,7 @@
 		"@memongo/lib": "workspace:*",
 		"@memongo/memory-bridge": "workspace:*",
 		"hono": "^4.13.28",
-		"tsx": "^4.23.12",
+		"tsx": "^4.23.16",
 		"zod": "^3.25.0"
 	},
 	"devDependencies": {
