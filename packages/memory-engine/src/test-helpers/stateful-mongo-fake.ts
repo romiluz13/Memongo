@@ -457,6 +457,38 @@ function evalPipelineExpression(expr: unknown, doc: Document): unknown {
 			if (keys[0] === "$gte") return compareValues(left, right) >= 0
 			return String(left).indexOf(String(right))
 		}
+		if (keys.length === 1 && keys[0] === "$in") {
+			const [value, candidates] = (record.$in as unknown[]).map((entry) =>
+				evalPipelineExpression(entry, doc),
+			)
+			return (
+				Array.isArray(candidates) &&
+				candidates.some((candidate) => deepEqual(candidate, value))
+			)
+		}
+		if (keys.length === 1 && keys[0] === "$concatArrays") {
+			return (record.$concatArrays as unknown[]).flatMap((entry) =>
+				evalPipelineExpression(entry, doc),
+			)
+		}
+		if (keys.length === 1 && keys[0] === "$slice") {
+			// Only the form in use: the last n elements, with a negative n.
+			const [array, count] = record.$slice as [unknown, number]
+			return (evalPipelineExpression(array, doc) as unknown[]).slice(count)
+		}
+		if (keys.length === 1 && keys[0] === "$reduce") {
+			const spec = record.$reduce as Document
+			return (evalPipelineExpression(spec.input, doc) as unknown[]).reduce(
+				(value, item) =>
+					// "$$this" and "$$value" read as the fields "$this" and "$value".
+					evalPipelineExpression(spec.in, {
+						...doc,
+						$this: item,
+						$value: value,
+					}),
+				evalPipelineExpression(spec.initialValue, doc),
+			)
+		}
 		if (keys.length === 1 && keys[0] === "$ifNull") {
 			const [candidate, fallback] = (record.$ifNull as unknown[]).map((entry) =>
 				evalPipelineExpression(entry, doc),

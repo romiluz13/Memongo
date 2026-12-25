@@ -41,7 +41,7 @@ import {
 	extractionRunsInGroups,
 	MEMORY_JOB_GROUP_SIZE,
 	oneGroupAtATime,
-	runExtractionJobGroup,
+	runExtractionJobGroups,
 	unchangedEventFilter,
 	writeEventGraph,
 	type ExtractionEvent,
@@ -1006,12 +1006,15 @@ export class MongoDBManagerJobsOps {
 			}
 		}, MEMORY_JOB_HEARTBEAT_MS)
 		prefetchHeartbeat.unref?.()
-		let sessionFacts: PrefetchedFactsMap
+		let sessionFacts: PrefetchedFactsMap = new Map()
 		let stillOwned: boolean[]
 		try {
-			sessionFacts = (await this.host.prefetchExtractionSessionFacts(
-				jobs,
-			)) as PrefetchedFactsMap
+			// Grouped rounds run without a model: there is nothing to prefetch.
+			if (!grouped) {
+				sessionFacts = (await this.host.prefetchExtractionSessionFacts(
+					jobs,
+				)) as PrefetchedFactsMap
+			}
 			stillOwned = await Promise.all(
 				jobs.map(async (job) => {
 					try {
@@ -1039,15 +1042,12 @@ export class MongoDBManagerJobsOps {
 				}),
 			)
 			if (grouped) {
-				// The heartbeat stays on until the last job of the group is done.
-				const alone = await runExtractionJobGroup({
+				// The heartbeat stays on until the last claimed job is done.
+				await runExtractionJobGroups({
 					host: this.host,
 					admission,
 					jobs: jobs.filter((_, index) => stillOwned[index]),
 				})
-				for (const job of alone) {
-					await this.host.runClaimedBackgroundExtractionJob(job)
-				}
 				return true
 			}
 		} finally {

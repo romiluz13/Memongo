@@ -113,7 +113,7 @@ provider work. Existing session-bound variants remain owned by their caller's
 transaction. Exhausted unknown-commit retries can reject after commit; callers
 do not retry the increment. Per-agent gate contention has not been load-tested.
 
-Without an extraction model, a drain claims up to 20 due extraction jobs of the agent and commits them in one transaction fenced by that admission and by every job's lease; one such group per agent runs at a time in a process. A job on a later attempt runs alone, and a failed group's jobs run one by one. With a model, each job commits its own steps, `MEMONGO_JOB_WORKER_CONCURRENCY` of them side by side.
+Without an extraction model, a drain claims up to 20 due extraction jobs of the agent and commits them in one transaction fenced by that admission and by every job's lease; one such group per agent runs at a time in a process. A group holds at most 64 KiB of message text, so a larger message runs alone, as does a job on a later attempt, and a failed group's jobs run one by one. With a model, each job commits its own steps, `MEMONGO_JOB_WORKER_CONCURRENCY` of them side by side.
 
 Worker drains capture or validate one original admission before outbox repair,
 even for an empty queue. Their fingerprint prune, automatic consolidation job,
