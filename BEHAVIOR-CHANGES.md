@@ -795,3 +795,16 @@ A bundle with a query changes. A wake-up bundle is unchanged, at 250 tokens. A b
 - The date shown for a fact or procedure is `validFrom` when it has one, else the write date as before: `timestamp` in search results, and the dates in the context bundle, the Active Slate and discovery projections.
 - Profile items also return `validFrom`. Their `updatedAt` is unchanged.
 - Ordering, ranking, trust and time-range filtering still use the write date. A time-range search can therefore return a fact whose shown date is outside the range.
+## Conversation evidence is packed hits first, on compact lines
+
+A query bundle changes how it fills the budget with conversation turns and how it writes them. The default budget and the share of the other sections are unchanged.
+
+- **Hits before replies.** All hits are admitted in search order, then the replies to user hits in the same order, in the room left. A reply that does not fit is left out and its user turn stays. Before, each hit brought its reply before the next hit was considered.
+- **No reply without its question.** An assistant hit is shown only together with the user turn it answers: the nearest user turn before it in the session, so a second or third assistant message comes with that turn too. It was shown alone when the two did not fit; now both are left out. An assistant turn with no user turn before it in the session, or with no session, is still shown alone. So is one whose question could not be read, and `metadata.failures` reports that read.
+- **One compact line per turn** in `Conversation Evidence`:
+
+  ```text
+  - [user] [2026-03-02 09:00] "I live in Haifa and work as a nurse." ("events/<event id>")
+  ```
+
+  The event path is the only id (the `event:<id>` title is gone). The time is UTC to the minute. `{trust:medium}` or `{trust:low}` appears before the id; `{trust:high}` is no longer written. `sections[]` still carries each item's title, full timestamp and trust. Lines in other sections are unchanged.
