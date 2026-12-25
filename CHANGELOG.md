@@ -11,6 +11,8 @@ All notable changes to Memongo will be documented in this file.
   Turns stored that way before stay in the agent scope and are not injected any
   more. Set `scope: "agent"` to share one memory on purpose. Earlier releases
   are affected too; there, pass `scope: "user"`.
+- Publish the API container for arm64 as well as amd64, so
+  `docker/quickstart.yml` runs on Apple Silicon.
 - Fix the API address in the `@memongo/mcp` README.
 
 ## 3.0.0 — 2026-12-25
