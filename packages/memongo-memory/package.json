@@ -4,7 +4,7 @@
 	"description": "Memongo memory: published re-export surface for the memory engine and bridge",
 	"type": "module",
 	"engines": {
-		"node": ">=20.19.0"
+		"node": ">=22.24.0"
 	},
 	"license": "Apache-2.0",
 	"repository": {
@@ -43,7 +43,7 @@
 		"@memongo/memory-bridge": "^4.0.0"
 	},
 	"devDependencies": {
-		"typescript": "^5.8.0"
+		"typescript": "^7.1.2"
 	},
 	"homepage": "https://github.com/romiluz13/memongo#readme",
 	"bugs": {

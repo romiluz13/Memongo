@@ -103,7 +103,7 @@ const doors: Record<string, (input: Input) => Promise<unknown>> = {
 			userId: userId as string,
 		}).memongo_write_event.execute?.(
 			{ ...event, sessionId },
-			{ toolCallId: "call1", messages: [] },
+			{ toolCallId: "call1", messages: [], context: undefined },
 		),
 	middleware: async ({ userId, sessionId }) =>
 		createMemongoMiddlewareCore({
@@ -167,7 +167,7 @@ it("a pinned tool cannot follow a handle into another agent", async () => {
 						structured: { type: "fact", key: "salary" },
 					},
 				},
-				{ toolCallId: "call1", messages: [] },
+				{ toolCallId: "call1", messages: [], context: undefined },
 			))(),
 	).rejects.toThrow("agent")
 	expect(bridge.memongoBridgeGetLifecycleItem).not.toHaveBeenCalled()

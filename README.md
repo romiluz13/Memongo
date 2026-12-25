@@ -135,7 +135,7 @@ The old build does better with its best settings (60.0% at 2,452 tokens); 3.0 st
 
 - MongoDB 8.3 or later as a replica set or Atlas cluster, with Search and Automated Embedding. Memongo refuses to start on anything less and names what is missing. See the [deployment contract](docs/platform/self-host.md#deployment-contract).
 - ⚠️ [MongoDB Automated Embedding](https://www.mongodb.com/docs/vector-search/crud-embeddings/automated-embedding/) is a Preview feature, and MongoDB advises against it in production.
-- Node.js 20.19 or later for the npm packages.
+- Node.js 22.24 or later for the npm packages.
 
 | Package                                                  | Use it for                                      |
 | -------------------------------------------------------- | ----------------------------------------------- |

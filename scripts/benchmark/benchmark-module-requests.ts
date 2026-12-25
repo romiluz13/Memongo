@@ -1,4 +1,4 @@
-import ts from "typescript"
+import ts from "@typescript/typescript6"
 
 /** A module request the build identity cannot name statically; refuses identity. */
 export class ModuleSyntaxError extends Error {}

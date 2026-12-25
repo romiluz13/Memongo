@@ -281,10 +281,12 @@ export default async function memongoExtension(
 				}),
 			),
 			searchMode: Type.Optional(
-				StringEnum(["auto", "direct", "agentic"] as const, {
-					description:
-						"auto = balanced (default), direct = fast single-pass, agentic = deep multi-pass",
-				}),
+				Type.Unsafe<"auto" | "direct" | "agentic">(
+					StringEnum(["auto", "direct", "agentic"], {
+						description:
+							"auto = balanced (default), direct = fast single-pass, agentic = deep multi-pass",
+					}),
+				),
 			),
 			minScore: Type.Optional(
 				Type.Number({

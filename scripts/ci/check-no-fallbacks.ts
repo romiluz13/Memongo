@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import ts from "typescript"
+import ts from "@typescript/typescript6"
 
 /**
  * M2 source check: the search contract has no fallback, so the source must

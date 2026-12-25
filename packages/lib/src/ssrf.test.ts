@@ -1,5 +1,5 @@
 import { lookup } from "node:dns/promises"
-import fc from "fast-check"
+import * as fc from "fast-check"
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest"
 import {
 	assertAllowedHostOrIp,
@@ -72,8 +72,8 @@ describe("ssrf: isPrivateIpAddress (IPv4)", () => {
 		expect(isPrivateIpAddress("\t8.8.8.8\n")).toBe(false)
 	})
 
-	it("pins the 172.16.0.0/12 boundary (property)", () => {
-		fc.assert(
+	it("pins the 172.16.0.0/12 boundary (property)", async () => {
+		await fc.assert(
 			fc.property(fc.integer({ min: 0, max: 255 }), (second) => {
 				expect(isPrivateIpAddress(`172.${second}.0.1`)).toBe(
 					second >= 16 && second <= 31,
@@ -82,8 +82,8 @@ describe("ssrf: isPrivateIpAddress (IPv4)", () => {
 		)
 	})
 
-	it("blocks every address under the 10/8, 127/8, and 0/8 prefixes (property)", () => {
-		fc.assert(
+	it("blocks every address under the 10/8, 127/8, and 0/8 prefixes (property)", async () => {
+		await fc.assert(
 			fc.property(
 				fc.constantFrom("10", "127", "0"),
 				fc.integer({ min: 0, max: 255 }),

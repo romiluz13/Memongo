@@ -17,7 +17,7 @@
 #   MEMONGO_MONGODB_DATABASE  — database name (default: memongo)
 #   MEMONGO_API_KEY           — bearer token (required; no default)
 
-ARG NODE_VERSION=22
+ARG NODE_VERSION=26
 
 # ─── Stage 1: Prune the monorepo to apps/api + its deps ────────────
 FROM node:${NODE_VERSION}-slim AS prepare
@@ -27,7 +27,7 @@ COPY . .
 RUN turbo prune --docker @memongo/api
 
 # ─── Stage 2: Install deps + build ─────────────────────────────────
-FROM oven/bun:1.4.2-debian AS installer
+FROM oven/bun:1.5.0-debian AS installer
 WORKDIR /app
 
 # Install dependencies from the pruned lockfile (Bun understands workspace: protocol)

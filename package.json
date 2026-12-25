@@ -4,9 +4,9 @@
 	"private": true,
 	"description": "MongoDB-native long-term AI memory with reasoning chains, novelty detection, and consolidation: engine, SDK, HTTP API, MCP server, and web console",
 	"license": "Apache-2.0",
-	"packageManager": "bun@1.4.2",
+	"packageManager": "bun@1.5.0",
 	"engines": {
-		"node": ">=20.19.0"
+		"node": ">=22.24.0"
 	},
 	"workspaces": [
 		"apps/*",
@@ -56,8 +56,8 @@
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.6.12",
-		"fast-check": "^4.9.0",
+		"fast-check": "^5.0.1",
 		"turbo": "^2.11.17",
-		"typescript": "^5.9.3"
+		"typescript": "^7.1.2"
 	}
 }

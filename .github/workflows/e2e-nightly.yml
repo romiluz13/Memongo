@@ -31,7 +31,7 @@ jobs:
           --health-start-period 40s
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -136,7 +136,7 @@ jobs:
           --health-start-period 40s
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -162,7 +162,7 @@ jobs:
       # HuggingFace unless the pin moved. The fetch step verifies the digest
       # even on a cache hit, so a corrupted cache cannot go unnoticed.
       - name: Restore benchmark dataset
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: benchmarks/data
           key: longmemeval-dataset-${{ hashFiles('scripts/benchmark/benchmark-quality-contracts.ts') }}
@@ -199,7 +199,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload benchmark sample report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: benchmark-sample-report
           path: ${{ runner.temp }}/benchmark-sample.json

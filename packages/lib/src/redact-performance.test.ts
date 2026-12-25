@@ -1,6 +1,10 @@
 import { spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
-import { ModuleKind, ScriptTarget, transpileModule } from "typescript"
+import {
+	ModuleKind,
+	ScriptTarget,
+	transpileModule,
+} from "@typescript/typescript6"
 import { describe, expect, it } from "vitest"
 import { redactSensitiveText } from "./redact.js"
 

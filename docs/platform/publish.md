@@ -48,7 +48,7 @@ This monorepo uses the `@memongo` npm scope. Publishing is maintainer-operated; 
    extension sources.
 3. **Gate.** `bun run check-publishability`. In addition to tarball contents,
    install smoke, and workflow checks it enforces:
-   - `engines.node: ">=20.19.0"` and a `prepublishOnly` script on every
+   - `engines.node: ">=22.24.0"` and a `prepublishOnly` script on every
      publishable package;
    - no exact-pinned `mongodb` dependency (semver ranges only);
    - `bin` targets exist and start with `#!/usr/bin/env node`;

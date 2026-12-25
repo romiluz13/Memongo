@@ -60,11 +60,22 @@ export function validateWithSchema<S extends z.ZodTypeAny>(
 		return { ok: false, message: `${fieldPrefix}: invalid value` }
 	}
 	const path = issue.path.length > 0 ? `.${issue.path.join(".")}` : ""
+	// zod's own text, `Unrecognized key: "name"`, reads as a secret to the redactor.
+	const message =
+		issue.code === "unrecognized_keys"
+			? `unknown field ${issue.keys.join(", ")}`
+			: issue.message
 	return {
 		ok: false,
-		message: `${fieldPrefix}${path}: ${issue.message}`,
+		message: `${fieldPrefix}${path}: ${message}`,
 	}
 }
+
+/** ISO 8601 also writes an offset without its colon; zod 4 accepts only the colon. */
+const timestampSchema = z
+	.string()
+	.transform((value) => value.replace(/([+-]\d{2})(\d{2})$/, "$1:$2"))
+	.pipe(z.iso.datetime({ offset: true }))
 
 /* ------------------------------------------------------------------------ */
 /*  write family — structured/procedure entries                             */
@@ -90,17 +101,17 @@ export const structuredEntrySchema = z
 		temporalScope: z
 			.enum(["ongoing", "bounded", "permanent", "transient"])
 			.optional(),
-		provenance: z.record(z.unknown()).optional(),
+		provenance: z.record(z.string(), z.unknown()).optional(),
 		sourceEventIds: z.array(z.string()).optional(),
 		sourceReliability: z.number().finite().min(0).max(1).optional(),
-		validFrom: z.string().datetime({ offset: true }).optional(),
-		validTo: z.string().datetime({ offset: true }).optional(),
-		lastConfirmedAt: z.string().datetime({ offset: true }).optional(),
+		validFrom: timestampSchema.optional(),
+		validTo: timestampSchema.optional(),
+		lastConfirmedAt: timestampSchema.optional(),
 		// B1: optional absolute expiry instant (P4.4.1 engine TTL). Validated
 		// as an ISO datetime string here; the route converts it to a Date —
 		// without this the passthrough string silently failed the engine's
 		// `instanceof Date` check and the write never expired.
-		expiresAt: z.string().datetime({ offset: true }).optional(),
+		expiresAt: timestampSchema.optional(),
 	})
 	.passthrough()
 
@@ -118,7 +129,7 @@ export const procedureEntrySchema = z
 		triggerQueries: z.array(z.string()).optional(),
 		successSignals: z.array(z.string()).optional(),
 		confidence: z.number().finite().min(0).max(1).optional(),
-		provenance: z.record(z.unknown()).optional(),
+		provenance: z.record(z.string(), z.unknown()).optional(),
 		sourceEventIds: z.array(z.string()).optional(),
 	})
 	.passthrough()
@@ -166,8 +177,8 @@ export const timeRangeSchema = z
 				"this-month",
 			])
 			.optional(),
-		start: z.string().datetime({ offset: true }).optional(),
-		end: z.string().datetime({ offset: true }).optional(),
+		start: timestampSchema.optional(),
+		end: timestampSchema.optional(),
 	})
 	.strict()
 	.refine(
@@ -308,12 +319,12 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * and could be evaluated inside a later Mongo filter.
  */
 export const metadataSchema = z
-	.record(z.unknown())
+	.record(z.string(), z.unknown())
 	.superRefine((value, ctx) => {
 		for (const key of Object.keys(value)) {
 			if (key.startsWith("$") || key.includes(".")) {
 				ctx.addIssue({
-					code: z.ZodIssueCode.custom,
+					code: "custom",
 					message: INVALID_METADATA_KEY_MESSAGE,
 					path: [key],
 				})

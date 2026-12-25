@@ -107,7 +107,10 @@ function maskCapture(
 	group: number,
 	mask: string,
 ): string {
-	const [start, end] = (match.indices as RegExpIndicesArray)[group]
+	const [start, end] = (match.indices as RegExpIndicesArray)[group] as [
+		number,
+		number,
+	]
 	return (
 		match[0].slice(0, start - match.index) +
 		mask +

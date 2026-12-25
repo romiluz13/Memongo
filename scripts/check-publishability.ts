@@ -85,7 +85,7 @@ const removedPaths = [
 ] as const
 
 const requiredMetadata = ["license", "repository", "homepage", "bugs"] as const
-const requiredNodeEngine = ">=20.19.0"
+const requiredNodeEngine = ">=22.24.0"
 const forbiddenTarballPatterns = [
 	/^src\//,
 	/\.test\.ts$/,
@@ -747,7 +747,7 @@ function runExternalLintChecks(
 	}
 	if (availability.attw) {
 		// All publishable packages are deliberately ESM-only
-		// (engines.node >= 20.19.0), so the strict profile's node10/CJS-consumer
+		// (engines.node >= 22.24.0), so the strict profile's node10/CJS-consumer
 		// rows do not apply.
 		const result = runCapturing(
 			"bunx",

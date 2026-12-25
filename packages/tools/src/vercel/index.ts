@@ -1,4 +1,3 @@
-import type { LanguageModelV2CallOptions } from "@ai-sdk/provider"
 import type { MemongoScope } from "@memongo/client"
 // Canonical scope enum from the single contract source (P2.2).
 import { MEMORY_SCOPE_VALUES } from "@memongo/lib"
@@ -12,6 +11,11 @@ import {
 import { _clearCache } from "../cache-identity.js"
 
 export type { MemongoCoreOptions } from "../middleware-core.js"
+
+/** Taken from the installed `ai`, whose provider interface has a new version in each major. */
+type CallOptions = Parameters<
+	NonNullable<LanguageModelMiddleware["transformParams"]>
+>[0]["params"]
 
 /** Retained as a no-op for compatibility with existing imports. */
 export { _clearCache }
@@ -36,9 +40,7 @@ function idFromOption(value: unknown): string | undefined {
 	return Number.isSafeInteger(value) ? String(value) : ""
 }
 
-function identityFromParams(
-	params: LanguageModelV2CallOptions,
-): MemongoRequestIdentity {
+function identityFromParams(params: CallOptions): MemongoRequestIdentity {
 	const raw = params.providerOptions?.memongo
 	if (!raw || typeof raw !== "object") {
 		return {}
@@ -66,9 +68,7 @@ function identityFromParams(
 /*  Helpers: extract user query, extract response text                */
 /* ------------------------------------------------------------------ */
 
-function extractUserQuery(
-	prompt: LanguageModelV2CallOptions["prompt"],
-): string | undefined {
+function extractUserQuery(prompt: CallOptions["prompt"]): string | undefined {
 	for (let i = prompt.length - 1; i >= 0; i--) {
 		const msg = prompt[i]
 		if (msg.role === "user") {
@@ -120,7 +120,7 @@ export function withMemongo(
 
 			if (!rendered) return params
 
-			const newPrompt: LanguageModelV2CallOptions["prompt"] = [
+			const newPrompt: CallOptions["prompt"] = [
 				{
 					role: "system" as const,
 					content: renderMemoryContextBlock(rendered),
@@ -134,7 +134,7 @@ export function withMemongo(
 			const identity = identityFromParams(params)
 			const result = await doGenerate()
 
-			// After-turn capture (P1.4). AI SDK v5's LanguageModelV2Middleware has
+			// After-turn capture (P1.4). The AI SDK's middleware has
 			// no `onEnd` lifecycle callback — only transformParams / wrapGenerate /
 			// wrapStream — so capture runs here, after doGenerate resolves. It is
 			// awaited so a serverless invocation cannot be frozen before the write

@@ -1,6 +1,6 @@
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import ts from "typescript"
+import ts from "@typescript/typescript6"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { MemongoClient, MemongoClientError } from "./client.js"
 

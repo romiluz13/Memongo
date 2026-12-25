@@ -4,7 +4,7 @@
 	"description": "MCP server for Memongo (stdio + streamable HTTP; calls the Memongo HTTP API)",
 	"type": "module",
 	"engines": {
-		"node": ">=20.19.0"
+		"node": ">=22.24.0"
 	},
 	"license": "Apache-2.0",
 	"repository": {
@@ -50,8 +50,8 @@
 		"@modelcontextprotocol/sdk": "^1.32.3"
 	},
 	"devDependencies": {
-		"typescript": "^5.8.0",
-		"vitest": "^4.1.12"
+		"typescript": "^7.1.2",
+		"vitest": "^5.1.2"
 	},
 	"homepage": "https://github.com/romiluz13/memongo#readme",
 	"bugs": {
