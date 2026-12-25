@@ -22,7 +22,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { MongoClient, type Db, type Document } from "mongodb"
-import { describe, it, expect, beforeAll, afterAll } from "vitest"
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest"
 // v2 episodes
 import { materializeEpisode, updateEpisodeStatus } from "./mongodb-episodes.js"
 import type { EpisodeSummarizer } from "./mongodb-episodes.js"
@@ -886,20 +886,28 @@ describeIfMongo(
 			})
 
 			it("results are sorted by score descending", async () => {
-				const { results } = await searchV2(
-					db,
-					PREFIX,
-					"Kubernetes pod autoscaling configuration",
-					AGENT_ID,
-					{
-						availablePaths: new Set<RetrievalPath>(["raw-window", "episodic"]),
-						hasEpisodes: true,
-						maxResults: 15,
-					},
+				const search = () =>
+					searchV2(
+						db,
+						PREFIX,
+						"Kubernetes pod autoscaling configuration",
+						AGENT_ID,
+						{
+							availablePaths: new Set<RetrievalPath>([
+								"raw-window",
+								"episodic",
+							]),
+							hasEpisodes: true,
+							maxResults: 15,
+						},
+					)
+				// The events text index is eventually consistent after the writes.
+				await vi.waitFor(
+					async () =>
+						expect((await search()).results.length).toBeGreaterThan(1),
+					{ timeout: 30_000, interval: 500 },
 				)
-
-				// Guard: ensure loop body is not vacuous
-				expect(results.length).toBeGreaterThan(1)
+				const { results } = await search()
 
 				for (let i = 1; i < results.length; i++) {
 					expect(results[i - 1].score).toBeGreaterThanOrEqual(results[i].score)
