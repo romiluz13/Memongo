@@ -524,5 +524,50 @@ describe.skipIf(missing.length > 0)(
 			}
 			expect((await ask(bob, "searchKB")).answer).toContain(NOTES.bob)
 		}, 600_000)
+
+		it.each([
+			["no time", undefined],
+			["one shared time", "2026-03-02T09:00:00.000Z"],
+		])(
+			"gives a conversation sent with %s back in order",
+			async (name, timestamp) => {
+				const memory = client(SHARED_KEYS.bob, "bob")
+				const sessionId = `order-${name.replaceAll(" ", "-")}`
+				const turns = Array.from({ length: 6 }, (_, n) => [
+					{
+						role: "user" as const,
+						body: `${sessionId}: may I use locker ${n}?`,
+					},
+					{
+						role: "assistant" as const,
+						body: `${sessionId}: rule ${n} says yes.`,
+					},
+				]).flat()
+				const { receipts } = await memory.writeEvents({
+					events: turns.map((turn) => ({
+						...turn,
+						sessionId,
+						...(timestamp ? { timestamp } : {}),
+					})),
+				})
+				expect(receipts.every((receipt) => receipt.ok)).toBe(true)
+
+				await vi.waitFor(async () => {
+					const { rendered } = await memory.buildContextBundle({
+						query: `${sessionId}: may I use a locker?`,
+						tokenBudget: 8_000,
+					})
+					const evidence = rendered
+						.split("## ")
+						.find((section) => section.startsWith("Conversation Evidence"))
+					const shown = turns
+						.map((turn) => evidence?.indexOf(turn.body) ?? -1)
+						.filter((at) => at >= 0)
+					expect(shown.length).toBe(turns.length)
+					expect(shown).toEqual([...shown].sort((a, b) => a - b))
+				}, WAIT)
+			},
+			600_000,
+		)
 	},
 )
