@@ -20,7 +20,7 @@ export async function forgottenKeys(params: {
 	prefix: string
 	agentId: string
 	keys: string[]
-	session: ClientSession
+	session?: ClientSession
 }): Promise<Set<string>> {
 	if (params.keys.length === 0) return new Set()
 	const hashes = new Map(

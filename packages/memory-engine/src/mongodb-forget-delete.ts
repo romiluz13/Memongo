@@ -263,7 +263,7 @@ export async function deleteForgotten(
 	const unverified = await scrubAudit(
 		ctx,
 		text,
-		selected.flatMap(({ target }) => {
+		selected.flatMap<Parameters<typeof scrubAudit>[2][number]>(({ target }) => {
 			const shared = { scope: partition.scope, scopeRef: partition.scopeRef }
 			if (target.kind === "fact")
 				return [
