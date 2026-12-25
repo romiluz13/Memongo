@@ -490,6 +490,19 @@ export function buildCanonicalEventDocument(
 	}
 }
 
+/**
+ * The place of each turn of a batch among its session's turns, in the order
+ * given. A turn that is refused keeps its place, so it leaves a gap.
+ */
+export function sessionPlaces(): (sessionId: string | undefined) => number {
+	const next = new Map<string | undefined, number>()
+	return (sessionId) => {
+		const at = next.get(sessionId) ?? 0
+		next.set(sessionId, at + 1)
+		return at
+	}
+}
+
 export async function writeEvent(params: {
 	db: Db
 	prefix: string
@@ -834,12 +847,14 @@ export async function writeEventsBatch(params: {
 		message: "event write not attempted",
 	}))
 	const batchId = randomUUID()
+	const placeInSession = sessionPlaces()
 	for (const [index, event] of events.entries()) {
+		const at = placeInSession(event.sessionId)
 		try {
 			docs.push(
 				buildCanonicalEventDocument({
 					...event,
-					batch: { id: batchId, at: index },
+					batch: { id: batchId, at },
 				}),
 			)
 			inputs.push(event)

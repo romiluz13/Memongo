@@ -408,6 +408,7 @@ export async function memongoBridgeWriteConversationEventsBatch(params: {
 		scopeRef?: string
 		idempotencyKey?: string
 		expiresAt?: string
+		batchAt?: number
 	}>
 }) {
 	const m = await memongoBridgeGetManager(params.agentId)
@@ -424,6 +425,7 @@ export async function memongoBridgeWriteConversationEventsBatch(params: {
 			scopeRef: event.scopeRef,
 			idempotencyKey: event.idempotencyKey,
 			expiresAt: event.expiresAt ? new Date(event.expiresAt) : undefined,
+			batchAt: event.batchAt,
 		})),
 	)
 }

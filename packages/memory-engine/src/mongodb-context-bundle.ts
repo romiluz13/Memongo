@@ -316,7 +316,10 @@ function renderItem(item: MemoryContextBundleSectionItem): string {
 			`- ${authorshipMarker(item)}`,
 			time && `[${time}]`,
 			summary,
-			item.metadata?.cut === true && "{cut}",
+			// A short turn added cut is whole, so its line must not say it is cut.
+			item.metadata?.cut === true &&
+				item.summary.length >= CUT_QUESTION_CHARS &&
+				"{cut}",
 			trustLabel && trustLabel !== "high" && `{trust:${trustLabel}}`,
 			`(${frameUntrusted(turn)})`,
 		]
@@ -574,7 +577,11 @@ function toEvidenceEntry(
 				metadata: { ...full.metadata, cut },
 			}
 		: full
-	return { result, item, line: renderItem(item) }
+	// A short turn added cut is whole, so its line must not say it is cut.
+	const line = renderItem(
+		full.summary.length > CUT_QUESTION_CHARS ? item : full,
+	)
+	return { result, item, line }
 }
 
 /**
@@ -659,6 +666,8 @@ type PackingStep = {
 	cut?: MemorySearchResult
 	/** The line characters it adds at most. */
 	chars: number
+	/** A step that comes directly after this one, wherever this one is placed. */
+	next?: PackingStep
 }
 
 const lineChars = (result: MemorySearchResult, cut = false) =>
@@ -692,16 +701,22 @@ function packingSteps(
 		question: MemorySearchResult,
 		reply: MemorySearchResult,
 		into: PackingStep[],
+		questionFound = false,
 	) => {
 		if (!isLong(question)) {
 			into.push(step([question, reply]))
 			return
 		}
-		into.push(step([question, reply], question))
-		fullQuestions.push({
+		const cut = step([question, reply], question)
+		into.push(cut)
+		const full = {
 			turns: [question],
 			chars: lineChars(question) - lineChars(question, true),
-		})
+		}
+		// The text of a user hit is what was found; a question that only came
+		// with its reply waits until everything else is in.
+		if (questionFound) cut.next = full
+		else fullQuestions.push(full)
 	}
 	for (const result of results) {
 		const partner = partners?.get(result.path)
@@ -713,7 +728,7 @@ function packingSteps(
 			lineChars(partner) <= lineChars(result) - lineChars(result, true)
 		) {
 			// Cut, the question and its reply take no more than the question did.
-			exchange(result, partner, hits)
+			exchange(result, partner, hits, true)
 		} else {
 			hits.push(step([result]))
 			if (partner?.role === "assistant") exchange(result, partner, replies)
@@ -733,14 +748,16 @@ function packingSteps(
 			place.set(each, Math.min(chars, place.get(each) ?? chars))
 		}
 	}
-	return byRankAndLength.sort(
-		(a, b) => (place.get(a) ?? 0) - (place.get(b) ?? 0),
-	)
+	return byRankAndLength
+		.sort((a, b) => (place.get(a) ?? 0) - (place.get(b) ?? 0))
+		.flatMap((each) => (each.next ? [each, each.next] : [each]))
 }
 
 /**
  * An assistant turn comes only with the question it answers. A question over
- * CUT_QUESTION_CHARS is cut while the room does not hold it in full.
+ * CUT_QUESTION_CHARS is cut while the room does not hold it in full. After the
+ * first step that does not fit, the hits not yet shown fill the room left, all
+ * marked cut: unlike the other turns, a larger budget may not show them.
  */
 function admitEvidence(params: {
 	results: MemorySearchResult[]
@@ -788,6 +805,28 @@ function admitEvidence(params: {
 		for (const result of turns) {
 			const turn = turnPath(result)
 			if (turn) shownTurns.add(turn)
+		}
+	}
+
+	for (const result of truncated
+		? params.results.slice(0, params.maxHits)
+		: []) {
+		const turn = turnPath(result)
+		if (turn ? shownTurns.has(turn) : admitted.some((e) => e.result === result))
+			continue
+		const partner = params.partners?.get(result.path)
+		const question =
+			partner?.role === "user" && !shownTurns.has(turnPath(partner) ?? "")
+				? [partner]
+				: []
+		const more = [...question, result].map((each) =>
+			toEvidenceEntry(each, true),
+		)
+		if (!fits([...admitted, ...more])) continue
+		admitted = [...admitted, ...more]
+		for (const entry of more) {
+			const shown = turnPath(entry.result)
+			if (shown) shownTurns.add(shown)
 		}
 	}
 

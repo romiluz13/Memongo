@@ -159,7 +159,7 @@ describe("MongoDBManagerWriteOps fenced batch", () => {
 		)
 	})
 
-	it("marks every event of one call with its batch and place in the call", async () => {
+	it("marks every event with its batch and its place among its session's turns", async () => {
 		const collection = createCollection()
 		mocks.eventsCollection.mockReturnValue(collection as unknown as Collection)
 		const { writer } = createWriter()
@@ -168,9 +168,17 @@ describe("MongoDBManagerWriteOps fenced batch", () => {
 		await write(writer, [
 			{ role: "user", body: "one", sessionId: "s1", timestamp: at },
 			{ role: "user", body: "two", sessionId: "s2", timestamp: at },
+			{
+				role: "user",
+				body: "refused",
+				sessionId: "s1",
+				timestamp: at,
+				invalidAt: new Date(0),
+			},
 			{ role: "assistant", body: "three", sessionId: "s1", timestamp: at },
+			{ role: "user", body: "four", sessionId: "s1", batchAt: 7 },
 		])
-		await write(writer, [{ role: "user", body: "four", timestamp: at }])
+		await write(writer, [{ role: "user", body: "five", timestamp: at }])
 
 		const [first, second] = collection.insertMany.mock.calls.map(
 			([docs]) => docs as Document[],
@@ -178,11 +186,16 @@ describe("MongoDBManagerWriteOps fenced batch", () => {
 		const id = first[0].batch.id
 		expect(first.map((doc) => doc.batch)).toEqual([
 			{ id, at: 0 },
-			{ id, at: 1 },
+			{ id, at: 0 },
 			{ id, at: 2 },
+			{ id, at: 7 },
 		])
-		expect(first.map((doc) => doc.timestamp)).toEqual([at, at, at])
+		expect(first.slice(0, 3).map((doc) => doc.timestamp)).toEqual([at, at, at])
 		expect(second[0].batch.id).not.toBe(id)
+		// Turns of one time are ordered by _id, so it ascends as sent.
+		const ids = first.map((doc) => String(doc._id))
+		expect(ids).toEqual([...ids].sort())
+		expect(new Set(ids).size).toBe(4)
 	})
 
 	it("captures admission before queue delay and reuses the token", async () => {

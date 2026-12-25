@@ -278,6 +278,43 @@ describe("another scope", () => {
 	})
 })
 
+describe("the reply to a forgotten message", () => {
+	it("is the next turn stored at its time, read alone", async () => {
+		const fake = forgetFake()
+		const at = { sessionId: "s", timestamp: new Date("2026-01-01T00:00:00Z") }
+		const assistant = { role: "assistant" as const, ...at }
+		await seedMessages(
+			fake,
+			message("m0", "earlier reply", assistant),
+			message("m1", BODY, at),
+			message("r1", "its reply", assistant),
+			...Array.from({ length: 30 }, (_, n) =>
+				message(`t${n}`, `later turn ${n}`, at),
+			),
+		)
+		const events = fake.collection("events")
+		const find = events.find.bind(events)
+		const sessionReads: number[] = []
+		events.find = (...args: Parameters<typeof find>) => {
+			const cursor = find(...args)
+			const toArray = cursor.toArray.bind(cursor)
+			cursor.toArray = async () => {
+				const found = await toArray()
+				if (JSON.stringify(args[0]).includes("sessionId"))
+					sessionReads.push(found.length)
+				return found
+			}
+			return cursor
+		}
+
+		const shown = await preview(fake, ["events/m1"])
+
+		expect(idsOf(shown.related)).toContain("events/r1")
+		expect(idsOf(shown.related)).not.toContain("events/m0")
+		expect(Math.max(...sessionReads)).toBe(1)
+	})
+})
+
 describe("size of the transaction", () => {
 	it("looks rows up by id and key only, and caps what it relates", async () => {
 		const fake = forgetFake()

@@ -302,42 +302,80 @@ export async function expandSearchContext(params: {
 /** How far from a hit the other half of its exchange is looked for. */
 const ROUND_LOOKUP_TURNS = 8
 
+/** Every turn of one session stored at one time, hidden ones too. */
+type TurnsAt = (sessionId: string, timestamp: Date) => Promise<Document[]>
+
+/**
+ * One read for each session and time, however many hits share it: no events
+ * index covers the batch place, so each query at a time reads all of it.
+ */
+function turnsAtReader(collection: Collection, namespace: Document): TurnsAt {
+	const reads = new Map<string, Promise<Document[]>>()
+	return (sessionId, timestamp) => {
+		const key = `${timestamp.getTime()} ${sessionId}`
+		let read = reads.get(key)
+		if (!read) {
+			read = collection
+				.find({ ...namespace, sessionId, timestamp })
+				.project({ eventId: 1, role: 1, timestamp: 1, batch: 1 })
+				.toArray()
+			reads.set(key, read)
+		}
+		return read
+	}
+}
+
+/**
+ * The turns of a walk up to the first sign that one is missing from a batch: a
+ * place that does not follow the one before it, a batch left backwards before
+ * its first turn, or one entered forwards after it.
+ */
+function upToGap(
+	walk: Document[],
+	from: EventBatchPlace | undefined,
+	direction: 1 | -1,
+): Document[] {
+	const gap = walk.findIndex((turn, index) => {
+		const before: EventBatchPlace | undefined = index
+			? walk[index - 1].batch
+			: from
+		if (before && turn.batch?.id === before.id)
+			return turn.batch.at !== before.at + direction
+		const open = direction === -1 ? before : turn.batch
+		return (open?.at ?? 0) > 0
+	})
+	return gap < 0 ? walk : walk.slice(0, gap)
+}
+
 /**
  * The other turn of a hit's exchange, or nothing when that is not certain. A
  * reply answers the nearest user turn before it. A hidden turn still counts,
- * and so does a user turn that shares a time without sharing a batch, so no
- * reply moves to another question.
+ * a turn gone from a batch ends the walk, and a user turn that shares a time
+ * without sharing a batch leaves the reply alone, so no reply moves to another
+ * question.
  */
 async function readPartner(
 	collection: Collection,
 	namespace: Document,
-	{ result, timestamp }: SessionTurn,
+	{ result, sessionId, timestamp }: SessionTurn,
 	batch: EventBatchPlace | undefined,
+	turnsAt: TurnsAt,
 ): Promise<Document | undefined> {
 	const eventId = result.path.slice("events/".length)
 	const seeksReply = result.role === "user"
 	const direction = seeksReply ? 1 : -1
 	const past = seeksReply ? "$gt" : "$lt"
-	// A user turn at this time whose place against the turn is not known.
-	const unordered = (turn: { timestamp: Date; batch?: EventBatchPlace }) => ({
-		timestamp: turn.timestamp,
-		...(turn.batch ? { "batch.id": { $ne: turn.batch.id } } : {}),
-	})
-
 	// No lifecycle filter: a hidden question must end the walk, not be skipped.
 	// Among turns of the hit's time only its own batch has a known side.
-	const sameBatch: Document[] = batch
-		? await collection
-				.find({
-					...namespace,
-					timestamp,
-					"batch.id": batch.id,
-					"batch.at": { [past]: batch.at },
-				})
-				.sort({ "batch.at": direction })
-				.limit(ROUND_LOOKUP_TURNS)
-				.project({ eventId: 1, role: 1, timestamp: 1, batch: 1 })
-				.toArray()
+	const together = await turnsAt(sessionId, timestamp)
+	const sameBatch = batch
+		? together
+				.filter(
+					(turn) =>
+						turn.batch?.id === batch.id &&
+						(turn.batch.at - batch.at) * direction > 0,
+				)
+				.sort((a, b) => (a.batch.at - b.batch.at) * direction)
 		: []
 	const beyond = await readNearest(
 		collection,
@@ -347,7 +385,11 @@ async function readPartner(
 		{ eventId: 1, role: 1, timestamp: 1, batch: 1 },
 	)
 
-	const near = [...sameBatch, ...beyond].slice(0, ROUND_LOOKUP_TURNS)
+	const near = upToGap(
+		[...sameBatch, ...beyond].slice(0, ROUND_LOOKUP_TURNS),
+		batch,
+		direction,
+	)
 	const userAt = near.findIndex((turn) => turn.role === "user")
 	// A reply comes before the next question; a question is that user turn.
 	let candidates = userAt < 0 ? near : near.slice(0, userAt)
@@ -365,19 +407,26 @@ async function readPartner(
 	const partner = candidates.map((turn) => byId.get(turn.eventId)).find(Boolean)
 	if (!partner) return undefined
 
-	const between = await collection.findOne(
-		{
-			...namespace,
-			role: "user",
-			eventId: { $nin: [eventId, partner.eventId] },
-			$or: [
-				unordered({ timestamp, batch }),
-				unordered({ timestamp: partner.timestamp, batch: partner.batch }),
-			],
-		},
-		{ projection: { _id: 1 } },
-	)
-	return between ? undefined : partner
+	// One batch at one time is the caller's own sequence: nothing else can sit
+	// between two of its turns.
+	const sharedTime = partner.timestamp.getTime() === timestamp.getTime()
+	if (batch && partner.batch?.id === batch.id && sharedTime) return partner
+
+	// A user turn at either time whose place against that turn is not known.
+	const unordered = (turns: Document[], own: EventBatchPlace | undefined) =>
+		turns.some(
+			(turn) =>
+				turn.role === "user" &&
+				turn.eventId !== eventId &&
+				turn.eventId !== partner.eventId &&
+				!(own && turn.batch?.id === own.id),
+		)
+	const atPartner = sharedTime
+		? together
+		: await turnsAt(sessionId, partner.timestamp)
+	return unordered(together, batch) || unordered(atPartner, partner.batch)
+		? undefined
+		: partner
 }
 
 /**
@@ -413,6 +462,7 @@ export async function findRoundPartners(params: {
 		"findRoundPartners",
 	)
 	const rows = keys.found[0]
+	const turnsAt = turnsAtReader(collection, { agentId, scope, scopeRef })
 	const { found, failures } = await runLookups(
 		hits,
 		(hit) =>
@@ -421,6 +471,7 @@ export async function findRoundPartners(params: {
 				{ agentId, scope, scopeRef, sessionId: hit.sessionId },
 				hit,
 				rows.get(hit.result.path)?.batch,
+				turnsAt,
 			),
 		undefined,
 		"findRoundPartners",

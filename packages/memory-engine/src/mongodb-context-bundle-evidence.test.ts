@@ -370,7 +370,7 @@ describe("question-and-answer pairs", () => {
 		)
 	})
 
-	it("leaves a reply hit out, with its question, when the two do not fit", async () => {
+	it("cuts a reply hit that does not fit, and keeps its question with it", async () => {
 		await session("s1", [
 			{ id: "u1", role: "user", body: words("short", 390) },
 			{ id: "a1", role: "assistant", body: words("reply", 900) },
@@ -379,7 +379,8 @@ describe("question-and-answer pairs", () => {
 
 		const result = await bundle({ tokenBudget: 300 })
 
-		expect(evidencePaths(result)).toEqual([])
+		expect(evidencePaths(result)).toEqual(paths("u1", "a1"))
+		expect(result.rendered).not.toContain(words("reply", 900))
 		expect(result.metadata.truncated).toBe(true)
 	})
 
@@ -706,6 +707,31 @@ describe("a larger budget", () => {
 		expect(compared).toBeGreaterThan(1000)
 	})
 
+	// A user turn found needs no other turn, so it is left out only when not
+	// even its cut line fits what the other sections' quarter leaves.
+	it("fills the room with what is left of the search", async () => {
+		let left = 0
+		for (let seed = 1; seed <= 60; seed++) {
+			const request = await randomSearch(seed)
+			for (const tokenBudget of budgets) {
+				const result = await bundle({ ...request, tokenBudget })
+				const shown = evidencePaths(result)
+				const missing = state.hits
+					.slice(0, request.maxEvidenceItems)
+					.some((hit) => hit.role === "user" && !shown.includes(hit.path))
+				if (!missing) continue
+				left++
+				const filled = tokensOf(result.rendered) > tokenBudget * 0.75 - 200
+				expect({ seed, tokenBudget, filled }).toEqual({
+					seed,
+					tokenBudget,
+					filled: true,
+				})
+			}
+		}
+		expect(left).toBeGreaterThan(100)
+	})
+
 	it("is not filled by one long turn ahead of the short ones after it", async () => {
 		await session("s1", [
 			{ id: "u1", role: "user", body: words("paste", 7000) },
@@ -831,10 +857,125 @@ describe("turns sent in one batch at one time", () => {
 
 		hits("a1")
 		expect(evidencePaths(await bundle())).toEqual(paths("a1"))
+		// Within one batch the order is the caller's, whatever else was written.
 		hits("a2")
-		expect(evidencePaths(await bundle())).toEqual(paths("a2"))
-		hits("u2")
-		expect(evidencePaths(await bundle())).toEqual(paths("u2"))
+		expect(evidencePaths(await bundle())).toEqual(paths("u2", "a2"))
+	})
+
+	const forget = (id: string) => {
+		const stored = model.fake.collection("events").docs
+		stored.splice(
+			stored.findIndex((doc) => doc.eventId === id),
+			1,
+		)
+	}
+
+	it.each([
+		["one shared time", () => 0],
+		["their own times", (n: number) => n],
+	])("never moves the reply of a deleted question to the one before: %s", async (_, at) => {
+		await send(
+			"s1",
+			talk.map((turn, n) => ({ ...turn, at: at(n) })),
+		)
+		forget("b-q2")
+
+		hits("a-a2")
+		expect(evidencePaths(await bundle())).toEqual(paths("a-a2"))
+		hits("d-q1")
+		expect(evidencePaths(await bundle())).toEqual(paths("d-q1", "c-a1"))
+	})
+
+	it("never gives a question the reply that a later write left without its own", async () => {
+		await send("s1", [{ id: "a-q1", role: "user", at: 0 }])
+		await send("s1", [
+			{ id: "b-q2", role: "user", at: 1 },
+			{ id: "a-a2", role: "assistant", at: 2 },
+		])
+		forget("b-q2")
+
+		hits("a-q1")
+		expect(evidencePaths(await bundle())).toEqual(paths("a-q1"))
+	})
+
+	it("never moves the reply of a refused question to the one before", async () => {
+		await writeEventsBatch({
+			db: model.db,
+			prefix: "test_",
+			events: talk.map(({ id, role }) => ({
+				eventId: id,
+				agentId: AGENT,
+				role,
+				body: `turn ${id}`,
+				scope: "agent",
+				sessionId: "s1",
+				timestamp: new Date(START),
+				...(id === "b-q2" ? { invalidAt: new Date(START - 1) } : {}),
+			})),
+		})
+		events = model.fake.collection("events").docs
+
+		hits("a-a2")
+		expect(evidencePaths(await bundle())).toEqual(paths("a-a2"))
+	})
+
+	it("counts places per session, so a mixed batch has no gaps", async () => {
+		await writeEventsBatch({
+			db: model.db,
+			prefix: "test_",
+			events: [
+				["m-q1", "user", "s1"],
+				["m-q2", "user", "s2"],
+				["m-a1", "assistant", "s1"],
+				["m-a2", "assistant", "s2"],
+			].map(([eventId, role, sessionId]) => ({
+				eventId,
+				agentId: AGENT,
+				role: role as "user" | "assistant",
+				body: `turn ${eventId}`,
+				scope: "agent",
+				sessionId,
+				timestamp: new Date(START),
+			})),
+		})
+		events = model.fake.collection("events").docs
+
+		hits("m-a2", "m-a1")
+		expect(evidencePaths(await bundle()).sort()).toEqual(
+			paths("m-a1", "m-a2", "m-q1", "m-q2"),
+		)
+	})
+
+	it("reads the turns of one time once, however many hits share it", async () => {
+		await send(
+			"s1",
+			Array.from({ length: 200 }, (_, n) => ({
+				id: `t${n}`,
+				role: n % 2 ? ("assistant" as const) : ("user" as const),
+				at: 0,
+			})),
+		)
+		hits(...Array.from({ length: 20 }, (_, n) => `t${n * 10 + 1}`))
+		const collection = model.fake.collection("events")
+		const find = collection.find.bind(collection)
+		let ofThatTime = 0
+		collection.find = (...args: Parameters<typeof find>) => {
+			const filter = args[0] as { timestamp?: unknown }
+			if (filter.timestamp instanceof Date) ofThatTime++
+			return find(...args)
+		}
+
+		const { partners } = await findRoundPartners({
+			db: model.db,
+			prefix: "test_",
+			agentId: AGENT,
+			scope: "agent",
+			scopeRef: `agent:${AGENT}`,
+			results: state.hits as Parameters<typeof findRoundPartners>[0]["results"],
+		})
+
+		expect(partners.size).toBe(20)
+		expect(ofThatTime).toBe(1)
 	})
 
 	it("pairs a long batch at one time past the turns a lookup reads", async () => {
@@ -855,7 +996,8 @@ describe("turns sent in one batch at one time", () => {
 
 	it("never puts a reply under a question that may not be its own", async () => {
 		let paired = 0
-		for (let seed = 1; seed <= 300; seed++) {
+		let deleted = 0
+		for (let seed = 1; seed <= 600; seed++) {
 			const next = random(seed)
 			const pick = (below: number) => Math.floor(next(below))
 			model = createSearchModelDb()
@@ -873,6 +1015,8 @@ describe("turns sent in one batch at one time", () => {
 						at: pick(3),
 					}),
 				)
+				// Half the writes come with their own times in the order sent.
+				if (next(1) < 0.5) turns.sort((a, b) => (a.at ?? 0) - (b.at ?? 0))
 				await send("s1", turns)
 				for (const [at, turn] of turns.entries()) {
 					written.set(turn.id, {
@@ -893,7 +1037,16 @@ describe("turns sent in one batch at one time", () => {
 				)
 			}
 
-			hits(...written.keys())
+			const gone = new Set<string>()
+			for (const id of written.keys()) {
+				if (next(1) < 0.15) {
+					forget(id)
+					gone.add(id)
+				}
+			}
+			events = model.fake.collection("events").docs
+			deleted += gone.size
+			hits(...[...written.keys()].filter((id) => !gone.has(id)))
 			const results = state.hits as Parameters<
 				typeof findRoundPartners
 			>[0]["results"]
@@ -910,13 +1063,18 @@ describe("turns sent in one batch at one time", () => {
 				const pair = [path, partner.path].map((each) => each.slice(7))
 				const [question, reply] =
 					written.get(pair[0])?.role === "user" ? pair : pair.reverse()
-				const between = [...written].filter(
-					([id, turn]) =>
-						turn.role === "user" &&
-						id !== question &&
-						!precedes(id, question) &&
-						!precedes(reply, id),
-				)
+				const q = written.get(question) as { write: number; time: number }
+				const r = written.get(reply) as typeof q & { at: number }
+				// One write at one time is the caller's own sequence. A turn gone
+				// from another write leaves no trace, and neither does one gone
+				// from the end of the question's write.
+				const oneBatch = q.write === r.write && q.time === r.time
+				const between = [...written].filter(([id, turn]) => {
+					if (turn.role !== "user" || id === question) return false
+					if (precedes(id, question) || precedes(reply, id)) return false
+					if (!gone.has(id)) return !oneBatch
+					return turn.write === r.write && turn.at < r.at
+				})
 				expect({
 					seed,
 					ordered: precedes(question, reply),
@@ -925,7 +1083,75 @@ describe("turns sent in one batch at one time", () => {
 				paired++
 			}
 		}
-		expect(paired).toBeGreaterThan(300)
+		expect(paired).toBeGreaterThan(600)
+		expect(deleted).toBeGreaterThan(100)
+	})
+})
+
+describe("room the order leaves", () => {
+	const answers = [2300, 1700, 1500, 1300, 900, 800]
+
+	it.each([
+		500, 1000,
+	])("is filled with the other hits cut, at %i tokens", async (tokenBudget) => {
+		for (const [n, chars] of answers.entries()) {
+			await session(
+				`s${n}`,
+				[{ id: `u${n}`, role: "user", body: words(`answer${n}`, chars) }],
+				{ minute: n * 10 },
+			)
+		}
+		hits(...answers.map((_, n) => `u${n}`))
+
+		const result = await bundle({ tokenBudget })
+
+		expect(tokensOf(result.rendered)).toBeGreaterThan(tokenBudget * 0.7)
+		expect(tokensOf(result.rendered)).toBeLessThanOrEqual(tokenBudget)
+		expect(result.rendered).toContain("{cut}")
+	})
+
+	it("does not mark a short turn cut, though a larger budget may not show it", async () => {
+		const lengths = [800, 1200, 1200, 1200, 1200, 1200, 1200, 300]
+		await session(
+			"s1",
+			lengths.map((chars, n) => ({
+				id: `u${n}`,
+				role: "user" as const,
+				body: words(`note${n}`, chars),
+			})),
+		)
+		hits(...lengths.map((_, n) => `u${n}`))
+
+		const result = await bundle({ tokenBudget: 430 })
+
+		expect(evidencePaths(result)).toContain("events/u7")
+		expect(shownInFull(result)).not.toContain("events/u7")
+		expect(
+			result.rendered
+				.split("\n")
+				.filter((line) => line.includes("note7") && line.includes("{cut}")),
+		).toEqual([])
+	})
+
+	it("does not cut a user's long statement while there is room for it", async () => {
+		const statement = words("statement", 5000)
+		await session("s0", [
+			{ id: "u0", role: "user", body: statement },
+			{ id: "a0", role: "assistant", body: "noted" },
+		])
+		for (let n = 1; n <= 6; n++) {
+			await session(
+				`s${n}`,
+				[{ id: `a${n}`, role: "assistant", body: words(`long${n}`, 1700) }],
+				{ minute: n * 10 },
+			)
+		}
+		hits("u0", "a1", "a2", "a3", "a4", "a5", "a6")
+
+		const result = await bundle({ tokenBudget: 3000 })
+
+		expect(result.rendered).toContain(statement)
+		expect(result.rendered).toContain("noted")
 	})
 })
 

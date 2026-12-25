@@ -380,6 +380,25 @@ describe("createApp", () => {
 			})
 		}
 
+		it("gives each item its place among its session's items, refused ones counted", async () => {
+			await postBatch({
+				events: [
+					{ role: "user", body: "question", sessionId: "s-1" },
+					{ role: "user", body: "other session", sessionId: "s-2" },
+					{ role: "user", body: "", sessionId: "s-1" },
+					{ role: "assistant", body: "reply", sessionId: " s-1 " },
+				],
+			})
+
+			const [[sent]] =
+				bridgeMocks.memongoBridgeWriteConversationEventsBatch.mock.calls
+			expect(
+				(sent as { events: Array<{ batchAt?: number }> }).events.map(
+					(event) => event.batchAt,
+				),
+			).toEqual([0, 0, 2])
+		})
+
 		it("writes a batch in ONE bridge call and returns per-item receipts", async () => {
 			const res = await postBatch({
 				agentId: "codex",
