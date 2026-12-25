@@ -1,3 +1,5 @@
+import type { ForgetPreview, ForgetReceipt } from "./mongodb-forget.js"
+import type { RetractReceipt } from "./mongodb-retract.js"
 import { randomUUID } from "node:crypto"
 import path from "node:path"
 import type { FSWatcher } from "chokidar"
@@ -23,7 +25,7 @@ import type {
 } from "./backend-config.js"
 import { normalizeExtraMemoryPaths } from "./internal.js"
 import type { AdmissionToken } from "./mongodb-erasure-epoch.js"
-import { type MemoryStats } from "./mongodb-analytics.js"
+import type { MemoryStats } from "./mongodb-analytics.js"
 import { MongoDBChangeStreamWatcher } from "./mongodb-change-stream.js"
 import {
 	importConversationDataset,
@@ -38,7 +40,7 @@ import type {
 	SearchBarrierRequest,
 	SearchBarrierResult,
 } from "./mongodb-search-barrier.js"
-import { type ProfileSynthesis } from "./mongodb-profile.js"
+import type { ProfileSynthesis } from "./mongodb-profile.js"
 import type { QueryCacheInvalidationCoalescer } from "./mongodb-query-cache-invalidation.js"
 import {
 	MongoDBRelevanceRuntime,
@@ -46,7 +48,7 @@ import {
 	type RelevanceSampleState,
 	type RelevanceSourceScope,
 } from "./mongodb-relevance.js"
-import { type RetrievalPath } from "./mongodb-retrieval-planner.js"
+import type { RetrievalPath } from "./mongodb-retrieval-planner.js"
 import {
 	type DeploymentFacts,
 	capabilitiesFromActiveHealth,
@@ -123,15 +125,15 @@ import type {
 import type { SearchOutcomeSummary } from "./search-outcomes.js"
 
 // v2 validation constants
-import {
-	type ActiveSources,
-	type RelevanceExplainResult,
+import type {
+	ActiveSources,
+	RelevanceExplainResult,
 } from "./mongodb-search-ranking.js"
 import type {
 	WriteConversationEventInput,
 	WriteConversationEventReceipt,
 } from "./mongodb-manager-write.js"
-import { type V2Status } from "./mongodb-manager-admin.js"
+import type { V2Status } from "./mongodb-manager-admin.js"
 import type { TenantErasureReceipt } from "./mongodb-erasure.js"
 import type { MongoDBManagerHost } from "./mongodb-manager-host.js"
 import { MongoDBManagerLifecycleOps } from "./mongodb-manager-lifecycle.js"
@@ -1222,6 +1224,28 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 		invalidatedBy?: Record<string, unknown>,
 	): Promise<MemoryLifecycleItem | null> {
 		return lifecycleOpsOf(this).invalidateLifecycleItem(handle, invalidatedBy)
+	}
+
+	/**
+	 * Without a token, deletes nothing and returns what would go. With that
+	 * preview's token, deletes the passed ids and their copies.
+	 */
+	async forget(params: {
+		scope: MemoryScope
+		scopeRef?: string
+		ids: string[]
+		token?: string
+	}): Promise<ForgetPreview | ForgetReceipt> {
+		return lifecycleOpsOf(this).forget(params)
+	}
+
+	/** The ids stop being true; their history stays. */
+	async retract(params: {
+		scope: MemoryScope
+		scopeRef?: string
+		ids: string[]
+	}): Promise<RetractReceipt> {
+		return lifecycleOpsOf(this).retract(params)
 	}
 
 	async getLifecycleHistory(params: {
