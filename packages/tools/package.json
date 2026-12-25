@@ -1,6 +1,6 @@
 {
 	"name": "@memongo/tools",
-	"version": "4.0.0",
+	"version": "4.1.0",
 	"description": "AI SDK tool helpers for Memongo (function-calling tools for search, add, profile, etc.)",
 	"type": "module",
 	"engines": {
@@ -53,8 +53,8 @@
 		"prepublishOnly": "bun run build"
 	},
 	"dependencies": {
-		"@memongo/client": "^4.0.0",
-		"@memongo/lib": "^4.0.0",
+		"@memongo/client": "^4.1.0",
+		"@memongo/lib": "^4.1.0",
 		"zod": "^4.6.7"
 	},
 	"devDependencies": {

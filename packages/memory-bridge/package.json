@@ -1,6 +1,6 @@
 {
 	"name": "@memongo/memory-bridge",
-	"version": "4.0.0",
+	"version": "4.1.0",
 	"description": "Memongo bridge: stable facade for the memory engine used by HTTP API and MCP",
 	"type": "module",
 	"engines": {
@@ -40,8 +40,8 @@
 		"prepublishOnly": "bun run build"
 	},
 	"dependencies": {
-		"@memongo/lib": "^4.0.0",
-		"@memongo/memory-engine": "^4.0.0"
+		"@memongo/lib": "^4.1.0",
+		"@memongo/memory-engine": "^4.1.0"
 	},
 	"devDependencies": {
 		"@memongo/tools": "workspace:*",
