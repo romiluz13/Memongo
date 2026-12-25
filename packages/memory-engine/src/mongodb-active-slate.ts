@@ -111,25 +111,12 @@ function timestampValue(value: unknown): number {
 	return value instanceof Date ? value.getTime() : 0
 }
 
-function isActiveContextProjection(doc: Document): boolean {
-	return (
-		(typeof doc.key === "string" && doc.key.startsWith("active-context-")) ||
-		(Array.isArray(doc.tags) && doc.tags.includes("active-context"))
-	)
-}
-
 function sortActiveStructuredDocs(docs: Document[]): Document[] {
 	return [...docs].toSorted((left, right) => {
 		const salienceDelta =
 			salienceRank(left.salience) - salienceRank(right.salience)
 		if (salienceDelta !== 0) {
 			return salienceDelta
-		}
-		const activeContextDelta =
-			Number(isActiveContextProjection(left)) -
-			Number(isActiveContextProjection(right))
-		if (activeContextDelta !== 0) {
-			return activeContextDelta
 		}
 		return timestampValue(right.updatedAt) - timestampValue(left.updatedAt)
 	})
@@ -237,6 +224,8 @@ export async function hydrateActiveSlate(params: {
 	const sourceLimit = ACTIVE_SLATE_MAX_ITEMS
 	const now = new Date()
 	const scopeFilter = { agentId, scope, scopeRef }
+	// Rows the retired critical-word rule stored stay in the collection.
+	const notCriticalWordRow = { tags: { $ne: "active-context" } }
 	// RET-10: search-lane-parity current-validity guard for the structured
 	// paths — validFrom <= now or absent AND validTo > now or absent, the
 	// same arms searchStructuredMemory's currentOnly translation applies.
@@ -276,6 +265,7 @@ export async function hydrateActiveSlate(params: {
 					structuredMemCollection(db, prefix)
 						.find({
 							...scopeFilter,
+							...notCriticalWordRow,
 							state: "active",
 							salience: { $in: ["critical", "high"] },
 							type: {
@@ -306,7 +296,6 @@ export async function hydrateActiveSlate(params: {
 							scopeRef: 1,
 							provenance: 1,
 							sourceEventIds: 1,
-							tags: 1,
 						})
 						.toArray(),
 				"active-critical",
@@ -344,6 +333,7 @@ export async function hydrateActiveSlate(params: {
 					structuredMemCollection(db, prefix)
 						.find({
 							...scopeFilter,
+							...notCriticalWordRow,
 							state: "active",
 							type: {
 								$in: [

@@ -1265,12 +1265,6 @@ export class MongoDBManagerWriteOps {
 				if (candidates.length > 0) {
 					increments.structured = candidates.length
 				}
-				const criticalCount = candidates.filter(
-					(c) => c.salience === "critical" || c.salience === "high",
-				).length
-				if (criticalCount > 0) {
-					increments["active-critical"] = criticalCount
-				}
 				const procedureCandidates = postWriteDerivedWorkEnabled
 					? extractProcedureCandidatesFromEvent({
 							eventId: written.eventId,
@@ -1982,12 +1976,6 @@ export class MongoDBManagerWriteOps {
 							scopeRef: item.scopeRef,
 						})
 						bump("structured", candidates.length)
-						bump(
-							"active-critical",
-							candidates.filter(
-								(c) => c.salience === "critical" || c.salience === "high",
-							).length,
-						)
 						bump(
 							"procedural",
 							extractProcedureCandidatesFromEvent({

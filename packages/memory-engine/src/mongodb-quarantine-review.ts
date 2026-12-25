@@ -333,6 +333,8 @@ export async function promoteQuarantined(params: {
 			)
 		}
 
+		const eventTime =
+			entry.validFrom instanceof Date ? entry.validFrom : undefined
 		const memoryEntry: StructuredMemoryEntry = {
 			// W12: rebuild the persisted candidate verbatim (shape fields only —
 			// tenant identity and provenance are always re-derived here). The
@@ -373,7 +375,9 @@ export async function promoteQuarantined(params: {
 				: undefined,
 			...(entry.scope ? { scope: entry.scope as MemoryScope } : {}),
 			...(entry.scopeRef ? { scopeRef: entry.scopeRef as string } : {}),
+			...(eventTime ? { validFrom: eventTime } : {}),
 			provenance: {
+				...(eventTime ? { validTimeSource: "event" } : {}),
 				quarantineId,
 				originalClassification: entry.classification,
 				matchedPatterns: entry.matchedPatterns,
