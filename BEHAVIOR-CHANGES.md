@@ -931,6 +931,6 @@ When no extraction model is configured (the default, or `MEMONGO_EXTRACTION_LLM=
 ## Status reads the extraction jobs
 
 - **Lag.** For `entities`, `relations`, `structured-promotion` and `procedures` it is the age of the oldest extraction job not completed, counted from when the job was created, not from the date of the message. A message an older version saved that still waits for its job counts from when the job was owed.
-- **Dead jobs.** One makes those four lanes `derived-product-unavailable` (overall `degraded`) at any age, until you run it again with `POST /v1/extract` or its message is forgotten, expired or invalidated. An installation that already holds dead jobs reads `degraded` after the upgrade.
+- **Dead jobs.** One makes those four lanes `derived-product-unavailable` (overall `degraded`) at any age, until you run it again with `POST /v1/extract` or its message is forgotten, expired or invalidated. A message the model refuses fails again on every rerun: forget it, or rerun it with `MEMONGO_EXTRACTION_LLM=off`. An installation that already holds dead jobs reads `degraded` after the upgrade.
 - **Run rows.** A `failed` row no longer decides these lanes, so one an older version left cannot hold an idle agent `degraded`.
 - A consolidation job's `outputCount` counts the facts it inferred.

@@ -145,6 +145,16 @@ describe("status reads the extraction jobs", () => {
 		expect(result.projectionLag.entities).toBeLessThan(3660)
 	})
 
+	it("forgets a job 3.0.2 staged once its message is gone", async () => {
+		expectLanes(
+			await status({
+				memory_jobs: [job({ stagedAt: ago(2 * DAY), createdAt: ago(2 * DAY) })],
+			}),
+			"ok",
+			"ok",
+		)
+	})
+
 	it("ignores the jobs of another agent", async () => {
 		const result = await status({
 			events: [message({ agentId: "agent-2" })],
