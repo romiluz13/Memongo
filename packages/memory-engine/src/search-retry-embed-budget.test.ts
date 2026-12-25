@@ -20,7 +20,11 @@ function fixture(warmups = 2, message = "index NOT_STARTED") {
 			return docs
 		},
 	}))
-	return { col: { aggregate } as unknown as Collection, aggregate }
+	const col = {
+		estimatedDocumentCount: async () => 1000,
+		aggregate,
+	} as unknown as Collection
+	return { col, aggregate }
 }
 const opts = {
 	maxResults: 5,

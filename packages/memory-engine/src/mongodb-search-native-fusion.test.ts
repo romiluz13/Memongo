@@ -26,6 +26,10 @@ import type { SearchTierOutcome } from "./search-outcomes.js"
 
 type Emitted = { collection: string; pipeline: Document[] }
 
+const DOCUMENTS = 2000
+// Three times what a word found in one of the documents earns.
+const MIDPOINT = 3 * (Math.log(1 + (DOCUMENTS - 0.5) / 1.5) / 2.2)
+
 function fakeDb(handler: (emitted: Emitted) => Document[] | Error = () => []): {
 	db: Db
 	calls: Emitted[]
@@ -34,6 +38,7 @@ function fakeDb(handler: (emitted: Emitted) => Document[] | Error = () => []): {
 	const db = {
 		collection: (collection: string) =>
 			({
+				estimatedDocumentCount: async () => DOCUMENTS,
 				aggregate: vi.fn((pipeline: Document[]) => {
 					const emitted = { collection, pipeline }
 					calls.push(emitted)
@@ -122,7 +127,7 @@ describe("chunk search runs one native operation (#112)", () => {
 		expect(fusion.input.normalization).toBe("none")
 		expect(fusion.combination).toEqual({
 			method: "expression",
-			expression: similarityWithTextBonusExpression("vector", "text"),
+			expression: similarityWithTextBonusExpression("vector", "text", MIDPOINT),
 		})
 		expect(fusion.input.pipelines.vector[0].$vectorSearch.query).toEqual({
 			text: "payment service",
@@ -408,8 +413,12 @@ describe("planner chunk sub-lanes fuse natively (#112)", () => {
 					method: "expression",
 					expression: {
 						$max: [
-							similarityWithTextBonusExpression("vector", "text"),
-							similarityWithTextBonusExpression("bridgeVector", "bridgeText"),
+							similarityWithTextBonusExpression("vector", "text", MIDPOINT),
+							similarityWithTextBonusExpression(
+								"bridgeVector",
+								"bridgeText",
+								MIDPOINT,
+							),
 						],
 					},
 				})

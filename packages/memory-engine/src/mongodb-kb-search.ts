@@ -8,6 +8,7 @@ import {
 	SCORED_BY_MEANING,
 	SCORED_BY_WORDS,
 	similarityWithTextBonusExpression,
+	textBonusMidpoint,
 } from "./mongodb-hybrid.js"
 import { summarizeExplain } from "./mongodb-relevance.js"
 import { buildUnexpiredClause, mergeQueryClauses } from "./mongodb-temporal.js"
@@ -321,6 +322,7 @@ export async function searchKB(
 								expression: similarityWithTextBonusExpression(
 									"vector",
 									"words",
+									await textBonusMidpoint(kbChunks),
 								),
 							},
 						},

@@ -59,6 +59,7 @@ beforeEach(() => {
 		]),
 	}))
 	vi.mocked(chunksCollection).mockReturnValue({
+		estimatedDocumentCount: async () => 1000,
 		aggregate,
 	} as unknown as Collection)
 	vi.mocked(sessionChunksCollection).mockReturnValue({

@@ -11,6 +11,7 @@ import {
 	SCORED_BY_MEANING,
 	SCORED_BY_WORDS,
 	similarityWithTextBonusExpression,
+	textBonusMidpoint,
 } from "./mongodb-hybrid.js"
 import { resolveChunkProvenance } from "./memory-derivation.js"
 import {
@@ -883,9 +884,14 @@ const FUSION_STAGE = {
 // that found it.
 function turnScoreExpression(
 	subLanes: Array<{ vectorName: string; textName: string }>,
+	midpoint: number,
 ): Document {
 	const [first, ...rest] = subLanes.map((subLane) =>
-		similarityWithTextBonusExpression(subLane.vectorName, subLane.textName),
+		similarityWithTextBonusExpression(
+			subLane.vectorName,
+			subLane.textName,
+			midpoint,
+		),
 	)
 	return rest.length > 0 ? { $max: [first, ...rest] } : (first as Document)
 }
@@ -1012,7 +1018,10 @@ async function chunkFusionSearch(
 						input: { pipelines, normalization: "none" },
 						combination: {
 							method: "expression",
-							expression: turnScoreExpression(subLanes),
+							expression: turnScoreExpression(
+								subLanes,
+								await textBonusMidpoint(collection),
+							),
 						},
 						...scoreDetails,
 					},

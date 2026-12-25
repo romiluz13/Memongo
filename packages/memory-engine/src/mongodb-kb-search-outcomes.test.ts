@@ -20,6 +20,7 @@ type Behavior = (pipeline: Document[]) => Document[] | Error
 function fixture(behavior: Behavior = () => []) {
 	const pipelines: Document[][] = []
 	const collection = {
+		estimatedDocumentCount: async () => 1000,
 		aggregate: (pipeline: Document[]) => {
 			pipelines.push(pipeline)
 			return {
@@ -159,6 +160,27 @@ describe("searchKB outcomes (#101 matrix 1f, M2 decision 5)", () => {
 				{ stage, outcome: "not-applicable", reason: "empty-query" },
 			])
 		})
+	})
+
+	it("a refused document count is a typed failure and runs no aggregate", async () => {
+		const { collection, pipelines } = fixture(() => [hit])
+		collection.estimatedDocumentCount = async () => {
+			throw serverError()
+		}
+		const rows: SearchTierOutcome[] = []
+		const err = await run(collection, {
+			fusionMethod: "scoreFusion",
+			onTierOutcome: (row) => rows.push(row),
+		}).catch((e: unknown) => e)
+		expect(err).toBeInstanceOf(SearchLaneError)
+		expect(err).toMatchObject({
+			lane: "kb",
+			stage: "score-fusion",
+			reason: "query-error",
+		})
+		expect((err as Error).message).not.toContain("secret")
+		expect(pipelines).toHaveLength(0)
+		expect(rows).toEqual([])
 	})
 
 	describe("removed alternatives", () => {

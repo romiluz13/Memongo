@@ -28,7 +28,11 @@ function zeroHits() {
 	const aggregate = vi.fn((_pipeline: Document[]) => ({
 		toArray: async () => [],
 	}))
-	return { aggregate, find: vi.fn() } as unknown as Collection
+	return {
+		estimatedDocumentCount: async () => 1000,
+		aggregate,
+		find: vi.fn(),
+	} as unknown as Collection
 }
 
 function capabilities(

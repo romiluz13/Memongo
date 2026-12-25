@@ -10,7 +10,8 @@
  * @module memory:mongodb:hybrid
  */
 
-import type { Document } from "mongodb"
+import type { Collection, Document } from "mongodb"
+import { resolveUserSearchMaxTimeMs } from "./mongodb-search-budget.js"
 import { searchResultIdentityKey } from "./mongodb-search-ranking.js"
 import type { MemorySearchResult } from "./types.js"
 
@@ -22,10 +23,12 @@ import type { MemorySearchResult } from "./types.js"
 // Small enough that a weak double hit stays below a clearly stronger
 // semantic-only hit.
 const TEXT_BONUS_SHARE = 0.25
-// The BM25 score that earns half of the bonus. Words most turns share ("what",
-// "is", "my") score up to about 6, a name or a rare word 10 and more: a low
-// midpoint pays both alike and lifts chatter above the turn that answers.
-const TEXT_BONUS_MIDPOINT = 20
+// The word score that earns half of the bonus, counted in unique words: what one
+// word earns when a single message of the collection has it. Words most messages
+// share ("what", "is", "my") add up to less, a name or a code to more.
+const TEXT_BONUS_MIDPOINT_WORDS = 3
+// The same for a hit that only a text search found, on a fixed scale.
+const TEXT_ONLY_MIDPOINT = 2
 // What an item with no vector score counts as: orthogonal to the query, which
 // Atlas scores 0.5 — not 0, or minScore would drop a text match that a deeper
 // vector pool pushed out, or that is not embedded yet.
@@ -38,10 +41,30 @@ export const UNKNOWN_VECTOR_SCORE = 0.5
 export const SCORED_BY_MEANING = 500
 export const SCORED_BY_WORDS = 2000
 
+/**
+ * The word score that earns half of the bonus in this collection. BM25 grows with
+ * the collection: a unique word scores 0.7 among 6 messages and 4 among 12,000,
+ * so a fixed value would ignore an exact name in a small one.
+ */
+export async function textBonusMidpoint(
+	collection: Pick<Collection, "estimatedDocumentCount">,
+): Promise<number> {
+	const count = Math.max(
+		1,
+		await collection.estimatedDocumentCount({
+			maxTimeMS: resolveUserSearchMaxTimeMs(),
+		}),
+	)
+	// Lucene's BM25 for a word in one message of average length (k1 1.2).
+	const uniqueWord = Math.log(1 + (count - 0.5) / 1.5) / 2.2
+	return TEXT_BONUS_MIDPOINT_WORDS * uniqueWord
+}
+
 /** `$scoreFusion` expression over one vector input and one text input. */
 export function similarityWithTextBonusExpression(
 	vectorInput: string,
 	textInput: string,
+	midpoint: number,
 ): Document {
 	const vector = {
 		$cond: [
@@ -58,7 +81,7 @@ export function similarityWithTextBonusExpression(
 				$multiply: [
 					TEXT_BONUS_SHARE,
 					{ $subtract: [1, vector] },
-					{ $divide: [text, { $add: [text, TEXT_BONUS_MIDPOINT] }] },
+					{ $divide: [text, { $add: [text, midpoint] }] },
 				],
 			},
 		],
@@ -71,7 +94,7 @@ export function textOnlyScore(textScore: number): number {
 		UNKNOWN_VECTOR_SCORE +
 		TEXT_BONUS_SHARE *
 			(1 - UNKNOWN_VECTOR_SCORE) *
-			(textScore / (textScore + TEXT_BONUS_MIDPOINT))
+			(textScore / (textScore + TEXT_ONLY_MIDPOINT))
 	)
 }
 

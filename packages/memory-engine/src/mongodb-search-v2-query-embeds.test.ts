@@ -17,6 +17,7 @@ function recordingDb(chunks: Document[] = []) {
 		collection: (name: string) => ({
 			findOne: async () => null,
 			countDocuments: async () => chunks.length,
+			estimatedDocumentCount: async () => chunks.length,
 			aggregate: (pipeline: Document[]) => {
 				const inputs = JSON.stringify(pipeline).match(/"\$vectorSearch"/g) ?? []
 				embeds.push(...inputs.map(() => name))

@@ -16,6 +16,7 @@ import { createKbFusionDouble } from "./test-helpers/kb-fusion-double.js"
 
 function mockKBChunksCol(results: Document[] = []): Collection {
 	return {
+		estimatedDocumentCount: async () => 1000,
 		aggregate: vi.fn(() => ({
 			toArray: vi.fn(async () => results),
 		})),

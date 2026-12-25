@@ -9,7 +9,7 @@
  * Needs an embedding key; every query and turn is a paid embedding.
  */
 import { randomUUID } from "node:crypto"
-import { type Db, MongoClient } from "mongodb"
+import { type Db, type Document, MongoClient } from "mongodb"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { reconcileRequiredIndex } from "./mongodb-boot-contract.js"
 import { buildRequiredIndexManifest } from "./mongodb-required-index-manifest.js"
@@ -96,24 +96,30 @@ describe.skipIf(!resolvePreviewVoyageApiKey())(
 				})),
 			)
 			const deadline = Date.now() + 120_000
-			// The word index and the vector index catch up separately.
-			const inWordIndex = async () =>
-				(
-					await chunks
-						.aggregate([
-							{
-								$search: {
-									index: `${PREFIX}chunks_text`,
-									equals: { path: "agentId", value: "depth" },
-								},
-							},
-						])
-						.toArray()
-				).length
-			while (
-				(await inWordIndex()) < TURNS.length ||
-				(await search(50)).length < TURNS.length
-			) {
+			// The word index and the vector index catch up separately, and a search
+			// returns a turn as soon as either has it.
+			const found = async (stage: Document) =>
+				(await chunks.aggregate([stage]).toArray()).length
+			const inBoth = async () =>
+				Math.min(
+					await found({
+						$search: {
+							index: `${PREFIX}chunks_text`,
+							equals: { path: "agentId", value: "depth" },
+						},
+					}),
+					await found({
+						$vectorSearch: {
+							index: `${PREFIX}chunks_vector`,
+							path: "text",
+							query: { text: QUERY },
+							filter: { agentId: "depth" },
+							numCandidates: 500,
+							limit: 500,
+						},
+					}),
+				)
+			while ((await inBoth()) < TURNS.length) {
 				if (Date.now() > deadline) throw new Error("turns never searchable")
 				await new Promise((resolve) => setTimeout(resolve, 500))
 			}
