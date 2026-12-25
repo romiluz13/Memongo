@@ -611,24 +611,28 @@ export type MemongoProfileResponse = {
 		value: string
 		salience: string
 		updatedAt: string
+		validFrom?: string
 	}>
 	decisions: Array<{
 		key: string
 		value: string
 		salience: string
 		updatedAt: string
+		validFrom?: string
 	}>
 	facts: Array<{
 		key: string
 		value: string
 		salience: string
 		updatedAt: string
+		validFrom?: string
 	}>
 	todos: Array<{
 		key: string
 		value: string
 		salience: string
 		updatedAt: string
+		validFrom?: string
 	}>
 	topEntities: Array<{ name: string; type: string; relationCount: number }>
 	recentEpisodes: Array<{

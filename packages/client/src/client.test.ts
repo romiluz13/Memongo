@@ -6,9 +6,21 @@ import { MEMONGO_CLIENT_VERSION } from "./version.js"
 import type {
 	MemongoConsolidateInput,
 	MemongoContextBundleInput,
+	MemongoProfileResponse,
 	MemongoScanNoveltyInput,
 	MemongoScope,
 } from "./index.js"
+
+describe("profile response type", () => {
+	it("types validFrom on every memory item", () => {
+		type ValidFrom<K extends "preferences" | "decisions" | "facts" | "todos"> =
+			MemongoProfileResponse[K][number]["validFrom"]
+		expectTypeOf<ValidFrom<"preferences">>().toEqualTypeOf<string | undefined>()
+		expectTypeOf<ValidFrom<"decisions">>().toEqualTypeOf<string | undefined>()
+		expectTypeOf<ValidFrom<"facts">>().toEqualTypeOf<string | undefined>()
+		expectTypeOf<ValidFrom<"todos">>().toEqualTypeOf<string | undefined>()
+	})
+})
 
 describe("public scope input types", () => {
 	it("use the canonical MemongoScope union", () => {
