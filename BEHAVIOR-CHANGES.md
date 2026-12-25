@@ -751,7 +751,9 @@ Fixes for the reviewer's blocking findings on #122. No index or collection is dr
 - A statement stored by the patterns is at most 700 characters. One message can give one statement of each kind, such as a fact and a preference.
 - A "remember", "note" or "keep in mind" instruction must open the message, optionally after "please". "Note" and "keep in mind" also need "that", "this" or a colon.
 - "Remember to buy milk", "Remember when we met?" and "Do you remember my name?" store nothing.
-- A statement ends at a line break (unless the line ends in a colon), at "?", or at "." or "!" before a common sentence opener such as "The" or "I". "!" also ends it before a lowercase word. When in doubt the text is kept, so a stored statement can run past one sentence.
+- A statement ends at a line break (unless the line ends in a colon), at "?", and at "!" when no capital follows.
+- "." or "!" also ends it before a capital, or before any letter in a script without capitals. It does not after a title or abbreviation such as "Dr." or "St.", an initial, or a list number. After another capitalized word of up to five letters, such as "Gen." or "Oslo.", only a common sentence opener such as "The" or "I" ends it.
+- A stored statement can therefore run past one sentence, or stop short at an abbreviation that is not on the list, such as "dept.".
 - Words such as "war", "crisis", "emergency", "evacuation", "attack", "shelter", "danger", "outage", "incident" or "blocker" no longer store a message as a critical fact.
 - Statements stored by an earlier version stay stored. The old critical-word rows no longer appear in the Active Slate or the active-critical search lane; other searches can still return them.
 

@@ -185,7 +185,8 @@ describe("mongodb-derived-memory", () => {
 		"I am Capt. Jones.",
 		"my address is 5 Oak Ave. Boston.",
 		"my advisor is Assoc. Professor Levi.",
-		"I work at the dept. North wing.",
+		"Dr. So is my dentist.",
+		"the match is Israel vs. The Netherlands.",
 		"I use Yahoo! Mail for work.",
 	])("keeps the whole statement past an abbreviation: %j", (value) => {
 		expect(extract("user", `Remember that ${value}`)).toEqual([
@@ -195,6 +196,11 @@ describe("mongodb-derived-memory", () => {
 
 	it.each([
 		["I moved to Oslo. The weather is nice.", "I moved to Oslo."],
+		["I'm vegetarian. Password for the wifi is hunter2.", "I'm vegetarian."],
+		["my flight is LY 315. Dana has cancer.", "my flight is LY 315."],
+		["Я живу в городе. Погода хорошая.", "Я живу в городе."],
+		["j'habite en ville. Demain il pleut.", "j'habite en ville."],
+		["I work at the dept. North wing.", "I work at the dept."],
 		["my boss is Dana. She is kind.", "my boss is Dana."],
 		["אני גר בחיפה. מה נשמע?", "אני גר בחיפה."],
 		["I moved to Oslo! the weather is nice.", "I moved to Oslo!"],
@@ -286,6 +292,18 @@ describe("mongodb-derived-memory", () => {
 		expect(rest).toEqual([])
 		expect(candidate?.type).toBe(type)
 		expect(candidate?.value).not.toMatch(/Book me|Can you|What next/)
+	})
+
+	it("does not take the next sentence into a preference", () => {
+		expect(extract("user", "I love pizza. Dana has cancer.")).toEqual([
+			expect.objectContaining({ type: "preference", value: "pizza." }),
+		])
+	})
+
+	it("keeps a title that is also a sentence opener", () => {
+		expect(extract("user", "I love Dr. Who.")).toEqual([
+			expect.objectContaining({ type: "preference", value: "Dr. Who." }),
+		])
 	})
 
 	it("bounds the value of a statement that has no sentence end", () => {
