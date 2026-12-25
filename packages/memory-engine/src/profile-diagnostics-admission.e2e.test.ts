@@ -34,6 +34,7 @@ import { hydrateActiveSlate } from "./mongodb-active-slate.js"
 import { buildDiscoveryProjection } from "./mongodb-discovery-projections.js"
 import { buildContextBundle } from "./mongodb-context-bundle.js"
 import { ensureCollections } from "./mongodb-schema.js"
+import { detectCapabilities } from "./mongodb-schema-capabilities.js"
 import {
 	captureAdmissionToken,
 	readErasureGate,
@@ -90,6 +91,7 @@ function manager(agentId: string) {
 			},
 		},
 		buildV2AvailablePaths: () => new Set<string>(),
+		requestCapabilities: () => detectCapabilities(db),
 	}
 	return new MongoDBManagerLifecycleOps(host as unknown as MongoDBManagerHost)
 }

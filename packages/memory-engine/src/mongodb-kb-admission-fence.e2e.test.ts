@@ -1454,7 +1454,7 @@ describe("kb admission fence (native e2e, plan e5ec10dc §7)", () => {
 				// the real document-fence transaction — parent, chunks, and
 				// in-session ledger all roll back together.
 				const faultDb = faultInjectingDb(db, {
-					collection: `${PREFIX}knowledge_base_chunks`,
+					collection: kbChunksCollection(db, PREFIX).collectionName,
 					method: "bulkWrite",
 					label: "N4(i) chunk bulk write",
 				})
@@ -1592,7 +1592,7 @@ describe("kb admission fence (native e2e, plan e5ec10dc §7)", () => {
 				// write rolls back and the original parent, chunks, and ledger
 				// stay byte-identical against the snapshot above.
 				const replacementChunkFaultDb = faultInjectingDb(db, {
-					collection: `${PREFIX}knowledge_base_chunks`,
+					collection: kbChunksCollection(db, PREFIX).collectionName,
 					method: "bulkWrite",
 					label: "N4(iii-a) chunk bulk write (replacement)",
 				})
@@ -2218,11 +2218,13 @@ describe("kb admission fence (native e2e, plan e5ec10dc §7)", () => {
 				expect(freshResult.documentsProcessed).toBe(0)
 				expect(freshResult.errors).toHaveLength(1)
 				expect(freshResult.errors[0]).toMatch(/duplicate key/i)
+				// Part (a)'s seeded parent is A's only one: nothing of path B stayed.
 				expect(
-					await kbCollection(db, PREFIX).countDocuments({
-						agentId: agentA,
-					}),
-				).toBe(0)
+					await kbCollection(db, PREFIX)
+						.find({ agentId: agentA })
+						.map((row) => String(row._id))
+						.toArray(),
+				).toEqual([parentId])
 				expect(
 					await kbChunksCollection(db, PREFIX).findOne({
 						_id: bRowId,
