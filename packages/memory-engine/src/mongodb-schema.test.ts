@@ -575,10 +575,9 @@ describe("ensureStandardIndexes", () => {
 		// C-017 (WS-10): +2 cost ledger (unique agent/day/kind + TTL)
 		// #101 R7: −2 structured/procedure $text indexes
 		// M2 T1: −4 $text creations (chunks, kb_chunks, entities, episodes)
-		// + 27 lookups forget makes inside its transaction (1 on chunks)
-		// Total = 122
-		expect(count).toBe(122)
-		expect(chunks.createIndex).toHaveBeenCalledTimes(5)
+		// Total = 95
+		expect(count).toBe(95)
+		expect(chunks.createIndex).toHaveBeenCalledTimes(4)
 		// C-005: per-document chunk TTL, mirroring idx_events_ttl_expires_at.
 		expect(chunks.createIndex).toHaveBeenCalledWith(
 			{ expiresAt: 1 },
@@ -590,8 +589,8 @@ describe("ensureStandardIndexes", () => {
 		)
 		expect(kb.createIndex).toHaveBeenCalledTimes(5)
 		expect(kbChunks.createIndex).toHaveBeenCalledTimes(3)
-		expect(structured.createIndex).toHaveBeenCalledTimes(15)
-		expect(structuredRevisions.createIndex).toHaveBeenCalledTimes(7)
+		expect(structured.createIndex).toHaveBeenCalledTimes(10)
+		expect(structuredRevisions.createIndex).toHaveBeenCalledTimes(1)
 		expect(relevanceRuns.createIndex).toHaveBeenCalledTimes(3)
 		expect(relevanceArtifacts.createIndex).toHaveBeenCalledTimes(2)
 		expect(relevanceRegressions.createIndex).toHaveBeenCalledTimes(2)
@@ -635,8 +634,8 @@ describe("ensureStandardIndexes", () => {
 				},
 			},
 		)
-		expect(entities.createIndex).toHaveBeenCalledTimes(6)
-		expect(relations.createIndex).toHaveBeenCalledTimes(7)
+		expect(entities.createIndex).toHaveBeenCalledTimes(5)
+		expect(relations.createIndex).toHaveBeenCalledTimes(6)
 		expect(relations.createIndex).toHaveBeenCalledWith(
 			{
 				agentId: 1,
@@ -648,7 +647,7 @@ describe("ensureStandardIndexes", () => {
 			},
 			{ name: "uq_relations_identity", unique: true },
 		)
-		expect(entityLinks.createIndex).toHaveBeenCalledTimes(4)
+		expect(entityLinks.createIndex).toHaveBeenCalledTimes(2)
 		expect(ingestRuns.createIndex).toHaveBeenCalledTimes(1)
 		expect(projectionRuns.createIndex).toHaveBeenCalledTimes(1)
 
@@ -661,8 +660,8 @@ describe("ensureStandardIndexes", () => {
 		) as unknown as {
 			createIndex: ReturnType<typeof vi.fn>
 		}
-		expect(procedures.createIndex).toHaveBeenCalledTimes(7)
-		expect(procedureRevisions.createIndex).toHaveBeenCalledTimes(4)
+		expect(procedures.createIndex).toHaveBeenCalledTimes(5)
+		expect(procedureRevisions.createIndex).toHaveBeenCalledTimes(1)
 
 		// Legacy query-cache retention and telemetry
 		const queryCache = db.collection("test_query_cache") as unknown as {
@@ -683,7 +682,7 @@ describe("ensureStandardIndexes", () => {
 		const sessionChunks = db.collection("test_session_chunks") as unknown as {
 			createIndex: ReturnType<typeof vi.fn>
 		}
-		expect(sessionChunks.createIndex).toHaveBeenCalledTimes(5)
+		expect(sessionChunks.createIndex).toHaveBeenCalledTimes(4)
 		// C-005: session-evidence docs inherit source-event expiry, so the
 		// collection gets the same partial TTL index as chunks.
 		expect(sessionChunks.createIndex).toHaveBeenCalledWith(
@@ -728,9 +727,8 @@ describe("ensureStandardIndexes", () => {
 			// 2 C-017 cost-ledger indexes, and the W11 access_events batchId
 			// read-reconcile index), less the 2 #101 R7 $text indexes and the
 			// 4 M2 T1 $text creations, + 4 evidence mirror indexes
-			// Forget's transaction lookups add 27, and 3 more on the mirror.
-			expect(count).toBe(129)
-			expect(memoryEvidence.createIndex).toHaveBeenCalledTimes(7)
+			expect(count).toBe(99)
+			expect(memoryEvidence.createIndex).toHaveBeenCalledTimes(4)
 			expect(memoryEvidence.createIndex).toHaveBeenCalledWith(
 				{ canonicalId: 1 },
 				{ name: "uq_memory_evidence_canonical", unique: true },
@@ -846,7 +844,7 @@ describe("ensureStandardIndexes", () => {
 		// #101 R7: −2 structured/procedure $text indexes
 		// M2 T1: −4 $text creations (chunks, kb_chunks, entities, episodes)
 		// Total = 95
-		expect(count).toBe(122)
+		expect(count).toBe(95)
 	})
 
 	it("creates relevance TTL indexes when relevanceRetentionDays is set", async () => {
@@ -914,7 +912,7 @@ describe("ensureStandardIndexes", () => {
 		const quarantine = db.collection("test_memory_quarantine") as unknown as {
 			createIndex: ReturnType<typeof vi.fn>
 		}
-		expect(quarantine.createIndex).toHaveBeenCalledTimes(5)
+		expect(quarantine.createIndex).toHaveBeenCalledTimes(3)
 		// Unique id for promote/reject point lookups.
 		expect(quarantine.createIndex).toHaveBeenCalledWith(
 			{ quarantineId: 1 },
@@ -1005,7 +1003,7 @@ describe("ensureStandardIndexes", () => {
 			),
 		).toBeUndefined()
 		// The non-TTL review indexes are still created.
-		expect(quarantineOff.createIndex).toHaveBeenCalledTimes(4)
+		expect(quarantineOff.createIndex).toHaveBeenCalledTimes(2)
 	})
 })
 

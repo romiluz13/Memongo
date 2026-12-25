@@ -19,7 +19,11 @@ import { resolveMemoryBackendConfig } from "./backend-config.js"
 import { consolidateMemory } from "./mongodb-consolidator.js"
 import { heuristicEpisodeSummarizer } from "./mongodb-derived-memory.js"
 import { materializeEpisode } from "./mongodb-episodes.js"
-import { projectEventChunk, writeEvent } from "./mongodb-events.js"
+import {
+	projectEventChunk,
+	writeEvent,
+	type CanonicalEvent,
+} from "./mongodb-events.js"
 import {
 	forgetMemories,
 	type ForgetPreview,
@@ -47,6 +51,8 @@ const URI = resolvePreviewMongoTestUri(
 )
 const PREFIX = "forget_"
 const PARTITION = { scope: "agent" as const }
+// Unrelated rows, and as many again that repeat the forgotten message.
+const SIZE_ROWS = Number(process.env.FORGET_SIZE_ROWS ?? 3000)
 
 let client: MongoClient
 const databases: string[] = []
@@ -231,7 +237,7 @@ describe("forget on a real replica set", () => {
 		expect(await collectionsHolding(db, "client-key-1")).toEqual([])
 	})
 
-	it("previews and confirms among 3,000 unrelated and 3,000 repeating rows", async () => {
+	it(`previews and confirms among ${SIZE_ROWS} unrelated and ${SIZE_ROWS} repeating rows`, async () => {
 		const agentId = "forget-size"
 		const body = "The spare key is under the blue pot."
 		const { eventId } = await writeEvent({
@@ -250,11 +256,39 @@ describe("forget on a real replica set", () => {
 			{ eventId },
 			{ projection: { _id: 0 } },
 		)
-		await events.insertMany(
-			Array.from({ length: 6000 }, (_, i) => ({
-				...template,
-				eventId: `size-${i + 1}`,
-				body: i % 2 === 0 ? `Unrelated note ${i}.` : `${body} Copy ${i}.`,
+		const rows = Array.from({ length: SIZE_ROWS * 2 }, (_, i) => ({
+			...template,
+			eventId: `size-${i + 1}`,
+			body: i % 2 === 0 ? `Unrelated note ${i}.` : `${body} Copy ${i}.`,
+		}))
+		await events.insertMany(rows)
+		// Every message has a chunk. This database has no search index, so
+		// nothing is embedded.
+		await withFencedWrite({
+			db,
+			prefix: PREFIX,
+			token: await captureAdmissionToken({ db, prefix: PREFIX, agentId }),
+			fn: async (session) => {
+				const event = await events.findOne({ eventId }, { session })
+				await projectEventChunk({
+					db,
+					prefix: PREFIX,
+					event: event as unknown as CanonicalEvent,
+					session,
+					recordRun: false,
+				})
+			},
+		})
+		const chunks = db.collection(`${PREFIX}chunks`)
+		const chunk = await chunks.findOne(
+			{ agentId, path: `events/${eventId}` },
+			{ projection: { _id: 0 } },
+		)
+		await chunks.insertMany(
+			rows.map((row) => ({
+				...chunk,
+				path: `events/${row.eventId}`,
+				text: row.body,
 			})),
 		)
 
@@ -268,14 +302,15 @@ describe("forget on a real replica set", () => {
 			token: preview.token,
 		})) as ForgetReceipt
 		console.log(
-			`forget among 6,000 rows: preview ${Math.round(confirmStart - previewStart)} ms, confirm ${Math.round(performance.now() - confirmStart)} ms`,
+			`forget among ${SIZE_ROWS * 2} rows: preview ${Math.round(confirmStart - previewStart)} ms, confirm ${Math.round(performance.now() - confirmStart)} ms`,
 		)
 
 		expect(preview.related).toHaveLength(100)
 		expect(preview.moreRelated).toBe(true)
 		expect(receipt.forgotten).toEqual([`events/${eventId}`])
-		expect(await events.countDocuments({ agentId })).toBe(6000)
-	})
+		expect(await events.countDocuments({ agentId })).toBe(SIZE_ROWS * 2)
+		expect(await chunks.countDocuments({ agentId })).toBe(SIZE_ROWS * 2)
+	}, 600_000)
 })
 
 type Secret = {

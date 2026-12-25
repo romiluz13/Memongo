@@ -47,6 +47,68 @@ export type ForgetPlan = {
 	missing: string[]
 }
 
+const project = (...fields: string[]): Document => ({
+	_id: 0,
+	...Object.fromEntries(fields.map((field) => [field, 1])),
+})
+
+const OWNER = ["agentId", "scope", "scopeRef"]
+const SOURCES = ["sourceEventIds", "provenance.supportingEventIds"]
+
+/** What names one fact or procedure. */
+export const IDENTITY = project(...OWNER, "type", "key", "procedureId")
+
+/** All a plan, its report and the delete read from an item. */
+const FIELDS: Record<MemoryId["kind"], Document> = {
+	message: project(
+		...OWNER,
+		"eventId",
+		"sessionId",
+		"role",
+		"timestamp",
+		"body",
+		"invalidAt",
+		"idempotencyKey",
+	),
+	fact: project(
+		...OWNER,
+		...SOURCES,
+		"type",
+		"key",
+		"value",
+		"revision",
+		"updatedAt",
+		"provenance.derivedFrom",
+		"sourceAgent.runId",
+	),
+	procedure: project(
+		...OWNER,
+		...SOURCES,
+		"procedureId",
+		"name",
+		"steps",
+		"searchText",
+		"revision",
+		"updatedAt",
+		"sourceAgent.runId",
+	),
+	quarantine: project(
+		...OWNER,
+		"quarantineId",
+		"content",
+		"status",
+		"sourceEventIds",
+	),
+	episode: project(
+		...OWNER,
+		"episodeId",
+		"title",
+		"summary",
+		"updatedAt",
+		"sourceEventIds",
+	),
+}
+
 export const strings = (value: unknown): string[] =>
 	Array.isArray(value) ? value.map((item) => String(item)) : []
 
@@ -182,7 +244,8 @@ export async function planForget(params: {
 }): Promise<ForgetPlan> {
 	const { db, prefix, partition, session } = params
 	const { agentId } = partition
-	const options = session ? { session } : {}
+	const read = (projection: Document) =>
+		session ? { session, projection } : { projection }
 	const events = eventsCollection(db, prefix)
 	const quarantine = memoryQuarantineCollection(db, prefix)
 	const episodes = episodesCollection(db, prefix)
@@ -232,29 +295,29 @@ export async function planForget(params: {
 			case "message":
 				return events.findOne(
 					{ ...partition, eventId: target.eventId },
-					options,
+					read(FIELDS.message),
 				)
 			case "fact":
 				return facts.current.findOne(
 					{ ...partition, type: target.type, key: target.key },
-					options,
+					read(FIELDS.fact),
 				)
 			case "procedure":
 				return procedures.current.findOne(
 					{ ...partition, procedureId: target.procedureId },
-					options,
+					read(FIELDS.procedure),
 				)
 			case "quarantine": {
 				const row = await quarantine.findOne(
 					{ agentId, quarantineId: target.quarantineId },
-					options,
+					read(FIELDS.quarantine),
 				)
 				return row && inPartition(partition, row) ? row : null
 			}
 			case "episode":
 				return episodes.findOne(
 					{ ...partition, episodeId: target.episodeId },
-					options,
+					read(FIELDS.episode),
 				)
 		}
 	}
@@ -262,7 +325,10 @@ export async function planForget(params: {
 	// the older message. `introduced` is what the current value added.
 	const sourcesOf = async (kind: Kind, doc: Document) => {
 		const revisions = await kind.revisions
-			.find(kind.identity(doc), options)
+			.find(
+				kind.identity(doc),
+				read(project("revision", "value", "searchText", ...SOURCES)),
+			)
 			.sort({ revision: 1 })
 			.toArray()
 		const value = (row: Document) => row.value ?? row.searchText
@@ -302,7 +368,10 @@ export async function planForget(params: {
 	}
 
 	for (const [eventId, citer] of sources) {
-		const event = await events.findOne({ agentId, eventId }, options)
+		const event = await events.findOne(
+			{ agentId, eventId },
+			read(FIELDS.message),
+		)
 		if (!event) continue
 		if (inPartition(partition, event))
 			add(messageTarget(event), event, `source of ${citer}`)
@@ -330,11 +399,14 @@ export async function planForget(params: {
 				],
 			}
 			const rows = [
-				...(await kind.current.find(citing, options).toArray()),
-				...(await kind.revisions.find(citing, options).toArray()),
+				...(await kind.current.find(citing, read(IDENTITY)).toArray()),
+				...(await kind.revisions.find(citing, read(IDENTITY)).toArray()),
 			]
 			for (const row of rows) {
-				const doc = await kind.current.findOne(kind.identity(row), options)
+				const doc = await kind.current.findOne(
+					kind.identity(row),
+					read(FIELDS[kind.kind]),
+				)
 				if (!doc) continue
 				const target = kind.target(doc)
 				if (!inPartition(partition, doc)) {
@@ -360,7 +432,7 @@ export async function planForget(params: {
 		const inferred = await facts.current
 			.find(
 				{ ...partition, "provenance.derivedFrom": { $in: [...values] } },
-				options,
+				read(FIELDS.fact),
 			)
 			.toArray()
 		for (const doc of inferred) {
@@ -377,7 +449,7 @@ export async function planForget(params: {
 						"structuredCandidate.key": fact.key,
 					})),
 				},
-				options,
+				read(FIELDS.quarantine),
 			)
 			.toArray()
 		for (const row of pending)
@@ -396,13 +468,19 @@ export async function planForget(params: {
 			inPartition(partition, row)
 				? add(target, row, reason, strings(row.sourceEventIds), true)
 				: relate(target, row, "cites a forgotten message, in another scope")
-		for (const row of await quarantine.find(citing, options).toArray())
+		const held = await quarantine
+			.find(citing, read(FIELDS.quarantine))
+			.toArray()
+		for (const row of held)
 			copy(
 				quarantineTarget(row),
 				row,
 				"holds a forgotten message and is deleted with it",
 			)
-		for (const row of await episodes.find(citing, options).toArray()) {
+		const summaries = await episodes
+			.find(citing, read(FIELDS.episode))
+			.toArray()
+		for (const row of summaries) {
 			const kept = strings(row.sourceEventIds).filter((id) => !cited.has(id))
 			copy(
 				{

@@ -1,6 +1,11 @@
 import type { Collection, Document } from "mongodb"
 import type { ForgetContext } from "./mongodb-forget-delete.js"
-import { citedEventIds, derivedKinds, strings } from "./mongodb-forget-plan.js"
+import {
+	citedEventIds,
+	derivedKinds,
+	IDENTITY,
+	strings,
+} from "./mongodb-forget-plan.js"
 import {
 	entitiesCollection,
 	entityLinksCollection,
@@ -96,6 +101,51 @@ function updateOf(set: Document, unset: string[]): Document | null {
 
 const SIDES = ["oldValue", "newValue"] as const
 
+/** What the scrubs below read; nothing else of a row is loaded. */
+const SCRUB_FIELDS = {
+	revision: 1,
+	sourceEventIds: 1,
+	"provenance.supportingEventIds": 1,
+	"provenance.derivedFrom": 1,
+	invalidatedBy: 1,
+}
+const AUDIT_FIELDS = {
+	mutationId: 1,
+	collectionName: 1,
+	documentId: 1,
+	...Object.fromEntries(
+		SIDES.flatMap((side) =>
+			[
+				"scope",
+				"scopeRef",
+				"type",
+				"key",
+				"procedureId",
+				...Object.keys(SCRUB_FIELDS),
+			].map((field) => [`${side}.${field}`, 1]),
+		),
+	),
+}
+const GRAPH_FIELDS = {
+	entityId: 1,
+	fromEntityId: 1,
+	toEntityId: 1,
+	type: 1,
+	sourceEventIds: 1,
+	"provenance.runId": 1,
+}
+const RELATION_AUDIT_FIELDS = {
+	documentId: 1,
+	...Object.fromEntries(
+		SIDES.flatMap((side) =>
+			["scope", "scopeRef", "type", "provenance.runId"].map((field) => [
+				`${side}.${field}`,
+				1,
+			]),
+		),
+	),
+}
+
 /**
  * What stays in this partition and cites a forgotten message, or quotes a
  * forgotten fact exactly, stops doing both: history the message wrote goes,
@@ -147,7 +197,7 @@ export async function scrubSurvivors(
 		const identities = new Map<string, Document>()
 		for (const collection of [kind.current, kind.revisions]) {
 			const rows = await collection
-				.find({ ...partition, $or: clauses }, { session })
+				.find({ ...partition, $or: clauses }, { session, projection: IDENTITY })
 				.toArray()
 			for (const row of rows) {
 				const identity = kind.identity(row)
@@ -157,7 +207,7 @@ export async function scrubSurvivors(
 		for (const identity of identities.values()) {
 			touched.push(identified(identity))
 			const revisions = await kind.revisions
-				.find(identity, { session })
+				.find(identity, { session, projection: SCRUB_FIELDS })
 				.sort({ revision: 1 })
 				.toArray()
 			const seen = new Set<string>()
@@ -167,7 +217,10 @@ export async function scrubSurvivors(
 				else await scrubRow(kind.revisions, row)
 				for (const id of citedEventIds(row)) seen.add(id)
 			}
-			const current = await kind.current.findOne(identity, { session })
+			const current = await kind.current.findOne(identity, {
+				session,
+				projection: SCRUB_FIELDS,
+			})
 			if (current) await scrubRow(kind.current, current)
 		}
 	}
@@ -206,7 +259,7 @@ export async function scrubSurvivors(
 				collectionName: { $in: ["structured_mem", "procedures"] },
 				documentId: { $in: named.flatMap((i) => [i.key, handle(i)]) },
 			},
-			{ session },
+			{ session, projection: AUDIT_FIELDS },
 		)
 		.toArray()
 	for (const row of rows) {
@@ -272,7 +325,10 @@ export async function scrubGraph(ctx: ForgetContext, eventIds: string[]) {
 		const removed: Document[] = []
 		const kept: Document[] = []
 		const rows = await collection
-			.find({ ...partition, sourceEventIds: { $in: eventIds } }, { session })
+			.find(
+				{ ...partition, sourceEventIds: { $in: eventIds } },
+				{ session, projection: GRAPH_FIELDS },
+			)
 			.toArray()
 		for (const row of rows) {
 			const sources = strings(row.sourceEventIds).filter((id) => !gone.has(id))
@@ -316,7 +372,9 @@ export async function scrubGraph(ctx: ForgetContext, eventIds: string[]) {
 			],
 		}
 		removedEdges.push(
-			...(await collection.find(touching, { session }).toArray()),
+			...(await collection
+				.find(touching, { session, projection: GRAPH_FIELDS })
+				.toArray()),
 		)
 		await collection.deleteMany(touching, { session })
 	}
@@ -335,7 +393,7 @@ export async function scrubGraph(ctx: ForgetContext, eventIds: string[]) {
 	const rows = await audit
 		.find(
 			{ agentId, collectionName: "relations", documentId: { $in: pairs } },
-			{ session },
+			{ session, projection: RELATION_AUDIT_FIELDS },
 		)
 		.toArray()
 	for (const row of rows) {

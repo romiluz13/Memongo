@@ -37,24 +37,24 @@ async function deleteMessages(ctx: ForgetContext, eventIds: string[]) {
 		{ ...partition, eventId: { $in: eventIds } },
 		{ session },
 	)
+	// Only benchmark ingest writes chunks that name their sources in metadata,
+	// with no path or one under `session_chunks/`. Each branch uses the path index.
+	const sourced = { agentId, "metadata.sourceEventIds": { $in: eventIds } }
 	await chunksCollection(db, prefix).deleteMany(
 		{
-			agentId,
 			$or: [
-				{ path: { $in: eventIds.map((id) => `events/${id}`) } },
-				{ "metadata.sourceEventIds": { $in: eventIds } },
+				{ agentId, path: { $in: eventIds.map((id) => `events/${id}`) } },
+				{ ...sourced, path: null },
+				{
+					...sourced,
+					path: { $gte: "session_chunks/", $lt: "session_chunks0" },
+				},
 			],
 		},
 		{ session },
 	)
 	await memoryJobsCollection(db, prefix).deleteMany(
-		{
-			agentId,
-			$or: [
-				{ jobId: { $in: eventIds.map((id) => `extraction-${id}`) } },
-				{ "payload.eventId": { $in: eventIds } },
-			],
-		},
+		{ agentId, jobId: { $in: eventIds.map((id) => `extraction-${id}`) } },
 		{ session },
 	)
 }
@@ -110,7 +110,7 @@ async function forgottenText(
 	for (const { target, doc } of selected) {
 		if (target.kind !== "fact") continue
 		const revisions = await kind.revisions
-			.find(kind.identity(doc), { session })
+			.find(kind.identity(doc), { session, projection: { _id: 0, value: 1 } })
 			.toArray()
 		for (const row of [doc, ...revisions])
 			if (typeof row.value === "string") values.add(row.value)
