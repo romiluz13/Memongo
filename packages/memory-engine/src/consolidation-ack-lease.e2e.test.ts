@@ -239,6 +239,24 @@ describe("consolidation acknowledgement run lease ownership", () => {
 				return originalCursor.call(this)
 			})
 		const fault = new Error("ack write fixture failure")
+		let atFailureRecord: Document | null = null
+		const update = Collection.prototype.updateOne
+		const recordSpy = vi
+			.spyOn(Collection.prototype, "updateOne")
+			.mockImplementation(async function (
+				this: Collection<Document>,
+				...args: Parameters<typeof update>
+			) {
+				if (
+					this.namespace === `${name}.${prefix}consolidation_runs` &&
+					!Array.isArray(args[1]) &&
+					args[1]?.$set?.status === "failed"
+				)
+					atFailureRecord = await db
+						.collection(`${prefix}consolidation_runs`)
+						.findOne({ agentId })
+				return update.apply(this, args)
+			})
 		const original = Collection.prototype.updateMany
 		const spy = vi
 			.spyOn(Collection.prototype, "updateMany")
@@ -288,10 +306,23 @@ describe("consolidation acknowledgement run lease ownership", () => {
 			expect(captured.insideRun?.leaseExpiresAt.getTime()).toBeGreaterThan(
 				futureExpiry.getTime(),
 			)
-			expect(afterRun).toEqual(beforeRun)
+			// The acknowledgement transaction left no trace: read before the run
+			// is recorded failed (#118), the row still has the old lease.
+			expect(atFailureRecord).toEqual(beforeRun)
+			const { leaseToken, leaseExpiresAt, ...unleased } =
+				beforeRun as unknown as Document
+			expect(afterRun).toEqual({
+				...unleased,
+				status: "failed",
+				error: fault.message,
+				completedAt: expect.any(Date),
+				durationMs: expect.any(Number),
+				searchBudget: expect.any(Object),
+			})
 			expect(afterGate).toEqual(beforeGate)
 			expect(current?.dreamerRunId).toBeUndefined()
 		} finally {
+			recordSpy.mockRestore()
 			spy.mockRestore()
 			cursorSpy.mockRestore()
 		}

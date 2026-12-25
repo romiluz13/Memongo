@@ -363,8 +363,37 @@ describe("consolidation renews during an awaited local model call", () => {
 					expect(heartbeatFaults).toBe(1)
 				}
 			}
-			expect(actual).toEqual(snapshot)
-			expect(actualEpoch).toEqual(epoch)
+			if (kind === "renewal-fault") {
+				// A plain renewal error is not a lost lease: the run goes on to the
+				// prune probes (writes stay blocked), bills the two it executed in
+				// one gate write, then records itself failed (#118).
+				const { leaseToken, leaseExpiresAt, ...unleased } = snapshot
+					.consolidation_runs[0] as Document
+				expect(actual).toEqual({
+					...snapshot,
+					consolidation_runs: [
+						{
+							...unleased,
+							status: "failed",
+							error: fault.message,
+							completedAt: expect.any(Date),
+							durationMs: expect.any(Number),
+							searchBudget: expect.any(Object),
+						},
+					],
+					memory_cost_ledger: [
+						expect.objectContaining({ kind: "consolidation", embedUnits: 2 }),
+					],
+				})
+				expect(actualEpoch).toEqual({
+					...epoch,
+					serial: (epoch?.serial as number) + 1,
+					updatedAt: expect.any(Date),
+				})
+			} else {
+				expect(actual).toEqual(snapshot)
+				expect(actualEpoch).toEqual(epoch)
+			}
 			await new Promise((resolve) => setTimeout(resolve, 1200))
 			expect(await rows(agentId)).toEqual(actual)
 			expect(await readErasureGate({ db, prefix, agentId })).toEqual(

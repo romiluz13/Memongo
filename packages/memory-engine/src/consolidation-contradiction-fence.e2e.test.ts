@@ -322,7 +322,15 @@ describe("consolidated contradiction retirement original admission", () => {
 				(d) => d.collectionName === "structured_mem",
 			),
 		).toHaveLength(2)
-		expect(gate?.serial).toBe(5)
+		// +1 over the candidate writes: one fenced write bills the executed
+		// $vectorSearch probes (C-017). mongot answers a missing index with [].
+		expect(gate?.serial).toBe(6)
+		expect(
+			await db
+				.collection(`${prefix}memory_cost_ledger`)
+				.find({ agentId, kind: "consolidation" })
+				.toArray(),
+		).toMatchObject([{ embedUnits: 2 }])
 		expect(transport.contradictions).toBe(2)
 		expect(transport.unexpected).toEqual([])
 		expect(
@@ -392,7 +400,15 @@ describe("consolidated contradiction retirement original admission", () => {
 			factsPromoted: 0,
 			error: error.message,
 		})
-		expect(gate?.serial).toBe(3)
+		// +1 over the candidate writes: one fenced write bills the executed
+		// $vectorSearch probes (C-017). mongot answers a missing index with [].
+		expect(gate?.serial).toBe(4)
+		expect(
+			await db
+				.collection(`${prefix}memory_cost_ledger`)
+				.find({ agentId, kind: "consolidation" })
+				.toArray(),
+		).toMatchObject([{ embedUnits: 3 }])
 		expect(transport.unexpected).toEqual([])
 		const retry = await consolidateMemory({ db, prefix, agentId, options }),
 			retriedEvent = await db

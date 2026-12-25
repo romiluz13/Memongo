@@ -393,7 +393,7 @@ it.each(
 		)
 	}
 	const mergeStartedAt = new Date()
-	const result = await consolidateMemory({
+	const { result, error } = await consolidateMemory({
 		db,
 		prefix,
 		agentId: e.agentId,
@@ -403,8 +403,22 @@ it.each(
 			minIntervalMs: 0,
 			llmDedup: true,
 		},
-	})
-	expect(result.factsMerged).toBe(rejects ? 0 : 1)
+	}).then(
+		(result) => ({ result, error: undefined }),
+		(error: Error) => ({ result: undefined, error }),
+	)
+	if (kind.endsWith("audit fault")) {
+		// A failed merge write fails the run and rethrows (#118).
+		expect(error?.message).toBe("owned post-audit rollback fault")
+		expect(
+			await db
+				.collection(`${prefix}consolidation_runs`)
+				.findOne({ agentId: e.agentId }),
+		).toMatchObject({ status: "failed", factsMerged: 0 })
+	} else {
+		expect(error).toBeUndefined()
+		expect(result?.factsMerged).toBe(rejects ? 0 : 1)
+	}
 	if (rejects) {
 		if (["newer inferred", "older inferred"].includes(kind))
 			expect(transport.calls).toBe(0)
@@ -451,7 +465,7 @@ it.each(
 		expect(finalLoser).toMatchObject({
 			state: "invalidated",
 			revision: 2,
-			invalidatedBy: { reason: "llm-dedup-merge", runId: result.runId },
+			invalidatedBy: { reason: "llm-dedup-merge", runId: result?.runId },
 		})
 		expect(finalLoser?.validTo).toBeInstanceOf(Date)
 		if (kind !== "same value")

@@ -113,6 +113,10 @@ async function rows(agentId: string) {
 		.collection(`${prefix}memory_cost_ledger`)
 		.find({ agentId, kind: "indexing" })
 		.toArray()
+	result.probeSpend = await db
+		.collection(`${prefix}memory_cost_ledger`)
+		.find({ agentId, kind: "consolidation" })
+		.toArray()
 	return result
 }
 function entry(agentId: string) {
@@ -244,8 +248,11 @@ describe("ordinary consolidated structured writes on the owned database", () => 
 		expect(await readErasureGate({ db, prefix, agentId })).toMatchObject({
 			epoch: 0,
 			state: "open",
-			serial: 5,
+			// +1 over the candidate write: one fenced write bills the executed
+			// $vectorSearch probes (C-017). mongot answers a missing index with [].
+			serial: 6,
 		})
+		expect(first.probeSpend).toMatchObject([{ embedUnits: 2 }])
 		await seed(agentId)
 		expect(
 			(await consolidateMemory({ db, prefix, agentId, options })).factsPromoted,
@@ -266,7 +273,9 @@ describe("ordinary consolidated structured writes on the owned database", () => 
 		})
 		expect(actual.memory_mutations).toHaveLength(2)
 		expect(actual.indexing[0]).toMatchObject({ embedUnits: 2 })
-		expect(gate).toMatchObject({ epoch: 0, state: "open", serial: 10 })
+		// Each of the two runs adds one gate write for its probe spend.
+		expect(actual.probeSpend).toMatchObject([{ embedUnits: 4 }])
+		expect(gate).toMatchObject({ epoch: 0, state: "open", serial: 12 })
 	})
 	it("propagates an inline cache failure and rolls back the fenced fact", async () => {
 		const agentId = `agent-${randomUUID()}`
@@ -418,9 +427,13 @@ describe("ordinary consolidated structured writes on the owned database", () => 
 				consolidateMemory({ db, prefix, agentId, options }),
 			).rejects.toBe(failure)
 			const actual = await rows(agentId)
-			for (const data of Object.values(actual)) expect(data).toEqual([])
+			const { probeSpend, ...writes } = actual
+			for (const data of Object.values(writes)) expect(data).toEqual([])
+			// The probe ran, so its spend stays billed although the write rolled
+			// back. That billing is the +1 on the gate serial.
+			expect(probeSpend).toMatchObject([{ embedUnits: 1 }])
 			expect(await readErasureGate({ db, prefix, agentId })).toMatchObject({
-				serial: 3,
+				serial: 4,
 			})
 			expect(
 				await db.collection(`${prefix}events`).findOne({ agentId, eventId }),
@@ -442,7 +455,10 @@ describe("ordinary consolidated structured writes on the owned database", () => 
 			await db.collection(`${prefix}events`).findOne({ agentId, eventId }),
 		).toHaveProperty("dreamerProcessedAt")
 		expect(await readErasureGate({ db, prefix, agentId })).toMatchObject({
-			serial: 8,
+			// Both runs probed, so each added one gate write for its spend.
+			serial: 10,
 		})
+		// Failed run: 1 probe. Retry: 1 similarity probe plus 1 prune probe.
+		expect((await rows(agentId)).probeSpend).toMatchObject([{ embedUnits: 3 }])
 	})
 })
