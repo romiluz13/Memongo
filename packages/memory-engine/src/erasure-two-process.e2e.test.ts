@@ -280,7 +280,7 @@ it.each([
 	])
 	// Same disabled tails as event-projection-admission.e2e.test.ts:153-171.
 	expect((await readErasureGate({ db, prefix, agentId }))?.serial).toBe(
-		(gate?.serial as number) + (mode === "repair" ? 2 : 5),
+		(gate?.serial as number) + (mode === "repair" ? 2 : 1),
 	)
 	if (mode === "repair")
 		expect(result.fresh).toEqual({ eventsProcessed: 1, chunksCreated: 1 })

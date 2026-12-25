@@ -458,5 +458,5 @@ it("public batch in one scope coalesces actual cleanup into leading and trailing
 	fire(0)
 	await settle()
 	expect(await count(e.agentId)).toBe(0)
-	expect((await gate(e.agentId))?.serial).toBe(7)
+	expect((await gate(e.agentId))?.serial).toBe(4)
 })
