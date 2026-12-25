@@ -160,6 +160,8 @@ type ActiveSearchBudget = {
 	admitted: boolean
 	/** Decision 18: completed retrievals of this request, by equivalence key. */
 	completed: Map<string, readonly unknown[]>
+	/** Opt-in lanes already granted their embed; one ledger serves every pass. */
+	optInLanes: Set<string>
 	/** M2 decision 8: the request's index-health snapshot, when one is open. */
 	health?: RequestIndexHealth
 }
@@ -240,6 +242,20 @@ export function resolveSearchBudgetLimits(
 	}
 }
 
+/**
+ * An embedding lane the request or configuration turned on brings its own
+ * embed, so the plain search cap never denies it.
+ */
+export function grantOptInSearchEmbed(lane: string): void {
+	const budget = budgetStorage.getStore()
+	if (!budget || budget.optInLanes.has(lane)) return
+	budget.optInLanes.add(lane)
+	budget.limits = {
+		...budget.limits,
+		maxEmbeds: budget.limits.maxEmbeds + 1,
+	}
+}
+
 /** True when the current async context carries an active budget. */
 export function hasActiveSearchBudget(): boolean {
 	return budgetStorage.getStore() !== undefined
@@ -285,6 +301,7 @@ export function openSearchBudget(
 		exhausted: false,
 		admitted: options.admitted ?? true,
 		completed: new Map(),
+		optInLanes: new Set(),
 		health: activeIndexHealth(),
 		// RET-16: the request wall starts when the budget opens; nested
 		// re-entries keep the PARENT's deadline.

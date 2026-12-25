@@ -69,6 +69,7 @@ import { mongoSearch, vectorSearch } from "./mongodb-search.js"
 import {
 	findCompletedSearchRetrieval,
 	getSearchBudgetSnapshot,
+	grantOptInSearchEmbed,
 	hasActiveSearchBudget,
 	isSearchBudgetAdmitted,
 	markSearchBudgetAdmitted,
@@ -1817,6 +1818,17 @@ async function searchV2WithBudget(
 					return NO_SEARCH_COST
 			}
 		}
+		const sessionTurnRecall =
+			context.searchOptions?.sessionTurnRecall ?? isSessionTurnRecallEnabled()
+		const hybridTurnLanes = pathsToExecute.includes("hybrid") && vectorOrText
+		for (const [lane, turnedOn] of [
+			["hybrid:session_chunks", hybridTurnLanes && sessionMode === "B"],
+			["hybrid:memory_evidence", hybridTurnLanes && isEvidenceMirrorEnabled()],
+			["session-turn-recall", sessionTurnRecall],
+			["turn-precision", isBenchmarkTurnPrecisionMode()],
+		] as const) {
+			if (turnedOn) grantOptInSearchEmbed(lane)
+		}
 		const isCharged = (cost: SearchWorkCost): boolean =>
 			cost.aggregations > 0 || cost.embeds > 0
 		// Equivalence: same lane, query, identity, source, time, hard
@@ -2282,8 +2294,6 @@ async function searchV2WithBudget(
 					: ordered
 		latencyByPath["phase:precision-merge"] =
 			Date.now() - precisionMergeStartedAt
-		const sessionTurnRecall =
-			context.searchOptions?.sessionTurnRecall ?? isSessionTurnRecallEnabled()
 
 		// C-1 stage 2, opt-in: unset, no query runs and no row is recorded.
 		const recalledTurns = sessionTurnRecall
