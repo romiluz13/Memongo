@@ -82,26 +82,25 @@ afterEach(() => {
 })
 
 describe("extraction with a time-series telemetry collection", () => {
-	it.each([1, 3])(
-		"stores the facts and names of %i waiting message(s)",
-		async (count) => {
-			const { fake, drain, write, refused } = setup()
-			await write(count)
+	it.each([
+		1, 3,
+	])("stores the facts and names of %i waiting message(s)", async (count) => {
+		const { fake, drain, write, refused } = setup()
+		await write(count)
 
-			await drain()
+		await drain()
 
-			expect(refused).not.toHaveBeenCalled()
-			expect(jobStates(fake)).toEqual(Array(count).fill("completed"))
-			expect(fake.all("entities").length).toBeGreaterThan(0)
-			expect(fake.all("structured_mem").length).toBeGreaterThan(0)
-			expect(
-				fake
-					.all("projection_runs")
-					.map((run) => run.projectionType)
-					.filter((type) => type === "entities" || type === "relations"),
-			).toHaveLength(2 * count)
-		},
-	)
+		expect(refused).not.toHaveBeenCalled()
+		expect(jobStates(fake)).toEqual(Array(count).fill("completed"))
+		expect(fake.all("entities").length).toBeGreaterThan(0)
+		expect(fake.all("structured_mem").length).toBeGreaterThan(0)
+		expect(
+			fake
+				.all("projection_runs")
+				.map((run) => run.projectionType)
+				.filter((type) => type === "entities" || type === "relations"),
+		).toHaveLength(2 * count)
+	})
 
 	it("declares a job dead on its third failure", async () => {
 		const { fake, drain, write } = setup()
