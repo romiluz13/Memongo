@@ -135,25 +135,41 @@ export function createMemongoMiddlewareCore(
 	function resolveOwner(identity: MemongoRequestIdentity) {
 		const agentId = identity.agentId ?? options.agentId
 		const userId = identity.userId ?? options.userId
-		const sessionId = identity.sessionId ?? options.sessionId
-		// agentId wins as the partition key, so without a narrower coordinate
-		// every user of the agent would read and write the same memory.
-		const userNeedsScope =
+		const requestedSessionId = identity.sessionId ?? options.sessionId
+		const user = userId?.trim()
+		const optionsRef = options.scopeRef?.trim()
+		// A constructor ref that names one user must not serve another.
+		const defaultRef =
+			identity.userId !== undefined &&
+			optionsRef?.startsWith("user:") &&
+			optionsRef !== `user:${user}`
+				? undefined
+				: optionsRef
+		const requestedScope = identity.scope ?? options.scope
+		// agentId wins as the partition key, so without an explicit owner every
+		// user of the agent would share its memory, and users with the same
+		// session name would share that session.
+		const usersShareAgent =
 			agentId?.trim() &&
-			userId?.trim() &&
-			!sessionId?.trim() &&
+			user &&
+			requestedScope === undefined &&
 			!identity.scopeRef?.trim() &&
-			!options.scopeRef?.trim()
+			!defaultRef
+		const hasSession = Boolean(requestedSessionId?.trim())
 		const scope =
-			identity.scope ?? options.scope ?? (userNeedsScope ? "user" : undefined)
+			usersShareAgent && !hasSession ? ("user" as const) : requestedScope
+		const sessionId =
+			usersShareAgent && hasSession
+				? `user:${encodeURIComponent(user)}:${requestedSessionId?.trim()}`
+				: requestedSessionId
 		// A request scope must not reuse a ref belonging to the default scope.
 		const inheritRef =
 			identity.scope === undefined &&
 			(scope !== "user" || identity.userId === undefined)
 		const scopeRef =
 			identity.scopeRef?.trim() ||
-			(inheritRef ? options.scopeRef?.trim() : undefined) ||
-			(scope === "user" && userId?.trim() ? `user:${userId.trim()}` : undefined)
+			(inheritRef ? defaultRef : undefined) ||
+			(scope === "user" && user ? `user:${user}` : undefined)
 		return { agentId, userId, scope, scopeRef, sessionId }
 	}
 

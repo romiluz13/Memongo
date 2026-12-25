@@ -169,7 +169,7 @@ describe("caller stable logical request identity", () => {
 					options.apiUrl,
 					"agent",
 					"user",
-					"session",
+					"user:user:session",
 					"",
 					"repeat",
 				]),

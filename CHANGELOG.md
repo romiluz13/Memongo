@@ -2,6 +2,21 @@
 
 All notable changes to Memongo will be documented in this file.
 
+## 3.0.2 — 2026-12-25
+
+- **Security:** in the AI SDK and OpenAI middleware, two users of one `agentId`
+  with the same `sessionId` (for example `main`) shared that session, so one
+  user's turns could be injected into the other's prompt. With `agentId`,
+  `userId` and `sessionId`, and no `scope` or `scopeRef`, the session is now sent
+  as `user:<id>:<sessionId>`. Sessions with unique names were not affected. A
+  conversation that is open during the upgrade starts a new session in Memongo;
+  its earlier turns stay stored under the old name.
+- **Security:** a constructor `scopeRef` of `user:<id>` is no longer used for a
+  request that names another `userId`.
+- Known since 3.0.1: with `agentId` and `userId` and no session, documents stored
+  in the agent scope are not part of the user's context. Read them with
+  `scope: "agent"`.
+
 ## 3.0.1 — 2026-12-25
 
 - **Security:** in the AI SDK and OpenAI middleware, `agentId` together with
