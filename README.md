@@ -41,13 +41,14 @@ const { rendered } = await memory.buildContextBundle({
 })
 ```
 
-`rendered` is text you put in the prompt. The turns look like this, with a placeholder for each event id:
+`rendered` is text you put in the prompt. This is the real output, with the event ids shortened:
 
 ```text
 ## Conversation Evidence
-- [user] [2026-03-02 09:00] "I live in Haifa and work as a nurse." ("events/<event id>")
-- [user] [2026-04-11 18:00] "I'm allergic to peanuts, so check every recipe." ("events/<event id>")
-- [user] [2026-06-20 08:00] "Big news: I moved to Berlin last week and started at the Charité hospital." ("events/<event id>")
+"3 conversation turns, oldest first."
+- [user] [2026-03-02 09:00] "User: I live in Haifa and work as a nurse." ("events/0bb2bb9b…")
+- [user] [2026-04-11 18:00] "User: I'm allergic to peanuts, so check every recipe." ("events/dcc9a580…")
+- [user] [2026-06-20 08:00] "User: Big news: I moved to Berlin last week and started at the Charité hospital." ("events/49dce552…")
 ```
 
 The evidence arrives oldest first, so the model can see that Berlin replaced Haifa. No generative model was called to store or to find any of it.

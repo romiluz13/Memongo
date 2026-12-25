@@ -840,7 +840,7 @@ A query bundle changes how it fills the budget with conversation turns, and ever
 - **One compact line per turn** in `Conversation Evidence`, and for the turns in the Active Slate and recent events, wake-up and query-less bundles included:
 
   ```text
-  - [user] [2026-03-02 09:00] "I live in Haifa and work as a nurse." ("events/<event id>")
+  - [user] [2026-03-02 09:00] "User: I live in Haifa and work as a nurse." ("events/<event id>")
   ```
 
   The event path is the only id (the `event:<id>`, `"user event"` and `"user anchor"` titles are gone). The time is UTC to the minute. `{trust:medium}` or `{trust:low}` appears before the id; `{trust:high}` is no longer written for a turn. `sections[]` still carries each item's title, full timestamp and trust. An Active Slate anchor now carries its `role`, so its line says `[user]` or `[agent]` where it said `[unattributed]`. Lines that are not turns, turns with no recorded author and discovery projection lines are unchanged.
