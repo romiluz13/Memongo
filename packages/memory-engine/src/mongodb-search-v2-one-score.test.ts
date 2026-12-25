@@ -612,6 +612,21 @@ describe("searchV2: what a request asks for appears", () => {
 		expect(paths(result)).toEqual([...first(8), "events/t9", "episode:e1"])
 	})
 
+	it("keeps the best match when requested lanes need the other place", async () => {
+		store({ turns: eventTurns })
+		vi.mocked(searchRawWindowEvents).mockResolvedValue([
+			{ ...event, eventId: "t1" },
+		] as never)
+		vi.mocked(searchEpisodes).mockResolvedValue(episodes(1) as never)
+
+		const result = await search("what did we deploy yesterday", {
+			maxResults: 2,
+			searchOptions: { sourcePreference: ["conversation", "episodic"] },
+		})
+
+		expect(paths(result)).toEqual(["events/t0", "episode:e1"])
+	})
+
 	it("returns the best match for a limit of 1", async () => {
 		vi.mocked(searchRawWindowEvents).mockResolvedValue([event] as never)
 

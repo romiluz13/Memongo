@@ -104,6 +104,16 @@ vi.mock("./mongodb-write-fence.js", async () =>
 	(await import("./test-helpers/manager-test-kit.js")).writeFenceModuleMock(),
 )
 
+vi.mock("./mongodb-search-executor.js", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("./mongodb-search-executor.js")>()
+	return {
+		...actual,
+		executeMongoSearchPlan: vi.fn(actual.executeMongoSearchPlan),
+	}
+})
+
+const { executeMongoSearchPlan } = await import("./mongodb-search-executor.js")
 const { planRetrieval, resolveTimeRangePreset, extractTemporalWindow } =
 	await import("./mongodb-retrieval-planner.js")
 const { searchEpisodes } = await import("./mongodb-episodes.js")
@@ -2642,5 +2652,62 @@ describe("searchDetailed reads episodes only for a caller that asks", () => {
 		await search(extra)
 
 		expect(searchEpisodes).toHaveBeenCalled()
+	})
+})
+
+// The requested lanes travel beside each pass's results array, so a copy of
+// that array between a pass and the executor loses them without an error.
+describe("searchDetailed: a requested hit survives the executor's cut", () => {
+	it("serves a named episode from a pool wider than maxResults", async () => {
+		const actual = await vi.importActual<
+			typeof import("./mongodb-search-executor.js")
+		>("./mongodb-search-executor.js")
+		// Stronger turns added to the pass's own array, as a second pass would.
+		mocked(executeMongoSearchPlan).mockImplementationOnce((params) =>
+			actual.executeMongoSearchPlan({
+				...params,
+				executePass: async (input) => {
+					const executed = await params.executePass(input)
+					executed.results.unshift(
+						...Array.from({ length: 6 }, (_, i) => ({
+							path: `events/strong-${i}`,
+							canonicalId: `event:strong-${i}`,
+							startLine: 0,
+							endLine: 0,
+							score: 0.9,
+							snippet: "billing",
+							source: "conversation" as const,
+						})),
+					)
+					return executed
+				},
+			}),
+		)
+		mocked(planRetrieval).mockReturnValue({
+			paths: ["hybrid", "episodic"],
+			confidence: "high",
+			reasoning: "planned",
+		})
+		mocked(searchEpisodes).mockResolvedValueOnce([
+			{
+				episodeId: "e1",
+				title: "Billing week",
+				summary: "Billing was rebuilt",
+				timeRange: { start: new Date(), end: new Date() },
+				sourceEventCount: 4,
+				sourceEventIds: ["a"],
+			},
+		] as never)
+
+		const response = await buildMockManager({
+			requestCapabilities: async () => HEALTHY_TEST_CAPABILITIES,
+		}).searchDetailed({
+			query: "summarize the billing work",
+			sourcePreference: ["conversation", "episodic"],
+			maxResults: 6,
+		})
+
+		expect(response.results).toHaveLength(6)
+		expect(response.results.at(-1)?.path).toBe("episode:e1")
 	})
 })
