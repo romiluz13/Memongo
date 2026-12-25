@@ -18,6 +18,7 @@ import type { MongoDBManagerHost } from "./mongodb-manager-host.js"
 import {
 	completeClaimedMemoryJob,
 	MemoryJobOwnershipLostError,
+	releaseClaimedMemoryJobs,
 	withClaimedMemoryJobGroupEffectBatch,
 } from "./mongodb-memory-jobs.js"
 import { recordProjectionRun } from "./mongodb-ops.js"
@@ -371,8 +372,8 @@ async function commitGroup(
 
 /**
  * Runs one round of claimed jobs: groups where they fit, the rest one by one,
- * so one bad event holds back no other. A stopped worker starts nothing more;
- * unrun jobs are claimable again when their lease expires.
+ * so one bad event holds back no other. A stopped worker starts nothing more
+ * and hands back what it did not start.
  */
 export async function runExtractionJobGroups(params: {
 	host: MongoDBManagerHost
@@ -381,17 +382,33 @@ export async function runExtractionJobGroups(params: {
 }): Promise<void> {
 	const { host, admission, jobs } = params
 	const events = await readGroupEvents(host, admission, jobs)
+	const unstarted = new Set(jobs)
 	for (const group of splitIntoGroups(jobs, events)) {
-		if (host.memoryJobWorkerStopped) return
+		if (host.memoryJobWorkerStopped) break
 		if (
 			group.length > 1 &&
 			(await commitGroup(host, admission, group, events))
 		) {
+			for (const job of group) unstarted.delete(job)
 			continue
 		}
 		for (const job of group) {
-			if (host.memoryJobWorkerStopped) return
+			if (host.memoryJobWorkerStopped) break
+			unstarted.delete(job)
 			await host.runClaimedBackgroundExtractionJob(job)
 		}
+	}
+	if (unstarted.size === 0) return
+	try {
+		await releaseClaimedMemoryJobs({
+			db: host.db,
+			prefix: host.prefix,
+			agentId: host.agentId,
+			jobs: [...unstarted],
+		})
+	} catch (err) {
+		log.warn(
+			`could not hand back ${unstarted.size} unstarted job(s); their leases expire: ${String(err)}`,
+		)
 	}
 }
