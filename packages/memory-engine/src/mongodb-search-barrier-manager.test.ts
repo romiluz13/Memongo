@@ -264,7 +264,7 @@ describe("event write with a search barrier", () => {
 		expect(barrier.awaitSearchBarrier).not.toHaveBeenCalled()
 	})
 
-	it("does not annotate the same failure on an ordinary write", async () => {
+	it("annotates the same failure on an ordinary write", async () => {
 		const { events } = await barrierMocks()
 		const lost = Object.assign(new Error("connection reset"), {
 			name: "MongoNetworkError",
@@ -274,7 +274,7 @@ describe("event write with a search barrier", () => {
 			.writeConversationEvent({ role: "user", body: "plain", scope: "agent" })
 			.catch((err: unknown) => err)
 		expect(failure).toBe(lost)
-		expect(failure).not.toHaveProperty("commitState")
+		expect(failure).toHaveProperty("commitState", "unknown")
 	})
 })
 
