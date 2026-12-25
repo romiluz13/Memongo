@@ -3,7 +3,6 @@ import os from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
-	buildMultimodalChunkForIndexing,
 	buildFileEntry,
 	chunkMarkdown,
 	listMemoryFiles,
@@ -205,55 +204,6 @@ describe("buildFileEntry", () => {
 			mimeType: "image/png",
 			contentText: "Image file: diagram.png",
 		})
-	})
-
-	it("builds a multimodal chunk lazily for indexing", async () => {
-		const tmpDir = getTmpDir()
-		const target = path.join(tmpDir, "diagram.png")
-		await fs.writeFile(target, Buffer.from("png"))
-
-		const entry = await buildFileEntry(target, tmpDir, multimodal)
-		expect(entry).not.toBeNull()
-		if (!entry) {
-			throw new Error("Expected multimodal entry")
-		}
-		const built = await buildMultimodalChunkForIndexing(entry)
-
-		expect(built?.chunk.embeddingInput?.parts).toEqual([
-			{ type: "text", text: "Image file: diagram.png" },
-			expect.objectContaining({ type: "inline-data", mimeType: "image/png" }),
-		])
-		expect(built?.structuredInputBytes).toBeGreaterThan(0)
-	})
-
-	it("skips lazy multimodal indexing when the file grows after discovery", async () => {
-		const tmpDir = getTmpDir()
-		const target = path.join(tmpDir, "diagram.png")
-		await fs.writeFile(target, Buffer.from("png"))
-
-		const entry = await buildFileEntry(target, tmpDir, multimodal)
-		expect(entry).not.toBeNull()
-		if (!entry) {
-			throw new Error("Expected multimodal entry")
-		}
-		await fs.writeFile(target, Buffer.alloc(entry.size + 32, 1))
-
-		await expect(buildMultimodalChunkForIndexing(entry)).resolves.toBeNull()
-	})
-
-	it("skips lazy multimodal indexing when file bytes change after discovery", async () => {
-		const tmpDir = getTmpDir()
-		const target = path.join(tmpDir, "diagram.png")
-		await fs.writeFile(target, Buffer.from("png"))
-
-		const entry = await buildFileEntry(target, tmpDir, multimodal)
-		expect(entry).not.toBeNull()
-		if (!entry) {
-			throw new Error("Expected multimodal entry")
-		}
-		await fs.writeFile(target, Buffer.from("gif"))
-
-		await expect(buildMultimodalChunkForIndexing(entry)).resolves.toBeNull()
 	})
 })
 

@@ -4,7 +4,6 @@ import fsSync from "node:fs"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { detectMime, runTasksWithConcurrency } from "@memongo/lib"
-import { estimateStructuredEmbeddingInputBytes } from "./embedding-input-limits.js"
 import {
 	buildTextEmbeddingInput,
 	type EmbeddingInput,
@@ -43,11 +42,6 @@ export type MemoryChunk = {
 	text: string
 	hash: string
 	embeddingInput?: EmbeddingInput
-}
-
-export type MultimodalMemoryChunk = {
-	chunk: MemoryChunk
-	structuredInputBytes: number
 }
 
 /**
@@ -408,83 +402,6 @@ export async function buildFileEntry(
 		size: stat.size,
 		hash,
 		kind: "markdown",
-	}
-}
-
-async function loadMultimodalEmbeddingInput(
-	entry: Pick<
-		MemoryFileEntry,
-		"absPath" | "contentText" | "mimeType" | "kind" | "size" | "dataHash"
-	>,
-): Promise<EmbeddingInput | null> {
-	if (entry.kind !== "multimodal" || !entry.contentText || !entry.mimeType) {
-		return null
-	}
-	let stat: Stats
-	try {
-		stat = await fs.stat(entry.absPath)
-	} catch (err) {
-		if (isFileMissingError(err)) {
-			return null
-		}
-		throw err
-	}
-	if (stat.size !== entry.size) {
-		return null
-	}
-	let buffer: Buffer
-	try {
-		buffer = await fs.readFile(entry.absPath)
-	} catch (err) {
-		if (isFileMissingError(err)) {
-			return null
-		}
-		throw err
-	}
-	const dataHash = crypto.createHash("sha256").update(buffer).digest("hex")
-	if (entry.dataHash && entry.dataHash !== dataHash) {
-		return null
-	}
-	return {
-		text: entry.contentText,
-		parts: [
-			{ type: "text", text: entry.contentText },
-			{
-				type: "inline-data",
-				mimeType: entry.mimeType,
-				data: buffer.toString("base64"),
-			},
-		],
-	}
-}
-
-export async function buildMultimodalChunkForIndexing(
-	entry: Pick<
-		MemoryFileEntry,
-		| "absPath"
-		| "contentText"
-		| "mimeType"
-		| "kind"
-		| "hash"
-		| "size"
-		| "dataHash"
-	>,
-): Promise<MultimodalMemoryChunk | null> {
-	const embeddingInput = await loadMultimodalEmbeddingInput(entry)
-	if (!embeddingInput) {
-		return null
-	}
-	return {
-		chunk: {
-			startLine: 1,
-			endLine: 1,
-			// W07: single chunk per multimodal file — emission index 0.
-			ordinal: 0,
-			text: entry.contentText ?? embeddingInput.text,
-			hash: entry.hash,
-			embeddingInput,
-		},
-		structuredInputBytes: estimateStructuredEmbeddingInputBytes(embeddingInput),
 	}
 }
 
