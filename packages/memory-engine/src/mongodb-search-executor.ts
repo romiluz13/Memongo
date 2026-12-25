@@ -1355,7 +1355,7 @@ export async function executeMongoSearchPlan(params: {
 		}
 	> = []
 	const allRejected: RejectedResultSummary[] = []
-	const acceptedById = new Map<string, MemorySearchResult>()
+	const acceptedById = new Map<string, RankedHit>()
 	const seenFollowUpKinds = new Set<string>()
 	// A follow-up narrows the paths; it must not turn on a lane nobody named.
 	const named: readonly string[] = namedSourcePreference(params.request) ?? []
@@ -1368,7 +1368,7 @@ export async function executeMongoSearchPlan(params: {
 	let lanesIncomplete = false
 	const accept = (result: RankedHit) => {
 		const key = searchResultIdentity(result)
-		const kept: RankedHit | undefined = acceptedById.get(key)
+		const kept = acceptedById.get(key)
 		const better = !kept || result.score > kept.score ? result : kept
 		acceptedById.set(
 			key,
@@ -1779,7 +1779,7 @@ export async function executeMongoSearchPlan(params: {
 		served: ranked.slice(0, normalized.maxResults),
 		ranked,
 		isRequested: (result: RankedHit) => result[REQUESTED_HIT] === true,
-		maxResults: normalized.maxResults,
+		maxResults: normalized.maxResults ?? ranked.length,
 	})
 	trustSummary = summarizeTrust(servedResults)
 

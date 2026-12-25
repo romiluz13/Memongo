@@ -296,10 +296,9 @@ export type V2SearchMetadata = {
 }
 
 /**
- * Ranking boosts are additive and may push otherwise bounded scores above 1.
- * Scale the whole final result set by its finite maximum instead of clamping
- * each result independently, which would collapse meaningful score gaps and
- * turn distinct top results into ties.
+ * The public contract is scores in [0, 1]. A list with a higher score is
+ * scaled by its finite maximum: clamping each result would turn distinct top
+ * results into ties.
  */
 function normalizeFinalSearchScores(
 	results: MemorySearchResult[],
@@ -1046,6 +1045,21 @@ async function searchV2WithBudget(
 			context.availablePaths,
 			context.searchOptions?.sourcePreference,
 		)
+		// The planner does not know that every search reads these lanes.
+		const read: readonly string[] = pathsToExecute
+		if (plan.skippedLanes?.some((lane) => read.includes(lane))) {
+			const skipped = plan.skippedLanes.filter((lane) => !read.includes(lane))
+			plan.reasoning = plan.reasoning
+				.split("; ")
+				.filter((reason) => !reason.startsWith("skipped empty lanes:"))
+				.concat(
+					skipped.length > 0
+						? [`skipped empty lanes: ${skipped.join(", ")}`]
+						: [],
+				)
+				.join("; ")
+			plan.skippedLanes = skipped
+		}
 		for (const skipped of plannedPaths) {
 			if (pathsToExecute.includes(skipped)) continue
 			laneOutcomes.push({
@@ -1236,8 +1250,7 @@ async function searchV2WithBudget(
 							sourceReliability: 0.95,
 							reinforcementCount: 1,
 							// P3.7 wiring: the denormalized reinforcement counter the
-							// access tracker maintains on the event document, surfaced
-							// so the post-CE access boost can modulate ranking.
+							// access tracker maintains on the event document.
 							...(typeof e.accessCount === "number"
 								? { accessCount: e.accessCount }
 								: {}),
@@ -1500,8 +1513,8 @@ async function searchV2WithBudget(
 					)
 					// Option B: parallel search on session_chunks collection (vector +
 					// text hybrid). Strictly opt-in: only benchmark ingest writes this
-					// collection, so for a real user it is empty — and the scorer
-					// boosts its lane. No query-shape heuristic may enable it.
+					// collection, so for a real user it is empty. No query-shape
+					// heuristic may enable it.
 					const sessionMode = resolveSessionEvidenceMode(
 						process.env.MEMONGO_SESSION_EVIDENCE_MODE,
 					)
@@ -2329,9 +2342,6 @@ async function searchV2WithBudget(
 		const isRequested = (result: MemorySearchResult) =>
 			requestedKeys.has(searchResultIdentityKey(result))
 
-		// Ranking boosts run after lane normalization and can compound above 1.
-		// Preserve their ordering and relative score gaps while enforcing the
-		// public searchV2 score contract for every lane.
 		const finalNormalizeStartedAt = Date.now()
 		const normalized = normalizeFinalSearchScores(
 			keepRequestedPlaces({

@@ -56,6 +56,7 @@ vi.mock("./mongodb-session-turn-recall.js", async (original) => ({
 import { searchEpisodes } from "./mongodb-episodes.js"
 import { searchEntitiesAutocomplete } from "./mongodb-graph.js"
 import { searchKB } from "./mongodb-kb-search.js"
+import { getLaneCoverage } from "./mongodb-lane-coverage.js"
 import { searchProcedures } from "./mongodb-procedures.js"
 import type { RetrievalPath } from "./mongodb-retrieval-planner.js"
 import { resetSearchAdmissionForTests } from "./mongodb-search-admission.js"
@@ -449,15 +450,10 @@ describe("searchV2: what a request asks for appears", () => {
 		scope: "agent",
 		scopeRef: "agent:agent-1",
 	}
-	const named = {
-		searchOptions: {
-			sourcePreference: ["conversation", "episodic"] as const,
-		},
-	}
 	const askEpisodes = (maxResults?: number) =>
 		search("summarize the billing work", {
 			...(maxResults ? { maxResults } : {}),
-			searchOptions: { sourcePreference: [...named.searchOptions.sourcePreference] },
+			searchOptions: { sourcePreference: ["conversation", "episodic"] },
 		})
 
 	beforeEach(() => {
@@ -644,7 +640,10 @@ describe("executeMongoSearchPlan: a hit that two passes return", () => {
 	it("keeps the higher score", async () => {
 		const good = turn("t0", 0.9)
 		const passes = [
-			[good, { ...fact("old", 0.6), state: "invalidated", validTo: new Date(0) }],
+			[
+				good,
+				{ ...fact("old", 0.6), state: "invalidated", validTo: new Date(0) },
+			],
 			[{ ...good, score: 0.5 }],
 		]
 
@@ -738,5 +737,24 @@ describe("executeMongoSearchPlan: follow-up passes", () => {
 		const passed = await followUp(["conversation", "structured", "graph"])
 
 		expect(passed[1]).toContain("graph")
+	})
+})
+
+describe("searchV2: the plan does not call a lane it reads skipped", () => {
+	it("keeps only the lanes that did not run in the skipped list", async () => {
+		const empty = { hasData: false }
+		vi.mocked(getLaneCoverage).mockResolvedValueOnce({
+			lanes: { structured: empty, procedural: empty, graph: empty },
+		} as never)
+		store({ facts: [fact("alice-employer", 0.84)] })
+
+		const { metadata } = await search("Where does Alice work", {
+			searchOptions: { sourcePreference: ["conversation"] },
+		})
+
+		expect(metadata.pathsExecuted).toContain("structured")
+		expect(metadata.plan.skippedLanes).toEqual(["graph"])
+		expect(metadata.plan.reasoning).toContain("skipped empty lanes: graph")
+		expect(metadata.plan.reasoning).not.toMatch(/structured|procedural/)
 	})
 })
