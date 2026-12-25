@@ -134,11 +134,11 @@ describe("caller stable logical request identity", () => {
 		const core = createMemongoMiddlewareCore(options)
 		await core.captureTurn({ ...identity, requestId: "logical" }, parts)
 		await core.captureTurn(
-			{ ...identity, requestId: "logical", userId: "other" },
+			{ requestId: "logical", userId: "other", scopeRef: "user:other" },
 			parts,
 		)
 		await core.captureTurn(
-			{ ...identity, requestId: "logical", scopeRef: "user:other" },
+			{ requestId: "logical", scope: "tenant", scopeRef: "tenant-a" },
 			parts,
 		)
 		await core.captureTurn({ ...identity, requestId: " logical " }, parts)

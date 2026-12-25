@@ -38,6 +38,10 @@
 		"./types/memory": {
 			"types": "./dist/types.memory.d.ts",
 			"default": "./dist/types.memory.js"
+		},
+		"./user-identity": {
+			"types": "./dist/user-identity.d.ts",
+			"default": "./dist/user-identity.js"
 		}
 	},
 	"scripts": {

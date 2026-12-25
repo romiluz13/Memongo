@@ -1,4 +1,8 @@
-import type { MemongoClient } from "@memongo/client"
+import {
+	type MemongoClient,
+	type MemongoUserId,
+	UserIdentityError,
+} from "@memongo/client"
 /**
  * Vercel AI SDK–compatible tool definitions that call the Memongo HTTP API
  * (same integration role as @supermemory/tools).
@@ -323,7 +327,92 @@ const accessSummariesSchema = z.object({
 
 export type MemongoToolSet = Record<string, Tool>
 
-export function createMemongoTools(client: MemongoClient): MemongoToolSet {
+const OWNER_FIELDS = ["agentId", "scope", "scopeRef"]
+
+type ObjectSchema = z.ZodObject<z.ZodRawShape>
+
+function eachObject(
+	schema: z.ZodTypeAny,
+	change: (object: ObjectSchema) => z.ZodTypeAny,
+): z.ZodTypeAny {
+	if (schema instanceof z.ZodObject) return change(schema)
+	const { options } = schema as z.ZodUnion<[ObjectSchema, ObjectSchema]>
+	return z.union(
+		options.map(change) as [z.ZodTypeAny, z.ZodTypeAny, ...z.ZodTypeAny[]],
+	)
+}
+
+function ownerless(object: ObjectSchema): z.ZodTypeAny {
+	const owned = OWNER_FIELDS.filter((field) => field in object.shape)
+	return object
+		.omit(Object.fromEntries(owned.map((field) => [field, true])))
+		.strict()
+}
+
+const USER_ID_REFUSED =
+	"userId is not a tool argument; pin the tools with createMemongoTools(client, { userId })"
+
+/**
+ * Refuses a `userId` before the schema would strip it. A preprocess step leaves
+ * the JSON schema sent to the model exactly as the declared one.
+ */
+function refusingUserId(declared: z.ZodTypeAny): z.ZodTypeAny {
+	return z.preprocess((input, ctx) => {
+		if ((input as { userId?: unknown } | undefined)?.userId !== undefined) {
+			ctx.addIssue({ code: "custom", message: USER_ID_REFUSED })
+		}
+		return input
+	}, declared)
+}
+
+/**
+ * A `userId` argument is refused, never dropped: dropping it would reach shared
+ * memory. A pinned model is also offered no owner to choose, and an argument it
+ * was not offered is refused. Handles are checked by the client.
+ */
+function guardOwner(tools: MemongoToolSet, pinned: boolean): MemongoToolSet {
+	return Object.fromEntries(
+		Object.entries(tools).map(([name, definition]) => {
+			const execute = definition.execute
+			if (!execute) return [name, definition]
+			const declared = definition.inputSchema as z.ZodTypeAny
+			const accepted = pinned ? eachObject(declared, ownerless) : declared
+			return [
+				name,
+				{
+					...definition,
+					inputSchema: pinned ? accepted : refusingUserId(declared),
+					execute: async (
+						input: Record<string, unknown>,
+						options: Parameters<typeof execute>[1],
+					) => {
+						if (input.userId !== undefined) {
+							throw new UserIdentityError(USER_ID_REFUSED)
+						}
+						// Unpinned, an input the schema rejects is passed on as before.
+						const parsed = accepted.safeParse(input)
+						if (pinned && !parsed.success) throw parsed.error
+						return execute(parsed.success ? parsed.data : input, options)
+					},
+				} as Tool,
+			]
+		}),
+	)
+}
+
+/**
+ * `userId` pins the tools to one user's memory, as does a client that is
+ * already pinned. A missing or blank id throws; it is never an unpinned set.
+ */
+export function createMemongoTools(
+	client: MemongoClient,
+	options?: { userId: MemongoUserId },
+): MemongoToolSet {
+	const bound = options ? client.withUser(options.userId) : client
+	return guardOwner(memoryTools(bound), bound.userId !== undefined)
+}
+
+function memoryTools(client: MemongoClient): MemongoToolSet {
 	return {
 		memongo_search: tool({
 			description: "Search Memongo memory (MongoDB-backed hybrid retrieval).",
