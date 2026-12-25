@@ -1300,6 +1300,8 @@ export type StatefulMongoFake = {
  */
 export function createStatefulMongoFake(params?: {
 	prefix?: string
+	/** Restore every collection when a transaction body throws, as an abort does. */
+	rollback?: boolean
 }): StatefulMongoFake {
 	const prefix = params?.prefix ?? "test_"
 	const failures: InjectedFailure[] = []
@@ -1348,7 +1350,21 @@ export function createStatefulMongoFake(params?: {
 	// single-threaded, so the fence's meta-gate checks are what matter.
 	const fenceSession = {
 		inTransaction: () => false,
-		withTransaction: async (fn: () => Promise<unknown>) => fn(),
+		withTransaction: async (fn: () => Promise<unknown>) => {
+			if (!params?.rollback) return fn()
+			const before = [...collections.values()].map(
+				(collection) =>
+					[collection, deepClone(collection.docs) as Document[]] as const,
+			)
+			try {
+				return await fn()
+			} catch (err) {
+				for (const [collection, docs] of before) {
+					collection.docs.splice(0, collection.docs.length, ...docs)
+				}
+				throw err
+			}
+		},
 		endSession: async () => {},
 	}
 	const db = {

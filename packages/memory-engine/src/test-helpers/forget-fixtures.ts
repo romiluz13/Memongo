@@ -65,7 +65,48 @@ export async function seedMessages(
 }
 
 export function forgetFake(): StatefulMongoFake {
-	return createStatefulMongoFake({ prefix: PREFIX })
+	return createStatefulMongoFake({ prefix: PREFIX, rollback: true })
+}
+
+const WRITES = [
+	"insertOne",
+	"insertMany",
+	"updateOne",
+	"updateMany",
+	"bulkWrite",
+	"findOneAndUpdate",
+	"deleteOne",
+	"deleteMany",
+] as const
+
+/**
+ * Every write that reached a collection without a session, and so would
+ * survive an abort of the caller's transaction.
+ */
+export function watchSessionlessWrites(fake: StatefulMongoFake): string[] {
+	const sessionless: string[] = []
+	const collection = fake.db.collection.bind(fake.db)
+	const watched = new WeakSet<object>()
+	Object.assign(fake.db, {
+		collection: (name: string) => {
+			const target = collection(name) as unknown as Record<
+				string,
+				(...args: unknown[]) => unknown
+			>
+			if (watched.has(target)) return target
+			watched.add(target)
+			for (const method of WRITES) {
+				const original = target[method].bind(target)
+				target[method] = (...args: unknown[]) => {
+					const last = args.at(-1) as { session?: unknown } | undefined
+					if (!last?.session) sessionless.push(`${name}.${method}`)
+					return original(...args)
+				}
+			}
+			return target
+		},
+	})
+	return sessionless
 }
 
 export const CODE = "My locker code is 4411."

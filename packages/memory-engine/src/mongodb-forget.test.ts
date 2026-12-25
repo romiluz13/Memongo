@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest"
-import { forgetMemories, type ForgetPreview } from "./mongodb-forget.js"
+import {
+	forgetMemories,
+	type ForgetPreview,
+	type ForgetReceipt,
+} from "./mongodb-forget.js"
 import {
 	admit,
 	AGENT,
@@ -11,6 +15,7 @@ import {
 	seedMessages,
 	seedSecret,
 	snapshot,
+	watchSessionlessWrites,
 } from "./test-helpers/forget-fixtures.js"
 import type { StatefulMongoFake } from "./test-helpers/stateful-mongo-fake.js"
 
@@ -107,5 +112,119 @@ describe("forget without a token", () => {
 
 		expect(result.items).toEqual([])
 		expect(result.missing).toEqual(["structured:fact:theirs"])
+	})
+})
+
+async function confirm(fake: StatefulMongoFake, ids: string[], token: string) {
+	return (await forgetMemories({
+		db: fake.db,
+		prefix: PREFIX,
+		agentId: AGENT,
+		...PARTITION,
+		ids,
+		token,
+		admission: await admit(fake),
+	})) as ForgetReceipt
+}
+
+const CHOSEN = ["events/m1", "structured:fact:locker", "procedure:open-locker"]
+
+async function previewed() {
+	const fake = forgetFake()
+	await seedSecret(fake)
+	const { token } = await preview(fake, ["structured:fact:locker"])
+	return { fake, token }
+}
+
+describe("forget with the preview's token", () => {
+	it("deletes exactly the confirmed items and reports what stays", async () => {
+		const { fake, token } = await previewed()
+
+		const receipt = await confirm(fake, CHOSEN, token)
+
+		expect(receipt.forgotten.sort()).toEqual([
+			"episode:e1",
+			"events/m1",
+			"procedure:open-locker",
+			"quarantine:q1",
+			"structured:fact:locker",
+		])
+		expect(ids(receipt.related)).toEqual([
+			"events/m2",
+			"structured:fact:gym-bag",
+			"structured:fact:routine",
+		])
+		expect(fake.all("events").map((row) => row.eventId)).toEqual(["m2", "m3"])
+		expect(fake.all("chunks").map((row) => row.path)).toEqual([
+			"events/m2",
+			"events/m3",
+		])
+		expect(
+			fake.all("structured_mem").map((row) => [row.key, row.sourceEventIds]),
+		).toEqual([
+			["gym-bag", []],
+			["routine", ["m3"]],
+		])
+		expect(fake.all("procedures")).toEqual([])
+		expect(fake.all("memory_quarantine")).toEqual([])
+		expect(fake.all("episodes")).toEqual([])
+	})
+
+	it("writes only inside its transaction", async () => {
+		const { fake, token } = await previewed()
+		const sessionless = watchSessionlessWrites(fake)
+
+		await confirm(fake, CHOSEN, token)
+
+		// The admission token is read before the transaction, from the gate in meta.
+		expect(
+			sessionless.filter((write) => !write.startsWith("test_meta.")),
+		).toEqual([])
+	})
+
+	it("leaves every row as it was when a delete fails midway", async () => {
+		const { fake, token } = await previewed()
+		const before = snapshot(fake)
+		fake.injectFailure({
+			collection: "memory_mutations",
+			method: "insertOne",
+			error: new Error("disk full"),
+		})
+
+		await expect(confirm(fake, CHOSEN, token)).rejects.toThrow("disk full")
+
+		expect(snapshot(fake)).toEqual(before)
+	})
+
+	it("fails as stale when a previewed item changed", async () => {
+		const { fake, token } = await previewed()
+		await fake
+			.collection("structured_mem")
+			.updateOne({ key: "locker" }, { $set: { revision: 2 } })
+		const before = snapshot(fake)
+
+		await expect(confirm(fake, CHOSEN, token)).rejects.toMatchObject({
+			name: "ForgetStaleError",
+		})
+
+		expect(snapshot(fake)).toEqual(before)
+	})
+
+	it("fails as stale for an id the preview never showed", async () => {
+		const { fake, token } = await previewed()
+
+		await expect(
+			confirm(fake, [...CHOSEN, "events/m3"], token),
+		).rejects.toMatchObject({ name: "ForgetStaleError" })
+	})
+
+	it("succeeds again on a retry and calls the ids missing", async () => {
+		const { fake, token } = await previewed()
+		await confirm(fake, CHOSEN, token)
+
+		const retry = await confirm(fake, CHOSEN, token)
+
+		expect(retry.forgotten).toEqual([])
+		expect(retry.missing.sort()).toEqual([...CHOSEN].sort())
 	})
 })
