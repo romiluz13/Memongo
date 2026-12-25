@@ -66,7 +66,10 @@ const prefix = `${"alpha ".repeat(333)}al`
 const longQuery = `${prefix} yesterday TAILMARK`
 const context = {
 	availablePaths: new Set<"raw-window">(["raw-window"]),
-	searchOptions: { capabilities: HEALTHY_TEST_CAPABILITIES },
+	searchOptions: {
+		capabilities: HEALTHY_TEST_CAPABILITIES,
+		conversationEvidenceMode: "disabled" as const,
+	},
 }
 
 describe("shared-budget search input bounds", () => {
@@ -168,6 +171,7 @@ describe("shared-budget search input bounds", () => {
 			availablePaths: new Set(["structured", "hybrid"]),
 			searchOptions: {
 				capabilities: HEALTHY_TEST_CAPABILITIES,
+				conversationEvidenceMode: "disabled",
 				queryRewriteConfig: {
 					enabled: true,
 					method: "synonym-expansion",

@@ -234,16 +234,6 @@ describe("conversation-evidence rows (#101 L11-L15)", () => {
 			onTierOutcome: (row) => rows.push(row),
 		})
 
-	it("L11: a non-evidence query is a query-shape row", async () => {
-		const { db, aggregate } = database()
-		const rows: SearchTierOutcome[] = []
-		expect(await evidence("what is my favorite color", db, rows)).toEqual([])
-		expect(rows).toEqual([
-			{ stage: "plan", outcome: "not-applicable", reason: "query-shape" },
-		])
-		expect(aggregate).not.toHaveBeenCalled()
-	})
-
 	it("L12: no search capability is capability-absent and no longer throws in strict mode", async () => {
 		vi.stubEnv("MEMONGO_BENCHMARK_STRICT", "true")
 		const { db, aggregate } = database()

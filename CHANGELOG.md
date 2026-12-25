@@ -11,6 +11,12 @@ All notable changes to Memongo will be documented in this file.
   run goes on.
 - Fix raw MongoDB error text reaching consolidation run records and logs when a
   graph write failed inside a transaction.
+- Search runs the conversation-evidence lane for every question, not only for
+  questions whose wording matched a list ("did I", "how many", "last week"). For
+  a question that does not match, its hits are ranked together with the other
+  lanes. Such a search now costs one more aggregation and one more query
+  embedding. `MEMONGO_CONVERSATION_EVIDENCE_MODE=serial` keeps the old rule and
+  `disabled` turns the lane off.
 - Search returns results in the order of their scores. The step that kept at
   most three turns of a session in the first ten results of a conversation
   question (one for "how many" and similar questions), and moved the others
