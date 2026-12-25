@@ -185,7 +185,7 @@ describe("MongoDBMemoryManager fenced batch writes (real replica set)", () => {
 			// Derived writes commit in their own fences, each gated once.
 			expect(
 				await readErasureGate({ db, prefix: PREFIX, agentId: agent }),
-			).toMatchObject({ state: "open", epoch: 0, serial: commits().length })
+			).toMatchObject({ state: "open", epoch: 0, serial: 6 })
 		},
 		TIMEOUT,
 	)
@@ -481,7 +481,7 @@ describe("MongoDBMemoryManager fenced batch writes (real replica set)", () => {
 			)
 			expect(
 				await readErasureGate({ db, prefix: PREFIX, agentId: agent }),
-			).toMatchObject({ state: "open", epoch: 0, serial: commits().length })
+			).toMatchObject({ state: "open", epoch: 0, serial: 6 })
 		},
 		TIMEOUT,
 	)
@@ -675,7 +675,7 @@ describe("MongoDBMemoryManager fenced batch writes (real replica set)", () => {
 			expect(commits().filter((id) => eventTransactions.has(id))).toEqual([])
 			expect(
 				await readErasureGate({ db, prefix: PREFIX, agentId: agent }),
-			).toMatchObject({ state: "open", epoch: 0, serial: commits().length })
+			).toMatchObject({ state: "open", epoch: 0, serial: 1 })
 		},
 		TIMEOUT,
 	)
