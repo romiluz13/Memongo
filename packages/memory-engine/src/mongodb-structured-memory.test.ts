@@ -24,6 +24,7 @@ function createMockStructuredCol(): Collection {
 		})),
 		insertOne: vi.fn(async () => ({ acknowledged: true, insertedId: "rev-1" })),
 		deleteMany: vi.fn(async () => ({ deletedCount: 0 })),
+		updateMany: vi.fn(async () => ({ modifiedCount: 0 })),
 		aggregate: vi.fn(() => ({
 			toArray: vi.fn(async () => []),
 		})),

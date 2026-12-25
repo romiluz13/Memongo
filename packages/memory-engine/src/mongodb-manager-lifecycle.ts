@@ -97,6 +97,8 @@ export class MongoDBManagerLifecycleOps {
 	): Promise<{
 		upserted: boolean
 		id: string
+		/** True when the value went to history and the current value stayed. */
+		historyOnly?: boolean
 		/** C-008: true when the entry was quarantined instead of written. */
 		quarantined?: boolean
 		/** C-008: matched INJECTION_PATTERNS ids, present iff quarantined. */
