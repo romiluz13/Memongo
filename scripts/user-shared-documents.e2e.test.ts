@@ -70,11 +70,13 @@ const HANDBOOK = "cobaltheron"
 const COPIED = "saffronwren"
 const NOTES = { alice: "ivoryfinch", bob: "ivoryotter" } as const
 const OTHER_DOC = "onyxbadger"
+const FORGOTTEN = "rubyfinch"
 
 const QUERY = "What is my release checklist codeword, owner and procedure?"
 const WAIT = { timeout: 300_000, interval: 3_000 }
 
 type Item = {
+	path?: string
 	snippet?: string
 	summary?: string
 	scopeRef?: string
@@ -478,5 +480,49 @@ describe.skipIf(missing.length > 0)(
 				sent.mockRestore()
 			}
 		})
+
+		it("forgets a user's message and nothing of the other user's", async () => {
+			const alice = client(OWN_ONLY_KEYS.alice, "alice")
+			const bob = client(OWN_ONLY_KEYS.bob, "bob")
+			await alice.writeEvent({
+				role: "user",
+				body: `My release checklist locker code is ${FORGOTTEN}.`,
+				sessionId: "session-alice",
+				searchBarrier: {},
+			})
+			let id = ""
+			await vi.waitFor(async () => {
+				const { items } = await ask(alice, "search")
+				id = holding(items, FORGOTTEN)[0]?.path ?? ""
+				expect(id).toMatch(/^events\//)
+			}, WAIT)
+
+			expect(await bob.forget({ ids: [id] })).toMatchObject({
+				kind: "preview",
+				items: [],
+				missing: [id],
+			})
+			const preview = await alice.forget({ ids: [id] })
+			if (preview.kind !== "preview") throw new Error("expected a preview")
+			expect(preview.items.map((item) => item.id)).toContain(id)
+			expect(JSON.stringify(preview.items)).toContain(FORGOTTEN)
+			await expect(
+				alice.forget({ ids: [id], token: "stale" }),
+			).rejects.toMatchObject({ status: 409 })
+			expect((await ask(alice, "search")).answer).toContain(FORGOTTEN)
+
+			expect(
+				await alice.forget({ ids: [id], token: preview.token }),
+			).toMatchObject({ kind: "forgotten", forgotten: [id] })
+
+			for (const route of DOCUMENT_ROUTES) {
+				expect((await ask(alice, route)).answer).not.toContain(FORGOTTEN)
+			}
+			const { answer } = await ask(bob, "search")
+			for (const word of Object.values(OWN.bob)) {
+				expect(answer).toContain(word)
+			}
+			expect((await ask(bob, "searchKB")).answer).toContain(NOTES.bob)
+		}, 600_000)
 	},
 )

@@ -39,6 +39,16 @@ The model is offered no `agentId`, `scope` or `scopeRef`, and a call that names 
 
 Without a pin the model chooses the owner arguments, and a `userId` argument is refused. Other arguments it invents are dropped.
 
+## Forget and retract
+
+`memongo_retract` marks memories as no longer true and keeps their history. `memongo_forget` deletes them for good and exists only when you ask for it:
+
+```ts
+const tools = createMemongoTools(client, { userId: "dana", allowForget: true })
+```
+
+The first `memongo_forget` call returns a preview and deletes nothing; the second sends its token. One model can make both calls, so the preview does not protect you from the model: turn it on only where a model may delete. Pinned tools reach only that user's memory. A write returns the bare event id: put `events/` in front of it. Documents, `conversation:` locators, graph ids and memory files are refused. A fact can come back while its message stays. Backups and files on disk are not touched.
+
 ## Middleware behavior
 
 `withMemongo` (Vercel AI SDK) and `createOpenAIMiddleware` (OpenAI SDK) fetch context from the API for each model call. They do not reuse earlier rendered responses, so each call reaches the server's current authorization and retrieval checks. Turn capture sends conversation events with idempotency keys. The `_clearCache` export from `@memongo/tools/vercel` remains a callable no-op for compatibility.

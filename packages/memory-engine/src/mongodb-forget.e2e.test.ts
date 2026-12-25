@@ -313,6 +313,105 @@ describe("forget on a real replica set", () => {
 	}, 600_000)
 })
 
+describe("a corrected fact on a real replica set", () => {
+	const agentId = "forget-history"
+	let db: Db
+
+	beforeAll(async () => {
+		db = disposableDb()
+		await ensureCollections(db, PREFIX)
+		await ensureSchemaValidation(db, PREFIX)
+		await ensureStandardIndexes(db, PREFIX)
+	})
+
+	/** A message with its chunk, and the fact "pin" as that message set it. */
+	const say = async (eventId: string, token: string, day: number) => {
+		await writeEvent({
+			db,
+			prefix: PREFIX,
+			event: {
+				eventId,
+				agentId,
+				role: "user",
+				body: `My pin is ${token}.`,
+				...PARTITION,
+				sessionId: eventId,
+			},
+		})
+		const event = await db
+			.collection(`${PREFIX}events`)
+			.findOne({ eventId }, { projection: { _id: 0 } })
+		await withFencedWrite({
+			db,
+			prefix: PREFIX,
+			token: await captureAdmissionToken({ db, prefix: PREFIX, agentId }),
+			fn: (session) =>
+				projectEventChunk({
+					db,
+					prefix: PREFIX,
+					event: event as unknown as CanonicalEvent,
+					session,
+					recordRun: false,
+				}),
+		})
+		await writeStructuredMemory({
+			db,
+			prefix: PREFIX,
+			entry: {
+				type: "fact",
+				key: "pin",
+				value: `Pin is ${token}`,
+				agentId,
+				...PARTITION,
+				sourceEventIds: [eventId],
+				validFrom: new Date(Date.UTC(2026, 0, day)),
+			},
+			embeddingMode: "automated",
+			client,
+		})
+	}
+
+	const forgetMessage = async (eventId: string) => {
+		const preview = (await forget(db, agentId, {
+			ids: [`events/${eventId}`],
+		})) as ForgetPreview
+		return forget(db, agentId, {
+			ids: preview.items.map((item) => item.id),
+			token: preview.token,
+		})
+	}
+
+	it("leaves no older value after either of two forgets", async () => {
+		const [one, two, three] = [1, 2, 3].map(
+			() => `tk${randomBytes(6).toString("hex")}`,
+		)
+		await say("p1", one, 1)
+		await say("p2", two, 2)
+		await say("p3", three, 3)
+
+		await forgetMessage("p1")
+		expect(await collectionsHolding(db, one)).toEqual([])
+		expect((await collectionsHolding(db, two)).sort()).toEqual([
+			`${PREFIX}chunks`,
+			`${PREFIX}events`,
+		])
+
+		await forgetMessage("p3")
+		expect(await collectionsHolding(db, three)).toEqual([])
+	})
+
+	it("leaves no audit row of a fact that expired", async () => {
+		const token = `tk${randomBytes(6).toString("hex")}`
+		await say("x1", token, 4)
+		// What the TTL index does.
+		await db.collection(`${PREFIX}structured_mem`).deleteMany({ agentId })
+
+		await forgetMessage("x1")
+
+		expect(await collectionsHolding(db, token)).toEqual([])
+	})
+})
+
 type Secret = {
 	token: string
 	kind: "message" | "fact" | "corrected" | "quarantined"

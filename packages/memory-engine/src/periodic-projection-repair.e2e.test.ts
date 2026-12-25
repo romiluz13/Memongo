@@ -6,11 +6,7 @@ import { MongoDBManagerSyncOps } from "./mongodb-manager-sync.js"
 import { MongoDBManagerJobsOps } from "./mongodb-manager-jobs.js"
 import { MongoDBManagerWriteOps } from "./mongodb-manager-write.js"
 import type { MongoDBManagerHost } from "./mongodb-manager-host.js"
-import {
-	getPendingExtractionEvents,
-	writeEvent,
-	writeEventsBatch,
-} from "./mongodb-events.js"
+import { writeEvent, writeEventsBatch } from "./mongodb-events.js"
 import { ensureCollections } from "./mongodb-schema.js"
 import { deleteAllForAgent } from "./mongodb-erasure.js"
 import {
@@ -137,62 +133,6 @@ afterAll(async () => {
 		await other.close()
 		await client.close()
 	}
-})
-it("manual worker tick repairs failed durable projection after real job release cleared its outbox marker", async () => {
-	const e = entry(),
-		original = Collection.prototype.updateOne
-	let hit = false
-	const fault = vi
-		.spyOn(Collection.prototype, "updateOne")
-		.mockImplementation(async function (
-			this: Collection,
-			filter,
-			update,
-			options,
-		) {
-			if (!hit && this.collectionName === `${prefix}chunks`) {
-				hit = true
-				throw new Error("owned inline projection failure")
-			}
-			return Reflect.apply(original, this, [filter, update, options])
-		})
-	const receipt = await e.writes.writeConversationEvent({
-		role: "user",
-		body: "Remember the durable event",
-		scope: "agent",
-	})
-	fault.mockRestore()
-	expect(hit).toBe(true)
-	expect(receipt.eventId).toBeTypeOf("string")
-	const before = await rows(e)
-	expect(before.chunks).toEqual([])
-	expect(before.events).toHaveLength(1)
-	expect(before.events[0]).not.toHaveProperty("projectedAt")
-	expect(before.events[0]).not.toHaveProperty("extractionJobPendingAt")
-	expect(
-		await getPendingExtractionEvents({ db, prefix, agentId: e.agentId }),
-	).toEqual([])
-	expect(
-		await db.collection(`${prefix}memory_jobs`).findOne({ agentId: e.agentId }),
-	).toMatchObject({ status: "pending" })
-	expect(before.runs).toEqual([
-		expect.objectContaining({ status: "failed", itemsProjected: 0 }),
-	])
-	await e.jobs.drainMemoryJobQueue({
-		admission: await captureAdmissionToken({ db, prefix, agentId: e.agentId }),
-	})
-	const after = await rows(e)
-	expect(after.chunks).toHaveLength(1)
-	expect(after.events[0].projectedAt).toBeInstanceOf(Date)
-	expect(e.host.chunkCount).toBe(1)
-	evidence("durable-recovery", {
-		eventId: receipt.eventId,
-		before,
-		after,
-		chunkCount: e.host.chunkCount,
-		jobExecutionNative: false,
-		timerExecuted: false,
-	})
 })
 it("manual worker ticks process one 500-event batch then the remaining event", async () => {
 	const e = entry()

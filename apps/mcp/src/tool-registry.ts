@@ -15,12 +15,22 @@ export type McpToolInputSchema = {
 	required?: readonly string[]
 }
 
+export type McpToolAnnotations = {
+	readOnlyHint?: boolean
+	destructiveHint?: boolean
+	idempotentHint?: boolean
+	openWorldHint?: boolean
+}
+
 export type McpToolDefinition = {
 	name: string
 	description: string
 	inputSchema: McpToolInputSchema
 	category: McpToolCategory
 	canonical?: string
+	annotations?: McpToolAnnotations
+	/** Offered only when this variable is switched on, whatever the category. */
+	switchedBy?: "MEMONGO_MCP_ALLOW_FORGET"
 }
 
 /** Tool shape served over the wire (category is server-internal metadata). */
@@ -28,6 +38,7 @@ export type McpWireTool = {
 	name: string
 	description: string
 	inputSchema: McpToolInputSchema
+	annotations?: McpToolAnnotations
 }
 
 export const toolCatalog: readonly McpToolDefinition[] = [
@@ -50,6 +61,7 @@ export type McpToolFlags = {
 export type McpToolEnv = {
 	MEMONGO_MCP_ADMIN?: string | undefined
 	MEMONGO_MCP_ALIASES?: string | undefined
+	MEMONGO_MCP_ALLOW_FORGET?: string | undefined
 }
 
 export function parseMcpToolFlags(env: McpToolEnv): McpToolFlags {
@@ -69,6 +81,7 @@ export function selectEnabledTools(env: McpToolEnv): McpToolDefinition[] {
 	const flags = parseMcpToolFlags(env)
 	return toolCatalog.filter(
 		(tool) =>
+			(!tool.switchedBy || parseBoolEnv(env[tool.switchedBy])) &&
 			(tool.category !== "alias" || flags.aliases) &&
 			(!requiresAdmin(tool) || flags.admin),
 	)
@@ -79,5 +92,6 @@ export function toWireTool(definition: McpToolDefinition): McpWireTool {
 		name: definition.name,
 		description: definition.description,
 		inputSchema: definition.inputSchema,
+		...(definition.annotations ? { annotations: definition.annotations } : {}),
 	}
 }

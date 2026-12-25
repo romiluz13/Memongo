@@ -214,7 +214,10 @@ describe("forget with the preview's token", () => {
 
 		await expect(
 			confirm(fake, [...CHOSEN, "events/m3"], token),
-		).rejects.toMatchObject({ name: "ForgetStaleError" })
+		).rejects.toMatchObject({
+			name: "ForgetStaleError",
+			ids: ["events/m3", "structured:fact:routine"],
+		})
 	})
 
 	it("succeeds again on a retry and calls the ids missing", async () => {

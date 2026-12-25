@@ -11,10 +11,6 @@
 //     memory-job worker start+wake (facade scheduling queues)
 import { createHash } from "node:crypto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import {
-	getBestEffortFailureCounts,
-	resetBestEffortFailureCounts,
-} from "./best-effort.js"
 import { forgetMemories, type ForgetPreview } from "./mongodb-forget.js"
 import { MongoDBMemoryManager } from "./mongodb-manager.js"
 import { isIdempotencyConflictError } from "./mongodb-events.js"
@@ -91,7 +87,7 @@ describe("writeConversationEvent — collection state", () => {
 		manager = buildStatefulManager(fake)
 	})
 
-	it("persists the canonical event, projects the chunk, stages+releases the extraction job, and aggregates lane coverage", async () => {
+	it("persists the canonical event, projects the chunk, queues the extraction job, and aggregates lane coverage", async () => {
 		const receipt = await manager.writeConversationEvent({
 			role: "user",
 			body: "remember: the release train ships on Tuesdays",
@@ -339,124 +335,6 @@ describe("writeConversationEventsBatch — collection state", () => {
 			expect(receipts[0].code).toBe("IDEMPOTENCY_CONFLICT")
 		}
 		expect(fake.all("events")).toHaveLength(1)
-	})
-})
-
-describe("P0.1 regression — post-persist failure does not produce a client-visible duplicate", () => {
-	it("a chunk-projection failure after the event insert degrades to a diagnostic — the write is acknowledged and a same-key retry still replays (W08)", async () => {
-		const fake = createStatefulMongoFake({ prefix: PREFIX })
-		const manager = buildStatefulManager(fake)
-
-		// Fail exactly the chunk projection (chunks.updateOne) — AFTER the
-		// event insert has committed. Non-transient, so no retry masks it.
-		fake.injectFailure({
-			collection: "chunks",
-			method: "updateOne",
-			error: new Error("injected chunk projection failure"),
-		})
-
-		const input = {
-			role: "user" as const,
-			body: "durable but unprojected",
-			sessionId: "s-p01",
-			idempotencyKey: "key-p01",
-		}
-		// W08: the event (and its staged job) is durable; the failed
-		// projection must not reject it. The receipt acknowledges the write
-		// with chunkCreated:false and a warning is logged — the projection
-		// repair pass owns recovery.
-		const result = await manager.writeConversationEvent(input)
-		expect(result).toEqual({
-			eventId: expect.any(String),
-			chunkCreated: false,
-		})
-
-		// The event is durable. The degraded projection no longer aborts the
-		// release: the staged job is released and the outbox marker cleared,
-		// so durable extraction recovers entities while the projection
-		// repair pass re-projects the chunk.
-		const eventsAfterFailure = fake.all("events")
-		expect(eventsAfterFailure).toHaveLength(1)
-		const durableEvent = eventsAfterFailure[0]
-		expect(durableEvent.idempotencyKey).toBe("key-p01")
-		expect(durableEvent.extractionJobPendingAt).toBeUndefined()
-		expect(durableEvent.projectedAt).toBeUndefined()
-		expect(fake.all("chunks")).toHaveLength(0)
-		const stagedJobs = fake.all("memory_jobs")
-		expect(stagedJobs).toHaveLength(1)
-		expect(stagedJobs[0].status).toBe("pending")
-		expect(stagedJobs[0].stagedAt).toBeUndefined()
-
-		// Even if a client retries with the SAME idempotency key (Stripe
-		// model), the replay observes the original receipt — no duplicate.
-		const retry = await manager.writeConversationEvent(input)
-		expect(retry.eventId).toBe(durableEvent.eventId)
-		expect(retry.chunkCreated).toBe(false)
-		expect(fake.all("events")).toHaveLength(1)
-		// Replay does not re-project; the projection repair pass owns recovery.
-		expect(fake.all("chunks")).toHaveLength(0)
-	})
-})
-
-describe("M2 T11: a failed chunk projection is recorded, never reported as healthy", () => {
-	it("leaves a failed chunks projection run beside the durable event, and none when projection succeeds", async () => {
-		const failing = createStatefulMongoFake({ prefix: PREFIX })
-		const failingManager = buildStatefulManager(failing)
-		failing.injectFailure({
-			collection: "chunks",
-			method: "updateOne",
-			error: new Error("injected chunk projection failure"),
-		})
-
-		await failingManager.writeConversationEvent({
-			role: "user",
-			body: "durable but unprojected",
-			sessionId: "s-t11-failed",
-		})
-
-		const failedRuns = failing
-			.all("projection_runs")
-			.filter((run) => run.projectionType === "chunks")
-		expect(failing.all("events")).toHaveLength(1)
-		expect(failedRuns).toHaveLength(1)
-		expect(failedRuns[0]).toMatchObject({ status: "failed", itemsProjected: 0 })
-
-		const healthy = createStatefulMongoFake({ prefix: PREFIX })
-		const healthyManager = buildStatefulManager(healthy)
-
-		await healthyManager.writeConversationEvent({
-			role: "user",
-			body: "durable and projected",
-			sessionId: "s-t11-healthy",
-		})
-
-		const healthyRuns = healthy
-			.all("projection_runs")
-			.filter((run) => run.projectionType === "chunks")
-		expect(healthyRuns.some((run) => run.status === "failed")).toBe(false)
-	})
-
-	it("counts a projection-run row that cannot be written, and still acknowledges the durable event", async () => {
-		resetBestEffortFailureCounts()
-		const fake = createStatefulMongoFake({ prefix: PREFIX })
-		const manager = buildStatefulManager(fake)
-		fake.injectFailure({
-			collection: "projection_runs",
-			method: "insertOne",
-			error: new Error("injected run-record failure"),
-		})
-
-		const receipt = await manager.writeConversationEvent({
-			role: "user",
-			body: "durable, run record lost",
-			sessionId: "s-t11-run-record",
-		})
-
-		expect(receipt.chunkCreated).toBe(true)
-		expect(fake.all("events")).toHaveLength(1)
-		expect(getBestEffortFailureCounts()).toEqual({
-			"projection-run-record": 1,
-		})
 	})
 })
 

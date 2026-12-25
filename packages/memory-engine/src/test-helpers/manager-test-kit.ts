@@ -511,7 +511,6 @@ export function memoryJobsModuleMock() {
 		getMemoryJob: vi.fn(),
 		listMemoryJobs: vi.fn(),
 		releaseStagedMemoryJob: vi.fn().mockResolvedValue(true),
-		releaseStagedMemoryJobsBatch: vi.fn().mockResolvedValue(0),
 		renewMemoryJobLease: vi.fn(),
 		retryFailedMemoryJob: vi.fn(),
 		updateMemoryJob: vi.fn(),

@@ -3,6 +3,7 @@ import type { RetractReceipt } from "./mongodb-retract.js"
 import { settledFailureMeta } from "./query-diagnostics.js"
 import { randomUUID } from "node:crypto"
 import { hydrateActiveSlate } from "./mongodb-active-slate.js"
+import { resolveDefaultScope } from "./backend-config.js"
 import { consolidateMemory } from "./mongodb-consolidator.js"
 import { resolveConsolidationMaxEvents } from "./mongodb-consolidation-options.js"
 import { buildContextBundle as composeContextBundle } from "./mongodb-context-bundle.js"
@@ -45,7 +46,11 @@ import {
 	isEventsVectorBitemporalPrefilterReady,
 } from "./mongodb-schema.js"
 import { INDEX_AUTOEMBED_MODEL } from "./mongodb-schema-search-definitions.js"
-import { resolveScopeRef } from "./mongodb-scope.js"
+import {
+	resolveScopeIdentity,
+	resolveScopeRef,
+	type ScopeIdentity,
+} from "./mongodb-scope.js"
 import {
 	annotateUncertainCommit,
 	assertSearchBarrierTargets,
@@ -338,13 +343,47 @@ export class MongoDBManagerLifecycleOps {
 		})
 	}
 
+	/** Resolves an unnamed scope and its ref as a write that names none does. */
+	private ownerOfIds(params: {
+		scope?: MemoryScope
+		scopeRef?: string
+	}): ScopeIdentity {
+		const scope =
+			params.scope ??
+			resolveDefaultScope({
+				value: process.env.MEMONGO_DEFAULT_SCOPE,
+				applyTo: "write",
+			})
+		const scopeRef = params.scopeRef?.trim()
+		// These refs come from a session, user or tenant, which ids do not name.
+		if (
+			!scopeRef &&
+			(scope === "session" || scope === "user" || scope === "tenant")
+		) {
+			const error = new Error(
+				params.scope
+					? `scopeRef is required for scope ${scope}`
+					: `scopeRef is required: the default scope is ${scope} (MEMONGO_DEFAULT_SCOPE)`,
+			)
+			error.name = "ScopeRefMissingError"
+			throw error
+		}
+		return resolveScopeIdentity({
+			scope,
+			scopeRef,
+			agentId: this.host.agentId,
+			workspaceDir: this.host.workspaceDir,
+		})
+	}
+
 	/** Without a token a preview; with its token, deletion. */
 	async forget(params: {
-		scope: MemoryScope
+		scope?: MemoryScope
 		scopeRef?: string
 		ids: string[]
 		token?: string
 	}): Promise<ForgetPreview | ForgetReceipt> {
+		const owner = this.ownerOfIds(params)
 		const admission = await captureAdmissionToken({
 			db: this.host.db,
 			prefix: this.host.prefix,
@@ -353,6 +392,7 @@ export class MongoDBManagerLifecycleOps {
 		const { forgetMemories } = await import("./mongodb-forget.js")
 		return forgetMemories({
 			...params,
+			...owner,
 			db: this.host.db,
 			prefix: this.host.prefix,
 			agentId: this.host.agentId,
@@ -361,10 +401,11 @@ export class MongoDBManagerLifecycleOps {
 	}
 
 	async retract(params: {
-		scope: MemoryScope
+		scope?: MemoryScope
 		scopeRef?: string
 		ids: string[]
 	}): Promise<RetractReceipt> {
+		const owner = this.ownerOfIds(params)
 		const admission = await captureAdmissionToken({
 			db: this.host.db,
 			prefix: this.host.prefix,
@@ -373,6 +414,7 @@ export class MongoDBManagerLifecycleOps {
 		const { retractMemories } = await import("./mongodb-retract.js")
 		return retractMemories({
 			...params,
+			...owner,
 			db: this.host.db,
 			prefix: this.host.prefix,
 			agentId: this.host.agentId,

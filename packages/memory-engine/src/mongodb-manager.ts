@@ -1224,7 +1224,7 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 	 * preview's token, deletes the passed ids and their copies.
 	 */
 	async forget(params: {
-		scope: MemoryScope
+		scope?: MemoryScope
 		scopeRef?: string
 		ids: string[]
 		token?: string
@@ -1234,7 +1234,7 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 
 	/** The ids stop being true; their history stays. */
 	async retract(params: {
-		scope: MemoryScope
+		scope?: MemoryScope
 		scopeRef?: string
 		ids: string[]
 	}): Promise<RetractReceipt> {

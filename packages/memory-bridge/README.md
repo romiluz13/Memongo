@@ -31,6 +31,10 @@ const { results, outcomes, degradation } = await memongoBridgeSearch({
 
 `memongoBridgeGetState()` omits a section whose read failed and lists it in `failures` (`{ section, reason }`) with `partial: true`; it rejects only when every section failed.
 
+## Forget and retract
+
+`memongoBridgeRetract({ ids, scope, scopeRef, agentId })` marks messages, facts and procedures as no longer true. `memongoBridgeForget` takes the same plus `token`: without it nothing is deleted and the answer is a preview, with the preview's token the ids are deleted for good. Without a scope both use `MEMONGO_DEFAULT_SCOPE`, else `agent`, and derive the ref as a write does; user, session and tenant scope throw `ScopeRefMissingError` without `scopeRef`. A stale token throws `ForgetStaleError`, whose `ids` are the ones to preview again. A write returns the bare event id: put `events/` in front of it. `conversation:` locators are refused. The bridge checks no permission: its caller decides who may act on a ref. A fact can come back while its message stays. Backups and files on disk are not touched.
+
 ## Memory intelligence bridge functions
 
 - `memongoBridgeTraceChain()` -- reasoning chain traversal (provenance via `$lookup`)

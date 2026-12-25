@@ -11,7 +11,9 @@
 export const MEMONGO_MCP_TOOL_FIELDS: Readonly<
 	Record<string, readonly string[]>
 > = {
-	// Core tools (always registered)
+	// Core tools (always registered; forget only with its operator switch)
+	memongo_retract: ["ids", "agentId", "scope", "scopeRef"],
+	memongo_forget: ["ids", "token", "agentId", "scope", "scopeRef"],
 	memongo_search: [
 		"query",
 		"sessionKey",

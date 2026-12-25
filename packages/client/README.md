@@ -55,6 +55,22 @@ This addresses memory; it authenticates nobody. Give a user's own process an API
 
 **Upgrading:** rows written while `userId` was ignored are in the agent's shared memory or in `session:<id>`. A call with `userId`, and a pinned client, no longer see them. The agent's documents stay readable with the admin key. A scoped key reads them only if it allows `agent:<agentId>` (the ref in `scopeRefs`, and `agent` in `scopes` when it lists scopes). A call that names no `agentId`, such as a pinned client's, means the server's default agent; a key with `agentIds` refuses such a call. Read the other rows without `userId`, using the scope and ref they were written under.
 
+## Forget and retract
+
+```ts
+await memongo.retract({ ids }) // no longer true, history stays
+
+const preview = await memongo.forget({ ids }) // deletes nothing
+if (preview.kind === "preview" && preview.items.length > 0) {
+	// show preview.items and preview.related to the user first
+	await memongo.forget({ ids, token: preview.token }) // deletes for good
+}
+```
+
+`ids` are the ids search results and context lines show (messages, facts, procedures; forget also takes quarantined entries and episodes). A write returns the bare event id: put `events/` in front of it. Documents, `conversation:` locators, graph ids and memory files are refused. Name the `scope` and `scopeRef` the memory is in, or the ids come back in `missing`; a pinned client does this itself. A stale token throws with status 409 and the error's `ids` to preview again. A fact can come back while its message stays. Backups and files on disk are not touched.
+
+To end one fact or procedure you hold a handle for, `deleteLifecycleItem` also works; `retract` does it by search id and `forget` erases.
+
 ## Memory intelligence methods
 
 - `client.traceChain()` -- reasoning chain traversal (`POST /v1/chain-trace`)
@@ -70,6 +86,10 @@ NUL, CR, LF, and characters above U+00FF are rejected. Batch IDs in
 the call before any request is sent; one invalid batch ID rejects the whole
 batch. Omitted or null IDs still receive generated UUIDs. Untyped callers
 that supplied numeric IDs must now supply strings.
+
+A write that fails with `commitState: "unknown"` may or may not be stored.
+Retry it with an idempotency key: pass `customId` and send the same one again,
+so the message is stored once.
 
 Eligible requests are retried up to `maxRetries` (default 2) on `429` and `503`,
 honoring the server's `Retry-After` header when present. Retrying is only

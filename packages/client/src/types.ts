@@ -1162,3 +1162,58 @@ export type MemongoContextBundleInput = {
 	/** "wake-up" returns a compact 250-token projection for session start. Default: "full". */
 	mode?: "full" | "wake-up"
 }
+
+/** What `forget` and `retract` take: ids as search results and context show them. */
+export type MemongoMemoryIdsInput = {
+	ids: string[]
+	agentId?: string
+	userId?: MemongoUserId
+	scope?: MemongoScope
+	scopeRef?: string
+}
+
+export type MemongoForgetItem = {
+	id: string
+	kind:
+		| "message"
+		| "fact"
+		| "procedure"
+		| "quarantine"
+		| "episode"
+		| "document"
+		| "derived"
+	text: string
+	reason: string
+}
+
+/** A copy of a forgotten text that no id names, or a row left in place. */
+export type MemongoForgetUnverified = {
+	collection: string
+	id?: string
+	reason: string
+}
+
+export type MemongoForgetResponse =
+	| {
+			/** Nothing was deleted. Send the same ids with `token` to delete. */
+			kind: "preview"
+			items: MemongoForgetItem[]
+			related: MemongoForgetItem[]
+			moreRelated: boolean
+			unverified: MemongoForgetUnverified[]
+			missing: string[]
+			token: string
+	  }
+	| {
+			kind: "forgotten"
+			forgotten: string[]
+			missing: string[]
+			related: MemongoForgetItem[]
+			moreRelated: boolean
+			unverified: MemongoForgetUnverified[]
+	  }
+
+export type MemongoRetractResponse = {
+	retracted: string[]
+	missing: string[]
+}

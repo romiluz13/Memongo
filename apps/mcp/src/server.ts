@@ -439,6 +439,18 @@ function readFusionMethodArg(
 	throw new McpArgumentError("fusionMethod must be scoreFusion|rankFusion")
 }
 
+function readIdsArg(args: Record<string, unknown>): string[] {
+	const ids = args.ids
+	if (
+		!Array.isArray(ids) ||
+		ids.length === 0 ||
+		!ids.every((id): id is string => typeof id === "string")
+	) {
+		throw new McpArgumentError("ids must be a non-empty array of memory ids")
+	}
+	return ids
+}
+
 function readSearchConfigArg(
 	args: Record<string, unknown>,
 ): Parameters<MemongoMcpClient["searchDetailed"]>[0]["searchConfig"] {
@@ -547,7 +559,7 @@ export function createMemongoServer(scope: McpAuthScope = "local"): Server {
 		if (!enabledNames.has(request.params.name)) {
 			return jsonResult(
 				{
-					error: `tool "${request.params.name}" is not enabled by this server (admin tools require MEMONGO_MCP_ADMIN=1 and the admin credential scope, semantic aliases require MEMONGO_MCP_ALIASES=1)`,
+					error: `tool "${request.params.name}" is not enabled by this server (admin tools require MEMONGO_MCP_ADMIN=1 and the admin credential scope, semantic aliases require MEMONGO_MCP_ALIASES=1, memongo_forget requires MEMONGO_MCP_ALLOW_FORGET=1)`,
 				},
 				true,
 			)
@@ -1010,6 +1022,24 @@ export async function handleToolCall(
 				agentId: typeof args.agentId === "string" ? args.agentId : undefined,
 			})
 			return jsonResult(out)
+		}
+		if (name === "memongo_retract" || name === "memongo_forget") {
+			const input = {
+				ids: readIdsArg(args),
+				agentId: typeof args.agentId === "string" ? args.agentId : undefined,
+				scope: readScopeArg(args),
+				scopeRef: typeof args.scopeRef === "string" ? args.scopeRef : undefined,
+			}
+			if (name === "memongo_retract") {
+				return jsonResult(await memongo.retract(input))
+			}
+			if (args.token !== undefined && typeof args.token !== "string") {
+				throw new McpArgumentError("token must be a string")
+			}
+			// A preview quotes stored memory.
+			return jsonMemoryResult(
+				await memongo.forget({ ...input, token: args.token }),
+			)
 		}
 		if (name === "memongo_search_detailed") {
 			const out = await memongo.searchDetailed({

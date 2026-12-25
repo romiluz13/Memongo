@@ -90,6 +90,11 @@ export async function recordProjectionRun(params: {
 	prefix: string
 	run: Omit<ProjectionRun, "runId" | "ts">
 	session?: ClientSession
+	/**
+	 * false inside a memory write's transaction: a retained time-series
+	 * telemetry sink refuses transaction writes and would fail the write.
+	 */
+	telemetry?: false
 }): Promise<string> {
 	const { db, prefix, run } = params
 	const runId = randomUUID()
@@ -101,6 +106,7 @@ export async function recordProjectionRun(params: {
 		} else {
 			await collection.insertOne(doc)
 		}
+		if (params.telemetry === false) return runId
 		const telemetry = {
 			meta: { agentId: run.agentId, operation: "projection-run" },
 			durationMs: run.durationMs,

@@ -281,6 +281,17 @@ const memoryFeedbackSchema = z.union([
 	}),
 ])
 
+const memoryIdsSchema = z.object({
+	ids: z.array(z.string().min(1)).min(1).max(100),
+	agentId: z.string().optional(),
+	scope: memoryScopeSchema.optional(),
+	scopeRef: z.string().optional(),
+})
+
+const forgetSchema = memoryIdsSchema.extend({
+	token: z.string().min(1).optional(),
+})
+
 const statusSchema = z.object({
 	agentId: z.string().optional(),
 })
@@ -403,13 +414,45 @@ function guardOwner(tools: MemongoToolSet, pinned: boolean): MemongoToolSet {
 /**
  * `userId` pins the tools to one user's memory, as does a client that is
  * already pinned. A missing or blank id throws; it is never an unpinned set.
+ * `allowForget` adds the tool that deletes memories for good.
  */
 export function createMemongoTools(
 	client: MemongoClient,
-	options?: { userId: MemongoUserId },
+	options?:
+		| { userId: MemongoUserId; allowForget?: boolean }
+		| { userId?: never; allowForget: boolean },
 ): MemongoToolSet {
-	const bound = options ? client.withUser(options.userId) : client
-	return guardOwner(memoryTools(bound), bound.userId !== undefined)
+	// JavaScript callers pass misspelled keys, which would leave the tools unpinned.
+	const unknown = Object.keys(options ?? {}).find(
+		(key) => key !== "userId" && key !== "allowForget",
+	)
+	if (unknown) {
+		throw new Error(
+			`createMemongoTools: unknown option ${unknown}; the options are userId and allowForget`,
+		)
+	}
+	// Options that name no switch are a lost or misspelled id.
+	const pins = options && ("userId" in options || !("allowForget" in options))
+	const bound = pins ? client.withUser(options.userId as MemongoUserId) : client
+	return guardOwner(
+		{
+			...memoryTools(bound),
+			...(options?.allowForget === true ? forgetTool(bound) : {}),
+		},
+		bound.userId !== undefined,
+	)
+}
+
+function forgetTool(client: MemongoClient): MemongoToolSet {
+	return {
+		memongo_forget: tool({
+			description:
+				'Delete memories for good. Use only when the user asks to delete or erase ("delete that", "forget my address"); when something merely changed, use memongo_retract. Two calls: without token it deletes nothing and returns a preview (items, related, missing, token). Show it to the user, then call again with the ids to delete and the token. Name the scope and scopeRef you searched with, or the ids come back as missing. A fact can come back while its message stays, so check related for that message. Backups and files on disk are not touched.',
+			inputSchema: forgetSchema,
+			execute: async (input) =>
+				withUntrustedMemoryProvenance(await client.forget(input)),
+		}),
+	}
 }
 
 function memoryTools(client: MemongoClient): MemongoToolSet {
@@ -460,6 +503,12 @@ function memoryTools(client: MemongoClient): MemongoToolSet {
 			description: "Write a full conversation event (any role).",
 			inputSchema: writeEventSchema,
 			execute: async (input) => client.writeEvent(input),
+		}),
+		memongo_retract: tool({
+			description:
+				'Mark memories as no longer true; their history stays. Use when the user says something changed or was wrong ("that is no longer true", "I moved", "not anymore"), then write the new fact. Takes message, fact and procedure ids as search results and context lines show them. Name the scope and scopeRef you searched with, or the ids come back as missing. Nothing is deleted: when the user asks you to delete something, retracting is not enough, so tell them.',
+			inputSchema: memoryIdsSchema,
+			execute: async (input) => client.retract(input),
 		}),
 		memongo_profile: tool({
 			description: "Synthesize a profile from Memongo memory.",

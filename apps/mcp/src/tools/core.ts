@@ -53,6 +53,7 @@ export const coreTools: readonly McpToolDefinition[] = [
 			},
 			required: ["query"],
 		},
+		annotations: { readOnlyHint: true, openWorldHint: false },
 		category: "core",
 	},
 	{
@@ -131,6 +132,7 @@ export const coreTools: readonly McpToolDefinition[] = [
 			},
 			required: ["query"],
 		},
+		annotations: { readOnlyHint: true, openWorldHint: false },
 		category: "core",
 	},
 	{
@@ -183,6 +185,12 @@ export const coreTools: readonly McpToolDefinition[] = [
 			},
 			required: ["content"],
 		},
+		annotations: {
+			readOnlyHint: false,
+			destructiveHint: false,
+			idempotentHint: false,
+			openWorldHint: false,
+		},
 		category: "core",
 	},
 	{
@@ -222,6 +230,12 @@ export const coreTools: readonly McpToolDefinition[] = [
 				},
 			},
 			required: ["role", "body"],
+		},
+		annotations: {
+			readOnlyHint: false,
+			destructiveHint: false,
+			idempotentHint: false,
+			openWorldHint: false,
 		},
 		category: "core",
 	},
@@ -315,6 +329,12 @@ export const coreTools: readonly McpToolDefinition[] = [
 			},
 			required: ["entry"],
 		},
+		annotations: {
+			readOnlyHint: false,
+			destructiveHint: false,
+			idempotentHint: false,
+			openWorldHint: false,
+		},
 		category: "core",
 	},
 	{
@@ -383,6 +403,7 @@ export const coreTools: readonly McpToolDefinition[] = [
 			},
 			required: ["scope", "scopeRef"],
 		},
+		annotations: { readOnlyHint: true, openWorldHint: false },
 		category: "core",
 	},
 	{
@@ -439,6 +460,7 @@ export const coreTools: readonly McpToolDefinition[] = [
 				},
 			},
 		},
+		annotations: { readOnlyHint: true, openWorldHint: false },
 		category: "core",
 	},
 	{
@@ -456,6 +478,7 @@ export const coreTools: readonly McpToolDefinition[] = [
 				scopeRef: { type: "string" },
 			},
 		},
+		annotations: { readOnlyHint: true, openWorldHint: false },
 		category: "core",
 	},
 	{
@@ -473,6 +496,7 @@ export const coreTools: readonly McpToolDefinition[] = [
 				scopeRef: { type: "string" },
 			},
 		},
+		annotations: { readOnlyHint: true, openWorldHint: false },
 		category: "core",
 	},
 	{
@@ -499,6 +523,12 @@ export const coreTools: readonly McpToolDefinition[] = [
 				},
 				agentId: { type: "string" },
 			},
+		},
+		annotations: {
+			readOnlyHint: false,
+			destructiveHint: true,
+			idempotentHint: false,
+			openWorldHint: false,
 		},
 		category: "core",
 	},
@@ -542,6 +572,12 @@ export const coreTools: readonly McpToolDefinition[] = [
 			},
 			required: ["handle", "signal"],
 		},
+		annotations: {
+			readOnlyHint: false,
+			destructiveHint: false,
+			idempotentHint: false,
+			openWorldHint: false,
+		},
 		category: "core",
 	},
 	{
@@ -573,6 +609,75 @@ export const coreTools: readonly McpToolDefinition[] = [
 			},
 			required: ["eventId"],
 		},
+		annotations: {
+			readOnlyHint: false,
+			destructiveHint: false,
+			idempotentHint: false,
+			openWorldHint: false,
+		},
 		category: "core",
+	},
+	{
+		name: "memongo_retract",
+		description:
+			'Mark memories as no longer true; their history stays. Use when the user says something changed or was wrong ("that is no longer true", "I moved", "not anymore"), then write the new fact. Takes message, fact and procedure ids. Name the scope and scopeRef you searched with, or the ids come back as missing. Nothing is deleted: when the user asks you to delete something, retracting is not enough, so tell them.',
+		inputSchema: {
+			type: "object",
+			properties: {
+				ids: {
+					type: "array",
+					items: { type: "string" },
+					minItems: 1,
+					maxItems: 100,
+					description:
+						"Memory ids, exactly as search results and context lines show them.",
+				},
+				agentId: { type: "string" },
+				scope: { type: "string", enum: memoryScopeEnum },
+				scopeRef: { type: "string" },
+			},
+			required: ["ids"],
+		},
+		annotations: {
+			readOnlyHint: false,
+			destructiveHint: false,
+			idempotentHint: true,
+			openWorldHint: false,
+		},
+		category: "core",
+	},
+	{
+		name: "memongo_forget",
+		description:
+			'Delete memories for good. Use only when the user asks to delete or erase ("delete that", "forget my address"); when something merely changed, use memongo_retract. Two calls: without token it deletes nothing and returns a preview (items, related, missing, token). Show it to the user, then call again with the ids to delete and the token. Name the scope and scopeRef you searched with, or the ids come back as missing. A fact can come back while its message stays, so check related for that message. Backups and files on disk are not touched.',
+		inputSchema: {
+			type: "object",
+			properties: {
+				ids: {
+					type: "array",
+					items: { type: "string" },
+					minItems: 1,
+					maxItems: 100,
+					description:
+						"Memory ids, exactly as search results and context lines show them.",
+				},
+				token: {
+					type: "string",
+					description: "The token of the preview. Omit to preview.",
+				},
+				agentId: { type: "string" },
+				scope: { type: "string", enum: memoryScopeEnum },
+				scopeRef: { type: "string" },
+			},
+			required: ["ids"],
+		},
+		annotations: {
+			readOnlyHint: false,
+			destructiveHint: true,
+			idempotentHint: true,
+			openWorldHint: false,
+		},
+		category: "core",
+		switchedBy: "MEMONGO_MCP_ALLOW_FORGET",
 	},
 ]

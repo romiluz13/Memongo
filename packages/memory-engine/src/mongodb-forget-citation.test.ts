@@ -131,20 +131,18 @@ describe("a copy that stays is in the preview", () => {
 		expect(fake.all(collection).length).toBeGreaterThan(0)
 	})
 
-	it.each([
-		"recall_traces",
-		"relevance_runs",
-	])("as unverified, when it has no id: raw query text in %s", async (collection) => {
+	it("as unverified, when it has no id: raw query text in recall_traces", async () => {
 		const fake = forgetFake()
 		await seedMessages(fake, message("m1", BODY))
-		await add(fake, collection, {
-			...OWN,
-			[collection === "relevance_runs" ? "queryRedacted" : "query"]: BODY,
-		})
+		await add(fake, "recall_traces", { ...OWN, query: BODY })
+		// Relevance runs carry no scope, so their text is not read.
+		await add(fake, "relevance_runs", { agentId: AGENT, queryRedacted: BODY })
 
 		const shown = await preview(fake, ["events/m1"])
 
-		expect(shown.unverified.map((row) => row.collection)).toEqual([collection])
+		expect(shown.unverified.map((row) => row.collection)).toEqual([
+			"recall_traces",
+		])
 	})
 })
 
@@ -209,7 +207,7 @@ describe("token", () => {
 describe("another scope", () => {
 	const theirs = { scope: "user", scopeRef: "user:b" }
 
-	it("is listed without its text and left exactly as it was", async () => {
+	it("is counted, never named, and left exactly as it was", async () => {
 		const fake = forgetFake()
 		await seedMessages(fake, message("m1", BODY))
 		await add(fake, "structured_mem", {
@@ -263,17 +261,18 @@ describe("another scope", () => {
 		const { shown } = await forgetAll(fake, ["events/m1"])
 
 		expect(rows()).toEqual(before)
-		const suffix = "?scope=user&scopeRef=user%3Ab"
-		expect(idsOf(shown.related).sort()).toEqual(
-			[
-				`structured:fact:label${suffix}`,
-				`episode:e9${suffix}`,
-				`quarantine:q9${suffix}`,
-				`entities:ent9${suffix}`,
-				`memory_evidence:memory-evidence/9${suffix}`,
-			].sort(),
-		)
-		expect(shown.related.map((row) => row.text)).toEqual(["", "", "", "", ""])
+		expect(shown.related).toEqual([])
+		expect(shown.unverified.map((row) => row.collection).sort()).toEqual([
+			"entities",
+			"episodes",
+			"memory_evidence",
+			"memory_quarantine",
+			"structured_mem",
+		])
+		for (const row of shown.unverified) {
+			expect(row.id).toBeUndefined()
+			expect(row.reason).toMatch(/^1 row\(s\) in other scopes/)
+		}
 	})
 })
 

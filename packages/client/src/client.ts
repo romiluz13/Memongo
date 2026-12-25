@@ -45,6 +45,9 @@ import type {
 	MemongoDegradation,
 	MemongoSearchInput,
 	MemongoSearchKBResponse,
+	MemongoForgetResponse,
+	MemongoMemoryIdsInput,
+	MemongoRetractResponse,
 	MemongoSearchLaneOutcome,
 	MemongoCommitDetail,
 	MemongoCommitState,
@@ -102,6 +105,7 @@ function parseErrorEnvelope(body: string): {
 	outcomes?: MemongoSearchOutcomes
 	commitState?: MemongoCommitState
 	commit?: MemongoCommitDetail
+	ids?: string[]
 } {
 	try {
 		const parsed = JSON.parse(body) as {
@@ -110,6 +114,7 @@ function parseErrorEnvelope(body: string): {
 				message?: unknown
 				commitState?: unknown
 				commit?: unknown
+				ids?: unknown
 			}
 			outcomes?: unknown
 		}
@@ -128,6 +133,10 @@ function parseErrorEnvelope(body: string): {
 				...(outcomes ? { outcomes } : {}),
 				...(commitState ? { commitState } : {}),
 				...(commit ? { commit } : {}),
+				...(Array.isArray(err.ids) &&
+				err.ids.every((id): id is string => typeof id === "string")
+					? { ids: err.ids }
+					: {}),
 			}
 		}
 	} catch {
@@ -267,6 +276,8 @@ export class MemongoClientError extends Error {
 	readonly commitState?: MemongoCommitState
 	/** M2 review D3: the bounded detail of the work known to be committed. */
 	readonly commit?: MemongoCommitDetail
+	/** A stale forget token: the ids to preview again. */
+	readonly ids?: string[]
 
 	constructor(status: number, body: string, message?: string) {
 		const envelope = parseErrorEnvelope(body)
@@ -290,6 +301,7 @@ export class MemongoClientError extends Error {
 		this.outcomes = envelope.outcomes
 		this.commitState = envelope.commitState
 		this.commit = envelope.commit
+		this.ids = envelope.ids
 	}
 }
 
@@ -1167,6 +1179,35 @@ export class MemongoClient {
 			handle: input.handle,
 			userId: input.userId,
 			invalidatedBy: input.invalidatedBy,
+		})
+	}
+
+	/**
+	 * Deletes memories for good, in two calls. Without `token` nothing is
+	 * deleted and the answer is a preview; the same ids with its token delete
+	 * them. A stale token throws with status 409.
+	 */
+	async forget(
+		input: MemongoMemoryIdsInput & { token?: string },
+	): Promise<MemongoForgetResponse> {
+		return apiPost(this._opts, "/v1/forget", {
+			ids: input.ids,
+			token: input.token,
+			agentId: input.agentId,
+			userId: input.userId,
+			scope: input.scope,
+			scopeRef: input.scopeRef,
+		})
+	}
+
+	/** Marks memories as no longer true. Their history stays. */
+	async retract(input: MemongoMemoryIdsInput): Promise<MemongoRetractResponse> {
+		return apiPost(this._opts, "/v1/retract", {
+			ids: input.ids,
+			agentId: input.agentId,
+			userId: input.userId,
+			scope: input.scope,
+			scopeRef: input.scopeRef,
 		})
 	}
 
