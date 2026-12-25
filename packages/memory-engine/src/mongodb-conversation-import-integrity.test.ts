@@ -5,6 +5,7 @@ import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import {
 	ConversationImportRejectedError,
+	IMPORT_WRITE_BATCH_SIZE,
 	importConversationDataset,
 	loadConversationDataset,
 	type ConversationReplayBatchTurn,
@@ -154,6 +155,37 @@ describe("B01 malformed import rejections", () => {
 			["other", 0],
 			["later", 5],
 		])
+	})
+
+	it("writes a conversation longer than one write batch as one sequence", async () => {
+		const turns = Array.from(
+			{ length: IMPORT_WRITE_BATCH_SIZE + 2 },
+			(_, n) => ({
+				role: n % 2 ? "assistant" : "user",
+				body: `turn ${n}`,
+			}),
+		)
+		const file = await datasetFile(
+			"long.json",
+			JSON.stringify({ conversations: [{ sessionId: "s1", turns }] }),
+		)
+		const calls: ConversationReplayBatchTurn[][] = []
+		const writeTurns = async (batch: ConversationReplayBatchTurn[]) => {
+			calls.push(batch)
+			return batch.map(() => ({ ok: true as const }))
+		}
+		await importConversationDataset({ datasetPath: file, writeTurns })
+		await importConversationDataset({ datasetPath: file, writeTurns })
+
+		expect(calls.map((batch) => batch.length)).toEqual([500, 2, 500, 2])
+		expect(calls[1].map((turn) => turn.batchAt)).toEqual([500, 501])
+		const ids = calls.map((batch) => [
+			...new Set(batch.map((turn) => turn.batchId)),
+		])
+		expect(ids[0]).toEqual([expect.any(String)])
+		expect(ids[1]).toEqual(ids[0])
+		expect(ids[3]).toEqual(ids[2])
+		expect(ids[2]).not.toEqual(ids[0])
 	})
 
 	it("JSONL: same rejections with physical line numbers; parse failures stay failedLines", async () => {

@@ -498,6 +498,8 @@ export type WriteConversationEventInput = {
 	 * caller refused some of them before this call. Read by the batch write.
 	 */
 	batchAt?: number
+	/** Shared by calls that store one sequence. A call is its own by default. */
+	batchId?: string
 }
 
 /**
@@ -1387,7 +1389,10 @@ export class MongoDBManagerWriteOps {
 							: {}),
 						projectedAt: new Date(),
 						...(expiresAt ? { expiresAt } : {}),
-						batch: { id: batchId, at: input.batchAt ?? at },
+						batch: {
+							id: input.batchId ?? batchId,
+							at: input.batchAt ?? at,
+						},
 					}
 					// Assigned here, not by the driver: a later round may insert
 					// an earlier turn, and `_id` has to ascend as sent.

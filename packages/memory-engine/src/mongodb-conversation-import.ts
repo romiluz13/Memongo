@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { createSubsystemLogger, type MemoryScope } from "@memongo/lib"
 import type { MemoryConversationImportResult } from "./types.js"
 import {
@@ -45,6 +45,8 @@ export type ConversationReplayTurn = {
  */
 export type ConversationReplayBatchTurn = ConversationReplayTurn & {
 	idempotencyKey: string
+	/** One id for the whole import, so a write batch splits no conversation. */
+	batchId: string
 	/** Place in the session; a rejected turn or a new conversation is a gap. */
 	batchAt: number
 }
@@ -226,6 +228,7 @@ async function replayConversationDataset(params: {
 		}
 	}
 
+	const batchId = randomUUID()
 	const nextPlace = new Map<string, number>()
 	for (const [index, conversation] of params.conversations.entries()) {
 		if (conversationsImported >= conversationLimit) {
@@ -276,6 +279,7 @@ async function replayConversationDataset(params: {
 							body: turn.body,
 							timestamp: payload.timestamp,
 						}),
+						batchId,
 						batchAt,
 					},
 					sessionId,

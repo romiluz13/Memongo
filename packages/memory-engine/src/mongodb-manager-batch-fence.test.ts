@@ -179,8 +179,11 @@ describe("MongoDBManagerWriteOps fenced batch", () => {
 			{ role: "user", body: "four", sessionId: "s1", batchAt: 7 },
 		])
 		await write(writer, [{ role: "user", body: "five", timestamp: at }])
+		await write(writer, [
+			{ role: "user", body: "six", batchId: "import", batchAt: 500 },
+		])
 
-		const [first, second] = collection.insertMany.mock.calls.map(
+		const [first, second, third] = collection.insertMany.mock.calls.map(
 			([docs]) => docs as Document[],
 		)
 		const id = first[0].batch.id
@@ -192,6 +195,7 @@ describe("MongoDBManagerWriteOps fenced batch", () => {
 		])
 		expect(first.slice(0, 3).map((doc) => doc.timestamp)).toEqual([at, at, at])
 		expect(second[0].batch.id).not.toBe(id)
+		expect(third[0].batch).toEqual({ id: "import", at: 500 })
 		// Turns of one time are ordered by _id, so it ascends as sent.
 		const ids = first.map((doc) => String(doc._id))
 		expect(ids).toEqual([...ids].sort())
