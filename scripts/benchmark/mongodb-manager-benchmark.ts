@@ -121,19 +121,10 @@ import {
 	resolveEnrichmentProvider,
 	enrichSessionsWithLLM,
 } from "../../packages/memory-engine/src/mongodb-llm-enrichment.js"
-import {
-	benchmarkAnswerModelName,
-	resolveBenchmarkAnswerProvider,
-} from "./benchmark-answer-provider.js"
 import { MongoDBManagerBenchmarkScenarioOps } from "./mongodb-manager-benchmark-scenario.js"
 import type { BenchmarkReadinessSkip } from "./mongodb-manager-benchmark-scenario.js"
 import type { MongoDBManagerHost } from "../../packages/memory-engine/src/mongodb-manager-host.js"
 import { MongoDBMemoryManager } from "../../packages/memory-engine/src/mongodb-manager.js"
-import {
-	resolveDecompositionMode,
-	decomposeQuery,
-	mergeMultiQueryResults,
-} from "../../packages/memory-engine/src/mongodb-query-decomposition.js"
 import type {
 	RelevanceReport,
 	RelevanceSampleState,
@@ -933,11 +924,6 @@ export class MongoDBManagerBenchmarkOps {
 			assertArmsRunnable({
 				datasetKind: params.dataset.datasetKind,
 				retrievalLane: params.retrievalLane,
-				queryDecomposition:
-					params.executionProfile !== "shipped" &&
-					resolveDecompositionMode(
-						process.env.MEMONGO_QUERY_DECOMPOSITION_MODE,
-					) === "enabled",
 				scenarios,
 			})
 			const setup = resolveJudgedAnswerSetup(process.env)
@@ -1774,15 +1760,6 @@ export class MongoDBManagerBenchmarkOps {
 								? endOfBenchmarkQuestionDay(validQuestionDate)
 								: undefined
 							try {
-								// Query decomposition: break preference-style queries into sub-queries
-								const decompositionMode = resolveDecompositionMode(
-									process.env.MEMONGO_QUERY_DECOMPOSITION_MODE,
-								)
-								const decompositionProvider =
-									decompositionMode === "enabled"
-										? resolveBenchmarkAnswerProvider(process.env)
-										: null
-
 								let results: MemorySearchResult[]
 								// #66: per-lane latency of the search that produced `results`.
 								// Only the plain search() path carries a lane breakdown.
@@ -1798,82 +1775,6 @@ export class MongoDBManagerBenchmarkOps {
 												minScore: params.minScore,
 											}),
 									)
-								} else if (
-									decompositionProvider &&
-									decompositionMode === "enabled" &&
-									params.executionProfile !== "shipped"
-								) {
-									// #66: decomposition sits outside search(), so its cost and the
-									// N sub-searches it fans out never reach the lane breakdown.
-									const decomposeStartedAt = Date.now()
-									const decomposed = await decomposeQuery({
-										provider: decompositionProvider,
-										// B1: decomposition is a query-side call in the answer
-										// pipeline, so it follows the benchmark answer provider,
-										// not the extraction provider.
-										model: benchmarkAnswerModelName(process.env),
-										query: evaluation.query,
-										questionType: evaluation.questionType,
-										onProviderCall: (outcome) => {
-											const accounting = params.runContext.accounting
-											const metadata = {
-												provider: decompositionProvider.name,
-												model: benchmarkAnswerModelName(process.env),
-											}
-											if (outcome === "attempted") {
-												accounting.recordAttempt(
-													"query-decomposition",
-													metadata,
-												)
-											} else if (outcome === "succeeded") {
-												accounting.recordSuccess(
-													"query-decomposition",
-													metadata,
-												)
-											} else {
-												accounting.recordFailure(
-													"query-decomposition",
-													metadata,
-												)
-											}
-										},
-									})
-									const decomposeMs = Date.now() - decomposeStartedAt
-									// Run each sub-query through the search pipeline
-									const subSearchStartedAt = Date.now()
-									const resultSets: MemorySearchResult[][] = []
-									for (const subQuery of decomposed.subQueries) {
-										const subResults = await runForegroundRead(
-											`decomposed search for ${evaluation.caseId}`,
-											() =>
-												scenarioManager.search(subQuery, {
-													maxResults: params.maxResults,
-													minScore: params.minScore,
-													questionDate: searchableQuestionDate,
-												}),
-										)
-										resultSets.push(subResults)
-									}
-									// Also run the original query to avoid losing good direct matches
-									const originalResults = await runForegroundRead(
-										`original decomposed search for ${evaluation.caseId}`,
-										() =>
-											scenarioManager.search(evaluation.query, {
-												maxResults: params.maxResults,
-												minScore: params.minScore,
-												questionDate: searchableQuestionDate,
-											}),
-									)
-									resultSets.push(originalResults)
-									latencyByLane = {
-										"phase:decompose": decomposeMs,
-										"phase:decompose-searches": Date.now() - subSearchStartedAt,
-									}
-									// Merge all result sets with RRF
-									results = mergeMultiQueryResults(
-										resultSets,
-										params.maxResults,
-									) as MemorySearchResult[]
 								} else {
 									const relevanceScope =
 										evaluation.sourceScope &&

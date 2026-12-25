@@ -125,7 +125,6 @@ export function createArmRuns(
 export function assertArmsRunnable(params: {
 	datasetKind: string | undefined
 	retrievalLane: string | undefined
-	queryDecomposition: boolean
 	scenarios: readonly MemoryBenchmarkScenario[]
 }): void {
 	if (params.datasetKind !== "longmemeval") {
@@ -136,11 +135,6 @@ export function assertArmsRunnable(params: {
 	if (params.retrievalLane === "raw-session") {
 		throw new Error(
 			"paired arms require the native retrieval lane: raw-session searches do not take an arm's turn recall mode",
-		)
-	}
-	if (params.queryDecomposition) {
-		throw new Error(
-			"paired arms cannot run with query decomposition: decomposed searches do not take an arm's turn recall mode",
 		)
 	}
 	const scoped = params.scenarios
