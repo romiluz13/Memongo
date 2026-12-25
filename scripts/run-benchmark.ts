@@ -37,6 +37,10 @@ import {
 } from "@memongo/memory-bridge"
 import { benchmarkArmsRunError } from "./benchmark/benchmark-arms.js"
 import type { PairedArmsRunReport } from "./benchmark/benchmark-arms-run.js"
+import {
+	resolveBundleModels,
+	runBundleBenchmark,
+} from "./benchmark/longmemeval-bundle.js"
 import type { TokenTotals } from "./benchmark/benchmark-arms-report.js"
 import { parseBenchmarkFingerprintKey } from "./benchmark/benchmark-credential-fingerprint.js"
 import { LONGMEMEVAL_RELEASE_V2 } from "./benchmark/benchmark-quality-contracts.js"
@@ -317,6 +321,20 @@ function parseArgs(argv: string[] = process.argv.slice(2)) {
 	if (questionsFlag >= 0 && sampleFlag >= 0) {
 		fail("--questions and --sample are mutually exclusive")
 	}
+	const bundle = argv.includes("--bundle")
+	const searchOnly = argv.includes("--search-only")
+	const tokenBudgetFlag = argv.indexOf("--token-budget")
+	const tokenBudget =
+		tokenBudgetFlag >= 0 ? Number(argv[tokenBudgetFlag + 1]) : undefined
+	if (
+		tokenBudget !== undefined &&
+		(!Number.isInteger(tokenBudget) || tokenBudget <= 0)
+	) {
+		fail("--token-budget requires a positive integer")
+	}
+	if (!bundle && (searchOnly || tokenBudget !== undefined)) {
+		fail("--search-only and --token-budget require --bundle")
+	}
 	const checkpointFlag = argv.indexOf("--checkpoint")
 	const checkpointArgument = argv[checkpointFlag + 1]?.trim()
 	if (
@@ -353,6 +371,9 @@ function parseArgs(argv: string[] = process.argv.slice(2)) {
 		json: argv.includes("--json"),
 		resume: argv.includes("--resume"),
 		checkpointPath,
+		bundle,
+		searchOnly,
+		tokenBudget,
 	}
 }
 
@@ -511,6 +532,31 @@ export async function runRecallRegressionSuite(): Promise<{
 			}
 }
 
+async function runRelevanceBenchmark(
+	options: Parameters<MongoDBManagerBenchmarkOps["relevanceBenchmark"]>[0],
+) {
+	process.env.MEMONGO_BENCHMARK_ALLOWED_ROOTS = includeBenchmarkAllowedRoot(
+		process.env.MEMONGO_BENCHMARK_ALLOWED_ROOTS,
+		DATA_DIR,
+	)
+	// The CLI owns this manager for the whole run: never cached, so
+	// idle-TTL/LRU eviction cannot close it mid-run. The finally below
+	// closes it exactly once, success or failure.
+	const manager = await memongoBridgeGetManager(undefined, {
+		ownership: "owned",
+	})
+	// The manager instance is the runtime MongoDBManagerHost: the host members
+	// are its private fields, which the engine bridges with this same cast.
+	const host = manager as unknown as MongoDBManagerHost
+	try {
+		return await new MongoDBManagerBenchmarkOps(host).relevanceBenchmark(
+			options,
+		)
+	} finally {
+		await manager.close()
+	}
+}
+
 /**
  * Minimal test seam (Slice C): main stays the real control flow — parseArgs →
  * digest gate → publishable pre-ingest gate → manager — but the three
@@ -532,8 +578,16 @@ export async function main(
 	argv: string[] = process.argv.slice(2),
 	deps: BenchmarkCliDeps = {},
 ): Promise<void> {
-	const { sample, questionsPath, json, resume, checkpointPath } =
-		parseArgs(argv)
+	const {
+		sample,
+		questionsPath,
+		json,
+		resume,
+		checkpointPath,
+		bundle,
+		searchOnly,
+		tokenBudget,
+	} = parseArgs(argv)
 
 	if (!process.env.MEMONGO_MONGODB_URI?.trim()) {
 		fail(
@@ -545,13 +599,12 @@ export async function main(
 	// refuse here, before the recall-test subprocess, manager acquisition (the
 	// run's first database connection) or any provider call.
 	try {
-		parseBenchmarkFingerprintKey(process.env)
+		if (!searchOnly) parseBenchmarkFingerprintKey(process.env)
 	} catch (error) {
 		fail((error as Error).message)
 	}
-	const armsError = benchmarkArmsRunError(process.env, {
-		publishable: sample === 0 && !questionsPath,
-	})
+	const publishable = !bundle && sample === 0 && !questionsPath
+	const armsError = benchmarkArmsRunError(process.env, { publishable })
 	if (armsError) {
 		fail(armsError)
 	}
@@ -574,13 +627,12 @@ export async function main(
 		throw err
 	}
 
-	const publishable = sample === 0 && !questionsPath
 	if (questionsPath) {
 		await (deps.assertQuestionsSubset ?? assertQuestionsSubsetOfDataset)(
 			questionsPath,
 		)
 		datasetPath = questionsPath
-	} else if (!publishable) {
+	} else if (sample > 0) {
 		datasetPath = await (deps.writeSample ?? writeSample)(sample)
 	}
 
@@ -642,6 +694,53 @@ export async function main(
 		fail(temperatureError)
 	}
 
+	if (bundle) {
+		try {
+			resolveBundleModels(process.env)
+		} catch (error) {
+			fail((error as Error).message)
+		}
+		if (!searchOnly) {
+			process.env.MEMONGO_BENCHMARK_KEEP_SCENARIO_DATA = "1"
+			await runRelevanceBenchmark({
+				datasetPath,
+				...(questionsPath ? { maxResults: 50 } : {}),
+				...(checkpointPath ? { checkpointPath } : {}),
+				resume,
+			})
+		}
+		const stem = checkpointPath
+			? checkpointPath.replace(/\.json$/, "")
+			: path.join(REPO_ROOT, "benchmarks", "results", "checkpoints", "bundle")
+		const outputPath = `${stem}.bundle-${new Date().toISOString().replace(/[:.]/g, "-")}.jsonl`
+		let arms: Awaited<ReturnType<typeof runBundleBenchmark>>
+		try {
+			arms = await runBundleBenchmark({
+				datasetPath,
+				outputPath,
+				...(tokenBudget === undefined ? {} : { tokenBudget }),
+				env: process.env,
+			})
+		} catch (error) {
+			fail((error as Error).message)
+		}
+		const saved = path.relative(REPO_ROOT, outputPath)
+		if (json) {
+			console.log(JSON.stringify({ saved, arms }, null, 2))
+			return
+		}
+		for (const arm of arms) {
+			console.log(
+				`${arm.arm.padEnd(12)}: correct ${arm.correct}/${arm.judged}  turn recall ${arm.turnRecall?.toFixed(4) ?? "n/a"}  session recall ${arm.sessionRecall?.toFixed(4) ?? "n/a"}  tokens ${arm.meanTokens.toFixed(0)}  errors ${arm.errors}  questions ${arm.questions}`,
+			)
+		}
+		console.log(`saved       : ${saved}`)
+		console.log(
+			"⚠ bundle run — no quality contract. Do not publish this number.",
+		)
+		return
+	}
+
 	console.log("")
 	console.log(`profile     : shipped`)
 	console.log(`dataset     : ${path.relative(REPO_ROOT, datasetPath)}`)
@@ -666,41 +765,21 @@ export async function main(
 	console.log("")
 
 	const started = Date.now()
-	process.env.MEMONGO_BENCHMARK_ALLOWED_ROOTS = includeBenchmarkAllowedRoot(
-		process.env.MEMONGO_BENCHMARK_ALLOWED_ROOTS,
-		DATA_DIR,
-	)
-	// The CLI owns this manager for the whole run: never cached, so
-	// idle-TTL/LRU eviction cannot close it mid-run. The finally below
-	// closes it exactly once, success or failure.
-	const manager = await memongoBridgeGetManager(undefined, {
-		ownership: "owned",
+	const result = await runRelevanceBenchmark({
+		datasetPath,
+		// The contract binds thresholds to the dataset digest, so it can only be
+		// applied to the full artifact it pins.
+		...(publishable
+			? { qualityThresholds: LONGMEMEVAL_RELEASE_V2.thresholds }
+			: {}),
+		// B2: frozen-subset runs carry no quality contract, which would
+		// silently default maxResults to 10 and degenerate recall@50 into
+		// recall@10; the loop's R metric needs the full depth.
+		...(questionsPath ? { maxResults: 50 } : {}),
+		...(checkpointPath ? { checkpointPath } : {}),
+		resume,
+		conversationRecallRegression: recallRegression,
 	})
-	// The manager instance is the runtime MongoDBManagerHost: the host members
-	// are its private fields, which the engine bridges with this same cast.
-	const host = manager as unknown as MongoDBManagerHost
-	let result: Awaited<
-		ReturnType<MongoDBManagerBenchmarkOps["relevanceBenchmark"]>
-	>
-	try {
-		result = await new MongoDBManagerBenchmarkOps(host).relevanceBenchmark({
-			datasetPath,
-			// The contract binds thresholds to the dataset digest, so it can only be
-			// applied to the full artifact it pins.
-			...(publishable
-				? { qualityThresholds: LONGMEMEVAL_RELEASE_V2.thresholds }
-				: {}),
-			// B2: frozen-subset runs carry no quality contract, which would
-			// silently default maxResults to 10 and degenerate recall@50 into
-			// recall@10; the loop's R metric needs the full depth.
-			...(questionsPath ? { maxResults: 50 } : {}),
-			...(checkpointPath ? { checkpointPath } : {}),
-			resume,
-			conversationRecallRegression: recallRegression,
-		})
-	} finally {
-		await manager.close()
-	}
 	const elapsedSec = ((Date.now() - started) / 1000).toFixed(1)
 
 	// C3: canonical location of the official QA summary is
