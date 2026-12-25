@@ -834,4 +834,6 @@ A query bundle changes how it fills the budget with conversation turns, and ever
 - Over HTTP, the admin key and the explicitly unauthenticated server get this. A scoped key gets it only if its policy would let it ask for `agent:<agentId>` itself: the ref is in `scopeRefs`, `agent` is in `scopes` when the policy lists scopes, and the request names `agentId`. A key limited to `user:dana` does not.
 - A direct engine or bridge caller passes `kbAgentRefAllowed: true`. Without it, only the caller's ref is read.
 - A result from the agent's documents has `provenance.scope` and `provenance.scopeRef`; its context bundle item has `scope` and `scopeRef`. The agent's documents compete with the caller's own for the same `maxResults`.
+- A text stored under both refs appears once, as the caller's own. Different texts at one path both appear.
+- A detailed search with `conversationScope` returns no documents, in any scope.
 - Turns, facts, procedures, episodes and graph are unchanged, as are the other scopes, a document search that names no `scope`, relevance explain, and writing, listing, updating and deleting documents.

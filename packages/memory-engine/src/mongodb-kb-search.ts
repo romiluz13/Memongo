@@ -63,6 +63,20 @@ function toKBSearchResult(
 	}
 }
 
+function dropSharedCopies(
+	docs: Document[],
+	sharedScopeRef: string,
+): Document[] {
+	const own = new Set(
+		docs
+			.filter((doc) => doc.scopeRef !== sharedScopeRef)
+			.map((doc) => doc.text),
+	)
+	return docs.filter(
+		(doc) => doc.scopeRef !== sharedScopeRef || !own.has(doc.text),
+	)
+}
+
 function normalizeKBFilter(raw?: {
 	tags?: string[]
 	category?: string
@@ -94,16 +108,16 @@ async function resolveKBChunkFilter(params: {
 }): Promise<Document> {
 	// scopeRef is ALWAYS applied — it is the tenant isolation predicate, so a
 	// search can never return another tenant's KB chunks (issue #27).
-	const scopeRef =
-		params.sharedScopeRef && params.sharedScopeRef !== params.scopeRef
-			? { $in: [params.scopeRef, params.sharedScopeRef] }
-			: params.scopeRef
+	const scopeRef = params.sharedScopeRef
+		? { $in: [params.scopeRef, params.sharedScopeRef] }
+		: params.scopeRef
 	const base: Document = { scopeRef }
 	const normalized = normalizeKBFilter(params.filter)
 	if (!normalized) {
 		return base
 	}
-	if (!params.kbDocs) {
+	const { kbDocs } = params
+	if (!kbDocs) {
 		// A filter the caller asked for is never dropped: searching without it
 		// would return chunks the caller excluded.
 		throw new SearchLaneError({
@@ -113,7 +127,7 @@ async function resolveKBChunkFilter(params: {
 		})
 	}
 
-	const kbDocFilter: Document = { scopeRef }
+	const kbDocFilter: Document = {}
 	if (normalized.tags?.length) {
 		kbDocFilter.tags = { $all: normalized.tags }
 	}
@@ -124,12 +138,20 @@ async function resolveKBChunkFilter(params: {
 		kbDocFilter["source.type"] = normalized.source
 	}
 
-	// Keep this bounded to avoid oversized $in filters.
-	const docs = await params.kbDocs
-		.find(kbDocFilter, { projection: { _id: 1 } })
-		.limit(10_000)
-		.toArray()
-	const docIds = docs.map((doc) => String(doc._id))
+	// Keep this bounded to avoid oversized $in filters. Each ref has its own
+	// cap, so the agent's documents cannot crowd out the caller's.
+	const refs = params.sharedScopeRef
+		? [params.scopeRef, params.sharedScopeRef]
+		: [params.scopeRef]
+	const docs = await Promise.all(
+		refs.map((ref) =>
+			kbDocs
+				.find({ scopeRef: ref, ...kbDocFilter }, { projection: { _id: 1 } })
+				.limit(10_000)
+				.toArray(),
+		),
+	)
+	const docIds = docs.flat().map((doc) => String(doc._id))
 	return { scopeRef, docId: { $in: docIds } }
 }
 
@@ -185,11 +207,16 @@ export async function searchKB(
 	const stage: SearchStage =
 		fusionMethod === "scoreFusion" ? "score-fusion" : "rank-fusion"
 
+	const sharedScopeRef =
+		opts.sharedScopeRef === opts.scopeRef ? undefined : opts.sharedScopeRef
+	// Copies are dropped after the fusion, so ask for twice as many to fill up.
+	const fetchLimit = sharedScopeRef ? opts.maxResults * 2 : opts.maxResults
+
 	let chunkFilter: Document
 	try {
 		chunkFilter = await resolveKBChunkFilter({
 			scopeRef: opts.scopeRef,
-			sharedScopeRef: opts.sharedScopeRef,
+			sharedScopeRef,
 			kbDocs: opts.kbDocs,
 			filter: opts.filter,
 		})
@@ -210,7 +237,7 @@ export async function searchKB(
 		return []
 	}
 	const numCandidates = Math.min(
-		opts.numCandidates ?? Math.max(opts.maxResults * 20, 100),
+		opts.numCandidates ?? Math.max(fetchLimit * 20, 100),
 		MONGODB_MAX_NUM_CANDIDATES,
 	)
 
@@ -234,8 +261,7 @@ export async function searchKB(
 			// The score adds the text match to the vector score, so a chunk the
 			// text input finds needs its real vector score, not only the top
 			// maxResults. $rankFusion keeps its own depth.
-			limit:
-				fusionMethod === "scoreFusion" ? opts.maxResults * 4 : opts.maxResults,
+			limit: fusionMethod === "scoreFusion" ? fetchLimit * 4 : fetchLimit,
 			filter: chunkFilter,
 			// Authoritative serving hydrates the full current document from
 			// mongod (the documented default); storedSource may return stale
@@ -261,7 +287,7 @@ export async function searchKB(
 			// document — the compound filter runs against the indexed copy,
 			// which can lag the latest write.
 			...freshnessRevalidationStages(revalidationFilter),
-			{ $limit: opts.maxResults * 4 },
+			{ $limit: fetchLimit * 4 },
 		]
 		const pipelines = {
 			vector: [
@@ -298,7 +324,7 @@ export async function searchKB(
 					}
 		const pipeline: Document[] = [
 			fusionStage,
-			{ $limit: opts.maxResults },
+			{ $limit: fetchLimit },
 			{
 				$project: {
 					_id: 0,
@@ -311,7 +337,7 @@ export async function searchKB(
 					// was dead — no KB projection included the field.
 					expiresAt: 1,
 					updatedAt: 1,
-					...(opts.sharedScopeRef ? { scope: 1, scopeRef: 1 } : {}),
+					...(sharedScopeRef ? { scope: 1, scopeRef: 1 } : {}),
 					score: { $meta: "score" },
 				},
 			},
@@ -342,22 +368,23 @@ export async function searchKB(
 		const docs = await runSearchAggregateWithRetry(kbChunks, pipeline, {
 			stage,
 		})
-		const results = docs.map((doc) =>
-			toKBSearchResult(doc, opts.sharedScopeRef),
-		)
-		if (fusionMethod === "scoreFusion") {
-			// The expression stays in [0,1] — threshold directly.
-			return results.filter((r) => r.score >= opts.minScore)
-		}
+		const results = (
+			sharedScopeRef ? dropSharedCopies(docs, sharedScopeRef) : docs
+		).map((doc) => toKBSearchResult(doc, sharedScopeRef))
+		// scoreFusion: the expression stays in [0,1] — threshold directly.
 		// P0.10: raw RRF scores top out at Σweights/61 ≈ 0.0164 — rescale into
 		// [0,1] exactly like the general path before thresholding, or the lane
 		// silently empties under the default minScore.
-		return normalizeAndFilterRankFusionResults(
-			results,
-			opts.minScore,
-			KB_FUSION_VECTOR_WEIGHT,
-			KB_FUSION_TEXT_WEIGHT,
-		)
+		const passing =
+			fusionMethod === "scoreFusion"
+				? results.filter((r) => r.score >= opts.minScore)
+				: normalizeAndFilterRankFusionResults(
+						results,
+						opts.minScore,
+						KB_FUSION_VECTOR_WEIGHT,
+						KB_FUSION_TEXT_WEIGHT,
+					)
+		return passing.slice(0, opts.maxResults)
 	}
 
 	let results: MemorySearchResult[] | null

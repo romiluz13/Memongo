@@ -39,6 +39,7 @@ A `user` or `session` search reads the documents of the caller's ref. Pass
 may read them. It applies to `search`, `searchDetailed`, `buildContextBundle`
 and `searchKB` (which needs an explicit `scope`). Such a result names its
 `scope` and `scopeRef` in `provenance`.
+A `searchDetailed` with `conversationScope` returns no documents.
 
 ## Reranking
 
