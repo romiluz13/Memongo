@@ -11,7 +11,9 @@
 # when other containers must reach the API.
 # Liveness: GET /health. Readiness: GET /ready (503 until lanes pass).
 
-FROM oven/bun:1.4.2 AS build
+# Build and prune run on the builder's own platform; only the native packages of
+# the production install differ per target, so no stage needs emulation.
+FROM --platform=$BUILDPLATFORM oven/bun:1.4.2 AS build
 WORKDIR /app
 
 # Manifests, install-time config, and workspaces first so dependency layers
@@ -33,11 +35,13 @@ RUN bunx turbo run build --filter '@memongo/api...'
 # the workspace directories and survive the reinstall. The full install's
 # node_modules is wiped first: bun does not reconcile extraneous packages
 # when re-running a filtered install over an existing tree.
-FROM oven/bun:1.4.2 AS prune
+FROM --platform=$BUILDPLATFORM oven/bun:1.4.2 AS prune
+ARG TARGETARCH
 WORKDIR /app
 COPY --from=build /app /app
 RUN rm -rf node_modules \
-	&& bun install --frozen-lockfile --production --filter '@memongo/api'
+	&& bun install --frozen-lockfile --production --filter '@memongo/api' \
+		--os linux --cpu "$(echo "$TARGETARCH" | sed 's/^amd64$/x64/')"
 
 FROM node:22-bookworm-slim AS runtime
 WORKDIR /app

@@ -2,6 +2,19 @@
 
 All notable changes to Memongo will be documented in this file.
 
+## 3.0.1 — 2026-12-25
+
+- **Security:** in the AI SDK and OpenAI middleware, `agentId` together with
+  `userId`, and no `scope`, `scopeRef` or `sessionId`, stored and read every
+  user's turns in the memory of the agent, so one user's text could be injected
+  into another user's prompt. That combination now uses the user's own scope.
+  Turns stored that way before stay in the agent scope and are not injected any
+  more. Set `scope: "agent"` to share one memory on purpose. Earlier releases
+  are affected too; there, pass `scope: "user"`.
+- Publish the API container for arm64 as well as amd64, so
+  `docker/quickstart.yml` runs on Apple Silicon.
+- Fix the API address in the `@memongo/mcp` README.
+
 ## 3.0.0 — 2026-12-25
 
 The first npm release since 2.2.5: 2.3.0 was tagged in the source and never
