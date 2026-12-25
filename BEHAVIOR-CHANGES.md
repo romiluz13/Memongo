@@ -866,3 +866,15 @@ Two new operations, in the bridge, over HTTP (`POST /v1/forget`, `POST /v1/retra
 - **Owner.** A call acts in one scope and ref. Without a scope it uses `MEMONGO_DEFAULT_SCOPE`, else `agent`, and derives the ref as a write that names none does. A named session or workspace scope needs `scopeRef`, and user and tenant scope always do: without it the call answers 400. An id of another scope is listed as `missing`. A pinned client, tool set or MCP server reaches only its user's memory.
 - **MCP** offers `memongo_retract` by default and `memongo_forget` only with `MEMONGO_MCP_ALLOW_FORGET=1`: one agent can make both calls, so a preview protects nobody from it. **Tools** have forget only with `allowForget: true`. MCP tools now carry annotations (read only, destructive, idempotent).
 - **Limits of forget.** A fact can come back while the message it came from stays, so forget the message too (see `related`). Backups and files on disk are not touched. Copies that could not be settled are listed in `unverified`.
+
+## A saved message commits in one transaction
+
+`writeConversationEvent` commits the message, its search chunk, its extraction job and its run rows together. The batch write does the same for its events.
+
+- **A write that fails leaves nothing behind.** Before, a failed chunk write left the message stored without its chunk, answered `chunkCreated: false`, and the repair pass added the chunk later. Now the write fails and nothing is stored. Retry it; with an idempotency key the retry stores it once.
+- **A failed run row or lane count fails the write too.** Before, the message stayed and the row was lost.
+- **A batch with a failing chunk, job or run row** reports every event of that attempt as `WRITE_ERROR` and stores none of them. The ingest run is still recorded after the commit, and its failure does not fail the batch.
+- **A new extraction job is claimable as soon as it is committed.** New writes set no `stagedAt` on the job and no `extractionJobPendingAt` on the event. The repair pass still releases what an older version staged.
+- **`projection_runs`.** A write records an `ok` chunks run only. `failed` chunks runs come from the repair pass.
+- **Telemetry.** A write no longer adds a `projection-run` document to `memory_telemetry`: a retained time-series sink refuses writes inside a transaction. The `projection_runs` row holds the same figures.
+- **A search barrier** can no longer report `projection-failed` for a new write, only for the replay of a message stored without its chunk.
