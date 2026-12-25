@@ -27,15 +27,34 @@ Agents forget everything between sessions. Memongo keeps every conversation turn
 ```ts
 import { MemongoClient } from "@memongo/client"
 
-const memory = new MemongoClient({ baseUrl: "http://127.0.0.1:3847", apiKey: "local-dev-secret", userId: "dana" })
+const memory = new MemongoClient({
+	baseUrl: "http://127.0.0.1:3847",
+	apiKey: "local-dev-secret",
+	userId: "dana",
+})
 
 // March, April and June: three separate conversations.
-await memory.writeEvent({ sessionId: "march", role: "user", body: "I live in Haifa and work as a nurse.", timestamp: "2026-03-02T09:00:00Z" })
-await memory.writeEvent({ sessionId: "april", role: "user", body: "I'm allergic to peanuts, so check every recipe.", timestamp: "2026-04-11T18:00:00Z" })
-await memory.writeEvent({ sessionId: "june", role: "user", body: "Big news: I moved to Berlin last week and started at the Charité hospital.", timestamp: "2026-06-20T08:00:00Z" })
+await memory.writeEvent({
+	sessionId: "march",
+	role: "user",
+	body: "I live in Haifa and work as a nurse.",
+	timestamp: "2026-03-02T09:00:00Z",
+})
+await memory.writeEvent({
+	sessionId: "april",
+	role: "user",
+	body: "I'm allergic to peanuts, so check every recipe.",
+	timestamp: "2026-04-11T18:00:00Z",
+})
+await memory.writeEvent({
+	sessionId: "june",
+	role: "user",
+	body: "Big news: I moved to Berlin last week and started at the Charité hospital.",
+	timestamp: "2026-06-20T08:00:00Z",
+})
 
 const { rendered } = await memory.buildContextBundle({
-  query: "Where does the user live now, and what must dinner avoid?",
+	query: "Where does the user live now, and what must dinner avoid?",
 })
 ```
 
@@ -103,10 +122,10 @@ flowchart LR
 What reaches the model decides the answer, so that is what we measure: for how many questions does the default context contain **every** turn needed for the answer, in full?
 
 | 30 LongMemEval-S questions, default settings | All evidence delivered | Context size |
-|---|---:|---:|
-| Build before this work (`3f36a8cec3`) | 6.7% | 432 tokens |
-| **3.0** | **83.3%** | 3,962 tokens |
-| 3.0 with `tokenBudget: 8000` | **90.0%** | 7,528 tokens |
+| -------------------------------------------- | ---------------------: | -----------: |
+| Build before this work (`3f36a8cec3`)        |                   6.7% |   432 tokens |
+| **3.0**                                      |              **83.3%** | 3,962 tokens |
+| 3.0 with `tokenBudget: 8000`                 |              **90.0%** | 7,528 tokens |
 
 The old build does better with its best settings (60.0% at 2,452 tokens); 3.0 still leads, with 7 questions better and none worse (exact test, p = 0.016). The questions were set aside before the work started on them and run once. This is evidence delivery, **not answer accuracy**, on a small sample, and we have not yet run other frameworks under the same conditions. Method, limits and older results: [Benchmark evidence](docs/benchmarks/BENCHMARKS.md).
 
@@ -118,13 +137,13 @@ The old build does better with its best settings (60.0% at 2,452 tokens); 3.0 st
 - ⚠️ [MongoDB Automated Embedding](https://www.mongodb.com/docs/vector-search/crud-embeddings/automated-embedding/) is a Preview feature, and MongoDB advises against it in production.
 - Node.js 20.19 or later for the npm packages.
 
-| Package | Use it for |
-|---|---|
-| [@memongo/client](packages/client/README.md) | TypeScript client for the HTTP API |
-| [@memongo/tools](packages/tools/README.md) | Vercel AI SDK and OpenAI middleware and tools |
-| [@memongo/mcp](apps/mcp/README.md) | MCP server |
-| [@memongo/pi-extension](packages/pi-extension/README.md) | Pi coding agent |
-| [@memongo/memory](packages/memongo-memory/README.md) | The engine in your own process, without the API |
+| Package                                                  | Use it for                                      |
+| -------------------------------------------------------- | ----------------------------------------------- |
+| [@memongo/client](packages/client/README.md)             | TypeScript client for the HTTP API              |
+| [@memongo/tools](packages/tools/README.md)               | Vercel AI SDK and OpenAI middleware and tools   |
+| [@memongo/mcp](apps/mcp/README.md)                       | MCP server                                      |
+| [@memongo/pi-extension](packages/pi-extension/README.md) | Pi coding agent                                 |
+| [@memongo/memory](packages/memongo-memory/README.md)     | The engine in your own process, without the API |
 
 More: [Configuration](apps/docs/guides/memory-config.mdx) · [Self-hosting](docs/platform/self-host.md) · [Memory taxonomy](apps/docs/concepts/memory-taxonomy.mdx) · [Company Brain guide](apps/docs/guides/company-brain.mdx) · [Release gate](docs/platform/PRODUCTION-READY.md)
 

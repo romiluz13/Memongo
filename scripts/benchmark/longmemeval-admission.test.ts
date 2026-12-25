@@ -48,27 +48,29 @@ describe("LongMemEval gold (decision 1)", () => {
 		["object", { value: "x" }],
 		["blank string", "  "],
 		["absent", undefined],
-	])("rejects %s gold as question-invalid-gold while siblings survive", async (_label, answer) => {
-		const dataset = await load([
-			question("q0"),
-			question("q1", { answer }),
-			question("q2"),
-		])
-		expect(dataset.scenarios?.map((scenario) => scenario.scenarioId)).toEqual([
-			"q0",
-			"q2",
-		])
-		expect(dataset.adapterDiagnostics).toEqual({
-			entries: [
-				{
-					format: "longmemeval",
-					questionIndex: 1,
-					reason: "question-invalid-gold",
-				},
-			],
-			totals: { ...ZERO_TOTALS, rejectedQuestions: 1 },
-		})
-	})
+	])(
+		"rejects %s gold as question-invalid-gold while siblings survive",
+		async (_label, answer) => {
+			const dataset = await load([
+				question("q0"),
+				question("q1", { answer }),
+				question("q2"),
+			])
+			expect(dataset.scenarios?.map((scenario) => scenario.scenarioId)).toEqual(
+				["q0", "q2"],
+			)
+			expect(dataset.adapterDiagnostics).toEqual({
+				entries: [
+					{
+						format: "longmemeval",
+						questionIndex: 1,
+						reason: "question-invalid-gold",
+					},
+				],
+				totals: { ...ZERO_TOTALS, rejectedQuestions: 1 },
+			})
+		},
+	)
 
 	it("rejects a non-finite numeric gold (1e400 parses to Infinity)", async () => {
 		const dataset = await loadText(
@@ -136,24 +138,26 @@ describe("LongMemEval recognition and malformed siblings (decision 2, OPEN-1 A)"
 		malformed.flatMap(([label, value, reason]) =>
 			[0, 1, 2].map((position) => [label, position, value, reason] as const),
 		),
-	)("rejects a malformed %s at position %i as LongMemEval and keeps sibling coordinates", async (_label, position, value, reason) => {
-		const document: unknown[] = [question("a"), question("b")]
-		document.splice(position, 0, value)
-		const dataset = await load(document)
-		expect(dataset.datasetKind).toBe("longmemeval")
-		expect(dataset.scenarios?.map((scenario) => scenario.scenarioId)).toEqual([
-			"a",
-			"b",
-		])
-		expect(dataset.adapterDiagnostics?.entries).toEqual([
-			{ format: "longmemeval", questionIndex: position, reason },
-		])
-		expect(dataset.adapterDiagnostics?.totals).toEqual({
-			...ZERO_TOTALS,
-			rejectedQuestions: 1,
-		})
-		expect(Object.hasOwn(dataset, "rejections")).toBe(false)
-	})
+	)(
+		"rejects a malformed %s at position %i as LongMemEval and keeps sibling coordinates",
+		async (_label, position, value, reason) => {
+			const document: unknown[] = [question("a"), question("b")]
+			document.splice(position, 0, value)
+			const dataset = await load(document)
+			expect(dataset.datasetKind).toBe("longmemeval")
+			expect(dataset.scenarios?.map((scenario) => scenario.scenarioId)).toEqual(
+				["a", "b"],
+			)
+			expect(dataset.adapterDiagnostics?.entries).toEqual([
+				{ format: "longmemeval", questionIndex: position, reason },
+			])
+			expect(dataset.adapterDiagnostics?.totals).toEqual({
+				...ZERO_TOTALS,
+				rejectedQuestions: 1,
+			})
+			expect(Object.hasOwn(dataset, "rejections")).toBe(false)
+		},
+	)
 
 	it("fails typed with all-rejected and carries the diagnostics when nothing is evaluable", async () => {
 		const error = await failure([
@@ -195,11 +199,14 @@ describe("LongMemEval recognition and malformed siblings (decision 2, OPEN-1 A)"
 	it.each([
 		["[null, 5]", [null, 5]],
 		["[]", []],
-	])("leaves a document with no official signature %s on the unchanged generic path", async (_label, document) => {
-		const error = await failure(document)
-		expect(error).not.toBeInstanceOf(BenchmarkAdapterRejectedError)
-		expect((error as Error).name).toBe("BenchmarkInputRejectedError")
-	})
+	])(
+		"leaves a document with no official signature %s on the unchanged generic path",
+		async (_label, document) => {
+			const error = await failure(document)
+			expect(error).not.toBeInstanceOf(BenchmarkAdapterRejectedError)
+			expect((error as Error).name).toBe("BenchmarkInputRejectedError")
+		},
+	)
 
 	it("keeps generic conversation documents free of adapterDiagnostics", async () => {
 		const dataset = await load([{ turns: [{ role: "user", body: "kept" }] }])
@@ -225,35 +232,41 @@ describe("LongMemEval question-level admission (OPEN-5, 6, 8, 9; decision 2)", (
 		["longer than the sessions", ["b-s1", "b-s2"]],
 		["a non-string entry", [7]],
 		["a blank entry", ["  "]],
-	])("rejects haystack_session_ids that are %s, with no session_N fallback (OPEN-6 B)", async (_label, ids) => {
-		expect(await rejectedSecond({ haystack_session_ids: ids })).toEqual({
-			entries: [
-				{
-					format: "longmemeval",
-					questionIndex: 1,
-					reason: "question-invalid-session-ids",
-				},
-			],
-			totals: { ...ZERO_TOTALS, rejectedQuestions: 1 },
-		})
-	})
+	])(
+		"rejects haystack_session_ids that are %s, with no session_N fallback (OPEN-6 B)",
+		async (_label, ids) => {
+			expect(await rejectedSecond({ haystack_session_ids: ids })).toEqual({
+				entries: [
+					{
+						format: "longmemeval",
+						questionIndex: 1,
+						reason: "question-invalid-session-ids",
+					},
+				],
+				totals: { ...ZERO_TOTALS, rejectedQuestions: 1 },
+			})
+		},
+	)
 
 	it.each([
 		["not an array", "b-s1"],
 		["null", null],
 		["holding a non-string entry", ["b-s1", 3]],
 		["holding a blank entry", ["b-s1", " "]],
-	])("rejects answer_session_ids %s as question-invalid-evidence (OPEN-9 B)", async (_label, evidence) => {
-		expect(
-			(await rejectedSecond({ answer_session_ids: evidence }))?.entries,
-		).toEqual([
-			{
-				format: "longmemeval",
-				questionIndex: 1,
-				reason: "question-invalid-evidence",
-			},
-		])
-	})
+	])(
+		"rejects answer_session_ids %s as question-invalid-evidence (OPEN-9 B)",
+		async (_label, evidence) => {
+			expect(
+				(await rejectedSecond({ answer_session_ids: evidence }))?.entries,
+			).toEqual([
+				{
+					format: "longmemeval",
+					questionIndex: 1,
+					reason: "question-invalid-evidence",
+				},
+			])
+		},
+	)
 
 	it("rejects an evidence id that names no session of the question", async () => {
 		expect(
@@ -405,25 +418,28 @@ describe("LongMemEval question-level admission (OPEN-5, 6, 8, 9; decision 2)", (
 	it.each([
 		["an empty list", []],
 		["the field missing", undefined],
-	])("labels a non-abstention question with %s as no-evidence, keeping its gold (OPEN-8, 1206 Q4)", async (_label, evidence) => {
-		const dataset = await load([
-			question("a", { answer_session_ids: evidence }),
-			question("b_abs", { answer_session_ids: [] }),
-		])
-		expect(dataset.adapterDiagnostics?.entries).toEqual([])
-		const [noEvidence, abstention] =
-			dataset.scenarios?.map((scenario) => scenario.evaluations[0]) ?? []
-		expect(noEvidence?.answer).toBe("answer a")
-		expect(noEvidence?.abstention).toBe(false)
-		expect(noEvidence?.officialRetrieval).toEqual({
-			evaluator: "longmemeval-main-run",
-			eligible: false,
-			expectedSessionIds: [],
-			expectedTurnIds: [],
-			ineligibleReason: "no-evidence",
-		})
-		expect(abstention?.officialRetrieval?.ineligibleReason).toBe("abstention")
-	})
+	])(
+		"labels a non-abstention question with %s as no-evidence, keeping its gold (OPEN-8, 1206 Q4)",
+		async (_label, evidence) => {
+			const dataset = await load([
+				question("a", { answer_session_ids: evidence }),
+				question("b_abs", { answer_session_ids: [] }),
+			])
+			expect(dataset.adapterDiagnostics?.entries).toEqual([])
+			const [noEvidence, abstention] =
+				dataset.scenarios?.map((scenario) => scenario.evaluations[0]) ?? []
+			expect(noEvidence?.answer).toBe("answer a")
+			expect(noEvidence?.abstention).toBe(false)
+			expect(noEvidence?.officialRetrieval).toEqual({
+				evaluator: "longmemeval-main-run",
+				eligible: false,
+				expectedSessionIds: [],
+				expectedTurnIds: [],
+				ineligibleReason: "no-evidence",
+			})
+			expect(abstention?.officialRetrieval?.ineligibleReason).toBe("abstention")
+		},
+	)
 
 	it("keeps release question_type handling (OPEN-7 A)", async () => {
 		const dataset = await load([

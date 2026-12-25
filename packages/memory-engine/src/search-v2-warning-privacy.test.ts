@@ -49,65 +49,66 @@ afterEach(() => {
 	vi.unstubAllEnvs()
 })
 for (const seam of ["lane", "exact-backstop"] as const) {
-	it.each([
-		"driver",
-		"poison",
-		"long",
-	] as const)(`${seam} %s preserves behavior without raw warning content`, async (kind) => {
-		const poison = vi.fn(() => {
-			throw new Error("private conversion must not run")
-		})
-		const err =
-			kind === "driver"
-				? new MongoServerError({
-						errmsg: privateText,
-						code: 2,
-						codeName: privateText,
-					})
-				: new Error(
-						kind === "long" ? privateText + "x".repeat(10000) : privateText,
-					)
-		if (kind === "poison")
-			Object.defineProperty(err, Symbol.toPrimitive, { value: poison })
-		const warnings: string[] = []
-		vi.spyOn(console, "warn").mockImplementation((...args) =>
-			warnings.push(args.join(" ")),
-		)
-		if (seam === "lane")
-			vi.mocked(searchStructuredMemory).mockRejectedValue(err)
-		else vi.mocked(findExactProcedureMatches).mockRejectedValue(err)
-		const result = await searchV2(
-			{} as Db,
-			"test_",
-			"ordinary question",
-			"agent-1",
-			{
-				availablePaths: new Set(
-					seam === "lane" ? ["structured"] : ["structured", "procedural"],
-				),
-				searchOptions: { capabilities: HEALTHY_TEST_CAPABILITIES },
-			},
-		)
-		expect(result.results).toEqual([])
-		const lane = seam === "lane" ? "structured" : "backstop:procedural-exact"
-		const relevant = warnings.filter((x) => x.includes("searchV2 lane failed"))
-		expect(relevant).toHaveLength(1)
-		expect(relevant[0]).toContain(`"lane":"${lane}"`)
-		expect(relevant[0]).not.toContain(privateText)
-		expect(relevant[0].length).toBeLessThan(250)
-		expect(relevant[0]).not.toContain("queryDigest")
-		if (kind === "driver") expect(relevant[0]).toContain('"code":2')
-		expect(poison).not.toHaveBeenCalled()
-		expect(result.metadata.laneOutcomes).toContainEqual({
-			lane,
-			stage: "lane",
-			outcome: "failed",
-			reason: kind === "driver" ? "query-error" : "internal-error",
-		})
-		expect(JSON.stringify(result.metadata.laneOutcomes)).not.toContain(
-			privateText,
-		)
-	})
+	it.each(["driver", "poison", "long"] as const)(
+		`${seam} %s preserves behavior without raw warning content`,
+		async (kind) => {
+			const poison = vi.fn(() => {
+				throw new Error("private conversion must not run")
+			})
+			const err =
+				kind === "driver"
+					? new MongoServerError({
+							errmsg: privateText,
+							code: 2,
+							codeName: privateText,
+						})
+					: new Error(
+							kind === "long" ? privateText + "x".repeat(10000) : privateText,
+						)
+			if (kind === "poison")
+				Object.defineProperty(err, Symbol.toPrimitive, { value: poison })
+			const warnings: string[] = []
+			vi.spyOn(console, "warn").mockImplementation((...args) =>
+				warnings.push(args.join(" ")),
+			)
+			if (seam === "lane")
+				vi.mocked(searchStructuredMemory).mockRejectedValue(err)
+			else vi.mocked(findExactProcedureMatches).mockRejectedValue(err)
+			const result = await searchV2(
+				{} as Db,
+				"test_",
+				"ordinary question",
+				"agent-1",
+				{
+					availablePaths: new Set(
+						seam === "lane" ? ["structured"] : ["structured", "procedural"],
+					),
+					searchOptions: { capabilities: HEALTHY_TEST_CAPABILITIES },
+				},
+			)
+			expect(result.results).toEqual([])
+			const lane = seam === "lane" ? "structured" : "backstop:procedural-exact"
+			const relevant = warnings.filter((x) =>
+				x.includes("searchV2 lane failed"),
+			)
+			expect(relevant).toHaveLength(1)
+			expect(relevant[0]).toContain(`"lane":"${lane}"`)
+			expect(relevant[0]).not.toContain(privateText)
+			expect(relevant[0].length).toBeLessThan(250)
+			expect(relevant[0]).not.toContain("queryDigest")
+			if (kind === "driver") expect(relevant[0]).toContain('"code":2')
+			expect(poison).not.toHaveBeenCalled()
+			expect(result.metadata.laneOutcomes).toContainEqual({
+				lane,
+				stage: "lane",
+				outcome: "failed",
+				reason: kind === "driver" ? "query-error" : "internal-error",
+			})
+			expect(JSON.stringify(result.metadata.laneOutcomes)).not.toContain(
+				privateText,
+			)
+		},
+	)
 	it(`${seam} strict mode throws typed with the original as cause`, async () => {
 		vi.stubEnv("MEMONGO_BENCHMARK_STRICT", "true")
 		const err = new Error(privateText)

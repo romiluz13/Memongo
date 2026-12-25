@@ -23,11 +23,7 @@ export type RelevanceSourceScope = "all" | "memory" | "kb" | "structured"
 export type RelevanceHealth = "ok" | "degraded" | "insufficient-data"
 
 export type ExplainArtifactType =
-	| "searchExplain"
-	| "vectorExplain"
-	| "fusionExplain"
-	| "scoreDetails"
-	| "trace"
+	"searchExplain" | "vectorExplain" | "fusionExplain" | "scoreDetails" | "trace"
 
 export type RelevanceArtifact = {
 	artifactType: ExplainArtifactType

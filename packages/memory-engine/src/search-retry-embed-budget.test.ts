@@ -97,26 +97,26 @@ it("counts each automated fusion input while leaving manual vectors uncharged", 
 	expect(aggregate).toHaveBeenCalledTimes(2)
 	expect(budget.embeds).toBe(4)
 })
-it.each([
-	"scoreFusion",
-	"rankFusion",
-] as const)("#101: %s retry denial is a typed budget denial, never a lexical fallback", async (fusionMethod) => {
-	const { col, aggregate } = fixture(99)
-	await expect(
-		settle(
-			runWithSearchBudget({ maxEmbeds: 1, maxAggregations: 10 }, () =>
-				mongoSearch(col, "graphite", null, { ...opts, fusionMethod }),
+it.each(["scoreFusion", "rankFusion"] as const)(
+	"#101: %s retry denial is a typed budget denial, never a lexical fallback",
+	async (fusionMethod) => {
+		const { col, aggregate } = fixture(99)
+		await expect(
+			settle(
+				runWithSearchBudget({ maxEmbeds: 1, maxAggregations: 10 }, () =>
+					mongoSearch(col, "graphite", null, { ...opts, fusionMethod }),
+				),
 			),
-		),
-	).rejects.toMatchObject({
-		name: "SearchBudgetDeniedError",
-		reason: "budget-embeds",
-	})
-	expect(aggregate).toHaveBeenCalledTimes(1)
-	expect(
-		aggregate.mock.calls.filter(([p]) => p[0].$search !== undefined),
-	).toHaveLength(0)
-})
+		).rejects.toMatchObject({
+			name: "SearchBudgetDeniedError",
+			reason: "budget-embeds",
+		})
+		expect(aggregate).toHaveBeenCalledTimes(1)
+		expect(
+			aggregate.mock.calls.filter(([p]) => p[0].$search !== undefined),
+		).toHaveLength(0)
+	},
+)
 it("a fused sibling's warmup retry re-charges both embeds with its aggregation", async () => {
 	const { col, aggregate } = fixture(1)
 	const { budget } = await settle(
@@ -177,26 +177,27 @@ it("#101: aggregation refusal prevents any retry embed charge and is typed", asy
 	).rejects.toMatchObject({ stage: "vector", reason: "budget-aggregations" })
 	expect(aggregate).toHaveBeenCalledTimes(1)
 })
-it.each([
-	0, 1,
-])("no extra charge for success or non-warmup failure: %s", async (failures) => {
-	const { col, aggregate } = fixture(failures, "ordinary failure")
-	const { budget } = await settle(
-		runWithSearchBudget({ maxEmbeds: 5, maxAggregations: 10 }, async () => {
-			try {
-				await vectorSearch(col, null, {
-					...opts,
-					indexName: "vector",
-					queryText: "graphite",
-				})
-			} catch (error) {
-				expect((error as Error).message).toBe("ordinary failure")
-			}
-		}),
-	)
-	expect(aggregate).toHaveBeenCalledTimes(1)
-	expect(budget.embeds).toBe(1)
-})
+it.each([0, 1])(
+	"no extra charge for success or non-warmup failure: %s",
+	async (failures) => {
+		const { col, aggregate } = fixture(failures, "ordinary failure")
+		const { budget } = await settle(
+			runWithSearchBudget({ maxEmbeds: 5, maxAggregations: 10 }, async () => {
+				try {
+					await vectorSearch(col, null, {
+						...opts,
+						indexName: "vector",
+						queryText: "graphite",
+					})
+				} catch (error) {
+					expect((error as Error).message).toBe("ordinary failure")
+				}
+			}),
+		)
+		expect(aggregate).toHaveBeenCalledTimes(1)
+		expect(budget.embeds).toBe(1)
+	},
+)
 it("manual vector warmup retry consumes no embeddings", async () => {
 	const { col, aggregate } = fixture(1)
 	const { budget } = await settle(

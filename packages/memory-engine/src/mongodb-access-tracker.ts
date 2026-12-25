@@ -77,11 +77,7 @@ const CANONICAL_ID_PREFIXES: Record<string, AccessEventCollection> = {
  * is still recorded).
  */
 type RequiredIdentityField =
-	| "scope"
-	| "scopeRef"
-	| "type"
-	| "fromEntityId"
-	| "toEntityId"
+	"scope" | "scopeRef" | "type" | "fromEntityId" | "toEntityId"
 
 const REQUIRED_IDENTITY_FIELDS: Record<
 	AccessEventCollection,

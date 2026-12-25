@@ -234,82 +234,80 @@ describe("event ID logical replay identity (real MongoDB)", () => {
 			storedMetadata: { nested: {} },
 			conflictingMetadata: { nested: { optional: null } },
 		},
-	])("replays nested undefined metadata using the $label write representation", async ({
-		targetDb,
-		prefix,
-		storedMetadata,
-		conflictingMetadata,
-	}) => {
-		const target = targetDb()
-		const singleId = eventId("undefined-single")
-		const event = eventInput(singleId, {
-			metadata: { nested: { optional: undefined } },
-		})
-		const first = await writeEvent({ db: target, prefix, event })
+	])(
+		"replays nested undefined metadata using the $label write representation",
+		async ({ targetDb, prefix, storedMetadata, conflictingMetadata }) => {
+			const target = targetDb()
+			const singleId = eventId("undefined-single")
+			const event = eventInput(singleId, {
+				metadata: { nested: { optional: undefined } },
+			})
+			const first = await writeEvent({ db: target, prefix, event })
 
-		await expect(writeEvent({ db: target, prefix, event })).resolves.toEqual(
-			first,
-		)
-		expect(
-			(
-				await eventsCollection(target, prefix).findOne({
-					eventId: singleId,
-				})
-			)?.metadata,
-		).toEqual(storedMetadata)
-		await expect(
-			writeEvent({
+			await expect(writeEvent({ db: target, prefix, event })).resolves.toEqual(
+				first,
+			)
+			expect(
+				(
+					await eventsCollection(target, prefix).findOne({
+						eventId: singleId,
+					})
+				)?.metadata,
+			).toEqual(storedMetadata)
+			await expect(
+				writeEvent({
+					db: target,
+					prefix,
+					event: eventInput(singleId, {
+						metadata: conflictingMetadata,
+					}),
+				}),
+			).rejects.toThrow(
+				`event ID "${singleId}" is already assigned to a different event`,
+			)
+
+			const batchId = eventId("undefined-batch")
+			const batchEvent = eventInput(batchId, {
+				metadata: { nested: { optional: undefined } },
+			})
+			const inserted = await writeEventsBatch({
 				db: target,
 				prefix,
-				event: eventInput(singleId, {
-					metadata: conflictingMetadata,
-				}),
-			}),
-		).rejects.toThrow(
-			`event ID "${singleId}" is already assigned to a different event`,
-		)
-
-		const batchId = eventId("undefined-batch")
-		const batchEvent = eventInput(batchId, {
-			metadata: { nested: { optional: undefined } },
-		})
-		const inserted = await writeEventsBatch({
-			db: target,
-			prefix,
-			events: [batchEvent],
-		})
-		expect(inserted[0]).toMatchObject({ ok: true, eventId: batchId })
-		if (!inserted[0]?.ok) {
-			throw new Error("expected initial batch write to succeed")
-		}
-		const replayed = await writeEventsBatch({
-			db: target,
-			prefix,
-			events: [batchEvent],
-		})
-		expect(replayed[0]).toEqual({
-			ok: true,
-			eventId: batchId,
-			timestamp: inserted[0].timestamp,
-			scopeRef: "agent:agent-identity",
-			duplicateKey: true,
-		})
-		const conflict = await writeEventsBatch({
-			db: target,
-			prefix,
-			events: [
-				eventInput(batchId, {
-					metadata: conflictingMetadata,
-				}),
-			],
-		})
-		expect(conflict[0]).toEqual({
-			ok: false,
-			eventId: batchId,
-			duplicateKey: false,
-			message: `event ID "${batchId}" is already assigned to a different event`,
-		})
-	})
+				events: [batchEvent],
+			})
+			expect(inserted[0]).toMatchObject({ ok: true, eventId: batchId })
+			if (!inserted[0]?.ok) {
+				throw new Error("expected initial batch write to succeed")
+			}
+			const replayed = await writeEventsBatch({
+				db: target,
+				prefix,
+				events: [batchEvent],
+			})
+			expect(replayed[0]).toEqual({
+				ok: true,
+				eventId: batchId,
+				timestamp: inserted[0].timestamp,
+				scopeRef: "agent:agent-identity",
+				duplicateKey: true,
+			})
+			const conflict = await writeEventsBatch({
+				db: target,
+				prefix,
+				events: [
+					eventInput(batchId, {
+						metadata: conflictingMetadata,
+					}),
+				],
+			})
+			expect(conflict[0]).toEqual({
+				ok: false,
+				eventId: batchId,
+				duplicateKey: false,
+				message: `event ID "${batchId}" is already assigned to a different event`,
+			})
+		},
+	)
 
 	it("honors inherited serializeFunctions during replay comparison", async () => {
 		function transform(value: unknown): unknown {

@@ -169,11 +169,7 @@ export type ReaderPositionTerciles = {
 }
 
 type BucketName =
-	| "start"
-	| "middle"
-	| "end"
-	| "noGoldTurnInContext"
-	| "unmeasured"
+	"start" | "middle" | "end" | "noGoldTurnInContext" | "unmeasured"
 
 function positionBucket(result: CaseResult): BucketName {
 	const positions =

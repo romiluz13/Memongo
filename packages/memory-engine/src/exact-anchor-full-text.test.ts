@@ -32,15 +32,15 @@ function admitted(
 }
 
 describe("available full text in exact-evidence admission", () => {
-	it.each([
-		"turn-vector",
-		"turn-text",
-	] as const)("admits an anchor after the preview in %s", (lane) => {
-		const result = mapped(`${"x ".repeat(400)}alpha`, lane)
-		expect(result.snippet).not.toContain("alpha")
-		expect(result.text).toContain("alpha")
-		expect(admitted(result).accepted).toHaveLength(1)
-	})
+	it.each(["turn-vector", "turn-text"] as const)(
+		"admits an anchor after the preview in %s",
+		(lane) => {
+			const result = mapped(`${"x ".repeat(400)}alpha`, lane)
+			expect(result.snippet).not.toContain("alpha")
+			expect(result.text).toContain("alpha")
+			expect(admitted(result).accepted).toHaveLength(1)
+		},
+	)
 	it("admits an anchor ending at the mapper text cap", () => {
 		const result = mapped(`${"x ".repeat(7997)} alpha`)
 		expect(result.text).toHaveLength(16000)

@@ -342,36 +342,38 @@ describe("running manager: searchKB gates on the request's index snapshot", () =
 		{ name: "healthy to STALE", patch: STALE, reason: "index-stale" },
 		{ name: "BUILDING", patch: BUILDING, reason: "index-unavailable" },
 		{ name: "deleted", patch: null, reason: "index-unavailable" },
-	] as const)("$name: fails typed with the failed kb row and never runs the lane", async ({
-		patch,
-		reason,
-	}) => {
-		const { manager, indexes } = await boot()
-		await expect(manager.searchKB("deploy runbook")).resolves.toEqual([kbHit])
-		vi.mocked(searchKBCore).mockClear()
-		patchIndex(indexes, "kb_chunks_vector", patch)
+	] as const)(
+		"$name: fails typed with the failed kb row and never runs the lane",
+		async ({ patch, reason }) => {
+			const { manager, indexes } = await boot()
+			await expect(manager.searchKB("deploy runbook")).resolves.toEqual([kbHit])
+			vi.mocked(searchKBCore).mockClear()
+			patchIndex(indexes, "kb_chunks_vector", patch)
 
-		let outcomes: SearchOutcomeSummary | undefined
-		const failure = await failureOf(
-			manager.searchKB("deploy runbook", {
-				onOutcomes: (summary) => {
-					outcomes = summary
-				},
-			}),
-		)
+			let outcomes: SearchOutcomeSummary | undefined
+			const failure = await failureOf(
+				manager.searchKB("deploy runbook", {
+					onOutcomes: (summary) => {
+						outcomes = summary
+					},
+				}),
+			)
 
-		expect(failure).toBeInstanceOf(SearchLaneError)
-		expect(failure).toMatchObject({
-			lane: "kb",
-			stage: "index-health",
-			reason,
-		})
-		expect(searchKBCore).not.toHaveBeenCalled()
-		expect(outcomes).toEqual({
-			status: "failed",
-			lanes: [{ lane: "kb", stage: "index-health", outcome: "failed", reason }],
-		})
-	})
+			expect(failure).toBeInstanceOf(SearchLaneError)
+			expect(failure).toMatchObject({
+				lane: "kb",
+				stage: "index-health",
+				reason,
+			})
+			expect(searchKBCore).not.toHaveBeenCalled()
+			expect(outcomes).toEqual({
+				status: "failed",
+				lanes: [
+					{ lane: "kb", stage: "index-health", outcome: "failed", reason },
+				],
+			})
+		},
+	)
 
 	it("a failed metadata read is index-unavailable carrying the read error, not an empty result", async () => {
 		const { manager, calls, fault } = await boot()
@@ -551,38 +553,38 @@ describe("running manager: recallConversation gates on the events indexes", () =
 		{ name: "healthy to STALE", patch: STALE, reason: "index-stale" },
 		{ name: "BUILDING", patch: BUILDING, reason: "index-unavailable" },
 		{ name: "deleted", patch: null, reason: "index-unavailable" },
-	] as const)("$name events index: fails typed before the recall core runs, then recovers", async ({
-		patch,
-		reason,
-	}) => {
-		const { manager, indexes } = await boot()
-		const saved = findIndex(indexes, "events_vector")
-		patchIndex(indexes, "events_vector", patch)
+	] as const)(
+		"$name events index: fails typed before the recall core runs, then recovers",
+		async ({ patch, reason }) => {
+			const { manager, indexes } = await boot()
+			const saved = findIndex(indexes, "events_vector")
+			patchIndex(indexes, "events_vector", patch)
 
-		const failure = await failureOf(
-			manager.recallConversation({
-				...RECALL_TENANT,
-				query: "what did we say",
-			} as never),
-		)
+			const failure = await failureOf(
+				manager.recallConversation({
+					...RECALL_TENANT,
+					query: "what did we say",
+				} as never),
+			)
 
-		expect(failure).toBeInstanceOf(SearchLaneError)
-		expect(failure).toMatchObject({
-			lane: "recall",
-			stage: "index-health",
-			reason,
-		})
-		expect(recallConversationCore).not.toHaveBeenCalled()
+			expect(failure).toBeInstanceOf(SearchLaneError)
+			expect(failure).toMatchObject({
+				lane: "recall",
+				stage: "index-health",
+				reason,
+			})
+			expect(recallConversationCore).not.toHaveBeenCalled()
 
-		restoreIndex(indexes, saved)
-		await expect(
-			manager.recallConversation({
-				...RECALL_TENANT,
-				query: "what did we say",
-			} as never),
-		).resolves.toEqual({ results: [] })
-		expect(recallConversationCore).toHaveBeenCalledTimes(1)
-	})
+			restoreIndex(indexes, saved)
+			await expect(
+				manager.recallConversation({
+					...RECALL_TENANT,
+					query: "what did we say",
+				} as never),
+			).resolves.toEqual({ results: [] })
+			expect(recallConversationCore).toHaveBeenCalledTimes(1)
+		},
+	)
 
 	it("a recall without a query is a plain find: it reads no Search index and is not gated", async () => {
 		const { manager, indexes } = await boot()

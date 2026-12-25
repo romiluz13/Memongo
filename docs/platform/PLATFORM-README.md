@@ -4,17 +4,17 @@ This repository is the Memongo product: a Turborepo/Bun monorepo that ships Mong
 
 ## What ships here
 
-| Surface | Location | Role |
-|--------|----------|------|
-| HTTP API | `apps/api` | Hono, `/v1/*`, `GET /openapi.json`, default `http://127.0.0.1:3847` |
-| MCP | `apps/mcp` | stdio MCP that calls the HTTP API |
-| Web console | `apps/web` | Next.js operator dashboard (default port **3040**) |
-| SDK | `packages/client` | `MemongoClient` for the API |
-| Engine | `packages/memory-engine` | MongoDB memory core |
-| Bridge | `packages/memory-bridge` | Stable facade used by `apps/api` |
-| Published re-export | `packages/memongo-memory` | `@memongo/memory` convenience barrel |
-| AI SDK tools | `packages/tools` | `createMemongoTools` pattern |
-| Docs (Mintlify) | `apps/docs` | Product documentation site sources |
+| Surface             | Location                  | Role                                                                |
+| ------------------- | ------------------------- | ------------------------------------------------------------------- |
+| HTTP API            | `apps/api`                | Hono, `/v1/*`, `GET /openapi.json`, default `http://127.0.0.1:3847` |
+| MCP                 | `apps/mcp`                | stdio MCP that calls the HTTP API                                   |
+| Web console         | `apps/web`                | Next.js operator dashboard (default port **3040**)                  |
+| SDK                 | `packages/client`         | `MemongoClient` for the API                                         |
+| Engine              | `packages/memory-engine`  | MongoDB memory core                                                 |
+| Bridge              | `packages/memory-bridge`  | Stable facade used by `apps/api`                                    |
+| Published re-export | `packages/memongo-memory` | `@memongo/memory` convenience barrel                                |
+| AI SDK tools        | `packages/tools`          | `createMemongoTools` pattern                                        |
+| Docs (Mintlify)     | `apps/docs`               | Product documentation site sources                                  |
 
 Optional or historical surfaces such as `apps/browser-extension`, `apps/memory-graph-playground`, and `packages/memory-graph` are not part of the supported product core.
 

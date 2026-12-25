@@ -239,221 +239,220 @@ describe("consolidation renews during an awaited local model call", () => {
 		expect(await rows(agentId)).toEqual(afterFinish)
 		model.wait = async () => {}
 	})
-	it.each([
-		"replacement",
-		"erase",
-		"renewal-fault",
-	] as const)("blocks effects after %s during a model wait", async (kind) => {
-		const agentId = `agent-${randomUUID()}`
-		await seed(agentId)
-		let release = () => {}
-		let reached = () => {}
-		const paused = new Promise<void>((resolve) => {
-			reached = resolve
-		})
-		const resume = new Promise<void>((resolve) => {
-			release = resolve
-		})
-		model.wait = async () => {
-			if (model.calls.length === 2) reached()
-			await resume
-		}
-		const run = consolidateMemory({
-			db,
-			prefix,
-			agentId,
-			options: { ...options, leaseMs: 3000 },
-		}).then(
-			(result) => ({ kind: "resolved" as const, result }),
-			(error: Error & { code?: string }) => ({
-				kind: "rejected" as const,
-				error,
-			}),
-		)
-		let spy: ReturnType<typeof vi.spyOn> | undefined
-		const fault = new Error("owned heartbeat fault")
-		let heartbeatFaults = 0
-		try {
-			await paused
-			const claimed = await db
-				.collection(`${prefix}consolidation_runs`)
-				.findOne({ agentId })
-			expect(claimed?.status).toBe("running")
-			if (kind === "replacement") {
-				await db.collection(`${prefix}consolidation_runs`).updateOne(
-					{ agentId },
-					{
-						$set: {
-							runId: randomUUID(),
-							leaseToken: randomUUID(),
-							leaseExpiresAt: new Date(Date.now() + 60000),
-						},
-					},
-				)
-			} else if (kind === "erase") {
-				expect((await deleteAllForAgent({ db, prefix, agentId })).status).toBe(
-					"complete",
-				)
-			} else {
-				const original = Collection.prototype.updateOne
-				spy = vi
-					.spyOn(Collection.prototype, "updateOne")
-					.mockImplementation(function (
-						this: Collection<Document>,
-						...args: Parameters<typeof original>
-					) {
-						if (
-							this.collectionName === `${prefix}consolidation_runs` &&
-							args[0]?.runId === claimed?.runId &&
-							Array.isArray(args[1])
-						) {
-							heartbeatFaults++
-							return Promise.reject(fault)
-						}
-						return original.apply(this, args)
-					})
-			}
-			const snapshot = await rows(agentId)
-			const epoch = await readErasureGate({ db, prefix, agentId })
-			await new Promise((resolve) => setTimeout(resolve, 1400))
-			release()
-			const outcome = await run
-			const actual = await rows(agentId)
-			const actualEpoch = await readErasureGate({ db, prefix, agentId })
-			evidence(kind, {
-				snapshot,
-				actual,
-				epoch,
-				actualEpoch,
-				outcome:
-					outcome.kind === "rejected"
-						? {
-								kind: outcome.kind,
-								name: outcome.error.name,
-								code: outcome.error.code,
-								message: outcome.error.message,
-								sameFault: outcome.error === fault,
-							}
-						: outcome,
-				heartbeatFaults,
-				calls: model.calls,
+	it.each(["replacement", "erase", "renewal-fault"] as const)(
+		"blocks effects after %s during a model wait",
+		async (kind) => {
+			const agentId = `agent-${randomUUID()}`
+			await seed(agentId)
+			let release = () => {}
+			let reached = () => {}
+			const paused = new Promise<void>((resolve) => {
+				reached = resolve
 			})
-			expect(outcome.kind).toBe("rejected")
-			if (outcome.kind === "rejected") {
-				if (kind === "replacement")
-					expect(outcome.error.name).toBe("ConsolidationLeaseLostError")
-				else if (kind === "erase")
-					expect(outcome.error.code).toBe("ERASURE_GATE_CONFLICT")
-				else {
-					expect(outcome.error).toBe(fault)
-					expect(heartbeatFaults).toBe(1)
-				}
-			}
-			if (kind === "renewal-fault") {
-				// A plain renewal error is not a lost lease: the run goes on to the
-				// prune probes (writes stay blocked), bills the two it executed in
-				// one gate write, then records itself failed (#118).
-				const { leaseToken, leaseExpiresAt, ...unleased } = snapshot
-					.consolidation_runs[0] as Document
-				expect(actual).toEqual({
-					...snapshot,
-					consolidation_runs: [
-						{
-							...unleased,
-							status: "failed",
-							error: fault.message,
-							completedAt: expect.any(Date),
-							durationMs: expect.any(Number),
-							searchBudget: expect.any(Object),
-						},
-					],
-					memory_cost_ledger: [
-						expect.objectContaining({ kind: "consolidation", embedUnits: 2 }),
-					],
-				})
-				expect(actualEpoch).toEqual({
-					...epoch,
-					serial: (epoch?.serial as number) + 1,
-					updatedAt: expect.any(Date),
-				})
-			} else {
-				expect(actual).toEqual(snapshot)
-				expect(actualEpoch).toEqual(epoch)
-			}
-			await new Promise((resolve) => setTimeout(resolve, 1200))
-			expect(await rows(agentId)).toEqual(actual)
-			expect(await readErasureGate({ db, prefix, agentId })).toEqual(
-				actualEpoch,
-			)
-			expectCalls()
-		} finally {
-			release()
-			await run
-			spy?.mockRestore()
-			model.wait = async () => {}
-		}
-	})
-	it.each([
-		"empty",
-		"query-error",
-	] as const)("cleans the unreferenced timer on %s exit", async (kind) => {
-		const agentId = `agent-${randomUUID()}`
-		await captureAdmissionToken({ db, prefix, agentId })
-		const interval = vi.spyOn(globalThis, "setInterval")
-		const clear = vi.spyOn(globalThis, "clearInterval")
-		const fault = new Error("owned event query fault")
-		const original = Collection.prototype.find
-		const query = vi
-			.spyOn(Collection.prototype, "find")
-			.mockImplementation(function (
-				this: Collection<Document>,
-				...args: Parameters<typeof original>
-			) {
-				if (
-					kind === "query-error" &&
-					this.collectionName === `${prefix}events` &&
-					args[0]?.agentId === agentId
-				)
-					throw fault
-				return original.apply(this, args)
+			const resume = new Promise<void>((resolve) => {
+				release = resolve
 			})
-		try {
-			const outcome = await consolidateMemory({
+			model.wait = async () => {
+				if (model.calls.length === 2) reached()
+				await resume
+			}
+			const run = consolidateMemory({
 				db,
 				prefix,
 				agentId,
-				options,
+				options: { ...options, leaseMs: 3000 },
 			}).then(
 				(result) => ({ kind: "resolved" as const, result }),
-				(error: Error) => ({ kind: "rejected" as const, error }),
+				(error: Error & { code?: string }) => ({
+					kind: "rejected" as const,
+					error,
+				}),
 			)
-			expect(interval).toHaveBeenCalledTimes(1)
-			const timer = interval.mock.results[0]?.value as ReturnType<
-				typeof setInterval
-			>
-			expect(timer.hasRef()).toBe(false)
-			expect(clear).toHaveBeenCalledWith(timer)
-			if (kind === "empty") {
-				expect(outcome.kind).toBe("resolved")
-				expect(
-					await db
-						.collection(`${prefix}consolidation_runs`)
-						.findOne({ agentId }),
-				).toMatchObject({ status: "completed", eventsProcessed: 0 })
-			} else {
+			let spy: ReturnType<typeof vi.spyOn> | undefined
+			const fault = new Error("owned heartbeat fault")
+			let heartbeatFaults = 0
+			try {
+				await paused
+				const claimed = await db
+					.collection(`${prefix}consolidation_runs`)
+					.findOne({ agentId })
+				expect(claimed?.status).toBe("running")
+				if (kind === "replacement") {
+					await db.collection(`${prefix}consolidation_runs`).updateOne(
+						{ agentId },
+						{
+							$set: {
+								runId: randomUUID(),
+								leaseToken: randomUUID(),
+								leaseExpiresAt: new Date(Date.now() + 60000),
+							},
+						},
+					)
+				} else if (kind === "erase") {
+					expect(
+						(await deleteAllForAgent({ db, prefix, agentId })).status,
+					).toBe("complete")
+				} else {
+					const original = Collection.prototype.updateOne
+					spy = vi
+						.spyOn(Collection.prototype, "updateOne")
+						.mockImplementation(function (
+							this: Collection<Document>,
+							...args: Parameters<typeof original>
+						) {
+							if (
+								this.collectionName === `${prefix}consolidation_runs` &&
+								args[0]?.runId === claimed?.runId &&
+								Array.isArray(args[1])
+							) {
+								heartbeatFaults++
+								return Promise.reject(fault)
+							}
+							return original.apply(this, args)
+						})
+				}
+				const snapshot = await rows(agentId)
+				const epoch = await readErasureGate({ db, prefix, agentId })
+				await new Promise((resolve) => setTimeout(resolve, 1400))
+				release()
+				const outcome = await run
+				const actual = await rows(agentId)
+				const actualEpoch = await readErasureGate({ db, prefix, agentId })
+				evidence(kind, {
+					snapshot,
+					actual,
+					epoch,
+					actualEpoch,
+					outcome:
+						outcome.kind === "rejected"
+							? {
+									kind: outcome.kind,
+									name: outcome.error.name,
+									code: outcome.error.code,
+									message: outcome.error.message,
+									sameFault: outcome.error === fault,
+								}
+							: outcome,
+					heartbeatFaults,
+					calls: model.calls,
+				})
 				expect(outcome.kind).toBe("rejected")
-				if (outcome.kind === "rejected") expect(outcome.error).toBe(fault)
+				if (outcome.kind === "rejected") {
+					if (kind === "replacement")
+						expect(outcome.error.name).toBe("ConsolidationLeaseLostError")
+					else if (kind === "erase")
+						expect(outcome.error.code).toBe("ERASURE_GATE_CONFLICT")
+					else {
+						expect(outcome.error).toBe(fault)
+						expect(heartbeatFaults).toBe(1)
+					}
+				}
+				if (kind === "renewal-fault") {
+					// A plain renewal error is not a lost lease: the run goes on to the
+					// prune probes (writes stay blocked), bills the two it executed in
+					// one gate write, then records itself failed (#118).
+					const { leaseToken, leaseExpiresAt, ...unleased } = snapshot
+						.consolidation_runs[0] as Document
+					expect(actual).toEqual({
+						...snapshot,
+						consolidation_runs: [
+							{
+								...unleased,
+								status: "failed",
+								error: fault.message,
+								completedAt: expect.any(Date),
+								durationMs: expect.any(Number),
+								searchBudget: expect.any(Object),
+							},
+						],
+						memory_cost_ledger: [
+							expect.objectContaining({ kind: "consolidation", embedUnits: 2 }),
+						],
+					})
+					expect(actualEpoch).toEqual({
+						...epoch,
+						serial: (epoch?.serial as number) + 1,
+						updatedAt: expect.any(Date),
+					})
+				} else {
+					expect(actual).toEqual(snapshot)
+					expect(actualEpoch).toEqual(epoch)
+				}
+				await new Promise((resolve) => setTimeout(resolve, 1200))
+				expect(await rows(agentId)).toEqual(actual)
+				expect(await readErasureGate({ db, prefix, agentId })).toEqual(
+					actualEpoch,
+				)
+				expectCalls()
+			} finally {
+				release()
+				await run
+				spy?.mockRestore()
+				model.wait = async () => {}
 			}
-			evidence(kind, {
-				kind: outcome.kind,
-				unref: !timer.hasRef(),
-				cleared: clear.mock.calls.some((args) => args[0] === timer),
-				sameFault: outcome.kind === "rejected" && outcome.error === fault,
-			})
-		} finally {
-			query.mockRestore()
-			interval.mockRestore()
-			clear.mockRestore()
-		}
-	})
+		},
+	)
+	it.each(["empty", "query-error"] as const)(
+		"cleans the unreferenced timer on %s exit",
+		async (kind) => {
+			const agentId = `agent-${randomUUID()}`
+			await captureAdmissionToken({ db, prefix, agentId })
+			const interval = vi.spyOn(globalThis, "setInterval")
+			const clear = vi.spyOn(globalThis, "clearInterval")
+			const fault = new Error("owned event query fault")
+			const original = Collection.prototype.find
+			const query = vi
+				.spyOn(Collection.prototype, "find")
+				.mockImplementation(function (
+					this: Collection<Document>,
+					...args: Parameters<typeof original>
+				) {
+					if (
+						kind === "query-error" &&
+						this.collectionName === `${prefix}events` &&
+						args[0]?.agentId === agentId
+					)
+						throw fault
+					return original.apply(this, args)
+				})
+			try {
+				const outcome = await consolidateMemory({
+					db,
+					prefix,
+					agentId,
+					options,
+				}).then(
+					(result) => ({ kind: "resolved" as const, result }),
+					(error: Error) => ({ kind: "rejected" as const, error }),
+				)
+				expect(interval).toHaveBeenCalledTimes(1)
+				const timer = interval.mock.results[0]?.value as ReturnType<
+					typeof setInterval
+				>
+				expect(timer.hasRef()).toBe(false)
+				expect(clear).toHaveBeenCalledWith(timer)
+				if (kind === "empty") {
+					expect(outcome.kind).toBe("resolved")
+					expect(
+						await db
+							.collection(`${prefix}consolidation_runs`)
+							.findOne({ agentId }),
+					).toMatchObject({ status: "completed", eventsProcessed: 0 })
+				} else {
+					expect(outcome.kind).toBe("rejected")
+					if (outcome.kind === "rejected") expect(outcome.error).toBe(fault)
+				}
+				evidence(kind, {
+					kind: outcome.kind,
+					unref: !timer.hasRef(),
+					cleared: clear.mock.calls.some((args) => args[0] === timer),
+					sameFault: outcome.kind === "rejected" && outcome.error === fault,
+				})
+			} finally {
+				query.mockRestore()
+				interval.mockRestore()
+				clear.mockRestore()
+			}
+		},
+	)
 })

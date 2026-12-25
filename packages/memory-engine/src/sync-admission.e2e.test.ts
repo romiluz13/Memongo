@@ -129,79 +129,79 @@ afterAll(async () => {
 		await fs.rm(sandbox, { recursive: true, force: true })
 	}
 })
-it.each([
-	false,
-	true,
-])("fresh manager sync commits files/chunks under original token empty=%s", async (empty) => {
-	const e = await entry(
-			empty
-				? { "one.md": "" }
-				: { "one.md": "One source", "two.md": "Two source" },
-		),
-		{ host, ops } = manager(e)
-	await ops.runSync()
-	const actual = await rows(e.agentId),
-		n = empty ? 1 : 2
-	expect(actual.files).toHaveLength(n)
-	expect(actual.chunks).toHaveLength(n)
-	expect(host.dirty).toBe(false)
-	expect(host.maybeAutoRefreshKB).toHaveBeenCalledOnce()
-	expect(
-		(await readErasureGate({ db, prefix, agentId: e.agentId }))?.serial,
-	).toBe(n + 1)
-})
-it.each([
-	false,
-	true,
-])("stale supplied epoch cannot write recreated files recreate=%s", async (recreate) => {
-	const e = await entry(),
-		token = await captureAdmissionToken({ db, prefix, agentId: e.agentId })
-	await erase(e.agentId)
-	if (recreate) {
-		await fs.writeFile(
-			path.join(e.workspaceDir, "memory", "one.md"),
-			"Fresh post-reopen source",
+it.each([false, true])(
+	"fresh manager sync commits files/chunks under original token empty=%s",
+	async (empty) => {
+		const e = await entry(
+				empty
+					? { "one.md": "" }
+					: { "one.md": "One source", "two.md": "Two source" },
+			),
+			{ host, ops } = manager(e)
+		await ops.runSync()
+		const actual = await rows(e.agentId),
+			n = empty ? 1 : 2
+		expect(actual.files).toHaveLength(n)
+		expect(actual.chunks).toHaveLength(n)
+		expect(host.dirty).toBe(false)
+		expect(host.maybeAutoRefreshKB).toHaveBeenCalledOnce()
+		expect(
+			(await readErasureGate({ db, prefix, agentId: e.agentId }))?.serial,
+		).toBe(n + 1)
+	},
+)
+it.each([false, true])(
+	"stale supplied epoch cannot write recreated files recreate=%s",
+	async (recreate) => {
+		const e = await entry(),
+			token = await captureAdmissionToken({ db, prefix, agentId: e.agentId })
+		await erase(e.agentId)
+		if (recreate) {
+			await fs.writeFile(
+				path.join(e.workspaceDir, "memory", "one.md"),
+				"Fresh post-reopen source",
+			)
+			await manager(e).ops.runSync()
+		}
+		const before = await rows(e.agentId),
+			gate = await readErasureGate({ db, prefix, agentId: e.agentId })
+		await expect(leaf(e, token)).rejects.toMatchObject({
+			code: "ERASURE_GATE_CONFLICT",
+		})
+		expect(await rows(e.agentId)).toEqual(before)
+		expect(await readErasureGate({ db, prefix, agentId: e.agentId })).toEqual(
+			gate,
 		)
-		await manager(e).ops.runSync()
-	}
-	const before = await rows(e.agentId),
-		gate = await readErasureGate({ db, prefix, agentId: e.agentId })
-	await expect(leaf(e, token)).rejects.toMatchObject({
-		code: "ERASURE_GATE_CONFLICT",
-	})
-	expect(await rows(e.agentId)).toEqual(before)
-	expect(await readErasureGate({ db, prefix, agentId: e.agentId })).toEqual(
-		gate,
-	)
-})
-it.each([
-	"owner",
-	"kind",
-])("wrong supplied token fails before collection and filesystem %s", async (which) => {
-	const e = await entry(),
-		token = await captureAdmissionToken({ db, prefix, agentId: e.agentId }),
-		reads = vi.spyOn(db, "collection"),
-		fileReads = vi.spyOn(fs, "readFile")
-	const bad =
-		which === "owner"
-			? { ...token, agentId: "foreign" }
-			: { ...token, kind: "erasure" }
-	await expect(
-		Reflect.apply(syncToMongoDB, undefined, [
-			{
-				db,
-				prefix,
-				client,
-				...e,
-				embeddingMode: "automated",
-				sessionMemoryEnabled: false,
-				admission: bad,
-			},
-		]),
-	).rejects.toMatchObject({ code: "ERASURE_GATE_CONFLICT" })
-	expect(reads).not.toHaveBeenCalled()
-	expect(fileReads).not.toHaveBeenCalled()
-})
+	},
+)
+it.each(["owner", "kind"])(
+	"wrong supplied token fails before collection and filesystem %s",
+	async (which) => {
+		const e = await entry(),
+			token = await captureAdmissionToken({ db, prefix, agentId: e.agentId }),
+			reads = vi.spyOn(db, "collection"),
+			fileReads = vi.spyOn(fs, "readFile")
+		const bad =
+			which === "owner"
+				? { ...token, agentId: "foreign" }
+				: { ...token, kind: "erasure" }
+		await expect(
+			Reflect.apply(syncToMongoDB, undefined, [
+				{
+					db,
+					prefix,
+					client,
+					...e,
+					embeddingMode: "automated",
+					sessionMemoryEnabled: false,
+					admission: bad,
+				},
+			]),
+		).rejects.toMatchObject({ code: "ERASURE_GATE_CONFLICT" })
+		expect(reads).not.toHaveBeenCalled()
+		expect(fileReads).not.toHaveBeenCalled()
+	},
+)
 it("manager preserves token captured before erase/recreated source", async () => {
 	const e = await entry(),
 		original = Collection.prototype.findOneAndUpdate
@@ -255,40 +255,41 @@ it("a source read straddling erasure cannot reinsert content", async () => {
 	expect(reached).toBe(true)
 	expect(await rows(e.agentId)).toEqual({ files: [], chunks: [] })
 })
-it.each([
-	"bulk",
-	"metadata",
-])("ordinary %s fault rolls back complete file but preserves partial result", async (kind) => {
-	const e = await entry(),
-		token = await captureAdmissionToken({ db, prefix, agentId: e.agentId }),
-		bulk = Collection.prototype.bulkWrite,
-		update = Collection.prototype.updateOne,
-		error = new Error("owned sync fault")
-	if (kind === "bulk")
-		vi.spyOn(Collection.prototype, "bulkWrite").mockImplementation(function (
-			this: Collection,
-			...args
-		) {
-			if (this.collectionName === `${prefix}chunks`)
-				return Promise.reject(error)
-			return Reflect.apply(bulk, this, args)
-		})
-	else
-		vi.spyOn(Collection.prototype, "updateOne").mockImplementation(function (
-			this: Collection,
-			...args
-		) {
-			if (this.collectionName === `${prefix}files`) return Promise.reject(error)
-			return Reflect.apply(update, this, args)
-		})
-	const result = await leaf(e, token)
-	expect(result.filesFailed).toBe(1)
-	expect(result.filesProcessed).toBe(0)
-	expect(await rows(e.agentId)).toEqual({ files: [], chunks: [] })
-	expect(
-		(await readErasureGate({ db, prefix, agentId: e.agentId }))?.serial,
-	).toBe(1)
-})
+it.each(["bulk", "metadata"])(
+	"ordinary %s fault rolls back complete file but preserves partial result",
+	async (kind) => {
+		const e = await entry(),
+			token = await captureAdmissionToken({ db, prefix, agentId: e.agentId }),
+			bulk = Collection.prototype.bulkWrite,
+			update = Collection.prototype.updateOne,
+			error = new Error("owned sync fault")
+		if (kind === "bulk")
+			vi.spyOn(Collection.prototype, "bulkWrite").mockImplementation(function (
+				this: Collection,
+				...args
+			) {
+				if (this.collectionName === `${prefix}chunks`)
+					return Promise.reject(error)
+				return Reflect.apply(bulk, this, args)
+			})
+		else
+			vi.spyOn(Collection.prototype, "updateOne").mockImplementation(function (
+				this: Collection,
+				...args
+			) {
+				if (this.collectionName === `${prefix}files`)
+					return Promise.reject(error)
+				return Reflect.apply(update, this, args)
+			})
+		const result = await leaf(e, token)
+		expect(result.filesFailed).toBe(1)
+		expect(result.filesProcessed).toBe(0)
+		expect(await rows(e.agentId)).toEqual({ files: [], chunks: [] })
+		expect(
+			(await readErasureGate({ db, prefix, agentId: e.agentId }))?.serial,
+		).toBe(1)
+	},
+)
 it("malformed gate at file transaction propagates rather than counting ordinary failure", async () => {
 	const e = await entry(),
 		token = await captureAdmissionToken({ db, prefix, agentId: e.agentId })
@@ -305,52 +306,54 @@ it("malformed gate at file transaction propagates rather than counting ordinary 
 	)
 	expect(await rows(e.agentId)).toEqual({ files: [], chunks: [] })
 })
-it.each([
-	false,
-	true,
-])("driver replay retains original sync token erased=%s", async (erased) => {
-	const e = await entry(),
-		token = await captureAdmissionToken({ db, prefix, agentId: e.agentId }),
-		start = client.startSession.bind(client)
-	let reached = false
-	vi.spyOn(client, "startSession").mockImplementation((...args) => {
-		const session = start(...args),
-			commit = session.commitTransaction.bind(session)
-		if (session.explicit)
-			vi.spyOn(session, "commitTransaction").mockImplementation(
-				async (...commitArgs) => {
-					if (!reached) {
-						reached = true
-						await session.abortTransaction()
-						if (erased) await erase(e.agentId)
-						const error = new MongoServerError({ message: "owned sync retry" })
-						error.addErrorLabel("TransientTransactionError")
-						throw error
-					}
-					return commit(...commitArgs)
-				},
-			)
-		return session
-	})
-	const result = await outcome(leaf(e, token))
-	expect(reached).toBe(true)
-	if (erased) {
-		expect(result).toMatchObject({
-			kind: "rejected",
-			error: { code: "ERASURE_GATE_CONFLICT" },
+it.each([false, true])(
+	"driver replay retains original sync token erased=%s",
+	async (erased) => {
+		const e = await entry(),
+			token = await captureAdmissionToken({ db, prefix, agentId: e.agentId }),
+			start = client.startSession.bind(client)
+		let reached = false
+		vi.spyOn(client, "startSession").mockImplementation((...args) => {
+			const session = start(...args),
+				commit = session.commitTransaction.bind(session)
+			if (session.explicit)
+				vi.spyOn(session, "commitTransaction").mockImplementation(
+					async (...commitArgs) => {
+						if (!reached) {
+							reached = true
+							await session.abortTransaction()
+							if (erased) await erase(e.agentId)
+							const error = new MongoServerError({
+								message: "owned sync retry",
+							})
+							error.addErrorLabel("TransientTransactionError")
+							throw error
+						}
+						return commit(...commitArgs)
+					},
+				)
+			return session
 		})
-		expect(await rows(e.agentId)).toEqual({ files: [], chunks: [] })
-	} else {
-		expect(result).toMatchObject({
-			kind: "resolved",
-			value: { filesProcessed: 1, filesFailed: 0 },
-		})
-		expect((await rows(e.agentId)).chunks).toHaveLength(1)
-		expect(
-			(await readErasureGate({ db, prefix, agentId: e.agentId }))?.serial,
-		).toBe(2)
-	}
-})
+		const result = await outcome(leaf(e, token))
+		expect(reached).toBe(true)
+		if (erased) {
+			expect(result).toMatchObject({
+				kind: "rejected",
+				error: { code: "ERASURE_GATE_CONFLICT" },
+			})
+			expect(await rows(e.agentId)).toEqual({ files: [], chunks: [] })
+		} else {
+			expect(result).toMatchObject({
+				kind: "resolved",
+				value: { filesProcessed: 1, filesFailed: 0 },
+			})
+			expect((await rows(e.agentId)).chunks).toHaveLength(1)
+			expect(
+				(await readErasureGate({ db, prefix, agentId: e.agentId }))?.serial,
+			).toBe(2)
+		}
+	},
+)
 it("stale cleanup under old token cannot remove a fresh replacement", async () => {
 	const e = await entry(),
 		token = await captureAdmissionToken({ db, prefix, agentId: e.agentId }),
@@ -388,55 +391,55 @@ it("stale cleanup under old token cannot remove a fresh replacement", async () =
 	expect(reached).toBe(true)
 	expect(await rows(e.agentId)).toEqual(before)
 })
-it.each([
-	false,
-	true,
-])("admitted session transcript path retains token stale=%s", async (stale) => {
-	const e = await entry({}),
-		file = path.join(e.workspaceDir, "owned-session.jsonl"),
-		token = await captureAdmissionToken({ db, prefix, agentId: e.agentId })
-	await fs.writeFile(
-		file,
-		JSON.stringify({
-			type: "message",
-			message: { role: "user", content: "Owned session content" },
-		}),
-	)
-	const enumeration = vi
-		.spyOn(sessionFiles, "listSessionFilesForAgent")
-		.mockResolvedValue([file])
-	if (stale) await erase(e.agentId)
-	const result = await outcome(
-		Reflect.apply(syncToMongoDB, undefined, [
-			{
-				db,
-				prefix,
-				client,
-				...e,
-				embeddingMode: "automated",
-				sessionMemoryEnabled: true,
-				admission: token,
-			},
-		]),
-	)
-	if (stale) {
-		expect(result).toMatchObject({
-			kind: "rejected",
-			error: { code: "ERASURE_GATE_CONFLICT" },
-		})
-		expect(await rows(e.agentId)).toEqual({ files: [], chunks: [] })
-	} else {
-		expect(result).toMatchObject({
-			kind: "resolved",
-			value: { sessionFilesProcessed: 1 },
-		})
-		expect((await rows(e.agentId)).chunks[0]).toMatchObject({
-			source: "sessions",
-			text: "User: Owned session content",
-		})
-	}
-	expect(enumeration).toHaveBeenCalledOnce()
-})
+it.each([false, true])(
+	"admitted session transcript path retains token stale=%s",
+	async (stale) => {
+		const e = await entry({}),
+			file = path.join(e.workspaceDir, "owned-session.jsonl"),
+			token = await captureAdmissionToken({ db, prefix, agentId: e.agentId })
+		await fs.writeFile(
+			file,
+			JSON.stringify({
+				type: "message",
+				message: { role: "user", content: "Owned session content" },
+			}),
+		)
+		const enumeration = vi
+			.spyOn(sessionFiles, "listSessionFilesForAgent")
+			.mockResolvedValue([file])
+		if (stale) await erase(e.agentId)
+		const result = await outcome(
+			Reflect.apply(syncToMongoDB, undefined, [
+				{
+					db,
+					prefix,
+					client,
+					...e,
+					embeddingMode: "automated",
+					sessionMemoryEnabled: true,
+					admission: token,
+				},
+			]),
+		)
+		if (stale) {
+			expect(result).toMatchObject({
+				kind: "rejected",
+				error: { code: "ERASURE_GATE_CONFLICT" },
+			})
+			expect(await rows(e.agentId)).toEqual({ files: [], chunks: [] })
+		} else {
+			expect(result).toMatchObject({
+				kind: "resolved",
+				value: { sessionFilesProcessed: 1 },
+			})
+			expect((await rows(e.agentId)).chunks[0]).toMatchObject({
+				source: "sessions",
+				text: "User: Owned session content",
+			})
+		}
+		expect(enumeration).toHaveBeenCalledOnce()
+	},
+)
 it("oversized admitted transaction rolls back without direct fallback", async () => {
 	const e = await entry(),
 		token = await captureAdmissionToken({ db, prefix, agentId: e.agentId }),

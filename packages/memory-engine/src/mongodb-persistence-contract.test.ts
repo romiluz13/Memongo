@@ -196,11 +196,14 @@ describe("prompt-compatible facts reach durable persistence through actual assig
 			"My pickup label is NARU-617-QP",
 			"The user's pickup label is NARU-617-QP.",
 		],
-	])("preserves bare period and possessive equivalence: %s / %s", async (fact, body) => {
-		const r = await managerLoop({ fact, body, batchFacts: [] })
-		expect(r.completed.outputCount).toBe(1)
-		expect(r.stored[0].value).toBe(fact)
-	})
+	])(
+		"preserves bare period and possessive equivalence: %s / %s",
+		async (fact, body) => {
+			const r = await managerLoop({ fact, body, batchFacts: [] })
+			expect(r.completed.outputCount).toBe(1)
+			expect(r.stored[0].value).toBe(fact)
+		},
+	)
 	it.each([
 		[
 			"The user's label is [A].*+?^$()|{B}\\C",
@@ -211,14 +214,17 @@ describe("prompt-compatible facts reach durable persistence through actual assig
 			"The user's pickup has 3 boxes on 2026-10-08",
 			"My pickup has 3 boxes on 2026-10-08.",
 		],
-	])("preserves full bare literal through manager/worker: %s", async (fact, body) => {
-		const r = await managerLoop({ fact, body, batchFacts: [] })
-		expect(r.completed.outputCount).toBe(1)
-		expect(r.stored[0].value).toBe(fact)
-		expect(r.stored[0].sourceEventIds).toEqual(
-			r.actual.map((e) => e.eventId).sort(),
-		)
-	})
+	])(
+		"preserves full bare literal through manager/worker: %s",
+		async (fact, body) => {
+			const r = await managerLoop({ fact, body, batchFacts: [] })
+			expect(r.completed.outputCount).toBe(1)
+			expect(r.stored[0].value).toBe(fact)
+			expect(r.stored[0].sourceEventIds).toEqual(
+				r.actual.map((e) => e.eventId).sort(),
+			)
+		},
+	)
 	it.each([
 		["quoted", `Alice said, "${BODY}"`],
 		["named", `Alice: ${BODY}`],
@@ -246,30 +252,36 @@ describe("prompt-compatible facts reach durable persistence through actual assig
 		["assistant", "assistant"],
 		["assistant", "tool"],
 		["tool", "tool"],
-	] as const)("does not admit bare evidence without a user: %s / %s", async (current, support) => {
-		const r = await managerLoop({
-			fact: "The user's pickup label is NARU-617-QP",
-			roles: [current, support],
-			batchFacts: [],
-		})
-		expect(r.stored).toHaveLength(0)
-		expect(r.completed.outputCount).toBe(0)
-	})
+	] as const)(
+		"does not admit bare evidence without a user: %s / %s",
+		async (current, support) => {
+			const r = await managerLoop({
+				fact: "The user's pickup label is NARU-617-QP",
+				roles: [current, support],
+				batchFacts: [],
+			})
+			expect(r.stored).toHaveLength(0)
+			expect(r.completed.outputCount).toBe(0)
+		},
+	)
 	it.each([
 		["user", "assistant"],
 		["assistant", "user"],
 		["user", "user"],
-	] as const)("retains bare evidence with a canonical user: %s / %s", async (current, support) => {
-		const r = await managerLoop({
-			fact: "The user's pickup label is NARU-617-QP",
-			roles: [current, support],
-			batchFacts: [],
-		})
-		expect(r.completed.outputCount).toBe(1)
-		expect(r.stored[0].sourceEventIds).toEqual(
-			r.actual.map((e) => e.eventId).sort(),
-		)
-	})
+	] as const)(
+		"retains bare evidence with a canonical user: %s / %s",
+		async (current, support) => {
+			const r = await managerLoop({
+				fact: "The user's pickup label is NARU-617-QP",
+				roles: [current, support],
+				batchFacts: [],
+			})
+			expect(r.completed.outputCount).toBe(1)
+			expect(r.stored[0].sourceEventIds).toEqual(
+				r.actual.map((e) => e.eventId).sort(),
+			)
+		},
+	)
 	it.each([
 		[
 			"agent",
@@ -313,15 +325,18 @@ describe("prompt-compatible facts reach durable persistence through actual assig
 				row.body = `Alice said, "${BODY}"`
 			},
 		],
-	] as const)("does not use bare %s supporting evidence", async (_name, mutateSupport) => {
-		const r = await managerLoop({
-			fact: "The user's pickup label is NARU-617-QP",
-			mutateSupport,
-			batchFacts: [],
-		})
-		expect(r.stored).toHaveLength(0)
-		expect(r.completed.outputCount).toBe(0)
-	})
+	] as const)(
+		"does not use bare %s supporting evidence",
+		async (_name, mutateSupport) => {
+			const r = await managerLoop({
+				fact: "The user's pickup label is NARU-617-QP",
+				mutateSupport,
+				batchFacts: [],
+			})
+			expect(r.stored).toHaveLength(0)
+			expect(r.completed.outputCount).toBe(0)
+		},
+	)
 	it.each([
 		"The user's pickup label is NARU-617-QP",
 		"The user's pickup label is NARU-617-QP.",
@@ -345,32 +360,38 @@ describe("prompt-compatible facts reach durable persistence through actual assig
 	it.each([
 		"From a conversation about package or item pickup: The user's pickup label is NARU-617-QP",
 		"From a conversation about a pickup label: The user's pickup label is NARU-617-QP",
-	])("persists captured contextual claim without terminal period: %s", async (fact) => {
-		const r = await managerLoop({ fact, batchFacts: [] })
-		expect(r.completed.status).toBe("completed")
-		expect(r.completed.outputCount).toBe(1)
-		expect(r.stored).toHaveLength(1)
-		expect(r.stored[0]).toMatchObject({
-			value: fact,
-			sourceEventIds: r.actual.map((e) => e.eventId).sort(),
-			reinforcementCount: 2,
-			provenance: {
-				promotionTrigger: "repeated-evidence",
-				supportingEventCount: 1,
-			},
-		})
-		expect(r.f.transactions.committed).toBeGreaterThan(0)
-		expect(r.f.transactions.aborted).toBe(0)
-	})
+	])(
+		"persists captured contextual claim without terminal period: %s",
+		async (fact) => {
+			const r = await managerLoop({ fact, batchFacts: [] })
+			expect(r.completed.status).toBe("completed")
+			expect(r.completed.outputCount).toBe(1)
+			expect(r.stored).toHaveLength(1)
+			expect(r.stored[0]).toMatchObject({
+				value: fact,
+				sourceEventIds: r.actual.map((e) => e.eventId).sort(),
+				reinforcementCount: 2,
+				provenance: {
+					promotionTrigger: "repeated-evidence",
+					supportingEventCount: 1,
+				},
+			})
+			expect(r.f.transactions.committed).toBeGreaterThan(0)
+			expect(r.f.transactions.aborted).toBe(0)
+		},
+	)
 	it.each([
 		[PREFIX_FACT, BODY.slice(0, -1)],
 		[PREFIX_FACT.slice(0, -1), BODY.slice(0, -1)],
-	])("preserves terminal-period equivalence in either direction: %s / %s", async (fact, body) => {
-		const r = await managerLoop({ fact, body, batchFacts: [] })
-		expect(r.completed.outputCount).toBe(1)
-		expect(r.stored).toHaveLength(1)
-		expect(r.stored[0].value).toBe(fact)
-	})
+	])(
+		"preserves terminal-period equivalence in either direction: %s / %s",
+		async (fact, body) => {
+			const r = await managerLoop({ fact, body, batchFacts: [] })
+			expect(r.completed.outputCount).toBe(1)
+			expect(r.stored).toHaveLength(1)
+			expect(r.stored[0].value).toBe(fact)
+		},
+	)
 	it("retains the user witness when the current event is assistant-authored", async () => {
 		const fact = PREFIX_FACT.slice(0, -1)
 		const r = await managerLoop({
@@ -391,15 +412,18 @@ describe("prompt-compatible facts reach durable persistence through actual assig
 		["double period", `${BODY}.`],
 		["question mark", "My pickup label is NARU-617-QP?"],
 		["exclamation mark", "My pickup label is NARU-617-QP!"],
-	])("terminal-period equivalence does not admit %s evidence", async (_name, body) => {
-		const r = await managerLoop({
-			fact: PREFIX_FACT.slice(0, -1),
-			body,
-			batchFacts: [],
-		})
-		expect(r.stored).toHaveLength(0)
-		expect(r.completed.outputCount).toBe(0)
-	})
+	])(
+		"terminal-period equivalence does not admit %s evidence",
+		async (_name, body) => {
+			const r = await managerLoop({
+				fact: PREFIX_FACT.slice(0, -1),
+				body,
+				batchFacts: [],
+			})
+			expect(r.stored).toHaveLength(0)
+			expect(r.completed.outputCount).toBe(0)
+		},
+	)
 	it("does not strip multiple final periods from a contextual candidate", async () => {
 		const r = await managerLoop({ fact: `${PREFIX_FACT}.`, batchFacts: [] })
 		expect(r.stored).toHaveLength(0)
@@ -659,20 +683,20 @@ describe("contextual personal facts require a canonical user witness", () => {
 		expect(r.completed.outputCount).toBe(1)
 		expect(r.stored[0].value).toBe(PREFIX_FACT)
 	})
-	it.each([
-		PREFIX_FACT,
-		"The user's pickup label is NARU-617-QP",
-	])("rejects stale user role supplied in the event argument: %s", async (fact) => {
-		const f = fixture()
-		for (const row of f.table("test_events")) row.role = "assistant"
-		const prepared = await prepareDerivedMemoryPromotion({
-			db: f.db,
-			prefix: "test_",
-			event,
-			prefetchedLlmFacts: [fact],
-		})
-		expect(prepared.structuredCandidates).toHaveLength(0)
-	})
+	it.each([PREFIX_FACT, "The user's pickup label is NARU-617-QP"])(
+		"rejects stale user role supplied in the event argument: %s",
+		async (fact) => {
+			const f = fixture()
+			for (const row of f.table("test_events")) row.role = "assistant"
+			const prepared = await prepareDerivedMemoryPromotion({
+				db: f.db,
+				prefix: "test_",
+				event,
+				prefetchedLlmFacts: [fact],
+			})
+			expect(prepared.structuredCandidates).toHaveLength(0)
+		},
+	)
 	it.each(
 		[
 			"role",
@@ -687,88 +711,91 @@ describe("contextual personal facts require a canonical user witness", () => {
 			[PREFIX_FACT.slice(0, -1), change],
 			["The user's pickup label is NARU-617-QP", change],
 		]),
-	)("fenced commit rejects changed current user witness (%s): %s", async (fact, change) => {
-		const f = fixture()
-		f.table("test_events")[1].role = "assistant"
-		const args = {
-			db: f.db,
-			prefix: "test_",
-			event,
-			prefetchedLlmFacts: [fact],
-		}
-		const prepared = await prepareDerivedMemoryPromotion(args)
-		expect(prepared.structuredCandidates).toHaveLength(1)
-		const row = f.table("test_events")[0]
-		if (change === "role") row.role = "assistant"
-		if (change === "body") row.body = "changed"
-		if (change === "period-body") row.body = BODY.slice(0, -1)
-		if (change === "timestamp") row.timestamp = new Date(900)
-		if (change === "scope") row.scopeRef = "other"
-		if (change === "expired") row.expiresAt = new Date(0)
-		if (change === "invalidated") row.invalidAt = new Date(0)
-		if (change === "removed")
-			f.rows.set("test_events", f.table("test_events").slice(1))
-		f.table("test_meta").push({
-			_id: "tenant-erasure-epoch:offline",
-			agentId: "offline",
-			epoch: 0,
-			state: "open",
-			serial: 0,
-		})
-		const result = await withFencedWrite({
-			db: f.db,
-			prefix: "test_",
-			token: { kind: "admission", agentId: "offline", epoch: 0 },
-			fn: (session) =>
-				persistPreparedDerivedMemoryPromotion({
-					...args,
-					prepared,
-					embeddingMode: "automated",
-					session,
-				}),
-		})
-		expect(result.structuredCreated).toBe(0)
-		expect(f.table("test_structured_mem")).toHaveLength(0)
-		expect(f.table("test_meta")[0].serial).toBe(1)
-		expect(f.transactions.ended).toBe(1)
-	})
-	it.each([
-		PREFIX_FACT,
-		"The user's pickup label is NARU-617-QP",
-	])("fenced commit rejects changed supporting user role: %s", async (fact) => {
-		const f = fixture()
-		f.table("test_events")[0].role = "assistant"
-		const args = {
-			db: f.db,
-			prefix: "test_",
-			event: { ...event, role: "assistant" as const },
-			prefetchedLlmFacts: [fact],
-		}
-		const prepared = await prepareDerivedMemoryPromotion(args)
-		expect(prepared.structuredCandidates).toHaveLength(1)
-		f.table("test_events")[1].role = "assistant"
-		f.table("test_meta").push({
-			_id: "tenant-erasure-epoch:offline",
-			agentId: "offline",
-			epoch: 0,
-			state: "open",
-			serial: 0,
-		})
-		const result = await withFencedWrite({
-			db: f.db,
-			prefix: "test_",
-			token: { kind: "admission", agentId: "offline", epoch: 0 },
-			fn: (session) =>
-				persistPreparedDerivedMemoryPromotion({
-					...args,
-					prepared,
-					embeddingMode: "automated",
-					session,
-				}),
-		})
-		expect(result.structuredCreated).toBe(0)
-		expect(f.table("test_structured_mem")).toHaveLength(0)
-		expect(f.table("test_meta")[0].serial).toBe(1)
-		expect(f.transactions.ended).toBe(1)
-	})
+	)(
+		"fenced commit rejects changed current user witness (%s): %s",
+		async (fact, change) => {
+			const f = fixture()
+			f.table("test_events")[1].role = "assistant"
+			const args = {
+				db: f.db,
+				prefix: "test_",
+				event,
+				prefetchedLlmFacts: [fact],
+			}
+			const prepared = await prepareDerivedMemoryPromotion(args)
+			expect(prepared.structuredCandidates).toHaveLength(1)
+			const row = f.table("test_events")[0]
+			if (change === "role") row.role = "assistant"
+			if (change === "body") row.body = "changed"
+			if (change === "period-body") row.body = BODY.slice(0, -1)
+			if (change === "timestamp") row.timestamp = new Date(900)
+			if (change === "scope") row.scopeRef = "other"
+			if (change === "expired") row.expiresAt = new Date(0)
+			if (change === "invalidated") row.invalidAt = new Date(0)
+			if (change === "removed")
+				f.rows.set("test_events", f.table("test_events").slice(1))
+			f.table("test_meta").push({
+				_id: "tenant-erasure-epoch:offline",
+				agentId: "offline",
+				epoch: 0,
+				state: "open",
+				serial: 0,
+			})
+			const result = await withFencedWrite({
+				db: f.db,
+				prefix: "test_",
+				token: { kind: "admission", agentId: "offline", epoch: 0 },
+				fn: (session) =>
+					persistPreparedDerivedMemoryPromotion({
+						...args,
+						prepared,
+						embeddingMode: "automated",
+						session,
+					}),
+			})
+			expect(result.structuredCreated).toBe(0)
+			expect(f.table("test_structured_mem")).toHaveLength(0)
+			expect(f.table("test_meta")[0].serial).toBe(1)
+			expect(f.transactions.ended).toBe(1)
+		},
+	)
+	it.each([PREFIX_FACT, "The user's pickup label is NARU-617-QP"])(
+		"fenced commit rejects changed supporting user role: %s",
+		async (fact) => {
+			const f = fixture()
+			f.table("test_events")[0].role = "assistant"
+			const args = {
+				db: f.db,
+				prefix: "test_",
+				event: { ...event, role: "assistant" as const },
+				prefetchedLlmFacts: [fact],
+			}
+			const prepared = await prepareDerivedMemoryPromotion(args)
+			expect(prepared.structuredCandidates).toHaveLength(1)
+			f.table("test_events")[1].role = "assistant"
+			f.table("test_meta").push({
+				_id: "tenant-erasure-epoch:offline",
+				agentId: "offline",
+				epoch: 0,
+				state: "open",
+				serial: 0,
+			})
+			const result = await withFencedWrite({
+				db: f.db,
+				prefix: "test_",
+				token: { kind: "admission", agentId: "offline", epoch: 0 },
+				fn: (session) =>
+					persistPreparedDerivedMemoryPromotion({
+						...args,
+						prepared,
+						embeddingMode: "automated",
+						session,
+					}),
+			})
+			expect(result.structuredCreated).toBe(0)
+			expect(f.table("test_structured_mem")).toHaveLength(0)
+			expect(f.table("test_meta")[0].serial).toBe(1)
+			expect(f.transactions.ended).toBe(1)
+		},
+	)
 })

@@ -162,44 +162,43 @@ describe("searchKB outcomes (#101 matrix 1f, M2 decision 5)", () => {
 	})
 
 	describe("removed alternatives", () => {
-		it.each([
-			"js-merge",
-			"application",
-			"",
-		])("fusionMethod %j is a typed failure before any database access", async (fusionMethod) => {
-			const { collection, pipelines } = fixture(() => [hit])
-			let kbDocsTouched = false
-			const kbDocs = {
-				find: () => {
-					kbDocsTouched = true
-					throw new Error("kbDocs must not be read")
-				},
-			} as unknown as Collection
-			const rows: SearchTierOutcome[] = []
-			const err = await searchKB(collection, "kb query", null, {
-				maxResults: 5,
-				minScore: 0.1,
-				scopeRef: "agent:test",
-				vectorIndexName: "kb_vector",
-				textIndexName: "kb_text",
-				embeddingMode: "automated",
-				filter: { tags: ["docs"] },
-				kbDocs,
-				// biome-ignore lint/suspicious/noExplicitAny: the engine must reject values the type no longer promises
-				fusionMethod: fusionMethod as any,
-				onTierOutcome: (row) => rows.push(row),
-			}).catch((e: unknown) => e)
-			expect(err).toBeInstanceOf(SearchLaneError)
-			expect(err).toMatchObject({
-				lane: "kb",
-				stage: "plan",
-				reason: "query-error",
-			})
-			// No JavaScript merge of two branches, no survivor, no fallback.
-			expect(pipelines).toHaveLength(0)
-			expect(kbDocsTouched).toBe(false)
-			expect(rows).toEqual([])
-		})
+		it.each(["js-merge", "application", ""])(
+			"fusionMethod %j is a typed failure before any database access",
+			async (fusionMethod) => {
+				const { collection, pipelines } = fixture(() => [hit])
+				let kbDocsTouched = false
+				const kbDocs = {
+					find: () => {
+						kbDocsTouched = true
+						throw new Error("kbDocs must not be read")
+					},
+				} as unknown as Collection
+				const rows: SearchTierOutcome[] = []
+				const err = await searchKB(collection, "kb query", null, {
+					maxResults: 5,
+					minScore: 0.1,
+					scopeRef: "agent:test",
+					vectorIndexName: "kb_vector",
+					textIndexName: "kb_text",
+					embeddingMode: "automated",
+					filter: { tags: ["docs"] },
+					kbDocs,
+					// biome-ignore lint/suspicious/noExplicitAny: the engine must reject values the type no longer promises
+					fusionMethod: fusionMethod as any,
+					onTierOutcome: (row) => rows.push(row),
+				}).catch((e: unknown) => e)
+				expect(err).toBeInstanceOf(SearchLaneError)
+				expect(err).toMatchObject({
+					lane: "kb",
+					stage: "plan",
+					reason: "query-error",
+				})
+				// No JavaScript merge of two branches, no survivor, no fallback.
+				expect(pipelines).toHaveLength(0)
+				expect(kbDocsTouched).toBe(false)
+				expect(rows).toEqual([])
+			},
+		)
 
 		it("no capability or deployment flag can bring back a vector-only, keyword-only or $text tier", async () => {
 			const { collection, pipelines } = fixture(() => [])

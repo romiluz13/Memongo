@@ -70,20 +70,17 @@ describe.each(classifiers)("$name userinfo scheme runs", (classifier) => {
 		expect(result.stdout.trim()).toBe("completed")
 	})
 
-	it.each([
-		"09.-+",
-		"Z",
-		"K",
-		"é",
-		"_",
-	])("retains credentials after prefix %s", (prefix) => {
-		expect(classifier.run(`${prefix}redis://user:private@host`)).toBe(
-			`${prefix}redis://user:***@host`,
-		)
-		expect(classifier.run(`${prefix}redis://private@host`)).toBe(
-			`${prefix}redis://***@host`,
-		)
-	})
+	it.each(["09.-+", "Z", "K", "é", "_"])(
+		"retains credentials after prefix %s",
+		(prefix) => {
+			expect(classifier.run(`${prefix}redis://user:private@host`)).toBe(
+				`${prefix}redis://user:***@host`,
+			)
+			expect(classifier.run(`${prefix}redis://private@host`)).toBe(
+				`${prefix}redis://***@host`,
+			)
+		},
+	)
 
 	it("preserves baseline userinfo masking over a seeded corpus", () => {
 		let seed = 41

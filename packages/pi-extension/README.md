@@ -6,12 +6,12 @@ Memongo durable memory for the [Pi coding agent](https://pi.dev).
 
 ## Tools
 
-| Tool | Purpose |
-|------|---------|
+| Tool             | Purpose                                                                                            |
+| ---------------- | -------------------------------------------------------------------------------------------------- |
 | `memongo_search` | Semantic / cross-project / cross-session search over durable memory (hybrid vector + text + graph) |
-| `memongo_save` | Persist a durable structured fact / decision / preference / instruction to Memongo |
-| `memongo_status` | Probe Memongo API health + vector search availability |
-| `/memongo` | Slash command — quick status check |
+| `memongo_save`   | Persist a durable structured fact / decision / preference / instruction to Memongo                 |
+| `memongo_status` | Probe Memongo API health + vector search availability                                              |
+| `/memongo`       | Slash command — quick status check                                                                 |
 
 ## Quick start
 
@@ -40,13 +40,12 @@ Add to `~/.pi/agent/settings.json`:
 
 ```json
 {
-  "packages": [
-    "/path/to/memongo/packages/pi-extension"
-  ]
+	"packages": ["/path/to/memongo/packages/pi-extension"]
 }
 ```
 
 Set env vars (in shell or `.envrc`):
+
 ```bash
 export MEMONGO_API_URL="http://127.0.0.1:3847"
 export MEMONGO_API_KEY="local-dev-secret"
@@ -61,6 +60,7 @@ export MEMONGO_API_KEY="local-dev-secret"
 ```
 
 You should see `Memongo @ http://127.0.0.1:3847` with vector status. Then try:
+
 - `memongo_status` — confirms API + vector search are live
 - `memongo_search` with a query — semantic recall across projects
 - `memongo_save` — persist a durable fact
@@ -77,15 +77,15 @@ Pi Agent
 
 ## Config
 
-| Env var | Default | Purpose |
-|---------|---------|---------|
-| `MEMONGO_API_URL` | `http://127.0.0.1:3847` | Memongo HTTP API base URL |
-| `MEMONGO_API_KEY` | _(none)_ | Bearer token (optional for local dev) |
-| `MEMONGO_AGENT_ID` | `pi` | Agent identity for scoping |
-| `MEMONGO_PI_AUTO_CAPTURE` | `0` (off) | Opt in to automatic capture of your turns (see below) |
-| `MEMONGO_PI_SESSION_INJECTION` | `1` (on) | Inject recalled memory at session start |
-| `MEMONGO_PI_MEMORY_SCOPE` | `agent` | Memory scope for capture and recall |
-| `VOYAGE_API_KEY` | _(none)_ | Required for vector/semantic search (Atlas Model API key) |
+| Env var                        | Default                 | Purpose                                                   |
+| ------------------------------ | ----------------------- | --------------------------------------------------------- |
+| `MEMONGO_API_URL`              | `http://127.0.0.1:3847` | Memongo HTTP API base URL                                 |
+| `MEMONGO_API_KEY`              | _(none)_                | Bearer token (optional for local dev)                     |
+| `MEMONGO_AGENT_ID`             | `pi`                    | Agent identity for scoping                                |
+| `MEMONGO_PI_AUTO_CAPTURE`      | `0` (off)               | Opt in to automatic capture of your turns (see below)     |
+| `MEMONGO_PI_SESSION_INJECTION` | `1` (on)                | Inject recalled memory at session start                   |
+| `MEMONGO_PI_MEMORY_SCOPE`      | `agent`                 | Memory scope for capture and recall                       |
+| `VOYAGE_API_KEY`               | _(none)_                | Required for vector/semantic search (Atlas Model API key) |
 
 Each surface has its own agentId default — `pi` here, `main` for the API
 bridge and web console — so Pi's memory stays a separate tenant from other

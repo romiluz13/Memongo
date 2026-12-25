@@ -117,9 +117,12 @@ describe("LoCoMo evidence validation and tokenization (OPEN-9 B, OPEN-24 A, OPEN
 		["a separator-only entry", [";;;"]],
 		["a spaced separator-only entry", ["; ; ;"]],
 		["a valid reference beside a separator-only sibling", ["D1:1", ";;;"]],
-	])("rejects evidence that is %s as qa-invalid-evidence", async (_label, evidence) => {
-		await expectQaRejection(qa({ evidence }), "qa-invalid-evidence")
-	})
+	])(
+		"rejects evidence that is %s as qa-invalid-evidence",
+		async (_label, evidence) => {
+			await expectQaRejection(qa({ evidence }), "qa-invalid-evidence")
+		},
+	)
 
 	it.each([
 		["a missing dialog", ["D9:9"]],
@@ -146,41 +149,49 @@ describe("LoCoMo evidence validation and tokenization (OPEN-9 B, OPEN-24 A, OPEN
 		["semicolon-separated", ["D1:1; D1:2"]],
 		["whitespace-separated", ["D1:1 D1:2"]],
 		["mixed, repeated and padded", [" D1:1 ;\tD1:2; ", "D1:1"]],
-	])("splits %s references and resolves every token", async (_label, evidence) => {
-		const dataset = await loadItem(qa({ evidence }))
-		expect(dataset.adapterDiagnostics?.totals).toEqual(ZERO_TOTALS)
-		expect(dataset.evaluations?.[1]).toMatchObject({
-			expectedDialogIds: ["D1:1", "D1:2"],
-			expectedSessionIds: ["s::session_1"],
-		})
-		expect(dataset.evaluations?.[1]?.metadata?.evidence).toEqual(evidence)
-	})
+	])(
+		"splits %s references and resolves every token",
+		async (_label, evidence) => {
+			const dataset = await loadItem(qa({ evidence }))
+			expect(dataset.adapterDiagnostics?.totals).toEqual(ZERO_TOTALS)
+			expect(dataset.evaluations?.[1]).toMatchObject({
+				expectedDialogIds: ["D1:1", "D1:2"],
+				expectedSessionIds: ["s::session_1"],
+			})
+			expect(dataset.evaluations?.[1]?.metadata?.evidence).toEqual(evidence)
+		},
+	)
 })
 
 describe("LoCoMo empty evidence on categories 1-4 (OPEN-8 A, 1206 Q4)", () => {
 	it.each([
 		["an empty list", { evidence: [] }],
 		["a missing list", { evidence: undefined }],
-	])("keeps the QA and its gold, labeled no-evidence, for %s", async (_label, overrides) => {
-		const dataset = await loadItem(qa({ category: 3, answer: 7, ...overrides }))
-		expect(dataset.adapterDiagnostics?.totals).toEqual(ZERO_TOTALS)
-		expect(dataset.evaluations?.[1]).toMatchObject({
-			caseId: "s::qa_2",
-			answer: "7",
-			goldAnswerSourceType: "number",
-			questionType: "category-3",
-			abstention: false,
-			expectedSessionIds: [],
-			expectedDialogIds: [],
-			officialRetrieval: {
-				evaluator: "locomo-evidence",
-				eligible: false,
+	])(
+		"keeps the QA and its gold, labeled no-evidence, for %s",
+		async (_label, overrides) => {
+			const dataset = await loadItem(
+				qa({ category: 3, answer: 7, ...overrides }),
+			)
+			expect(dataset.adapterDiagnostics?.totals).toEqual(ZERO_TOTALS)
+			expect(dataset.evaluations?.[1]).toMatchObject({
+				caseId: "s::qa_2",
+				answer: "7",
+				goldAnswerSourceType: "number",
+				questionType: "category-3",
+				abstention: false,
 				expectedSessionIds: [],
-				expectedTurnIds: [],
-				ineligibleReason: "no-evidence",
-			},
-		})
-	})
+				expectedDialogIds: [],
+				officialRetrieval: {
+					evaluator: "locomo-evidence",
+					eligible: false,
+					expectedSessionIds: [],
+					expectedTurnIds: [],
+					ineligibleReason: "no-evidence",
+				},
+			})
+		},
+	)
 
 	it("adds no retrieval label to an item with resolved evidence", async () => {
 		const dataset = await loadItem(qa())
@@ -234,12 +245,15 @@ describe("LoCoMo category 5 loads as safe abstention (decision 5, OPEN-21 to -23
 		["a string", "reference text"],
 		["a number", 12],
 		["an object, kept as-is", { odd: true }],
-	])("keeps a present answer of %s only as reference metadata", async (_label, answer) => {
-		const dataset = await loadItem(category5({ answer }))
-		const evaluation = dataset.evaluations?.[1]
-		expect(Object.hasOwn(evaluation ?? {}, "answer")).toBe(false)
-		expect(evaluation?.metadata?.locomoReferenceAnswer).toEqual(answer)
-	})
+	])(
+		"keeps a present answer of %s only as reference metadata",
+		async (_label, answer) => {
+			const dataset = await loadItem(category5({ answer }))
+			const evaluation = dataset.evaluations?.[1]
+			expect(Object.hasOwn(evaluation ?? {}, "answer")).toBe(false)
+			expect(evaluation?.metadata?.locomoReferenceAnswer).toEqual(answer)
+		},
+	)
 
 	it("admits an item with neither answer nor adversarial answer", async () => {
 		const dataset = await loadItem(category5({ adversarial_answer: undefined }))

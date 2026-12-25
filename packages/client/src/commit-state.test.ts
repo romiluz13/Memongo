@@ -95,18 +95,18 @@ describe("MemongoClientError commit state", () => {
 		expect(err.commit).not.toHaveProperty("kbImport")
 	})
 
-	it.each<MemongoCommitState>([
-		"none",
-		"unknown",
-	])("parses the %s state", (state) => {
-		const err = new MemongoClientError(
-			500,
-			body({ code: "CONSOLIDATE_FAILED", commitState: state }),
-		)
+	it.each<MemongoCommitState>(["none", "unknown"])(
+		"parses the %s state",
+		(state) => {
+			const err = new MemongoClientError(
+				500,
+				body({ code: "CONSOLIDATE_FAILED", commitState: state }),
+			)
 
-		expect(err.commitState).toBe(state)
-		expect(err.commit).toBeUndefined()
-	})
+			expect(err.commitState).toBe(state)
+			expect(err.commit).toBeUndefined()
+		},
+	)
 
 	it("leaves both fields undefined for an ordinary error envelope: no claim is not none", () => {
 		const err = new MemongoClientError(400, body({ code: "VALIDATION_ERROR" }))

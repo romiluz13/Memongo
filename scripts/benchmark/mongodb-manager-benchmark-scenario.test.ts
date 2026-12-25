@@ -1574,122 +1574,125 @@ describe("runScenarioBenchmarkDataset judged answers vs checkpoint state (F1)", 
 			{ failedLines: 0, failedTurns: 0 },
 			{ failedLines: 1, failedTurns: 0 },
 			{ failedLines: 0, failedTurns: 2 },
-		])("real scoring: crash and repeat resume preserve ingest failures %j", async ({
-			failedLines,
-			failedTurns,
-		}) => {
-			stubOfficialEnv()
-			enrichmentProbe.reset()
-			const checkpointDir = await mkdtemp(
-				path.join(os.tmpdir(), "memongo-official-real-crash-"),
-			)
-			try {
-				const search = buildSearchStub()
-				const manager = buildProbeManager(search)
-				const runContext = probeRunContext("run-official-real-crash")
-				const checkpointPath = path.join(checkpointDir, "checkpoint.json")
-				const runParams = {
-					datasetPath: "/tmp/benchmark.json",
-					dataset: { ...officialLongMemEvalDataset(), failedLines },
-					datasetVersion: "w5-harness-v1",
-					datasetSha256: "a".repeat(64),
-					maxResults: 10,
-					minScore: 0.1,
-					checkpointPath,
-					executableDigest: "d".repeat(64),
-					runContext,
-				}
-
-				// Phase 1: fresh run; the first official judge call fails after
-				// the answer row was staged to the sidecar (mid-scenario crash).
-				enrichmentProbe.failNextOfficialJudges(1)
-				await expect(
-					benchmarkOps(manager).runScenarioBenchmarkDataset(runParams),
-				).rejects.toThrow(/official judging failed for question case-1/)
-				// Correction 7: the seed checkpoint exists (empty) even though
-				// no scenario completed — a crash after preflight still resumes.
-				const seeded = JSON.parse(
-					await readFile(checkpointPath, "utf8"),
-				) as BenchmarkCheckpoint
-				expect(seeded.completedScenarios).toEqual([])
-				expect(seeded).toMatchObject({
-					version: 2,
-					failedLines,
-					executableDigest: "d".repeat(64),
-				})
-				// The sidecar kept the answered row, so the crash never re-pays
-				// the answer generation.
-				const sidecarAfterCrash = JSON.parse(
-					await readFile(`${checkpointPath}.predictions.json`, "utf8"),
-				) as { rows: Record<string, { stage: string }> }
-				expect(sidecarAfterCrash.rows["case-1"]?.stage).toBe("answered")
-
-				// Phase 2: resume through the real readBenchmarkCheckpoint path;
-				// the run completes with full coverage but honestly incomplete
-				// accounting (correction 6: resume never reads as complete).
+		])(
+			"real scoring: crash and repeat resume preserve ingest failures %j",
+			async ({ failedLines, failedTurns }) => {
+				stubOfficialEnv()
 				enrichmentProbe.reset()
-				const restored = await readBenchmarkCheckpoint(checkpointPath, {
-					datasetSha256: "a".repeat(64),
-					configurationHash: runContext.configurationHash,
-					executableDigest: "d".repeat(64),
-					scenarioIds: ["scenario-1", "scenario-2"],
-				})
-				const resumed = await benchmarkOps(manager).runScenarioBenchmarkDataset(
-					{ ...runParams, resumeCheckpoint: restored },
+				const checkpointDir = await mkdtemp(
+					path.join(os.tmpdir(), "memongo-official-real-crash-"),
 				)
-				// Phase-1 scenario-1 retrieval + phase-2 scenario-1 re-run +
-				// phase-2 scenario-2 (the seed checkpoint restored nothing).
-				expect(search).toHaveBeenCalledTimes(3)
-				expect(resumed.e2eQa?.official?.coverage).toBe(
-					failedLines ? "partial" : "full",
-				)
-				expect(resumed.e2eQa?.official?.accountingCompleteness).toBe(
-					"incomplete",
-				)
-				expect(resumed.e2eQa?.official?.lostPreCheckpointQuestionIds).toEqual(
-					[],
-				)
-				expect(resumed.e2eQa?.accuracy).toBe(failedLines ? null : 1)
-				// B8-2 preflight probe + case-1 judge only (answered row
-				// reused) + case-2 answer+judge.
-				expect(enrichmentProbe.chatCompletions).toBe(4)
+				try {
+					const search = buildSearchStub()
+					const manager = buildProbeManager(search)
+					const runContext = probeRunContext("run-official-real-crash")
+					const checkpointPath = path.join(checkpointDir, "checkpoint.json")
+					const runParams = {
+						datasetPath: "/tmp/benchmark.json",
+						dataset: { ...officialLongMemEvalDataset(), failedLines },
+						datasetVersion: "w5-harness-v1",
+						datasetSha256: "a".repeat(64),
+						maxResults: 10,
+						minScore: 0.1,
+						checkpointPath,
+						executableDigest: "d".repeat(64),
+						runContext,
+					}
 
-				// Phase 3: a later repeat resume restores both scenarios, makes
-				// zero search and zero scoring calls, and still reports
-				// incomplete accounting — recovery never silently clears the
-				// uncertainty. Only the B8-2 preflight probe is billed anew.
-				const restoredAgain = await readBenchmarkCheckpoint(checkpointPath, {
-					datasetSha256: "a".repeat(64),
-					configurationHash: runContext.configurationHash,
-					executableDigest: "d".repeat(64),
-					scenarioIds: ["scenario-1", "scenario-2"],
-				})
-				restoredAgain.completedScenarios[0]!.ingest.failedTurns = failedTurns
-				const repeated = await benchmarkOps(
-					manager,
-				).runScenarioBenchmarkDataset({
-					...runParams,
-					resumeCheckpoint: restoredAgain,
-				})
-				// No additional retrieval: both scenarios were restored.
-				expect(search).toHaveBeenCalledTimes(3)
-				expect(repeated.e2eQa?.official?.coverage).toBe(
-					failedLines || failedTurns ? "partial" : "full",
-				)
-				expect(repeated.e2eQa?.accuracy).toBe(
-					failedLines || failedTurns ? null : 1,
-				)
-				expect(repeated.e2eQa?.official?.perType[0]?.accuracy).toBe(1)
-				expect(repeated.e2eQa?.official?.accountingCompleteness).toBe(
-					"incomplete",
-				)
-				// Phase-2 total (4) plus one more B8-2 preflight probe.
-				expect(enrichmentProbe.chatCompletions).toBe(5)
-			} finally {
-				vi.unstubAllEnvs()
-				await rm(checkpointDir, { recursive: true, force: true })
-			}
-		})
+					// Phase 1: fresh run; the first official judge call fails after
+					// the answer row was staged to the sidecar (mid-scenario crash).
+					enrichmentProbe.failNextOfficialJudges(1)
+					await expect(
+						benchmarkOps(manager).runScenarioBenchmarkDataset(runParams),
+					).rejects.toThrow(/official judging failed for question case-1/)
+					// Correction 7: the seed checkpoint exists (empty) even though
+					// no scenario completed — a crash after preflight still resumes.
+					const seeded = JSON.parse(
+						await readFile(checkpointPath, "utf8"),
+					) as BenchmarkCheckpoint
+					expect(seeded.completedScenarios).toEqual([])
+					expect(seeded).toMatchObject({
+						version: 2,
+						failedLines,
+						executableDigest: "d".repeat(64),
+					})
+					// The sidecar kept the answered row, so the crash never re-pays
+					// the answer generation.
+					const sidecarAfterCrash = JSON.parse(
+						await readFile(`${checkpointPath}.predictions.json`, "utf8"),
+					) as { rows: Record<string, { stage: string }> }
+					expect(sidecarAfterCrash.rows["case-1"]?.stage).toBe("answered")
+
+					// Phase 2: resume through the real readBenchmarkCheckpoint path;
+					// the run completes with full coverage but honestly incomplete
+					// accounting (correction 6: resume never reads as complete).
+					enrichmentProbe.reset()
+					const restored = await readBenchmarkCheckpoint(checkpointPath, {
+						datasetSha256: "a".repeat(64),
+						configurationHash: runContext.configurationHash,
+						executableDigest: "d".repeat(64),
+						scenarioIds: ["scenario-1", "scenario-2"],
+					})
+					const resumed = await benchmarkOps(
+						manager,
+					).runScenarioBenchmarkDataset({
+						...runParams,
+						resumeCheckpoint: restored,
+					})
+					// Phase-1 scenario-1 retrieval + phase-2 scenario-1 re-run +
+					// phase-2 scenario-2 (the seed checkpoint restored nothing).
+					expect(search).toHaveBeenCalledTimes(3)
+					expect(resumed.e2eQa?.official?.coverage).toBe(
+						failedLines ? "partial" : "full",
+					)
+					expect(resumed.e2eQa?.official?.accountingCompleteness).toBe(
+						"incomplete",
+					)
+					expect(resumed.e2eQa?.official?.lostPreCheckpointQuestionIds).toEqual(
+						[],
+					)
+					expect(resumed.e2eQa?.accuracy).toBe(failedLines ? null : 1)
+					// B8-2 preflight probe + case-1 judge only (answered row
+					// reused) + case-2 answer+judge.
+					expect(enrichmentProbe.chatCompletions).toBe(4)
+
+					// Phase 3: a later repeat resume restores both scenarios, makes
+					// zero search and zero scoring calls, and still reports
+					// incomplete accounting — recovery never silently clears the
+					// uncertainty. Only the B8-2 preflight probe is billed anew.
+					const restoredAgain = await readBenchmarkCheckpoint(checkpointPath, {
+						datasetSha256: "a".repeat(64),
+						configurationHash: runContext.configurationHash,
+						executableDigest: "d".repeat(64),
+						scenarioIds: ["scenario-1", "scenario-2"],
+					})
+					restoredAgain.completedScenarios[0]!.ingest.failedTurns = failedTurns
+					const repeated = await benchmarkOps(
+						manager,
+					).runScenarioBenchmarkDataset({
+						...runParams,
+						resumeCheckpoint: restoredAgain,
+					})
+					// No additional retrieval: both scenarios were restored.
+					expect(search).toHaveBeenCalledTimes(3)
+					expect(repeated.e2eQa?.official?.coverage).toBe(
+						failedLines || failedTurns ? "partial" : "full",
+					)
+					expect(repeated.e2eQa?.accuracy).toBe(
+						failedLines || failedTurns ? null : 1,
+					)
+					expect(repeated.e2eQa?.official?.perType[0]?.accuracy).toBe(1)
+					expect(repeated.e2eQa?.official?.accountingCompleteness).toBe(
+						"incomplete",
+					)
+					// Phase-2 total (4) plus one more B8-2 preflight probe.
+					expect(enrichmentProbe.chatCompletions).toBe(5)
+				} finally {
+					vi.unstubAllEnvs()
+					await rm(checkpointDir, { recursive: true, force: true })
+				}
+			},
+		)
 	})
 
 	describe("custom-judge QA protocol (Luna integration)", () => {

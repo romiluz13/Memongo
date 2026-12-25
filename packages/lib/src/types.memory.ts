@@ -1,15 +1,12 @@
 export type MemoryBackend = "mongodb"
 
 export type MemoryMongoDBDeploymentProfile =
-	| "atlas-local-preview"
-	| "atlas-managed"
+	"atlas-local-preview" | "atlas-managed"
 
 export type MemoryMongoDBEmbeddingMode = "automated"
 
 export type MemoryMongoDBQueryEmbeddingModel =
-	| "voyage-4-large"
-	| "voyage-4"
-	| "voyage-4-lite"
+	"voyage-4-large" | "voyage-4" | "voyage-4-lite"
 
 export type MemoryMongoDBFusionMethod = "scoreFusion" | "rankFusion"
 

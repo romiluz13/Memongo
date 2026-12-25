@@ -117,23 +117,23 @@ function inputs(secondBody = "Second durable event") {
 	}
 	return [input, { ...input, body: secondBody }]
 }
-it.each([
-	false,
-	true,
-])("fresh public write commits chunks, markers and one diagnostic batch=%s", async (batch) => {
-	const e = entry()
-	await write(e, batch)
-	expect(await count("chunks", e.agentId)).toBe(batch ? 2 : 1)
-	expect(
-		await count("events", e.agentId, { projectedAt: { $exists: true } }),
-	).toBe(batch ? 2 : 1)
-	expect(await projectionRows(e.agentId)).toEqual([
-		expect.objectContaining({ status: "ok", itemsProjected: batch ? 2 : 1 }),
-	])
-	expect(
-		(await readErasureGate({ db, prefix, agentId: e.agentId }))?.serial,
-	).toBe(batch ? 2 : 1)
-})
+it.each([false, true])(
+	"fresh public write commits chunks, markers and one diagnostic batch=%s",
+	async (batch) => {
+		const e = entry()
+		await write(e, batch)
+		expect(await count("chunks", e.agentId)).toBe(batch ? 2 : 1)
+		expect(
+			await count("events", e.agentId, { projectedAt: { $exists: true } }),
+		).toBe(batch ? 2 : 1)
+		expect(await projectionRows(e.agentId)).toEqual([
+			expect.objectContaining({ status: "ok", itemsProjected: batch ? 2 : 1 }),
+		])
+		expect(
+			(await readErasureGate({ db, prefix, agentId: e.agentId }))?.serial,
+		).toBe(batch ? 2 : 1)
+	},
+)
 it("a failed chunk write stores nothing", async () => {
 	const e = entry(),
 		update = Collection.prototype.updateOne
@@ -176,41 +176,41 @@ it("real unordered bulk validation error rolls back the whole batch", async () =
 		})
 	}
 })
-it.each([
-	false,
-	true,
-])("known-aborted write replay remains coherent batch=%s", async (batch) => {
-	const e = entry(),
-		start = client.startSession.bind(client)
-	let explicit = 0,
-		attempts = 0
-	vi.spyOn(client, "startSession").mockImplementation((...args) => {
-		const session = start(...args)
-		if (session.explicit && ++explicit === 1) {
-			const commit = session.commitTransaction.bind(session)
-			vi.spyOn(session, "commitTransaction").mockImplementation(
-				async (...args) => {
-					if (++attempts === 1) {
-						await session.abortTransaction()
-						throw new MongoServerError({
-							message: "E128 retry",
-							code: 112,
-							errorLabels: ["TransientTransactionError"],
-						})
-					}
-					return commit(...args)
-				},
-			)
-		}
-		return session
-	})
-	await write(e, batch)
-	expect(attempts).toBe(2)
-	expect(await count("chunks", e.agentId)).toBe(batch ? 2 : 1)
-	expect(await projectionRows(e.agentId)).toEqual([
-		expect.objectContaining({ status: "ok", itemsProjected: batch ? 2 : 1 }),
-	])
-	expect(
-		(await readErasureGate({ db, prefix, agentId: e.agentId }))?.serial,
-	).toBe(batch ? 2 : 1)
-})
+it.each([false, true])(
+	"known-aborted write replay remains coherent batch=%s",
+	async (batch) => {
+		const e = entry(),
+			start = client.startSession.bind(client)
+		let explicit = 0,
+			attempts = 0
+		vi.spyOn(client, "startSession").mockImplementation((...args) => {
+			const session = start(...args)
+			if (session.explicit && ++explicit === 1) {
+				const commit = session.commitTransaction.bind(session)
+				vi.spyOn(session, "commitTransaction").mockImplementation(
+					async (...args) => {
+						if (++attempts === 1) {
+							await session.abortTransaction()
+							throw new MongoServerError({
+								message: "E128 retry",
+								code: 112,
+								errorLabels: ["TransientTransactionError"],
+							})
+						}
+						return commit(...args)
+					},
+				)
+			}
+			return session
+		})
+		await write(e, batch)
+		expect(attempts).toBe(2)
+		expect(await count("chunks", e.agentId)).toBe(batch ? 2 : 1)
+		expect(await projectionRows(e.agentId)).toEqual([
+			expect.objectContaining({ status: "ok", itemsProjected: batch ? 2 : 1 }),
+		])
+		expect(
+			(await readErasureGate({ db, prefix, agentId: e.agentId }))?.serial,
+		).toBe(batch ? 2 : 1)
+	},
+)

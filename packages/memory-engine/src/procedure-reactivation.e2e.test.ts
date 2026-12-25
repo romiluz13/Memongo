@@ -119,50 +119,51 @@ afterAll(async () => {
 		await client.close()
 	}
 })
-it.each([
-	"same",
-	"changed",
-	"present undefined",
-] as const)("%s reactivation clears stale validity and preserves history end", async (kind) => {
-	const e = await seedClosed(),
-		before = new Date()
-	await write(
-		{
-			...e.value,
-			state: kind === "present undefined" ? undefined : "active",
-			...(kind === "changed" ? { steps: ["build", "test", "ship"] } : {}),
-		},
-		e.admission,
-	)
-	const row = await col.findOne(e.identity)
-	expect(row?.state).toBe("active")
-	expect(row?.revision).toBe(3)
-	expect(row?.validFrom.getTime()).toBeGreaterThanOrEqual(before.getTime())
-	expect(row).not.toHaveProperty("validTo")
-	expect(row).not.toHaveProperty("invalidatedBy")
-	expect(await current(e.value)).toHaveLength(1)
-	expect(await current(e.value, e.closed?.validTo)).toHaveLength(0)
-	const history = await getProcedureHistoryByHandle({
-		db,
-		prefix,
-		handle: e.handle,
-	})
-	expect(history).toHaveLength(3)
-	expect(history[1].handle.state).toBe("invalidated")
-	expect(history[1].handle.validTo).toEqual(e.closed?.validTo)
-})
-it.each([
-	"absent",
-	"invalidated",
-] as const)("%s state does not reactivate", async (kind) => {
-	const e = await seedClosed()
-	const value =
-		kind === "absent" ? e.value : { ...e.value, state: "invalidated" as const }
-	const before = await col.findOne(e.identity)
-	await write(value, e.admission)
-	expect(await col.findOne(e.identity)).toEqual(before)
-	expect(await current(e.value)).toHaveLength(0)
-})
+it.each(["same", "changed", "present undefined"] as const)(
+	"%s reactivation clears stale validity and preserves history end",
+	async (kind) => {
+		const e = await seedClosed(),
+			before = new Date()
+		await write(
+			{
+				...e.value,
+				state: kind === "present undefined" ? undefined : "active",
+				...(kind === "changed" ? { steps: ["build", "test", "ship"] } : {}),
+			},
+			e.admission,
+		)
+		const row = await col.findOne(e.identity)
+		expect(row?.state).toBe("active")
+		expect(row?.revision).toBe(3)
+		expect(row?.validFrom.getTime()).toBeGreaterThanOrEqual(before.getTime())
+		expect(row).not.toHaveProperty("validTo")
+		expect(row).not.toHaveProperty("invalidatedBy")
+		expect(await current(e.value)).toHaveLength(1)
+		expect(await current(e.value, e.closed?.validTo)).toHaveLength(0)
+		const history = await getProcedureHistoryByHandle({
+			db,
+			prefix,
+			handle: e.handle,
+		})
+		expect(history).toHaveLength(3)
+		expect(history[1].handle.state).toBe("invalidated")
+		expect(history[1].handle.validTo).toEqual(e.closed?.validTo)
+	},
+)
+it.each(["absent", "invalidated"] as const)(
+	"%s state does not reactivate",
+	async (kind) => {
+		const e = await seedClosed()
+		const value =
+			kind === "absent"
+				? e.value
+				: { ...e.value, state: "invalidated" as const }
+		const before = await col.findOne(e.identity)
+		await write(value, e.admission)
+		expect(await col.findOne(e.identity)).toEqual(before)
+		expect(await current(e.value)).toHaveLength(0)
+	},
+)
 it("unchanged active write retains revision and validity start", async () => {
 	const value = entry(),
 		admission = await captureAdmissionToken({

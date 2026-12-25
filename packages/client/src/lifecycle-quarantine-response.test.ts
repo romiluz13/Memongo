@@ -99,37 +99,38 @@ describe("lifecycle quarantine response contracts", () => {
 		[202, held],
 		[202, heldWithoutId],
 	] as const) {
-		it.each(
-			methods,
-		)(`returns HTTP ${status} unchanged for %s${body === heldWithoutId ? " without a quarantine ID" : ""}`, async (method) => {
-			const { client, fetchMock } = prepare(body, status)
-			const result = await call(client, method)
-			expect(result).toEqual(body)
-			expect(fetchMock).toHaveBeenCalledTimes(1)
-			const [url, init] = fetchMock.mock.calls[0] ?? []
-			expect(url).toBe(
-				"http://127.0.0.1:3100/v1/" +
-					(method === "updateLifecycleItem"
-						? "lifecycle/update"
-						: "memory/feedback"),
-			)
-			expect(init?.method).toBe("POST")
-			expect(JSON.parse(String(init?.body))).toEqual(
-				method === "updateLifecycleItem"
-					? { handle, patch: { value: "changed" } }
-					: { handle, signal: "correct", patch: { value: "changed" } },
-			)
-			if (result.quarantined === true) {
-				expect(result).not.toHaveProperty("handle")
-				expect(result).not.toHaveProperty("data")
-				expect(result.matchedPatterns).toEqual(
-					body === held ? ["fixture-pattern"] : [],
+		it.each(methods)(
+			`returns HTTP ${status} unchanged for %s${body === heldWithoutId ? " without a quarantine ID" : ""}`,
+			async (method) => {
+				const { client, fetchMock } = prepare(body, status)
+				const result = await call(client, method)
+				expect(result).toEqual(body)
+				expect(fetchMock).toHaveBeenCalledTimes(1)
+				const [url, init] = fetchMock.mock.calls[0] ?? []
+				expect(url).toBe(
+					"http://127.0.0.1:3100/v1/" +
+						(method === "updateLifecycleItem"
+							? "lifecycle/update"
+							: "memory/feedback"),
 				)
-			} else {
-				expect(result.handle).toEqual(handle)
-				expect(result.family).toBe("structured")
-			}
-		})
+				expect(init?.method).toBe("POST")
+				expect(JSON.parse(String(init?.body))).toEqual(
+					method === "updateLifecycleItem"
+						? { handle, patch: { value: "changed" } }
+						: { handle, signal: "correct", patch: { value: "changed" } },
+				)
+				if (result.quarantined === true) {
+					expect(result).not.toHaveProperty("handle")
+					expect(result).not.toHaveProperty("data")
+					expect(result.matchedPatterns).toEqual(
+						body === held ? ["fixture-pattern"] : [],
+					)
+				} else {
+					expect(result.handle).toEqual(handle)
+					expect(result.family).toBe("structured")
+				}
+			},
+		)
 	}
 	it("retains the procedure item branch on a successful update", async () => {
 		const procedure: MemongoLifecycleItem = {

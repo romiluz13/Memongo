@@ -63,18 +63,17 @@ describe("recall advertised limit", () => {
 			expect.objectContaining({ limit: expected }),
 		)
 	})
-	it.each([
-		{},
-		{ limit: "200" },
-		{ limit: null },
-	])("preserves default for %j", async (body) => {
-		expect(
-			(await post("/v1/recall-conversation", { ...TENANT, ...body })).status,
-		).toBe(200)
-		expect(bridge.memongoBridgeRecallConversation.mock.calls[0]?.[0]).toEqual(
-			expect.objectContaining({ limit: undefined }),
-		)
-	})
+	it.each([{}, { limit: "200" }, { limit: null }])(
+		"preserves default for %j",
+		async (body) => {
+			expect(
+				(await post("/v1/recall-conversation", { ...TENANT, ...body })).status,
+			).toBe(200)
+			expect(bridge.memongoBridgeRecallConversation.mock.calls[0]?.[0]).toEqual(
+				expect.objectContaining({ limit: undefined }),
+			)
+		},
+	)
 	it("keeps ordinary search capped at100", async () => {
 		expect(
 			(
@@ -95,16 +94,19 @@ describe("recall advertised limit", () => {
 		[{ maxResults: 150 }, 150],
 		[{ limit: 120, maxResults: 180 }, 120],
 		[{ limit: "5", maxResults: 150 }, 150],
-	] as const)("preserves alias and precedence for %j", async (body, expected) => {
-		expect(
-			(await post("/v1/recall-conversation", { ...TENANT, ...body })).status,
-		).toBe(200)
-		expect(
-			bridge.memongoBridgeRecallConversation,
-		).toHaveBeenCalledExactlyOnceWith(
-			expect.objectContaining({ limit: expected }),
-		)
-	})
+	] as const)(
+		"preserves alias and precedence for %j",
+		async (body, expected) => {
+			expect(
+				(await post("/v1/recall-conversation", { ...TENANT, ...body })).status,
+			).toBe(200)
+			expect(
+				bridge.memongoBridgeRecallConversation,
+			).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ limit: expected }),
+			)
+		},
+	)
 	it("keeps the default after JSON numeric overflow", async () => {
 		const response = await new Hono()
 			.route("/v1", createV1Router())

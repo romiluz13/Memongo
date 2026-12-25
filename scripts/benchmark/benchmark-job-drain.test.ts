@@ -43,8 +43,7 @@ function fixture(
 }
 
 type Outcome =
-	| { state: "pending" | "resolved" }
-	| { state: "rejected"; error: unknown }
+	{ state: "pending" | "resolved" } | { state: "rejected"; error: unknown }
 
 async function outcome(
 	promise: Promise<void>,
@@ -251,23 +250,19 @@ describe("job drain stall setting", () => {
 		expect(resolveJobDrainStallMs()).toBe(90_000)
 	})
 
-	it.each([
-		"0",
-		"-5",
-		"abc7731",
-		"Infinity",
-		"NaN",
-		"12ms",
-	])("throws on %j, naming the variable and the rule without the value", (raw) => {
-		process.env[name] = raw
-		let message = ""
-		try {
-			resolveJobDrainStallMs()
-		} catch (error) {
-			message = (error as Error).message
-		}
-		expect(message).toMatch(name)
-		expect(message).toMatch(/positive, finite number of milliseconds/)
-		expect(message).not.toContain(raw)
-	})
+	it.each(["0", "-5", "abc7731", "Infinity", "NaN", "12ms"])(
+		"throws on %j, naming the variable and the rule without the value",
+		(raw) => {
+			process.env[name] = raw
+			let message = ""
+			try {
+				resolveJobDrainStallMs()
+			} catch (error) {
+				message = (error as Error).message
+			}
+			expect(message).toMatch(name)
+			expect(message).toMatch(/positive, finite number of milliseconds/)
+			expect(message).not.toContain(raw)
+		},
+	)
 })

@@ -358,23 +358,23 @@ describe("structured fact placement rule (live MongoDB)", () => {
 		expect(result.current).toBe("Rome active 06 open")
 	})
 
-	it.each([
-		true,
-		false,
-	])("never ends the current value with a bounded mention of it (new event: %s)", async (newEvent) => {
-		const result = await run([
-			direct("Lyon", MAR),
-			direct("Rome", JUN),
-			direct("Rome", FEB, { until: MAR, newEvent }),
-		])
+	it.each([true, false])(
+		"never ends the current value with a bounded mention of it (new event: %s)",
+		async (newEvent) => {
+			const result = await run([
+				direct("Lyon", MAR),
+				direct("Rome", JUN),
+				direct("Rome", FEB, { until: MAR, newEvent }),
+			])
 
-		expect([on(result, FEB), on(result, APR), on(result, JUN)]).toEqual([
-			["Rome"],
-			["Lyon"],
-			["Rome"],
-		])
-		expect(result.current).toBe("Rome active 06 open")
-	})
+			expect([on(result, FEB), on(result, APR), on(result, JUN)]).toEqual([
+				["Rome"],
+				["Lyon"],
+				["Rome"],
+			])
+			expect(result.current).toBe("Rome active 06 open")
+		},
+	)
 
 	it("makes a direct statement after a retraction current", async () => {
 		const result = await run([

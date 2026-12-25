@@ -149,16 +149,16 @@ describe("documented existing request seams", () => {
 		{ raw: "0x10", value: 16 },
 		{ raw: "", value: undefined },
 		{ raw: "abc", value: undefined },
-	])("already applies the finite window check to $raw", async ({
-		raw,
-		value,
-	}) => {
-		const response = await app().request(
-			`/v1/admin/relevance/report?windowMs=${encodeURIComponent(raw)}`,
-		)
-		expect(response.status).toBe(200)
-		expect(bridge.memongoBridgeRelevanceReport).toHaveBeenCalledExactlyOnceWith(
-			{ agentId: undefined, windowMs: value },
-		)
-	})
+	])(
+		"already applies the finite window check to $raw",
+		async ({ raw, value }) => {
+			const response = await app().request(
+				`/v1/admin/relevance/report?windowMs=${encodeURIComponent(raw)}`,
+			)
+			expect(response.status).toBe(200)
+			expect(
+				bridge.memongoBridgeRelevanceReport,
+			).toHaveBeenCalledExactlyOnceWith({ agentId: undefined, windowMs: value })
+		},
+	)
 })

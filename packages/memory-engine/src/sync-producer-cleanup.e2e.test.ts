@@ -111,105 +111,107 @@ async function projected(
 	await projectEventChunk({ db, prefix, event, recordRun: false })
 	return event
 }
-it.each([
-	false,
-	true,
-])("healthy cleanup preserves actual event/window/unknown rows and deletes only file stale rows admitted=%s", async (admitted) => {
-	const e = await entry(admitted),
-		root = path.join(e.workspaceDir, "memory"),
-		old = path.join(root, "old.md")
-	await fs.mkdir(root)
-	await fs.writeFile(path.join(root, "live.md"), "Live filesystem source")
-	await fs.writeFile(old, "Old filesystem source")
-	expect((await e.sync()).enumerationComplete).toBe(true)
-	const sessionId = randomUUID(),
-		event = await projected(e, randomUUID(), sessionId)
-	// A row an older version's conversation-window projector wrote.
-	await chunks.insertOne({
-		...e.namespace,
-		path: `windows/${sessionId}/0`,
-		text: "Window row an older version wrote",
-		hash: "window",
-		updatedAt: new Date(),
-	})
-	const eventRow = await chunks.findOne({
-			...e.namespace,
-			path: `events/${event.eventId}`,
-		}),
-		windowRow = await chunks.findOne({
+it.each([false, true])(
+	"healthy cleanup preserves actual event/window/unknown rows and deletes only file stale rows admitted=%s",
+	async (admitted) => {
+		const e = await entry(admitted),
+			root = path.join(e.workspaceDir, "memory"),
+			old = path.join(root, "old.md")
+		await fs.mkdir(root)
+		await fs.writeFile(path.join(root, "live.md"), "Live filesystem source")
+		await fs.writeFile(old, "Old filesystem source")
+		expect((await e.sync()).enumerationComplete).toBe(true)
+		const sessionId = randomUUID(),
+			event = await projected(e, randomUUID(), sessionId)
+		// A row an older version's conversation-window projector wrote.
+		await chunks.insertOne({
 			...e.namespace,
 			path: `windows/${sessionId}/0`,
+			text: "Window row an older version wrote",
+			hash: "window",
+			updatedAt: new Date(),
 		})
-	expect(eventRow).not.toBeNull()
-	expect(windowRow).not.toBeNull()
-	expect(Object.hasOwn(eventRow!, "startLine")).toBe(false)
-	expect(Object.hasOwn(windowRow!, "startLine")).toBe(false)
-	const unknown = {
-		...e.namespace,
-		path: "unknown/legacy",
-		text: "Unknown producer",
-		hash: "legacy",
-		updatedAt: new Date(),
-	}
-	const inserted = await chunks.insertOne(unknown),
-		unknownRow = await chunks.findOne({ _id: inserted.insertedId })
-	await fs.rm(old)
-	const result = await e.sync()
-	expect(result.enumerationComplete).toBe(true)
-	expect(await chunks.findOne({ _id: eventRow!._id })).toEqual(eventRow)
-	expect(await chunks.findOne({ _id: windowRow!._id })).toEqual(windowRow)
-	expect(await chunks.findOne({ _id: inserted.insertedId })).toEqual(unknownRow)
-	expect(
-		await chunks.countDocuments({ ...e.namespace, path: "memory/old.md" }),
-	).toBe(0)
-	expect(
-		await chunks.countDocuments({ ...e.namespace, path: "memory/live.md" }),
-	).toBe(1)
-	expect(result.staleDeleted).toBe(1)
-	evidence(`healthy-${admitted}`, {
-		result,
-		eventRow,
-		windowRow,
-		unknownRetained: true,
-	})
-})
-it.each([
-	false,
-	true,
-])("event-first same-path file replacement and cleanup preserve the separate event row admitted=%s", async (admitted) => {
-	const e = await entry(admitted),
-		eventId = `${randomUUID()}.md`,
-		event = await projected(e, eventId),
-		sourceDir = path.join(e.workspaceDir, "events"),
-		file = path.join(sourceDir, eventId),
-		rel = `events/${eventId}`
-	const before = await chunks.findOne({ ...e.namespace, path: rel })
-	expect(before).not.toBeNull()
-	await fs.mkdir(sourceDir)
-	await fs.writeFile(file, "Filesystem body first")
-	expect((await e.sync([file])).enumerationComplete).toBe(true)
-	expect(await chunks.findOne({ _id: before!._id })).toEqual(before)
-	expect(await chunks.countDocuments({ ...e.namespace, path: rel })).toBe(2)
-	await fs.writeFile(file, "Filesystem body changed")
-	expect((await e.sync([file], true)).enumerationComplete).toBe(true)
-	expect(await chunks.findOne({ _id: before!._id })).toEqual(before)
-	const fileRows = await chunks
-		.find({ ...e.namespace, path: rel, startLine: { $exists: true } })
-		.toArray()
-	expect(fileRows).toHaveLength(1)
-	expect(fileRows[0].text).toContain("Filesystem body changed")
-	await fs.rm(file)
-	const cleanup = await e.sync()
-	expect(cleanup.enumerationComplete).toBe(true)
-	expect(cleanup.staleDeleted).toBe(1)
-	expect(await chunks.findOne({ _id: before!._id })).toEqual(before)
-	expect(await chunks.countDocuments({ ...e.namespace, path: rel })).toBe(1)
-	evidence(`event-first-${admitted}`, {
-		eventId: event.eventId,
-		cleanup,
-		eventUnchanged: true,
-	})
-})
+		const eventRow = await chunks.findOne({
+				...e.namespace,
+				path: `events/${event.eventId}`,
+			}),
+			windowRow = await chunks.findOne({
+				...e.namespace,
+				path: `windows/${sessionId}/0`,
+			})
+		expect(eventRow).not.toBeNull()
+		expect(windowRow).not.toBeNull()
+		expect(Object.hasOwn(eventRow!, "startLine")).toBe(false)
+		expect(Object.hasOwn(windowRow!, "startLine")).toBe(false)
+		const unknown = {
+			...e.namespace,
+			path: "unknown/legacy",
+			text: "Unknown producer",
+			hash: "legacy",
+			updatedAt: new Date(),
+		}
+		const inserted = await chunks.insertOne(unknown),
+			unknownRow = await chunks.findOne({ _id: inserted.insertedId })
+		await fs.rm(old)
+		const result = await e.sync()
+		expect(result.enumerationComplete).toBe(true)
+		expect(await chunks.findOne({ _id: eventRow!._id })).toEqual(eventRow)
+		expect(await chunks.findOne({ _id: windowRow!._id })).toEqual(windowRow)
+		expect(await chunks.findOne({ _id: inserted.insertedId })).toEqual(
+			unknownRow,
+		)
+		expect(
+			await chunks.countDocuments({ ...e.namespace, path: "memory/old.md" }),
+		).toBe(0)
+		expect(
+			await chunks.countDocuments({ ...e.namespace, path: "memory/live.md" }),
+		).toBe(1)
+		expect(result.staleDeleted).toBe(1)
+		evidence(`healthy-${admitted}`, {
+			result,
+			eventRow,
+			windowRow,
+			unknownRetained: true,
+		})
+	},
+)
+it.each([false, true])(
+	"event-first same-path file replacement and cleanup preserve the separate event row admitted=%s",
+	async (admitted) => {
+		const e = await entry(admitted),
+			eventId = `${randomUUID()}.md`,
+			event = await projected(e, eventId),
+			sourceDir = path.join(e.workspaceDir, "events"),
+			file = path.join(sourceDir, eventId),
+			rel = `events/${eventId}`
+		const before = await chunks.findOne({ ...e.namespace, path: rel })
+		expect(before).not.toBeNull()
+		await fs.mkdir(sourceDir)
+		await fs.writeFile(file, "Filesystem body first")
+		expect((await e.sync([file])).enumerationComplete).toBe(true)
+		expect(await chunks.findOne({ _id: before!._id })).toEqual(before)
+		expect(await chunks.countDocuments({ ...e.namespace, path: rel })).toBe(2)
+		await fs.writeFile(file, "Filesystem body changed")
+		expect((await e.sync([file], true)).enumerationComplete).toBe(true)
+		expect(await chunks.findOne({ _id: before!._id })).toEqual(before)
+		const fileRows = await chunks
+			.find({ ...e.namespace, path: rel, startLine: { $exists: true } })
+			.toArray()
+		expect(fileRows).toHaveLength(1)
+		expect(fileRows[0].text).toContain("Filesystem body changed")
+		await fs.rm(file)
+		const cleanup = await e.sync()
+		expect(cleanup.enumerationComplete).toBe(true)
+		expect(cleanup.staleDeleted).toBe(1)
+		expect(await chunks.findOne({ _id: before!._id })).toEqual(before)
+		expect(await chunks.countDocuments({ ...e.namespace, path: rel })).toBe(1)
+		evidence(`event-first-${admitted}`, {
+			eventId: event.eventId,
+			cleanup,
+			eventUnchanged: true,
+		})
+	},
+)
 it("records the unfixed file-first projection collision as a residual", async () => {
 	const e = await entry(true),
 		eventId = "file-first.md",

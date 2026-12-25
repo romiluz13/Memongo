@@ -154,27 +154,30 @@ describe("listQuarantined — review queue listing (C-004)", () => {
 		["no scopeRef", { scope: "user" }, ["scopeRef"]],
 		["an empty scopeRef", { scope: "user", scopeRef: " " }, ["scopeRef"]],
 		["an unknown scope", { scope: "galaxy", scopeRef: "x" }, ["scope"]],
-	])("fails typed before any read with %s (M2 T13)", async (_label, identity, missing) => {
-		const failure = await listQuarantined({
-			db: {
-				collection: () => {
-					throw new Error("a collection was touched")
-				},
-			} as never,
-			prefix: PREFIX,
-			agentId: AGENT,
-			...identity,
-		} as never).then(
-			() => undefined,
-			(error: unknown) => error,
-		)
+	])(
+		"fails typed before any read with %s (M2 T13)",
+		async (_label, identity, missing) => {
+			const failure = await listQuarantined({
+				db: {
+					collection: () => {
+						throw new Error("a collection was touched")
+					},
+				} as never,
+				prefix: PREFIX,
+				agentId: AGENT,
+				...identity,
+			} as never).then(
+				() => undefined,
+				(error: unknown) => error,
+			)
 
-		expect(failure).toMatchObject({
-			name: "TenantIdentityRequiredError",
-			operation: "listQuarantined",
-			missing,
-		})
-	})
+			expect(failure).toMatchObject({
+				name: "TenantIdentityRequiredError",
+				operation: "listQuarantined",
+				missing,
+			})
+		},
+	)
 })
 
 describe("promoteQuarantined — classifier overrule (C-004)", () => {
@@ -737,138 +740,160 @@ describe("rejectQuarantined — discard with audit trail (C-004)", () => {
 
 describe("rejected recovery receipt", () => {
 	afterEach(() => vi.restoreAllMocks())
-	it.each([
-		false,
-		true,
-	])("discloses retained memory after promotion finalization failed (audit failure: %s)", async (auditFails) => {
-		const fake = createStatefulMongoFake({ prefix: PREFIX })
-		const quarantineId = await seedPending(fake)
-		const collection = fake.collection("memory_quarantine")
-		const update = collection.updateOne.bind(collection)
-		const finalize = vi
-			.spyOn(collection, "updateOne")
-			.mockImplementation(async (...args) => {
-				if (!Array.isArray(args[1]) && args[1].$set?.status === "promoted")
-					throw new Error("fixture finalize failed")
-				return update(...args)
-			})
-		const promoted = await promoteQuarantined({
-			db: fake.db,
-			prefix: PREFIX,
-			agentId: AGENT,
-			quarantineId,
-			embeddingMode: "automated",
-		})
-		finalize.mockRestore()
-		expect(promoted.finalizeError).toBe("fixture finalize failed")
-		expect(promoted.memoryId).toBeTruthy()
-		const retained = fake.all("structured_mem")
-		expect(retained).toHaveLength(1)
-		expect(retained[0]?.provenance).toMatchObject({ quarantineId })
-		expect(fake.findDoc("memory_quarantine", { quarantineId })?.status).toBe(
-			"promoting",
-		)
-		await collection.updateOne(
-			{ quarantineId },
-			{ $set: { promoteLeaseExpiresAt: new Date(Date.now() - 1000) } },
-		)
-		if (auditFails)
-			fake.injectFailure({
-				collection: "memory_mutations",
-				method: "insertOne",
-				error: new Error("fixture reject audit failed"),
-			})
-		const rejected = await rejectQuarantined({
-			db: fake.db,
-			prefix: PREFIX,
-			agentId: AGENT,
-			quarantineId,
-		})
-		expect(rejected.status).toBe("rejected")
-		expect(rejected.auditError).toBe(
-			auditFails ? "fixture reject audit failed" : undefined,
-		)
-		expect(fake.all("structured_mem")).toEqual(retained)
-		expect(rejected).toHaveProperty("memoryMayRemain", true)
-	})
-})
-
-describe.each([
-	"finalize",
-	"promote-audit",
-	"reject-audit",
-] as const)("quarantine diagnostic privacy — %s", (boundary) => {
-	afterEach(() => vi.restoreAllMocks())
-	it.each([
-		[
-			"MongoDB URI password",
-			new Error("write failed: mongodb://user:private-value@localhost/db"),
-			"write failed: mongodb://user:***@localhost/db",
-		],
-		[
-			"assigned credential",
-			"write failed: password=private-value",
-			"write failed: password=***",
-		],
-		[
-			"bearer credential",
-			new Error("write failed: Bearer fixture-private-credential"),
-			"write failed: Bearer fixtur***tial",
-		],
-		["plain Error", new Error("fixture write failed"), "fixture write failed"],
-		["plain string", "fixture write failed", "fixture write failed"],
-		["empty Error", new Error(""), ""],
-		["number", 0, "0"],
-		["null", null, "null"],
-		["undefined", undefined, "undefined"],
-	])("sanitizes recognized credentials and preserves %s diagnostics", async (_name, error, expected) => {
-		const fake = createStatefulMongoFake({ prefix: PREFIX })
-		const quarantineId = await seedPending(fake)
-		if (boundary === "finalize") {
+	it.each([false, true])(
+		"discloses retained memory after promotion finalization failed (audit failure: %s)",
+		async (auditFails) => {
+			const fake = createStatefulMongoFake({ prefix: PREFIX })
+			const quarantineId = await seedPending(fake)
 			const collection = fake.collection("memory_quarantine")
 			const update = collection.updateOne.bind(collection)
-			vi.spyOn(collection, "updateOne").mockImplementation(async (...args) => {
-				if (!Array.isArray(args[1]) && args[1].$set?.status === "promoted")
-					throw error
-				return update(...args)
+			const finalize = vi
+				.spyOn(collection, "updateOne")
+				.mockImplementation(async (...args) => {
+					if (!Array.isArray(args[1]) && args[1].$set?.status === "promoted")
+						throw new Error("fixture finalize failed")
+					return update(...args)
+				})
+			const promoted = await promoteQuarantined({
+				db: fake.db,
+				prefix: PREFIX,
+				agentId: AGENT,
+				quarantineId,
+				embeddingMode: "automated",
 			})
-		} else {
-			const collection = fake.collection("memory_mutations")
-			const insert = collection.insertOne.bind(collection)
-			vi.spyOn(collection, "insertOne").mockImplementation(async (...args) => {
-				if (args[0].collectionName === "memory_quarantine") throw error
-				return insert(...args)
+			finalize.mockRestore()
+			expect(promoted.finalizeError).toBe("fixture finalize failed")
+			expect(promoted.memoryId).toBeTruthy()
+			const retained = fake.all("structured_mem")
+			expect(retained).toHaveLength(1)
+			expect(retained[0]?.provenance).toMatchObject({ quarantineId })
+			expect(fake.findDoc("memory_quarantine", { quarantineId })?.status).toBe(
+				"promoting",
+			)
+			await collection.updateOne(
+				{ quarantineId },
+				{ $set: { promoteLeaseExpiresAt: new Date(Date.now() - 1000) } },
+			)
+			if (auditFails)
+				fake.injectFailure({
+					collection: "memory_mutations",
+					method: "insertOne",
+					error: new Error("fixture reject audit failed"),
+				})
+			const rejected = await rejectQuarantined({
+				db: fake.db,
+				prefix: PREFIX,
+				agentId: AGENT,
+				quarantineId,
 			})
-		}
-		const params = { db: fake.db, prefix: PREFIX, agentId: AGENT, quarantineId }
-		const receipt =
-			boundary === "reject-audit"
-				? await rejectQuarantined(params)
-				: await promoteQuarantined({ ...params, embeddingMode: "automated" })
-		const expectedStatus = boundary === "reject-audit" ? "rejected" : "promoted"
-		expect(receipt.status).toBe(expectedStatus)
-		expect(fake.findDoc("memory_quarantine", { quarantineId })?.status).toBe(
-			boundary === "finalize" ? "promoting" : expectedStatus,
-		)
-		expect(fake.all("structured_mem")).toHaveLength(
-			boundary === "reject-audit" ? 0 : 1,
-		)
-		if (boundary === "finalize") {
-			expect(receipt.finalizeError).toBe(expected || undefined)
-			expect(
-				fake.findDoc("memory_mutations", { documentId: quarantineId })?.meta
-					?.finalizeError,
-			).toBe(expected || undefined)
-			expect(receipt.auditError).toBeUndefined()
-		} else {
-			expect(receipt.auditError).toBe(expected)
-			expect(receipt.finalizeError).toBeUndefined()
-			expect(
-				fake.findDoc("memory_mutations", { documentId: quarantineId }),
-			).toBeNull()
-		}
-	})
+			expect(rejected.status).toBe("rejected")
+			expect(rejected.auditError).toBe(
+				auditFails ? "fixture reject audit failed" : undefined,
+			)
+			expect(fake.all("structured_mem")).toEqual(retained)
+			expect(rejected).toHaveProperty("memoryMayRemain", true)
+		},
+	)
 })
+
+describe.each(["finalize", "promote-audit", "reject-audit"] as const)(
+	"quarantine diagnostic privacy — %s",
+	(boundary) => {
+		afterEach(() => vi.restoreAllMocks())
+		it.each([
+			[
+				"MongoDB URI password",
+				new Error("write failed: mongodb://user:private-value@localhost/db"),
+				"write failed: mongodb://user:***@localhost/db",
+			],
+			[
+				"assigned credential",
+				"write failed: password=private-value",
+				"write failed: password=***",
+			],
+			[
+				"bearer credential",
+				new Error("write failed: Bearer fixture-private-credential"),
+				"write failed: Bearer fixtur***tial",
+			],
+			[
+				"plain Error",
+				new Error("fixture write failed"),
+				"fixture write failed",
+			],
+			["plain string", "fixture write failed", "fixture write failed"],
+			["empty Error", new Error(""), ""],
+			["number", 0, "0"],
+			["null", null, "null"],
+			["undefined", undefined, "undefined"],
+		])(
+			"sanitizes recognized credentials and preserves %s diagnostics",
+			async (_name, error, expected) => {
+				const fake = createStatefulMongoFake({ prefix: PREFIX })
+				const quarantineId = await seedPending(fake)
+				if (boundary === "finalize") {
+					const collection = fake.collection("memory_quarantine")
+					const update = collection.updateOne.bind(collection)
+					vi.spyOn(collection, "updateOne").mockImplementation(
+						async (...args) => {
+							if (
+								!Array.isArray(args[1]) &&
+								args[1].$set?.status === "promoted"
+							)
+								throw error
+							return update(...args)
+						},
+					)
+				} else {
+					const collection = fake.collection("memory_mutations")
+					const insert = collection.insertOne.bind(collection)
+					vi.spyOn(collection, "insertOne").mockImplementation(
+						async (...args) => {
+							if (args[0].collectionName === "memory_quarantine") throw error
+							return insert(...args)
+						},
+					)
+				}
+				const params = {
+					db: fake.db,
+					prefix: PREFIX,
+					agentId: AGENT,
+					quarantineId,
+				}
+				const receipt =
+					boundary === "reject-audit"
+						? await rejectQuarantined(params)
+						: await promoteQuarantined({
+								...params,
+								embeddingMode: "automated",
+							})
+				const expectedStatus =
+					boundary === "reject-audit" ? "rejected" : "promoted"
+				expect(receipt.status).toBe(expectedStatus)
+				expect(
+					fake.findDoc("memory_quarantine", { quarantineId })?.status,
+				).toBe(boundary === "finalize" ? "promoting" : expectedStatus)
+				expect(fake.all("structured_mem")).toHaveLength(
+					boundary === "reject-audit" ? 0 : 1,
+				)
+				if (boundary === "finalize") {
+					expect(receipt.finalizeError).toBe(expected || undefined)
+					expect(
+						fake.findDoc("memory_mutations", { documentId: quarantineId })?.meta
+							?.finalizeError,
+					).toBe(expected || undefined)
+					expect(receipt.auditError).toBeUndefined()
+				} else {
+					expect(receipt.auditError).toBe(expected)
+					expect(receipt.finalizeError).toBeUndefined()
+					expect(
+						fake.findDoc("memory_mutations", { documentId: quarantineId }),
+					).toBeNull()
+				}
+			},
+		)
+	},
+)
 
 describe("MongoDBMemoryManager — facade wiring (C-004)", () => {
 	it("delegates list/promote/reject through the ops collaborators", async () => {

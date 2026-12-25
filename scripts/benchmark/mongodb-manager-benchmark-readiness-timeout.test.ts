@@ -56,84 +56,83 @@ afterEach(() => {
 	vi.unstubAllEnvs()
 })
 
-describe.each([
-	"text",
-	"vector",
-] as const)("%s required benchmark readiness", (lane) => {
-	it.each([
-		["1", " "],
-		["1", "0"],
-		["1", "NaN"],
-		["true", " "],
-		["true", "0"],
-		["true", "NaN"],
-	])("strict=%s timeout=%s rejects FAILED", async (strict, value) => {
-		vi.stubEnv("MEMONGO_BENCHMARK_STRICT", strict)
-		vi.stubEnv("MEMONGO_BENCHMARK_EVENT_SEARCH_SETTLE_TIMEOUT_MS", value)
-		vi.stubEnv("MEMONGO_BENCHMARK_VECTOR_SEARCH_SETTLE_TIMEOUT_MS", value)
-		const probe = fixture(lane)
-		const pending = probe.run()
-		let settled = false
-		void pending.then(
-			() => {
-				settled = true
-			},
-			() => {
-				settled = true
+describe.each(["text", "vector"] as const)(
+	"%s required benchmark readiness",
+	(lane) => {
+		it.each([
+			["1", " "],
+			["1", "0"],
+			["1", "NaN"],
+			["true", " "],
+			["true", "0"],
+			["true", "NaN"],
+		])("strict=%s timeout=%s rejects FAILED", async (strict, value) => {
+			vi.stubEnv("MEMONGO_BENCHMARK_STRICT", strict)
+			vi.stubEnv("MEMONGO_BENCHMARK_EVENT_SEARCH_SETTLE_TIMEOUT_MS", value)
+			vi.stubEnv("MEMONGO_BENCHMARK_VECTOR_SEARCH_SETTLE_TIMEOUT_MS", value)
+			const probe = fixture(lane)
+			const pending = probe.run()
+			let settled = false
+			void pending.then(
+				() => {
+					settled = true
+				},
+				() => {
+					settled = true
+				},
+			)
+			try {
+				await setImmediate()
+				expect(probe.statusRead).toHaveBeenCalledWith([
+					{ $listSearchIndexes: {} },
+				])
+				expect(settled).toBe(false)
+			} finally {
+				probe.release()
+			}
+			await expect(pending).rejects.toThrow(/index-not-ready:.*FAILED/)
+			expect(probe.countRead).not.toHaveBeenCalled()
+		})
+	},
+)
+
+describe.each(["text", "vector"] as const)(
+	"%s optional compatibility",
+	(lane) => {
+		it("preserves non-strict explicit zero opt-out", async () => {
+			vi.stubEnv("MEMONGO_BENCHMARK_STRICT", "0")
+			vi.stubEnv("MEMONGO_BENCHMARK_EVENT_SEARCH_SETTLE_TIMEOUT_MS", "0")
+			vi.stubEnv("MEMONGO_BENCHMARK_VECTOR_SEARCH_SETTLE_TIMEOUT_MS", "0")
+			expect(
+				snapshot().settings[
+					lane === "text"
+						? "effectiveTextSearchSettleTimeoutMs"
+						: "effectiveVectorSearchSettleTimeoutMs"
+				],
+			).toBe(0)
+			const probe = fixture(lane)
+			try {
+				await probe.run()
+				expect(probe.statusRead).not.toHaveBeenCalled()
+				expect(probe.countRead).not.toHaveBeenCalled()
+			} finally {
+				probe.release()
+			}
+		})
+		it.each(["", " ", "NaN"])(
+			"does not treat %s as an optional opt-out",
+			async (value) => {
+				vi.stubEnv("MEMONGO_BENCHMARK_STRICT", "0")
+				vi.stubEnv("MEMONGO_BENCHMARK_EVENT_SEARCH_SETTLE_TIMEOUT_MS", value)
+				vi.stubEnv("MEMONGO_BENCHMARK_VECTOR_SEARCH_SETTLE_TIMEOUT_MS", value)
+				const probe = fixture(lane)
+				probe.release()
+				await expect(probe.run()).rejects.toThrow(/FAILED/)
+				expect(probe.statusRead).toHaveBeenCalledTimes(1)
 			},
 		)
-		try {
-			await setImmediate()
-			expect(probe.statusRead).toHaveBeenCalledWith([
-				{ $listSearchIndexes: {} },
-			])
-			expect(settled).toBe(false)
-		} finally {
-			probe.release()
-		}
-		await expect(pending).rejects.toThrow(/index-not-ready:.*FAILED/)
-		expect(probe.countRead).not.toHaveBeenCalled()
-	})
-})
-
-describe.each([
-	"text",
-	"vector",
-] as const)("%s optional compatibility", (lane) => {
-	it("preserves non-strict explicit zero opt-out", async () => {
-		vi.stubEnv("MEMONGO_BENCHMARK_STRICT", "0")
-		vi.stubEnv("MEMONGO_BENCHMARK_EVENT_SEARCH_SETTLE_TIMEOUT_MS", "0")
-		vi.stubEnv("MEMONGO_BENCHMARK_VECTOR_SEARCH_SETTLE_TIMEOUT_MS", "0")
-		expect(
-			snapshot().settings[
-				lane === "text"
-					? "effectiveTextSearchSettleTimeoutMs"
-					: "effectiveVectorSearchSettleTimeoutMs"
-			],
-		).toBe(0)
-		const probe = fixture(lane)
-		try {
-			await probe.run()
-			expect(probe.statusRead).not.toHaveBeenCalled()
-			expect(probe.countRead).not.toHaveBeenCalled()
-		} finally {
-			probe.release()
-		}
-	})
-	it.each([
-		"",
-		" ",
-		"NaN",
-	])("does not treat %s as an optional opt-out", async (value) => {
-		vi.stubEnv("MEMONGO_BENCHMARK_STRICT", "0")
-		vi.stubEnv("MEMONGO_BENCHMARK_EVENT_SEARCH_SETTLE_TIMEOUT_MS", value)
-		vi.stubEnv("MEMONGO_BENCHMARK_VECTOR_SEARCH_SETTLE_TIMEOUT_MS", value)
-		const probe = fixture(lane)
-		probe.release()
-		await expect(probe.run()).rejects.toThrow(/FAILED/)
-		expect(probe.statusRead).toHaveBeenCalledTimes(1)
-	})
-})
+	},
+)
 
 const timingCases = [
 	["text", undefined, undefined, 60000],
@@ -153,35 +152,36 @@ const timingCases = [
 ] as const
 
 describe.each([0, 1])("actual convergence deadline +%sms", (beyond) => {
-	it.each(
-		timingCases,
-	)("%s EVENT=%s VECTOR=%s uses %s milliseconds", async (lane, event, vector, expected) => {
-		vi.stubEnv("MEMONGO_BENCHMARK_STRICT", "true")
-		vi.stubEnv("MEMONGO_BENCHMARK_EVENT_SEARCH_SETTLE_TIMEOUT_MS", event)
-		vi.stubEnv("MEMONGO_BENCHMARK_VECTOR_SEARCH_SETTLE_TIMEOUT_MS", vector)
-		expect(
-			snapshot().settings[
-				lane === "text"
-					? "effectiveTextSearchSettleTimeoutMs"
-					: "effectiveVectorSearchSettleTimeoutMs"
-			],
-		).toBe(expected)
-		const probe = fixture(lane, "READY")
-		probe.release()
-		// At the exact deadline the real loop still admits convergence probes; one
-		// millisecond later it refuses. This observes both bounds, not a parser.
-		vi.spyOn(Date, "now")
-			.mockReturnValueOnce(1000)
-			.mockReturnValue(1000 + expected + beyond)
-		if (beyond) {
-			await expect(probe.run()).rejects.toThrow(/convergence timed out/)
-			expect(probe.countRead).not.toHaveBeenCalled()
-		} else {
-			await probe.run()
-			expect(probe.countRead).toHaveBeenCalledTimes(lane === "text" ? 2 : 1)
-		}
-		expect(probe.statusRead).toHaveBeenCalledTimes(1)
-	})
+	it.each(timingCases)(
+		"%s EVENT=%s VECTOR=%s uses %s milliseconds",
+		async (lane, event, vector, expected) => {
+			vi.stubEnv("MEMONGO_BENCHMARK_STRICT", "true")
+			vi.stubEnv("MEMONGO_BENCHMARK_EVENT_SEARCH_SETTLE_TIMEOUT_MS", event)
+			vi.stubEnv("MEMONGO_BENCHMARK_VECTOR_SEARCH_SETTLE_TIMEOUT_MS", vector)
+			expect(
+				snapshot().settings[
+					lane === "text"
+						? "effectiveTextSearchSettleTimeoutMs"
+						: "effectiveVectorSearchSettleTimeoutMs"
+				],
+			).toBe(expected)
+			const probe = fixture(lane, "READY")
+			probe.release()
+			// At the exact deadline the real loop still admits convergence probes; one
+			// millisecond later it refuses. This observes both bounds, not a parser.
+			vi.spyOn(Date, "now")
+				.mockReturnValueOnce(1000)
+				.mockReturnValue(1000 + expected + beyond)
+			if (beyond) {
+				await expect(probe.run()).rejects.toThrow(/convergence timed out/)
+				expect(probe.countRead).not.toHaveBeenCalled()
+			} else {
+				await probe.run()
+				expect(probe.countRead).toHaveBeenCalledTimes(lane === "text" ? 2 : 1)
+			}
+			expect(probe.statusRead).toHaveBeenCalledTimes(1)
+		},
+	)
 })
 
 function snapshot() {

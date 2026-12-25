@@ -135,27 +135,27 @@ describe("search barrier runner", () => {
 		{ timeoutMs: 1, attempts: 1 },
 		{ timeoutMs: 0, attempts: 1 },
 		{ timeoutMs: 60_000, attempts: 10 },
-	])("clamps timeoutMs $timeoutMs into [1000, 10000] ms and stops after $attempts attempt(s)", async ({
-		timeoutMs,
-		attempts,
-	}) => {
-		const clock = fakeClock()
-		const result = await runSearchBarrier({
-			targets: searchBarrierTargets("procedure"),
-			token: TOKEN,
-			timeoutMs,
-			probe: probeFrom(() => 0),
-			clock,
-		})
-		expect(result.reason).toBe("timeout")
-		expect(result.targets).toEqual([
-			{ index: "procedures_text", status: "pending", attempts },
-			{ index: "procedures_vector", status: "pending", attempts },
-		])
-		expect(clock.elapsed()).toBeLessThanOrEqual(
-			Math.min(10_000, Math.max(1_000, timeoutMs)),
-		)
-	})
+	])(
+		"clamps timeoutMs $timeoutMs into [1000, 10000] ms and stops after $attempts attempt(s)",
+		async ({ timeoutMs, attempts }) => {
+			const clock = fakeClock()
+			const result = await runSearchBarrier({
+				targets: searchBarrierTargets("procedure"),
+				token: TOKEN,
+				timeoutMs,
+				probe: probeFrom(() => 0),
+				clock,
+			})
+			expect(result.reason).toBe("timeout")
+			expect(result.targets).toEqual([
+				{ index: "procedures_text", status: "pending", attempts },
+				{ index: "procedures_vector", status: "pending", attempts },
+			])
+			expect(clock.elapsed()).toBeLessThanOrEqual(
+				Math.min(10_000, Math.max(1_000, timeoutMs)),
+			)
+		},
+	)
 
 	it("spaces rounds by the fixed 1 s interval", async () => {
 		const clock = fakeClock()
@@ -597,10 +597,13 @@ describe("search barrier uncertain commit", () => {
 				cause: Object.assign(new Error("reset"), { name: "MongoNetworkError" }),
 			}),
 		],
-	])("annotates %s with commitState unknown and keeps the error", (_label, err) => {
-		expect(annotateUncertainCommit(err)).toBe(err)
-		expect(err).toHaveProperty("commitState", "unknown")
-	})
+	])(
+		"annotates %s with commitState unknown and keeps the error",
+		(_label, err) => {
+			expect(annotateUncertainCommit(err)).toBe(err)
+			expect(err).toHaveProperty("commitState", "unknown")
+		},
+	)
 
 	it.each([
 		[

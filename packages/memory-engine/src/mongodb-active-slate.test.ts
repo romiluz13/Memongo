@@ -121,36 +121,39 @@ describe("mongodb-active-slate", () => {
 		])
 	})
 
-	it.each([
-		"critical",
-		"high",
-	])("preserves newest-first bounded selection within %s salience", async (salience) => {
-		const now = Date.now()
-		const rows = Array.from({ length: 8 }, (_, index) => ({
-			type: "todo",
-			key: `item-${index}`,
-			value: `Item ${index}`,
-			salience,
-			updatedAt: new Date(now - index * 1000),
-		})).reverse()
-		vi.mocked(structuredMemCollection)
-			.mockReturnValueOnce(createSortedFindCollection(rows))
-			.mockReturnValueOnce(createMockFindCollection([]))
-		vi.mocked(proceduresCollection).mockReturnValue(
-			createMockFindCollection([]),
-		)
-		vi.mocked(eventsCollection).mockReturnValue(createMockFindCollection([]))
+	it.each(["critical", "high"])(
+		"preserves newest-first bounded selection within %s salience",
+		async (salience) => {
+			const now = Date.now()
+			const rows = Array.from({ length: 8 }, (_, index) => ({
+				type: "todo",
+				key: `item-${index}`,
+				value: `Item ${index}`,
+				salience,
+				updatedAt: new Date(now - index * 1000),
+			})).reverse()
+			vi.mocked(structuredMemCollection)
+				.mockReturnValueOnce(createSortedFindCollection(rows))
+				.mockReturnValueOnce(createMockFindCollection([]))
+			vi.mocked(proceduresCollection).mockReturnValue(
+				createMockFindCollection([]),
+			)
+			vi.mocked(eventsCollection).mockReturnValue(createMockFindCollection([]))
 
-		const slate = await hydrateActiveSlate({ ...defaultParams(), maxItems: 6 })
-		expect(slate.items.map((item) => item.title)).toEqual([
-			"item-0",
-			"item-1",
-			"item-2",
-			"item-3",
-			"item-4",
-			"item-5",
-		])
-	})
+			const slate = await hydrateActiveSlate({
+				...defaultParams(),
+				maxItems: 6,
+			})
+			expect(slate.items.map((item) => item.title)).toEqual([
+				"item-0",
+				"item-1",
+				"item-2",
+				"item-3",
+				"item-4",
+				"item-5",
+			])
+		},
+	)
 
 	it("hydrates a tiny prioritized slate from active memory, procedures, and recent anchors", async () => {
 		const now = new Date("2026-04-05T12:00:00.000Z")

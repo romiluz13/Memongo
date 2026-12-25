@@ -130,21 +130,23 @@ describe("shared-budget search input bounds", () => {
 				),
 		).toHaveLength(1)
 	})
-	it.each([
-		"today",
-		prefix,
-	])("preserves a bounded shared input (case %#)", async (query) => {
-		await runWithSearchBudget({ maxAggregations: 5, maxEmbeds: 2 }, () =>
-			searchV2({} as Db, "test_", query, "a1", context),
-		)
-		expect(vi.mocked(planRetrieval).mock.lastCall?.[0]).toBe(query)
-		expect(vi.mocked(extractRawWindowQueryTerms).mock.lastCall?.[0]).toBe(query)
-		expect(
-			vi
-				.mocked(emitTelemetry)
-				.mock.calls.some(
-					(call) => call[2].meta.operation === "search-query-clamped",
-				),
-		).toBe(false)
-	})
+	it.each(["today", prefix])(
+		"preserves a bounded shared input (case %#)",
+		async (query) => {
+			await runWithSearchBudget({ maxAggregations: 5, maxEmbeds: 2 }, () =>
+				searchV2({} as Db, "test_", query, "a1", context),
+			)
+			expect(vi.mocked(planRetrieval).mock.lastCall?.[0]).toBe(query)
+			expect(vi.mocked(extractRawWindowQueryTerms).mock.lastCall?.[0]).toBe(
+				query,
+			)
+			expect(
+				vi
+					.mocked(emitTelemetry)
+					.mock.calls.some(
+						(call) => call[2].meta.operation === "search-query-clamped",
+					),
+			).toBe(false)
+		},
+	)
 })

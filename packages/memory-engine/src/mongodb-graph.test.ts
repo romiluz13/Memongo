@@ -729,50 +729,50 @@ describe("mongodb-graph", () => {
 				})
 			}
 
-			it.each([
-				false,
-				true,
-			])("keeps direct depth0 with cyclic row first=%s", async (cyclicFirst) => {
-				const direct = makeRelation({ toEntityId: "ent-3" })
-				const cyclic = {
-					...makeRelation(),
-					transitiveRelations: [{ ...direct, depth: 1 }],
-				}
-				const result = await expandRows([
-					cyclicFirst ? [cyclic, direct] : [direct, cyclic],
-				])
-				const edge = result?.connections.find(
-					(c) => c.relation.toEntityId === "ent-3",
-				)
-				expect(edge?.depth).toBe(0)
-				expect(edge?.relation).toBe(direct)
-			})
+			it.each([false, true])(
+				"keeps direct depth0 with cyclic row first=%s",
+				async (cyclicFirst) => {
+					const direct = makeRelation({ toEntityId: "ent-3" })
+					const cyclic = {
+						...makeRelation(),
+						transitiveRelations: [{ ...direct, depth: 1 }],
+					}
+					const result = await expandRows([
+						cyclicFirst ? [cyclic, direct] : [direct, cyclic],
+					])
+					const edge = result?.connections.find(
+						(c) => c.relation.toEntityId === "ent-3",
+					)
+					expect(edge?.depth).toBe(0)
+					expect(edge?.relation).toBe(direct)
+				},
+			)
 
-			it.each([
-				false,
-				true,
-			])("keeps shallower transitive observation with deep row first=%s", async (deepFirst) => {
-				const edge = makeRelation({
-					fromEntityId: "ent-3",
-					toEntityId: "ent-4",
-				})
-				const deep = {
-					...makeRelation(),
-					transitiveRelations: [{ ...edge, depth: 2, weight: 9 }],
-				}
-				const shallow = {
-					...makeRelation({ toEntityId: "ent-3" }),
-					transitiveRelations: [{ ...edge, depth: 0, weight: 1 }],
-				}
-				const result = await expandRows([
-					deepFirst ? [deep, shallow] : [shallow, deep],
-				])
-				const connection = result?.connections.find(
-					(c) => c.relation.fromEntityId === "ent-3",
-				)
-				expect(connection?.depth).toBe(1)
-				expect(connection?.relation.weight).toBe(1)
-			})
+			it.each([false, true])(
+				"keeps shallower transitive observation with deep row first=%s",
+				async (deepFirst) => {
+					const edge = makeRelation({
+						fromEntityId: "ent-3",
+						toEntityId: "ent-4",
+					})
+					const deep = {
+						...makeRelation(),
+						transitiveRelations: [{ ...edge, depth: 2, weight: 9 }],
+					}
+					const shallow = {
+						...makeRelation({ toEntityId: "ent-3" }),
+						transitiveRelations: [{ ...edge, depth: 0, weight: 1 }],
+					}
+					const result = await expandRows([
+						deepFirst ? [deep, shallow] : [shallow, deep],
+					])
+					const connection = result?.connections.find(
+						(c) => c.relation.fromEntityId === "ent-3",
+					)
+					expect(connection?.depth).toBe(1)
+					expect(connection?.relation.weight).toBe(1)
+				},
+			)
 
 			it("restores reverse direct depth after a forward cyclic observation", async () => {
 				const incoming = makeRelation({

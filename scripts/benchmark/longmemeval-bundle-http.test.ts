@@ -81,45 +81,48 @@ describe("bundle mode and the HTTP API", () => {
 	it.each([
 		["the default call", undefined],
 		["a token budget", 3000],
-	])("save and serve the same rendered bytes for %s", async (_, tokenBudget) => {
-		const datasetPath = path.join(dir, "questions.json")
-		const outputPath = path.join(dir, "rows.jsonl")
-		await writeFile(datasetPath, JSON.stringify([question("q1")]))
-		const dataset = await loadBenchmarkDataset(datasetPath, {
-			allowedRoots: [dir],
-		})
-		engine.turnIds = dataset.scenarios![0]!.conversations[0]!.turns.map(
-			(turn) => turn.metadata!.benchmarkTurnId,
-		)
+	])(
+		"save and serve the same rendered bytes for %s",
+		async (_, tokenBudget) => {
+			const datasetPath = path.join(dir, "questions.json")
+			const outputPath = path.join(dir, "rows.jsonl")
+			await writeFile(datasetPath, JSON.stringify([question("q1")]))
+			const dataset = await loadBenchmarkDataset(datasetPath, {
+				allowedRoots: [dir],
+			})
+			engine.turnIds = dataset.scenarios![0]!.conversations[0]!.turns.map(
+				(turn) => turn.metadata!.benchmarkTurnId,
+			)
 
-		await runBundleBenchmark({
-			datasetPath,
-			outputPath,
-			...(tokenBudget === undefined ? {} : { tokenBudget }),
-			env: {},
-		})
-		const response = await createApp().request("/v1/context-bundle", {
-			method: "POST",
-			headers: {
-				"Content-Type": "application/json",
-				Authorization: "Bearer fixture-admin",
-			},
-			body: JSON.stringify({
-				agentId: "agent-q1",
-				query: "What about q1?",
+			await runBundleBenchmark({
+				datasetPath,
+				outputPath,
 				...(tokenBudget === undefined ? {} : { tokenBudget }),
-			}),
-		})
+				env: {},
+			})
+			const response = await createApp().request("/v1/context-bundle", {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					Authorization: "Bearer fixture-admin",
+				},
+				body: JSON.stringify({
+					agentId: "agent-q1",
+					query: "What about q1?",
+					...(tokenBudget === undefined ? {} : { tokenBudget }),
+				}),
+			})
 
-		expect(response.status).toBe(200)
-		const served = (await response.json()) as { rendered: string }
-		const saved = JSON.parse(
-			(await readFile(outputPath, "utf8")).split("\n")[0]!,
-		) as { arm: string; rendered: string }
-		expect(saved.arm).toBe("bundle")
-		expect(engine.requests).toHaveLength(2)
-		expect(engine.requests[1]).toEqual(engine.requests[0])
-		expect(saved.rendered).toBe(served.rendered)
-		expect(saved.rendered).toContain("é 🚀")
-	})
+			expect(response.status).toBe(200)
+			const served = (await response.json()) as { rendered: string }
+			const saved = JSON.parse(
+				(await readFile(outputPath, "utf8")).split("\n")[0]!,
+			) as { arm: string; rendered: string }
+			expect(saved.arm).toBe("bundle")
+			expect(engine.requests).toHaveLength(2)
+			expect(engine.requests[1]).toEqual(engine.requests[0])
+			expect(saved.rendered).toBe(served.rendered)
+			expect(saved.rendered).toContain("é 🚀")
+		},
+	)
 })

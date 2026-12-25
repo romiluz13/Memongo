@@ -54,18 +54,18 @@ beforeEach(() => {
 	host.db = createStatefulMongoFake().db
 })
 describe.each(wrappers)("$name owner reference", ({ mock, call }) => {
-	it.each([
-		"global",
-		"workspace",
-	] as const)("derives explicit %s reference", async (scope) => {
-		await call({ scope })
-		expect(mock).toHaveBeenCalledWith(
-			expect.objectContaining({
-				scope,
-				scopeRef: resolveScopeRef({ scope, agentId: "agent1", workspaceDir }),
-			}),
-		)
-	})
+	it.each(["global", "workspace"] as const)(
+		"derives explicit %s reference",
+		async (scope) => {
+			await call({ scope })
+			expect(mock).toHaveBeenCalledWith(
+				expect.objectContaining({
+					scope,
+					scopeRef: resolveScopeRef({ scope, agentId: "agent1", workspaceDir }),
+				}),
+			)
+		},
+	)
 	it("preserves an explicit reference", async () => {
 		await call({ scope: "tenant", scopeRef: "tenant:one" })
 		expect(mock).toHaveBeenCalledWith(
@@ -78,23 +78,22 @@ describe.each(wrappers)("$name owner reference", ({ mock, call }) => {
 			expect.objectContaining({ scope: "agent", scopeRef: "agent:agent1" }),
 		)
 	})
-	it.each([
-		"user",
-		"tenant",
-		"session",
-	] as const)("rejects %s without a required coordinate", async (scope) => {
-		await expect(call({ scope })).rejects.toThrow(`${scope} scope requires`)
-		expect(mock).not.toHaveBeenCalled()
-	})
-	it.each([
-		"global",
-		"workspace",
-	] as const)("preserves explicit empty %s reference", async (scope) => {
-		await call({ scope, scopeRef: "" })
-		expect(mock).toHaveBeenCalledWith(
-			expect.objectContaining({ scope, scopeRef: "" }),
-		)
-	})
+	it.each(["user", "tenant", "session"] as const)(
+		"rejects %s without a required coordinate",
+		async (scope) => {
+			await expect(call({ scope })).rejects.toThrow(`${scope} scope requires`)
+			expect(mock).not.toHaveBeenCalled()
+		},
+	)
+	it.each(["global", "workspace"] as const)(
+		"preserves explicit empty %s reference",
+		async (scope) => {
+			await call({ scope, scopeRef: "" })
+			expect(mock).toHaveBeenCalledWith(
+				expect.objectContaining({ scope, scopeRef: "" }),
+			)
+		},
+	)
 
 	it("preserves an explicit empty reference for compatibility", async () => {
 		await call({ scope: "agent", scopeRef: "" })

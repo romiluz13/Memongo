@@ -772,25 +772,28 @@ describe("benchmark source graph inventory", () => {
 		],
 		["an untracked repository-root file", "shared.ts", "../shared.js"],
 		["an ignored scripts file", "scripts/helper.local.ts", "./helper.local.js"],
-	])("binds and refuses to publish %s the graph reaches", async (_name, file, specifier) => {
-		await put(".gitignore", "dist\nnode_modules\n*.local.ts\n")
-		await reach(file, specifier, "untracked")
-		const admitted = await available()
-		expect(admitted.sourceGraph.files).toContainEqual(
-			expect.objectContaining({ path: file, status: "untracked" }),
-		)
-		expect(admitted.dirty).toBe(true)
-		expect(completeness(admitted)).toContain("uncommitted executable source")
-		const checkpointPath = await writeCheckpoint(admitted.digest)
-		await expect(resume(checkpointPath)).resolves.toMatchObject({
-			runId: "run-1",
-		})
-		await put(file, "export const h = 2\n")
-		expect((await available()).digest).not.toBe(admitted.digest)
-		await expect(resume(checkpointPath)).rejects.toThrow(
-			"executable digest does not match",
-		)
-	})
+	])(
+		"binds and refuses to publish %s the graph reaches",
+		async (_name, file, specifier) => {
+			await put(".gitignore", "dist\nnode_modules\n*.local.ts\n")
+			await reach(file, specifier, "untracked")
+			const admitted = await available()
+			expect(admitted.sourceGraph.files).toContainEqual(
+				expect.objectContaining({ path: file, status: "untracked" }),
+			)
+			expect(admitted.dirty).toBe(true)
+			expect(completeness(admitted)).toContain("uncommitted executable source")
+			const checkpointPath = await writeCheckpoint(admitted.digest)
+			await expect(resume(checkpointPath)).resolves.toMatchObject({
+				runId: "run-1",
+			})
+			await put(file, "export const h = 2\n")
+			expect((await available()).digest).not.toBe(admitted.digest)
+			await expect(resume(checkpointPath)).rejects.toThrow(
+				"executable digest does not match",
+			)
+		},
+	)
 
 	it("binds a tracked repository-root file outside the executable pathspecs", async () => {
 		await reach("shared.ts", "../shared.js", "tracked")

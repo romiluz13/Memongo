@@ -35,12 +35,12 @@ The download lands under a `.partial` name and is only promoted after the digest
 matches, so an interrupted transfer can never be mistaken later for the verified
 artifact.
 
-| | |
-| --- | --- |
-| Dataset | LongMemEval_S (`longmemeval_s_cleaned.json`) |
-| Source | https://github.com/xiaowu0162/LongMemEval — ICLR 2025 |
-| Data | https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned |
-| License | MIT |
+|                |                                                                    |
+| -------------- | ------------------------------------------------------------------ |
+| Dataset        | LongMemEval_S (`longmemeval_s_cleaned.json`)                       |
+| Source         | https://github.com/xiaowu0162/LongMemEval — ICLR 2025              |
+| Data           | https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned     |
+| License        | MIT                                                                |
 | Pinned SHA-256 | `d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442` |
 
 That digest is the official HuggingFace artifact byte-for-byte. It is not a
@@ -104,7 +104,7 @@ aspirations.
 3. **Repeated runs.** Report mean ± standard deviation across runs, never a
    single execution. Zep's 84% was one run; the disagreement that followed was
    partly a variance argument.
-4. **Pinned judge.** Where answers are LLM-judged, the judge model *and* the
+4. **Pinned judge.** Where answers are LLM-judged, the judge model _and_ the
    exact prompt text must be committed and cited. A modified judge prompt was
    one of the specific objections raised against Zep's numbers.
 5. **Recorded configuration.** Retrieval lane, top-k, and the physical index

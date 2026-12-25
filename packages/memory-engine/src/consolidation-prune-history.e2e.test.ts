@@ -234,23 +234,23 @@ it("without a logical unique index only the observed physical lookalike is retir
 	expect(await col.findOne({ _id: e.old._id })).toEqual(e.old)
 	expect(await revisions.countDocuments({ agentId: e.agentId })).toBe(1)
 })
-it.each([
-	"missing",
-	"fractional",
-] as const)("%s revision is kept", async (kind) => {
-	const e = await seed()
-	if (kind === "missing") {
-		await col.updateOne({ _id: e.old._id }, { $unset: { revision: "" } })
-		delete e.old.revision
-	} else {
-		await col.updateOne({ _id: e.old._id }, { $set: { revision: 1.5 } })
-		e.old.revision = 1.5
-	}
-	vector(e.agentId, e.old)
-	expect((await run(e.agentId)).factsPruned).toBe(0)
-	expect(await col.findOne({ _id: e.old._id })).toEqual(e.old)
-	await noRetirement(e.agentId)
-})
+it.each(["missing", "fractional"] as const)(
+	"%s revision is kept",
+	async (kind) => {
+		const e = await seed()
+		if (kind === "missing") {
+			await col.updateOne({ _id: e.old._id }, { $unset: { revision: "" } })
+			delete e.old.revision
+		} else {
+			await col.updateOne({ _id: e.old._id }, { $set: { revision: 1.5 } })
+			e.old.revision = 1.5
+		}
+		vector(e.agentId, e.old)
+		expect((await run(e.agentId)).factsPruned).toBe(0)
+		expect(await col.findOne({ _id: e.old._id })).toEqual(e.old)
+		await noRetirement(e.agentId)
+	},
+)
 it("a foreign-owner ANN lookalike is retained", async () => {
 	const e = await seed(),
 		foreign = { ...e.old, _id: new ObjectId(), agentId: randomUUID() }
@@ -281,91 +281,90 @@ it("a concurrently invalidated revision is uncounted", async () => {
 	})
 	await noRetirement(e.agentId)
 })
-it.each([
-	"cache",
-	"audit",
-] as const)("a fault after actual %s write rolls retirement and all effects back", async (kind) => {
-	const e = await seed()
-	vector(e.agentId, e.old)
-	let hit = false
-	const fault = new Error(`owned ${kind} fault`)
-	if (kind === "cache") {
-		const original = Collection.prototype.deleteMany
-		vi.spyOn(Collection.prototype, "deleteMany").mockImplementation(
-			async function (this: Collection, filter, options) {
-				const result = await Reflect.apply(original, this, [filter, options])
-				if (
-					!hit &&
-					this.collectionName === cache.collectionName &&
-					filter?.agentId === e.agentId &&
-					options?.session
-				) {
-					hit = true
-					throw fault
-				}
-				return result
-			},
-		)
-	} else {
-		const original = Collection.prototype.insertOne
-		vi.spyOn(Collection.prototype, "insertOne").mockImplementation(
-			async function (this: Collection, doc, options) {
-				const result = await Reflect.apply(original, this, [doc, options])
-				if (
-					!hit &&
-					this.collectionName === audits.collectionName &&
-					doc.agentId === e.agentId &&
-					options?.session
-				) {
-					hit = true
-					throw fault
-				}
-				return result
-			},
-		)
-	}
-	// A failed retirement fails the run and rethrows (#118).
-	await expect(run(e.agentId)).rejects.toBe(fault)
-	expect(hit).toBe(true)
-	expect(await col.findOne({ _id: e.old._id })).toEqual(e.old)
-	await noRetirement(e.agentId)
-	expect(
-		await db
-			.collection(`${prefix}consolidation_runs`)
-			.findOne({ agentId: e.agentId }),
-	).toMatchObject({ status: "failed", error: fault.message, factsPruned: 0 })
-})
-
-it.each([
-	"newer inferred",
-	"older inferred",
-	"both inferred",
-] as const)("%s: prune respects mixed-origin authority", async (kind) => {
-	const e = await seed()
-	const targets =
-		kind === "both inferred"
-			? [e.old, e.newer]
-			: [kind === "newer inferred" ? e.newer : e.old]
-	for (const target of targets) {
-		target.provenance = { origin: "llm-inference" }
-		await col.updateOne(
-			{ _id: target._id },
-			{ $set: { provenance: target.provenance } },
-		)
-	}
-	vector(e.agentId, e.old)
-	const result = await run(e.agentId)
-	if (kind === "both inferred") {
-		expect(result.factsPruned).toBe(1)
-		expect(await col.findOne({ _id: e.old._id })).toMatchObject({
-			state: "invalidated",
-			revision: 2,
-		})
-		expect(await col.findOne({ _id: e.newer._id })).toEqual(e.newer)
-	} else {
-		expect(result.factsPruned).toBe(0)
+it.each(["cache", "audit"] as const)(
+	"a fault after actual %s write rolls retirement and all effects back",
+	async (kind) => {
+		const e = await seed()
+		vector(e.agentId, e.old)
+		let hit = false
+		const fault = new Error(`owned ${kind} fault`)
+		if (kind === "cache") {
+			const original = Collection.prototype.deleteMany
+			vi.spyOn(Collection.prototype, "deleteMany").mockImplementation(
+				async function (this: Collection, filter, options) {
+					const result = await Reflect.apply(original, this, [filter, options])
+					if (
+						!hit &&
+						this.collectionName === cache.collectionName &&
+						filter?.agentId === e.agentId &&
+						options?.session
+					) {
+						hit = true
+						throw fault
+					}
+					return result
+				},
+			)
+		} else {
+			const original = Collection.prototype.insertOne
+			vi.spyOn(Collection.prototype, "insertOne").mockImplementation(
+				async function (this: Collection, doc, options) {
+					const result = await Reflect.apply(original, this, [doc, options])
+					if (
+						!hit &&
+						this.collectionName === audits.collectionName &&
+						doc.agentId === e.agentId &&
+						options?.session
+					) {
+						hit = true
+						throw fault
+					}
+					return result
+				},
+			)
+		}
+		// A failed retirement fails the run and rethrows (#118).
+		await expect(run(e.agentId)).rejects.toBe(fault)
+		expect(hit).toBe(true)
 		expect(await col.findOne({ _id: e.old._id })).toEqual(e.old)
-		expect(await col.findOne({ _id: e.newer._id })).toEqual(e.newer)
 		await noRetirement(e.agentId)
-	}
-})
+		expect(
+			await db
+				.collection(`${prefix}consolidation_runs`)
+				.findOne({ agentId: e.agentId }),
+		).toMatchObject({ status: "failed", error: fault.message, factsPruned: 0 })
+	},
+)
+
+it.each(["newer inferred", "older inferred", "both inferred"] as const)(
+	"%s: prune respects mixed-origin authority",
+	async (kind) => {
+		const e = await seed()
+		const targets =
+			kind === "both inferred"
+				? [e.old, e.newer]
+				: [kind === "newer inferred" ? e.newer : e.old]
+		for (const target of targets) {
+			target.provenance = { origin: "llm-inference" }
+			await col.updateOne(
+				{ _id: target._id },
+				{ $set: { provenance: target.provenance } },
+			)
+		}
+		vector(e.agentId, e.old)
+		const result = await run(e.agentId)
+		if (kind === "both inferred") {
+			expect(result.factsPruned).toBe(1)
+			expect(await col.findOne({ _id: e.old._id })).toMatchObject({
+				state: "invalidated",
+				revision: 2,
+			})
+			expect(await col.findOne({ _id: e.newer._id })).toEqual(e.newer)
+		} else {
+			expect(result.factsPruned).toBe(0)
+			expect(await col.findOne({ _id: e.old._id })).toEqual(e.old)
+			expect(await col.findOne({ _id: e.newer._id })).toEqual(e.newer)
+			await noRetirement(e.agentId)
+		}
+	},
+)

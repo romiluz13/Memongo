@@ -98,120 +98,126 @@ const scenarios = [
 	"invalidated during preparation",
 	"future valid during preparation",
 ] as const
-it.each(
-	scenarios,
-)("%s support cannot bypass lifecycle at promotion", async (kind) => {
-	const now = new Date(),
-		agentId = `agent-${randomUUID()}`
-	await captureAdmissionToken({ db, prefix, agentId })
-	const event: Parameters<typeof prepareDerivedMemoryPromotion>[0]["event"] = {
-		eventId: randomUUID(),
-		agentId,
-		scope: "agent",
-		scopeRef: `agent:${agentId}`,
-		role: "user",
-		body: "I prefer concise answers with direct tradeoffs.",
-		timestamp: now,
-	}
-	const support: Document = {
-		...event,
-		eventId: randomUUID(),
-		timestamp: new Date(now.getTime() - 10000),
-		validAt: new Date(now.getTime() - 20000),
-	}
-	if (kind === "legacy") delete support.validAt
-	if (kind === "explicit null") support.invalidAt = null
-	if (kind === "future invalidation")
-		support.invalidAt = new Date(now.getTime() + 60000)
-	if (kind === "invalidated") support.invalidAt = new Date(now.getTime() - 1000)
-	if (kind === "future valid") support.validAt = new Date(now.getTime() + 60000)
-	if (kind === "expired") support.expiresAt = new Date(now.getTime() - 1000)
-	const events = db.collection(`${prefix}events`)
-	await events.insertMany([{ ...event }, support])
-	// mongot indexes asynchronously: wait until both events are searchable.
-	await vi.waitFor(
-		async () => {
-			const indexed = await events
-				.aggregate([
-					{
-						$search: {
-							index: `${prefix}events_text`,
-							compound: {
-								filter: [{ equals: { path: "agentId", value: agentId } }],
+it.each(scenarios)(
+	"%s support cannot bypass lifecycle at promotion",
+	async (kind) => {
+		const now = new Date(),
+			agentId = `agent-${randomUUID()}`
+		await captureAdmissionToken({ db, prefix, agentId })
+		const event: Parameters<typeof prepareDerivedMemoryPromotion>[0]["event"] =
+			{
+				eventId: randomUUID(),
+				agentId,
+				scope: "agent",
+				scopeRef: `agent:${agentId}`,
+				role: "user",
+				body: "I prefer concise answers with direct tradeoffs.",
+				timestamp: now,
+			}
+		const support: Document = {
+			...event,
+			eventId: randomUUID(),
+			timestamp: new Date(now.getTime() - 10000),
+			validAt: new Date(now.getTime() - 20000),
+		}
+		if (kind === "legacy") delete support.validAt
+		if (kind === "explicit null") support.invalidAt = null
+		if (kind === "future invalidation")
+			support.invalidAt = new Date(now.getTime() + 60000)
+		if (kind === "invalidated")
+			support.invalidAt = new Date(now.getTime() - 1000)
+		if (kind === "future valid")
+			support.validAt = new Date(now.getTime() + 60000)
+		if (kind === "expired") support.expiresAt = new Date(now.getTime() - 1000)
+		const events = db.collection(`${prefix}events`)
+		await events.insertMany([{ ...event }, support])
+		// mongot indexes asynchronously: wait until both events are searchable.
+		await vi.waitFor(
+			async () => {
+				const indexed = await events
+					.aggregate([
+						{
+							$search: {
+								index: `${prefix}events_text`,
+								compound: {
+									filter: [{ equals: { path: "agentId", value: agentId } }],
+								},
 							},
 						},
-					},
-				])
-				.toArray()
-			expect(indexed).toHaveLength(2)
-		},
-		{ timeout: 30_000, interval: 100 },
-	)
-	let changed = false
-	if (kind.endsWith("during preparation")) {
-		const aggregate = Collection.prototype.aggregate
-		vi.spyOn(Collection.prototype, "aggregate").mockImplementation(function (
-			this: Collection<Document>,
-			...args: Parameters<typeof aggregate>
-		) {
-			const cursor = aggregate.apply(this, args)
-			if (
-				!changed &&
-				this.collectionName === events.collectionName &&
-				args[0]?.[0]?.$search
-			) {
-				const original = cursor.toArray.bind(cursor)
-				vi.spyOn(cursor, "toArray").mockImplementation(async () => {
-					const docs = await original()
-					changed = true
-					await events.updateOne(
-						{ eventId: support.eventId },
-						{
-							$set: kind.startsWith("invalidated")
-								? { invalidAt: new Date(now.getTime() - 1000) }
-								: { validAt: new Date(now.getTime() + 60000) },
-						},
-					)
-					return docs
-				})
-			}
-			return cursor
-		})
-	}
-	const prepared = await prepareDerivedMemoryPromotion({
-		db,
-		prefix,
-		event,
-		prefetchedLlmFacts: [event.body],
-	})
-	expect(changed).toBe(kind.endsWith("during preparation"))
-	const rejectedInitially =
-		["invalidated", "future valid", "expired"].includes(kind) ||
-		kind.endsWith("during preparation")
-	expect(prepared.structuredCandidates).toHaveLength(rejectedInitially ? 0 : 1)
-	if (kind.endsWith("after preparation")) {
-		await events.updateOne(
-			{ eventId: support.eventId },
-			{
-				$set: kind.startsWith("invalidated")
-					? { invalidAt: new Date(now.getTime() - 1000) }
-					: { validAt: new Date(now.getTime() + 60000) },
+					])
+					.toArray()
+				expect(indexed).toHaveLength(2)
 			},
+			{ timeout: 30_000, interval: 100 },
 		)
-	}
-	await client.withSession(async (session) => {
-		await session.withTransaction(async () => {
-			await persistPreparedDerivedMemoryPromotion({
-				db,
-				prefix,
-				session,
-				event,
-				prepared,
-				embeddingMode: "automated",
+		let changed = false
+		if (kind.endsWith("during preparation")) {
+			const aggregate = Collection.prototype.aggregate
+			vi.spyOn(Collection.prototype, "aggregate").mockImplementation(function (
+				this: Collection<Document>,
+				...args: Parameters<typeof aggregate>
+			) {
+				const cursor = aggregate.apply(this, args)
+				if (
+					!changed &&
+					this.collectionName === events.collectionName &&
+					args[0]?.[0]?.$search
+				) {
+					const original = cursor.toArray.bind(cursor)
+					vi.spyOn(cursor, "toArray").mockImplementation(async () => {
+						const docs = await original()
+						changed = true
+						await events.updateOne(
+							{ eventId: support.eventId },
+							{
+								$set: kind.startsWith("invalidated")
+									? { invalidAt: new Date(now.getTime() - 1000) }
+									: { validAt: new Date(now.getTime() + 60000) },
+							},
+						)
+						return docs
+					})
+				}
+				return cursor
+			})
+		}
+		const prepared = await prepareDerivedMemoryPromotion({
+			db,
+			prefix,
+			event,
+			prefetchedLlmFacts: [event.body],
+		})
+		expect(changed).toBe(kind.endsWith("during preparation"))
+		const rejectedInitially =
+			["invalidated", "future valid", "expired"].includes(kind) ||
+			kind.endsWith("during preparation")
+		expect(prepared.structuredCandidates).toHaveLength(
+			rejectedInitially ? 0 : 1,
+		)
+		if (kind.endsWith("after preparation")) {
+			await events.updateOne(
+				{ eventId: support.eventId },
+				{
+					$set: kind.startsWith("invalidated")
+						? { invalidAt: new Date(now.getTime() - 1000) }
+						: { validAt: new Date(now.getTime() + 60000) },
+				},
+			)
+		}
+		await client.withSession(async (session) => {
+			await session.withTransaction(async () => {
+				await persistPreparedDerivedMemoryPromotion({
+					db,
+					prefix,
+					session,
+					event,
+					prepared,
+					embeddingMode: "automated",
+				})
 			})
 		})
-	})
-	const rejected = rejectedInitially || kind.endsWith("after preparation")
-	expect(await col.countDocuments({ agentId })).toBe(rejected ? 0 : 1)
-	expect(await audits.countDocuments({ agentId })).toBe(rejected ? 0 : 1)
-})
+		const rejected = rejectedInitially || kind.endsWith("after preparation")
+		expect(await col.countDocuments({ agentId })).toBe(rejected ? 0 : 1)
+		expect(await audits.countDocuments({ agentId })).toBe(rejected ? 0 : 1)
+	},
+)

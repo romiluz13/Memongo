@@ -351,36 +351,35 @@ it("known-aborted commit retries cleanup once without double serial", async () =
 	expect(await count(e.agentId)).toBe(0)
 	expect((await gate(e.agentId))?.serial).toBe((before?.serial ?? 0) + 1)
 })
-it.each([
-	"wrong-kind",
-	"wrong-owner",
-	"wrong-namespace",
-])("%s warns and returns before scheduling", async (mode) => {
-	const e = entry(),
-		original = await token(e),
-		before = await gate(e.agentId)
-	await row(e.agentId)
-	const admission =
-		mode === "wrong-kind"
-			? { ...original, kind: "erasure", runId: "wrong" }
-			: mode === "wrong-owner"
-				? { ...original, agentId: "foreign-agent" }
-				: original
-	const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
-	expect(() =>
-		e.ops.scheduleQueryCacheInvalidation({
-			agentId: mode === "wrong-namespace" ? "foreign-agent" : e.agentId,
-			scope: "agent",
-			scopeRef: `agent:${e.agentId}`,
-			admission,
-		} as Parameters<typeof e.ops.scheduleQueryCacheInvalidation>[0]),
-	).not.toThrow()
-	await settle()
-	expect(callbacks).toHaveLength(0)
-	expect(await count(e.agentId)).toBe(1)
-	expect(await gate(e.agentId)).toEqual(before)
-	expect(warn).toHaveBeenCalledTimes(1)
-})
+it.each(["wrong-kind", "wrong-owner", "wrong-namespace"])(
+	"%s warns and returns before scheduling",
+	async (mode) => {
+		const e = entry(),
+			original = await token(e),
+			before = await gate(e.agentId)
+		await row(e.agentId)
+		const admission =
+			mode === "wrong-kind"
+				? { ...original, kind: "erasure", runId: "wrong" }
+				: mode === "wrong-owner"
+					? { ...original, agentId: "foreign-agent" }
+					: original
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+		expect(() =>
+			e.ops.scheduleQueryCacheInvalidation({
+				agentId: mode === "wrong-namespace" ? "foreign-agent" : e.agentId,
+				scope: "agent",
+				scopeRef: `agent:${e.agentId}`,
+				admission,
+			} as Parameters<typeof e.ops.scheduleQueryCacheInvalidation>[0]),
+		).not.toThrow()
+		await settle()
+		expect(callbacks).toHaveLength(0)
+		expect(await count(e.agentId)).toBe(1)
+		expect(await gate(e.agentId)).toEqual(before)
+		expect(warn).toHaveBeenCalledTimes(1)
+	},
+)
 it("malformed epoch schedules no database work and warns once", async () => {
 	const e = entry(),
 		original = await token(e),
@@ -404,41 +403,41 @@ it("direct legacy cleanup keeps its pipe key and creates no gate", async () => {
 	expect(await gate(e.agentId)).toBeNull()
 	expect(callbacks[0].identity).toBe(`${e.agentId}|agent|agent:${e.agentId}`)
 })
-it.each([
-	false,
-	true,
-])("native public writer forwards original admission batch=%s", async (batch) => {
-	const e = entry(),
-		seen: Array<{ admission?: AdmissionToken }> = []
-	const host = Reflect.get(e.ops, "host") as MongoDBManagerHost
-	host.scheduleQueryCacheInvalidation = (params) => {
-		seen.push(params)
-	}
-	if (batch) {
-		const receipts = await e.ops.writeConversationEventsBatch([
-			{ role: "user", body: "First", scope: "agent" },
-			{ role: "user", body: "Second", scope: "agent" },
-		])
-		expect(receipts.every((r) => r.ok)).toBe(true)
-	} else
-		expect(
-			(
-				await e.ops.writeConversationEvent({
-					role: "user",
-					body: "Single",
-					scope: "agent",
-				})
-			).eventId,
-		).toBeTypeOf("string")
-	await settle()
-	expect(seen).toHaveLength(batch ? 2 : 1)
-	expect(seen[0].admission).toEqual({
-		kind: "admission",
-		agentId: e.agentId,
-		epoch: 0,
-	})
-	if (batch) expect(seen[1].admission).toBe(seen[0].admission)
-})
+it.each([false, true])(
+	"native public writer forwards original admission batch=%s",
+	async (batch) => {
+		const e = entry(),
+			seen: Array<{ admission?: AdmissionToken }> = []
+		const host = Reflect.get(e.ops, "host") as MongoDBManagerHost
+		host.scheduleQueryCacheInvalidation = (params) => {
+			seen.push(params)
+		}
+		if (batch) {
+			const receipts = await e.ops.writeConversationEventsBatch([
+				{ role: "user", body: "First", scope: "agent" },
+				{ role: "user", body: "Second", scope: "agent" },
+			])
+			expect(receipts.every((r) => r.ok)).toBe(true)
+		} else
+			expect(
+				(
+					await e.ops.writeConversationEvent({
+						role: "user",
+						body: "Single",
+						scope: "agent",
+					})
+				).eventId,
+			).toBeTypeOf("string")
+		await settle()
+		expect(seen).toHaveLength(batch ? 2 : 1)
+		expect(seen[0].admission).toEqual({
+			kind: "admission",
+			agentId: e.agentId,
+			epoch: 0,
+		})
+		if (batch) expect(seen[1].admission).toBe(seen[0].admission)
+	},
+)
 it("public batch in one scope coalesces actual cleanup into leading and trailing", async () => {
 	const e = entry(),
 		host = Reflect.get(e.ops, "host") as MongoDBManagerHost

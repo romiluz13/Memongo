@@ -37,33 +37,32 @@ async function withClient(
 }
 
 describe("canonical alias authority", () => {
-	it.each([
-		"standard",
-		"admin",
-		"local",
-	] as const)("requires the admin flag for admin aliases in %s scope", async (scope) => {
-		vi.stubEnv("MEMONGO_MCP_ADMIN", "")
-		vi.stubEnv("MEMONGO_MCP_ALIASES", "1")
-		const network = vi
-			.spyOn(globalThis, "fetch")
-			.mockImplementation(async () => {
-				throw new Error("Unexpected network")
+	it.each(["standard", "admin", "local"] as const)(
+		"requires the admin flag for admin aliases in %s scope",
+		async (scope) => {
+			vi.stubEnv("MEMONGO_MCP_ADMIN", "")
+			vi.stubEnv("MEMONGO_MCP_ALIASES", "1")
+			const network = vi
+				.spyOn(globalThis, "fetch")
+				.mockImplementation(async () => {
+					throw new Error("Unexpected network")
+				})
+			await withClient(scope, async (client) => {
+				const { tools } = await client.listTools()
+				for (const name of aliases) {
+					expect(tools.map((tool) => tool.name)).not.toContain(name)
+					const result = await client.callTool({ name, arguments: {} })
+					expect(result.isError).toBe(true)
+					expect(JSON.stringify(result)).toContain("not enabled")
+				}
+				expect(tools.map((tool) => tool.name)).toContain("memongo_search")
+				expect(tools.map((tool) => tool.name)).toContain(
+					"memongo_recall_messages",
+				)
 			})
-		await withClient(scope, async (client) => {
-			const { tools } = await client.listTools()
-			for (const name of aliases) {
-				expect(tools.map((tool) => tool.name)).not.toContain(name)
-				const result = await client.callTool({ name, arguments: {} })
-				expect(result.isError).toBe(true)
-				expect(JSON.stringify(result)).toContain("not enabled")
-			}
-			expect(tools.map((tool) => tool.name)).toContain("memongo_search")
-			expect(tools.map((tool) => tool.name)).toContain(
-				"memongo_recall_messages",
-			)
-		})
-		expect(network).not.toHaveBeenCalled()
-	})
+			expect(network).not.toHaveBeenCalled()
+		},
+	)
 	it("standard scope cannot list or call admin aliases when both flags are on", async () => {
 		vi.stubEnv("MEMONGO_MCP_ADMIN", "1")
 		vi.stubEnv("MEMONGO_MCP_ALIASES", "1")
@@ -86,23 +85,23 @@ describe("canonical alias authority", () => {
 		})
 		expect(network).not.toHaveBeenCalled()
 	})
-	it.each([
-		"admin",
-		"local",
-	] as const)("retains aliases for %s with both flags", async (scope) => {
-		vi.stubEnv("MEMONGO_MCP_ADMIN", "1")
-		vi.stubEnv("MEMONGO_MCP_ALIASES", "1")
-		await withClient(scope, async (client) => {
-			const { tools } = await client.listTools()
-			for (const name of aliases)
-				expect(tools.map((tool) => tool.name)).toContain(name)
-			expect(tools.map((tool) => tool.name)).toContain(
-				"memongo_recall_messages",
-			)
-			for (const tool of tools) {
-				expect(tool).not.toHaveProperty("canonical")
-				expect(tool).not.toHaveProperty("category")
-			}
-		})
-	})
+	it.each(["admin", "local"] as const)(
+		"retains aliases for %s with both flags",
+		async (scope) => {
+			vi.stubEnv("MEMONGO_MCP_ADMIN", "1")
+			vi.stubEnv("MEMONGO_MCP_ALIASES", "1")
+			await withClient(scope, async (client) => {
+				const { tools } = await client.listTools()
+				for (const name of aliases)
+					expect(tools.map((tool) => tool.name)).toContain(name)
+				expect(tools.map((tool) => tool.name)).toContain(
+					"memongo_recall_messages",
+				)
+				for (const tool of tools) {
+					expect(tool).not.toHaveProperty("canonical")
+					expect(tool).not.toHaveProperty("category")
+				}
+			})
+		},
+	)
 })

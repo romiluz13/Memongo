@@ -674,40 +674,41 @@ describe("startup contract timing reaches the boot contract", () => {
 		["valid", "42000", "250", 42_000, 250],
 		["valid padded", " 42000 ", " 125 ", 42_000, 125],
 	] as const
-	it.each(
-		cases,
-	)("%s passes one total deadline and a bounded poll to enforceBootContract", async (_name, timeout, poll, expectedDeadline, expectedPoll) => {
-		if (timeout !== undefined) {
-			process.env.MEMONGO_SEARCH_INDEX_READINESS_TIMEOUT_MS = timeout
-		}
-		if (poll !== undefined) {
-			process.env.MEMONGO_SEARCH_INDEX_READINESS_POLL_MS = poll
-		}
-		vi.mocked(
-			schemaModule.resolveSearchIndexReadinessTiming,
-		).mockImplementation(resolveSearchIndexReadinessTiming)
-		const contract = vi.mocked(schemaModule.enforceBootContract)
-		contract.mockClear()
-		const { client } = buildSharedClient()
+	it.each(cases)(
+		"%s passes one total deadline and a bounded poll to enforceBootContract",
+		async (_name, timeout, poll, expectedDeadline, expectedPoll) => {
+			if (timeout !== undefined) {
+				process.env.MEMONGO_SEARCH_INDEX_READINESS_TIMEOUT_MS = timeout
+			}
+			if (poll !== undefined) {
+				process.env.MEMONGO_SEARCH_INDEX_READINESS_POLL_MS = poll
+			}
+			vi.mocked(
+				schemaModule.resolveSearchIndexReadinessTiming,
+			).mockImplementation(resolveSearchIndexReadinessTiming)
+			const contract = vi.mocked(schemaModule.enforceBootContract)
+			contract.mockClear()
+			const { client } = buildSharedClient()
 
-		const manager = await MongoDBMemoryManager.create({
-			cfg: buildCfg(),
-			agentId: "readiness",
-			resolved: resolveMemoryBackendConfig({
+			const manager = await MongoDBMemoryManager.create({
 				cfg: buildCfg(),
 				agentId: "readiness",
-			}),
-			client,
-		})
-		await manager.close()
+				resolved: resolveMemoryBackendConfig({
+					cfg: buildCfg(),
+					agentId: "readiness",
+				}),
+				client,
+			})
+			await manager.close()
 
-		expect(contract).toHaveBeenCalledOnce()
-		expect(contract.mock.calls[0]?.[1]).toMatchObject({
-			mode: "repair",
-			deadlineMs: expectedDeadline,
-			pollMs: expectedPoll,
-		})
-	})
+			expect(contract).toHaveBeenCalledOnce()
+			expect(contract.mock.calls[0]?.[1]).toMatchObject({
+				mode: "repair",
+				deadlineMs: expectedDeadline,
+				pollMs: expectedPoll,
+			})
+		},
+	)
 
 	it.each([
 		["MEMONGO_SEARCH_INDEX_READINESS_TIMEOUT_MS", "0"],
@@ -717,31 +718,36 @@ describe("startup contract timing reaches the boot contract", () => {
 		["MEMONGO_SEARCH_INDEX_READINESS_TIMEOUT_MS", "42000.9"],
 		["MEMONGO_SEARCH_INDEX_READINESS_POLL_MS", "0"],
 		["MEMONGO_SEARCH_INDEX_READINESS_POLL_MS", "NaN"],
-	] as const)("rejects %s=%s at boot, naming the setting, before any index work", async (setting, value) => {
-		process.env[setting] = value
-		vi.mocked(
-			schemaModule.resolveSearchIndexReadinessTiming,
-		).mockImplementation(resolveSearchIndexReadinessTiming)
-		const contract = vi.mocked(schemaModule.enforceBootContract)
-		contract.mockClear()
+	] as const)(
+		"rejects %s=%s at boot, naming the setting, before any index work",
+		async (setting, value) => {
+			process.env[setting] = value
+			vi.mocked(
+				schemaModule.resolveSearchIndexReadinessTiming,
+			).mockImplementation(resolveSearchIndexReadinessTiming)
+			const contract = vi.mocked(schemaModule.enforceBootContract)
+			contract.mockClear()
 
-		await expect(
-			MongoDBMemoryManager.create({
-				cfg: buildCfg(),
-				agentId: "readiness",
-				resolved: resolveMemoryBackendConfig({
+			await expect(
+				MongoDBMemoryManager.create({
 					cfg: buildCfg(),
 					agentId: "readiness",
+					resolved: resolveMemoryBackendConfig({
+						cfg: buildCfg(),
+						agentId: "readiness",
+					}),
 				}),
-			}),
-		).rejects.toMatchObject({
-			name: "MemongoBootError",
-			code: "config-invalid",
-			setting,
-		})
-		expect(contract).not.toHaveBeenCalled()
-		expect(mongoDriverHarness.FakeMongoClient.instances[0]?.closeCalls).toBe(1)
-	})
+			).rejects.toMatchObject({
+				name: "MemongoBootError",
+				code: "config-invalid",
+				setting,
+			})
+			expect(contract).not.toHaveBeenCalled()
+			expect(mongoDriverHarness.FakeMongoClient.instances[0]?.closeCalls).toBe(
+				1,
+			)
+		},
+	)
 
 	it("serves nothing when the boot contract fails: the typed failure propagates and the owned client closes", async () => {
 		const { MemongoBootError } = await import("./mongodb-boot-errors.js")

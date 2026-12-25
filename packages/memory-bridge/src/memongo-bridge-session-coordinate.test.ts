@@ -34,22 +34,22 @@ const wrappers = [
 	},
 ] as const
 describe.each(wrappers)("$name bridge coordinate", ({ mock, call }) => {
-	it.each([
-		undefined,
-		"session:explicit",
-	])("forwards sessionId with scopeRef %s", async (scopeRef) => {
-		await call({
-			agentId: "agent1",
-			scope: "session",
-			scopeRef,
-			sessionId: "session-one",
-		})
-		expect(mock).toHaveBeenCalledWith(
-			expect.objectContaining({
+	it.each([undefined, "session:explicit"])(
+		"forwards sessionId with scopeRef %s",
+		async (scopeRef) => {
+			await call({
+				agentId: "agent1",
 				scope: "session",
 				scopeRef,
 				sessionId: "session-one",
-			}),
-		)
-	})
+			})
+			expect(mock).toHaveBeenCalledWith(
+				expect.objectContaining({
+					scope: "session",
+					scopeRef,
+					sessionId: "session-one",
+				}),
+			)
+		},
+	)
 })

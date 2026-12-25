@@ -12,15 +12,15 @@ This monorepo uses the `@memongo` npm scope. Publishing is maintainer-operated; 
 
 ## Which packages are intended for npm
 
-| Package | Name | Typical consumers |
-|---------|------|-------------------|
-| Engine | `@memongo/memory-engine` | Advanced integrations |
-| Bridge | `@memongo/memory-bridge` | API and custom servers |
-| Barrel | `@memongo/memory` (`packages/memongo-memory`) | Single import for engine + bridge |
-| Client | `@memongo/client` | Apps using the HTTP API |
-| Tools | `@memongo/tools` | Vercel AI SDK tool helpers |
-| Pi extension | `@memongo/pi-extension` | Pi coding-agent users |
-| MCP server | `@memongo/mcp` | MCP clients over stdio or HTTP |
+| Package      | Name                                          | Typical consumers                 |
+| ------------ | --------------------------------------------- | --------------------------------- |
+| Engine       | `@memongo/memory-engine`                      | Advanced integrations             |
+| Bridge       | `@memongo/memory-bridge`                      | API and custom servers            |
+| Barrel       | `@memongo/memory` (`packages/memongo-memory`) | Single import for engine + bridge |
+| Client       | `@memongo/client`                             | Apps using the HTTP API           |
+| Tools        | `@memongo/tools`                              | Vercel AI SDK tool helpers        |
+| Pi extension | `@memongo/pi-extension`                       | Pi coding-agent users             |
+| MCP server   | `@memongo/mcp`                                | MCP clients over stdio or HTTP    |
 
 `@memongo/lib` is also published as a runtime support package because the engine and bridge depend on it, but it is not a primary integration surface.
 
@@ -63,10 +63,10 @@ This monorepo uses the `@memongo` npm scope. Publishing is maintainer-operated; 
      tarball. These run via `bunx`; when the tools cannot be fetched (offline)
      the gate reports `SKIP` instead of failing, and it always skips
      `@memongo/pi-extension` (no JS entrypoints).
-   Installation smoke installs the coordinated tarballs together. It does not
-   isolate each package's declared dependency closure. The MCP probe checks
-   initialization and version; tool calls and API behavior require their
-   separate validation lanes.
+     Installation smoke installs the coordinated tarballs together. It does not
+     isolate each package's declared dependency closure. The MCP probe checks
+     initialization and version; tool calls and API behavior require their
+     separate validation lanes.
 
 4. **Publish** in dependency order (below) from `v*` tags via the GitHub
    publish workflow.

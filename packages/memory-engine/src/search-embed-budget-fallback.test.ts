@@ -51,25 +51,25 @@ afterEach(() => {
 	vi.unstubAllEnvs()
 })
 
-it.each([
-	"scoreFusion",
-	"rankFusion",
-] as const)("#101: %s embed denial is a typed budget denial and runs no lexical tier", async (method) => {
-	const { collection, pipelines } = fixture()
-	await expect(
-		runWithSearchBudget({ maxAggregations: 4, maxEmbeds: 1 }, async () => {
-			tryConsumeSearchEmbed()
-			return mongoSearch(collection, "garden plan", null, {
-				...opts,
-				fusionMethod: method,
-			})
-		}),
-	).rejects.toMatchObject({
-		name: "SearchBudgetDeniedError",
-		reason: "budget-embeds",
-	})
-	expect(pipelines).toHaveLength(0)
-})
+it.each(["scoreFusion", "rankFusion"] as const)(
+	"#101: %s embed denial is a typed budget denial and runs no lexical tier",
+	async (method) => {
+		const { collection, pipelines } = fixture()
+		await expect(
+			runWithSearchBudget({ maxAggregations: 4, maxEmbeds: 1 }, async () => {
+				tryConsumeSearchEmbed()
+				return mongoSearch(collection, "garden plan", null, {
+					...opts,
+					fusionMethod: method,
+				})
+			}),
+		).rejects.toMatchObject({
+			name: "SearchBudgetDeniedError",
+			reason: "budget-embeds",
+		})
+		expect(pipelines).toHaveLength(0)
+	},
+)
 it("a fused sibling needs both embeds up front; one short denies the aggregate and strands no spend", async () => {
 	const { collection, pipelines } = fixture()
 	const { budget } = await runWithSearchBudget(
@@ -134,47 +134,47 @@ it("a held embedding reservation stays reserved; the lane is budget-denied", asy
 	expect(pipelines).toHaveLength(0)
 	expect(budget.embeds).toBe(1)
 })
-it.each([
-	"option",
-	"environment",
-])("strict %s rejects exhausted embedding capacity with the same typed denial", async (strict) => {
-	if (strict === "environment") vi.stubEnv("MEMONGO_BENCHMARK_STRICT", "true")
-	const { collection, pipelines } = fixture()
-	await expect(
-		runWithSearchBudget({ maxAggregations: 4, maxEmbeds: 1 }, async () => {
-			tryConsumeSearchEmbed()
-			return mongoSearch(collection, "garden plan", null, opts)
-		}),
-	).rejects.toMatchObject({ reason: "budget-embeds" })
-	expect(pipelines).toHaveLength(0)
-})
+it.each(["option", "environment"])(
+	"strict %s rejects exhausted embedding capacity with the same typed denial",
+	async (strict) => {
+		if (strict === "environment") vi.stubEnv("MEMONGO_BENCHMARK_STRICT", "true")
+		const { collection, pipelines } = fixture()
+		await expect(
+			runWithSearchBudget({ maxAggregations: 4, maxEmbeds: 1 }, async () => {
+				tryConsumeSearchEmbed()
+				return mongoSearch(collection, "garden plan", null, opts)
+			}),
+		).rejects.toMatchObject({ reason: "budget-embeds" })
+		expect(pipelines).toHaveLength(0)
+	},
+)
 it("a genuine executed fusion empty remains final", async () => {
 	const { collection, pipelines } = fixture(false, true)
 	expect(await mongoSearch(collection, "garden plan", null, opts)).toEqual([])
 	expect(pipelines).toHaveLength(1)
 })
-it.each([
-	false,
-	true,
-])("deadline refusal (capacity also exhausted=%s) is budget-deadline and cannot query", async (capacity) => {
-	vi.useFakeTimers()
-	try {
-		const { collection, pipelines } = fixture()
-		await expect(
-			runWithSearchBudget(
-				{ maxAggregations: 4, maxEmbeds: 1, maxWallMs: 1 },
-				async () => {
-					if (capacity) tryConsumeSearchEmbed()
-					vi.advanceTimersByTime(2)
-					return mongoSearch(collection, "garden plan", null, opts)
-				},
-			),
-		).rejects.toMatchObject({ reason: "budget-deadline" })
-		expect(pipelines).toHaveLength(0)
-	} finally {
-		vi.useRealTimers()
-	}
-})
+it.each([false, true])(
+	"deadline refusal (capacity also exhausted=%s) is budget-deadline and cannot query",
+	async (capacity) => {
+		vi.useFakeTimers()
+		try {
+			const { collection, pipelines } = fixture()
+			await expect(
+				runWithSearchBudget(
+					{ maxAggregations: 4, maxEmbeds: 1, maxWallMs: 1 },
+					async () => {
+						if (capacity) tryConsumeSearchEmbed()
+						vi.advanceTimersByTime(2)
+						return mongoSearch(collection, "garden plan", null, opts)
+					},
+				),
+			).rejects.toMatchObject({ reason: "budget-deadline" })
+			expect(pipelines).toHaveLength(0)
+		} finally {
+			vi.useRealTimers()
+		}
+	},
+)
 it("exhausted budget sends no query and is a typed denial", async () => {
 	const { collection, pipelines } = fixture()
 	await expect(

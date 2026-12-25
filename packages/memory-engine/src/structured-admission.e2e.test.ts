@@ -133,49 +133,49 @@ afterAll(async () => {
 		await client.close()
 	}
 })
-it.each([
-	false,
-	true,
-])("rejects stale supplied canonical or quarantine admission (%s)", async (poisoned) => {
-	const value = poisoned ? poison() : entry(),
-		admission = await token(value.agentId)
-	await erase(value.agentId)
-	const before = await rows(value.agentId)
-	await expect(write(value, admission)).rejects.toMatchObject({
-		code: "ERASURE_GATE_CONFLICT",
-	})
-	expect(await rows(value.agentId)).toEqual(before)
-})
-it.each([
-	false,
-	true,
-])("captures public canonical or quarantine admission before erasure (%s)", async (poisoned) => {
-	const value = poisoned ? poison() : entry(),
-		original = Collection.prototype.findOneAndUpdate
-	let once = true
-	let before: Awaited<ReturnType<typeof rows>> | undefined
-	vi.spyOn(Collection.prototype, "findOneAndUpdate").mockImplementation(
-		async function (this: Collection, ...args) {
-			const result = await Reflect.apply(original, this, args)
-			if (
-				once &&
-				this.collectionName === `${prefix}meta` &&
-				!Reflect.get(Object(Reflect.get(args, 2)), "session") &&
-				String(Reflect.get(args[0], "_id")).endsWith(value.agentId)
-			) {
-				once = false
-				await erase(value.agentId)
-				before = await rows(value.agentId)
-			}
-			return result
-		},
-	)
-	await expect(
-		manager(value.agentId).writeStructuredMemory(value),
-	).rejects.toMatchObject({ code: "ERASURE_GATE_CONFLICT" })
-	expect(once).toBe(false)
-	expect(await rows(value.agentId)).toEqual(before)
-})
+it.each([false, true])(
+	"rejects stale supplied canonical or quarantine admission (%s)",
+	async (poisoned) => {
+		const value = poisoned ? poison() : entry(),
+			admission = await token(value.agentId)
+		await erase(value.agentId)
+		const before = await rows(value.agentId)
+		await expect(write(value, admission)).rejects.toMatchObject({
+			code: "ERASURE_GATE_CONFLICT",
+		})
+		expect(await rows(value.agentId)).toEqual(before)
+	},
+)
+it.each([false, true])(
+	"captures public canonical or quarantine admission before erasure (%s)",
+	async (poisoned) => {
+		const value = poisoned ? poison() : entry(),
+			original = Collection.prototype.findOneAndUpdate
+		let once = true
+		let before: Awaited<ReturnType<typeof rows>> | undefined
+		vi.spyOn(Collection.prototype, "findOneAndUpdate").mockImplementation(
+			async function (this: Collection, ...args) {
+				const result = await Reflect.apply(original, this, args)
+				if (
+					once &&
+					this.collectionName === `${prefix}meta` &&
+					!Reflect.get(Object(Reflect.get(args, 2)), "session") &&
+					String(Reflect.get(args[0], "_id")).endsWith(value.agentId)
+				) {
+					once = false
+					await erase(value.agentId)
+					before = await rows(value.agentId)
+				}
+				return result
+			},
+		)
+		await expect(
+			manager(value.agentId).writeStructuredMemory(value),
+		).rejects.toMatchObject({ code: "ERASURE_GATE_CONFLICT" })
+		expect(once).toBe(false)
+		expect(await rows(value.agentId)).toEqual(before)
+	},
+)
 it("commits fresh public structured memory, audit and cost with one gate serial", async () => {
 	const value = entry()
 	await expect(

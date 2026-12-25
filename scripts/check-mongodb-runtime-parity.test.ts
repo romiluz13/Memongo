@@ -142,26 +142,29 @@ describe("mongodb:parity active arm", () => {
 	it.each([
 		["MEMONGO_PARITY_DATABASE", "otherdb"],
 		["MEMONGO_PARITY_COLLECTION_PREFIX", "memongo_default_"],
-	])("refuses a differing %s, then inspects the target after the fix", async (name, value) => {
-		useEnv({ MEMONGO_FORCE_MONGODB_URI: FORCE, [name]: value })
-		const refused = harness()
-		expect(await refused.run()).toBe(1)
-		expect(refused.clients).toEqual([])
-		expect(refused.fetchFn).not.toHaveBeenCalled()
-		expect(refused.out).toEqual([])
-		const text = refused.err.join("\n")
-		expect(text).toContain(
-			`${name} applies only to explicit cloud/local arms and differs from the configured target. Unset it, or set MEMONGO_CLOUD_MONGODB_URI/MEMONGO_LOCAL_MONGODB_URI for an explicit comparison.`,
-		)
-		for (const secret of [FORCE, "force.invalid", value])
-			expect(text).not.toContain(secret)
+	])(
+		"refuses a differing %s, then inspects the target after the fix",
+		async (name, value) => {
+			useEnv({ MEMONGO_FORCE_MONGODB_URI: FORCE, [name]: value })
+			const refused = harness()
+			expect(await refused.run()).toBe(1)
+			expect(refused.clients).toEqual([])
+			expect(refused.fetchFn).not.toHaveBeenCalled()
+			expect(refused.out).toEqual([])
+			const text = refused.err.join("\n")
+			expect(text).toContain(
+				`${name} applies only to explicit cloud/local arms and differs from the configured target. Unset it, or set MEMONGO_CLOUD_MONGODB_URI/MEMONGO_LOCAL_MONGODB_URI for an explicit comparison.`,
+			)
+			for (const secret of [FORCE, "force.invalid", value])
+				expect(text).not.toContain(secret)
 
-		vi.stubEnv(name, undefined)
-		const rerun = harness()
-		await rerun.run()
-		expect(rerun.clients.map((c) => c.uri)).toEqual([FORCE])
-		expect(rerun.clients[0]?.dbs).toEqual(["memongo"])
-	})
+			vi.stubEnv(name, undefined)
+			const rerun = harness()
+			await rerun.run()
+			expect(rerun.clients.map((c) => c.uri)).toEqual([FORCE])
+			expect(rerun.clients[0]?.dbs).toEqual(["memongo"])
+		},
+	)
 
 	it("fails closed on a missing configured URI before any client", async () => {
 		useEnv({})
@@ -173,15 +176,18 @@ describe("mongodb:parity active arm", () => {
 	it.each([
 		["malformed", "{not json", /not valid JSON/],
 		["missing", undefined, /config file not found/],
-	])("fails closed on a %s selected config file before any client", async (_kind, body, message) => {
-		useEnv({ MEMONGO_MONGODB_URI: ENV_URI })
-		const configPath = path.join(dirs[0] as string, "selected.json")
-		if (body !== undefined) fs.writeFileSync(configPath, body)
-		vi.stubEnv("MEMONGO_CONFIG_PATH", configPath)
-		const h = harness()
-		await expect(h.run()).rejects.toThrow(message)
-		expect(h.clients).toEqual([])
-	})
+	])(
+		"fails closed on a %s selected config file before any client",
+		async (_kind, body, message) => {
+			useEnv({ MEMONGO_MONGODB_URI: ENV_URI })
+			const configPath = path.join(dirs[0] as string, "selected.json")
+			if (body !== undefined) fs.writeFileSync(configPath, body)
+			vi.stubEnv("MEMONGO_CONFIG_PATH", configPath)
+			const h = harness()
+			await expect(h.run()).rejects.toThrow(message)
+			expect(h.clients).toEqual([])
+		},
+	)
 
 	it("reports a connection failure and still closes the client", async () => {
 		useEnv({ MEMONGO_MONGODB_URI: ENV_URI })

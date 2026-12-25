@@ -124,15 +124,18 @@ describe("POST /v1/events/get", () => {
 			"scope must be session|user|agent|workspace|tenant|global",
 		],
 		[{ scope: "user" }, "user scope requires scopeRef"],
-	] as const)("rejects scope input %j before any read", async (scope, message) => {
-		const response = await request({ eventId: "evt-own", ...scope })
+	] as const)(
+		"rejects scope input %j before any read",
+		async (scope, message) => {
+			const response = await request({ eventId: "evt-own", ...scope })
 
-		expect(response.status).toBe(400)
-		expect(await response.json()).toEqual({
-			error: { code: "VALIDATION_ERROR", message },
-		})
-		expect(bridge.memongoBridgeGetEvent).not.toHaveBeenCalled()
-	})
+			expect(response.status).toBe(400)
+			expect(await response.json()).toEqual({
+				error: { code: "VALIDATION_ERROR", message },
+			})
+			expect(bridge.memongoBridgeGetEvent).not.toHaveBeenCalled()
+		},
+	)
 
 	it("maps an engine failure to 500 EVENT_GET_FAILED", async () => {
 		bridge.memongoBridgeGetEvent.mockRejectedValueOnce(new Error("boom"))

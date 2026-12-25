@@ -24,11 +24,14 @@ describe("isTransactionUnsupported", () => {
 		[225, "TransactionTooOld"],
 		[388, "TransactionTooLargeForCache"],
 		[11000, "duplicate key"],
-	])("does not downgrade code %i (%s) to sequential writes", (code, message) => {
-		expect(
-			isTransactionUnsupported(Object.assign(new Error(message), { code })),
-		).toBe(false)
-	})
+	])(
+		"does not downgrade code %i (%s) to sequential writes",
+		(code, message) => {
+			expect(
+				isTransactionUnsupported(Object.assign(new Error(message), { code })),
+			).toBe(false)
+		},
+	)
 })
 
 describe("isTransactionTooLargeForCache", () => {

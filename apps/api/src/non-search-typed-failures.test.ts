@@ -103,97 +103,97 @@ const ROUTES = [
 	},
 ]
 
-describe.each(
-	ROUTES.map((entry) => [entry.label, entry] as const),
-)("%s typed Search failures", (_label, { route, mock, generic }) => {
-	it.each([
-		"index-unavailable",
-		"index-stale",
-		"index-not-ready",
-	])("maps a %s lane failure to 503 SEARCH_LANES_UNAVAILABLE with its outcome row", async (reason) => {
-		mock().mockRejectedValue(typed("SearchLaneError", reason))
-		const { status, body, text } = await call(route)
-		expect(status).toBe(503)
-		expect(body.error?.code).toBe("SEARCH_LANES_UNAVAILABLE")
-		expect(body.outcomes).toEqual({
-			status: "failed",
-			lanes: [
+describe.each(ROUTES.map((entry) => [entry.label, entry] as const))(
+	"%s typed Search failures",
+	(_label, { route, mock, generic }) => {
+		it.each(["index-unavailable", "index-stale", "index-not-ready"])(
+			"maps a %s lane failure to 503 SEARCH_LANES_UNAVAILABLE with its outcome row",
+			async (reason) => {
+				mock().mockRejectedValue(typed("SearchLaneError", reason))
+				const { status, body, text } = await call(route)
+				expect(status).toBe(503)
+				expect(body.error?.code).toBe("SEARCH_LANES_UNAVAILABLE")
+				expect(body.outcomes).toEqual({
+					status: "failed",
+					lanes: [
+						{
+							lane: "vector",
+							stage: "rank-fusion",
+							outcome: "failed",
+							reason,
+						},
+					],
+				})
+				expect(text).not.toContain("private provider detail")
+				expect(text).not.toContain("sk-secret-1")
+			},
+		)
+
+		it("maps a query-error lane failure to 500 SEARCH_LANES_FAILED, never the generic code", async () => {
+			mock().mockRejectedValue(typed("SearchLaneError", "query-error"))
+			const { status, body } = await call(route)
+			expect(status).toBe(500)
+			expect(body.error?.code).toBe("SEARCH_LANES_FAILED")
+			expect(body.outcomes?.lanes[0]?.reason).toBe("query-error")
+		})
+
+		it("maps a budget denial to 503 SEARCH_BUDGET_EXHAUSTED with Retry-After", async () => {
+			mock().mockRejectedValue(
+				typed("SearchBudgetDeniedError", "budget-embeds", {
+					stage: "request",
+					retryAfterMs: 2500,
+				}),
+			)
+			const { status, body, retryAfter } = await call(route)
+			expect(status).toBe(503)
+			expect(body.error?.code).toBe("SEARCH_BUDGET_EXHAUSTED")
+			expect(retryAfter).toBe("3")
+			expect(body.outcomes?.lanes).toEqual([
 				{
 					lane: "vector",
-					stage: "rank-fusion",
-					outcome: "failed",
-					reason,
+					stage: "request",
+					outcome: "budget-denied",
+					reason: "budget-embeds",
 				},
-			],
+			])
 		})
-		expect(text).not.toContain("private provider detail")
-		expect(text).not.toContain("sk-secret-1")
-	})
 
-	it("maps a query-error lane failure to 500 SEARCH_LANES_FAILED, never the generic code", async () => {
-		mock().mockRejectedValue(typed("SearchLaneError", "query-error"))
-		const { status, body } = await call(route)
-		expect(status).toBe(500)
-		expect(body.error?.code).toBe("SEARCH_LANES_FAILED")
-		expect(body.outcomes?.lanes[0]?.reason).toBe("query-error")
-	})
+		it("a per-request budget denial without a retry hint sends no Retry-After", async () => {
+			mock().mockRejectedValue(
+				typed("SearchBudgetDeniedError", "budget-aggregations", {
+					stage: "request",
+				}),
+			)
+			const { status, body, retryAfter } = await call(route)
+			expect(status).toBe(503)
+			expect(body.error?.code).toBe("SEARCH_BUDGET_EXHAUSTED")
+			expect(retryAfter).toBeNull()
+		})
 
-	it("maps a budget denial to 503 SEARCH_BUDGET_EXHAUSTED with Retry-After", async () => {
-		mock().mockRejectedValue(
-			typed("SearchBudgetDeniedError", "budget-embeds", {
-				stage: "request",
-				retryAfterMs: 2500,
-			}),
-		)
-		const { status, body, retryAfter } = await call(route)
-		expect(status).toBe(503)
-		expect(body.error?.code).toBe("SEARCH_BUDGET_EXHAUSTED")
-		expect(retryAfter).toBe("3")
-		expect(body.outcomes?.lanes).toEqual([
-			{
-				lane: "vector",
-				stage: "request",
-				outcome: "budget-denied",
-				reason: "budget-embeds",
-			},
-		])
-	})
+		it("an unexpected error stays the generic route code and leaks nothing", async () => {
+			mock().mockRejectedValue(new Error("boom: private provider detail"))
+			const { status, body, text } = await call(route)
+			expect(status).toBe(500)
+			expect(body.error?.code).toBe(generic)
+			expect(body.outcomes).toBeUndefined()
+			expect(text).not.toContain("private provider detail")
+		})
 
-	it("a per-request budget denial without a retry hint sends no Retry-After", async () => {
-		mock().mockRejectedValue(
-			typed("SearchBudgetDeniedError", "budget-aggregations", {
-				stage: "request",
-			}),
-		)
-		const { status, body, retryAfter } = await call(route)
-		expect(status).toBe(503)
-		expect(body.error?.code).toBe("SEARCH_BUDGET_EXHAUSTED")
-		expect(retryAfter).toBeNull()
-	})
+		it("an error that only looks typed (unrecognized name or reason) stays generic", async () => {
+			mock().mockRejectedValueOnce(typed("SomeOtherError", "index-stale"))
+			const unknownName = await call(route)
+			expect(unknownName.status).toBe(500)
+			expect(unknownName.body.error?.code).toBe(generic)
+			expect(unknownName.body.outcomes).toBeUndefined()
 
-	it("an unexpected error stays the generic route code and leaks nothing", async () => {
-		mock().mockRejectedValue(new Error("boom: private provider detail"))
-		const { status, body, text } = await call(route)
-		expect(status).toBe(500)
-		expect(body.error?.code).toBe(generic)
-		expect(body.outcomes).toBeUndefined()
-		expect(text).not.toContain("private provider detail")
-	})
-
-	it("an error that only looks typed (unrecognized name or reason) stays generic", async () => {
-		mock().mockRejectedValueOnce(typed("SomeOtherError", "index-stale"))
-		const unknownName = await call(route)
-		expect(unknownName.status).toBe(500)
-		expect(unknownName.body.error?.code).toBe(generic)
-		expect(unknownName.body.outcomes).toBeUndefined()
-
-		mock().mockRejectedValueOnce(typed("SearchLaneError", "made-up-reason"))
-		const unknownReason = await call(route)
-		expect(unknownReason.status).toBe(500)
-		expect(unknownReason.body.error?.code).toBe(generic)
-		expect(unknownReason.body.outcomes).toBeUndefined()
-	})
-})
+			mock().mockRejectedValueOnce(typed("SearchLaneError", "made-up-reason"))
+			const unknownReason = await call(route)
+			expect(unknownReason.status).toBe(500)
+			expect(unknownReason.body.error?.code).toBe(generic)
+			expect(unknownReason.body.outcomes).toBeUndefined()
+		})
+	},
+)
 
 describe("POST /v1/sync KB refresh failure (R7)", () => {
 	function refreshFailure(reason: string, over: Record<string, unknown> = {}) {
@@ -300,18 +300,21 @@ describe("OpenAPI documents the typed failures of the non-search routes (R8)", (
 	it.each([
 		["/v1/consolidate", "post"],
 		["/v1/probes/vector", "get"],
-	] as const)("%s documents the shared 500 and 503 codes and Retry-After", async (path, method) => {
-		const op = await operation(path, method)
-		expect(op.responses["500"]?.description).toContain("SEARCH_LANES_FAILED")
-		expect(op.responses["503"]?.description).toContain(
-			"SEARCH_LANES_UNAVAILABLE",
-		)
-		expect(op.responses["503"]?.description).toContain("index-stale")
-		expect(op.responses["503"]?.description).toContain(
-			"SEARCH_BUDGET_EXHAUSTED",
-		)
-		expect(op.responses["503"]?.headers).toHaveProperty("Retry-After")
-	})
+	] as const)(
+		"%s documents the shared 500 and 503 codes and Retry-After",
+		async (path, method) => {
+			const op = await operation(path, method)
+			expect(op.responses["500"]?.description).toContain("SEARCH_LANES_FAILED")
+			expect(op.responses["503"]?.description).toContain(
+				"SEARCH_LANES_UNAVAILABLE",
+			)
+			expect(op.responses["503"]?.description).toContain("index-stale")
+			expect(op.responses["503"]?.description).toContain(
+				"SEARCH_BUDGET_EXHAUSTED",
+			)
+			expect(op.responses["503"]?.headers).toHaveProperty("Retry-After")
+		},
+	)
 
 	it("/v1/sync documents KB_REFRESH_FAILED", async () => {
 		const op = await operation("/v1/sync", "post")

@@ -10,8 +10,7 @@ export type EmbeddingInputInlineDataPart = {
 }
 
 export type EmbeddingInputPart =
-	| EmbeddingInputTextPart
-	| EmbeddingInputInlineDataPart
+	EmbeddingInputTextPart | EmbeddingInputInlineDataPart
 
 export type EmbeddingInput = {
 	text: string

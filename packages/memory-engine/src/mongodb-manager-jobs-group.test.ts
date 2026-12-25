@@ -139,19 +139,20 @@ describe("extraction jobs run in groups", () => {
 		expect(transaction).toHaveBeenCalledTimes(4)
 	})
 
-	it.each([
-		170_000, 990_000,
-	])("runs each of 20 messages of %i bytes alone", async (bytes) => {
-		const { fake, manager, transaction, drain } = setup()
-		await write({ fake, manager }, 20, sized(20, bytes))
-		transaction.mockClear()
+	it.each([170_000, 990_000])(
+		"runs each of 20 messages of %i bytes alone",
+		async (bytes) => {
+			const { fake, manager, transaction, drain } = setup()
+			await write({ fake, manager }, 20, sized(20, bytes))
+			transaction.mockClear()
 
-		await drain()
+			await drain()
 
-		expect(statuses(fake)).toEqual({ completed: 20 })
-		// The dead-letter sweep, then entities, promotion and completion per job.
-		expect(transaction).toHaveBeenCalledTimes(61)
-	})
+			expect(statuses(fake)).toEqual({ completed: 20 })
+			// The dead-letter sweep, then entities, promotion and completion per job.
+			expect(transaction).toHaveBeenCalledTimes(61)
+		},
+	)
 
 	it("starts another group at the size cap, in claim order", async () => {
 		const { fake, manager, transaction, drain } = setup()

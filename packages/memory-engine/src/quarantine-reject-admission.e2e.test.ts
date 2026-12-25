@@ -133,24 +133,28 @@ afterAll(async () => {
 	}
 })
 
-it.each([
-	"owner",
-	"kind",
-])("rejects wrong admission %s before DB", async (which) => {
-	const entry = await seed(),
-		token = await captureAdmissionToken({ db, prefix, agentId: entry.agentId }),
-		reads = vi.spyOn(db, "collection")
-	const bad =
-		which === "owner"
-			? { ...token, agentId: "foreign" }
-			: { ...token, kind: "erase" }
-	await expect(
-		Reflect.apply(rejectQuarantined, undefined, [
-			{ db, prefix, ...entry, admission: bad },
-		]),
-	).rejects.toMatchObject({ code: "ERASURE_GATE_CONFLICT" })
-	expect(reads).not.toHaveBeenCalled()
-})
+it.each(["owner", "kind"])(
+	"rejects wrong admission %s before DB",
+	async (which) => {
+		const entry = await seed(),
+			token = await captureAdmissionToken({
+				db,
+				prefix,
+				agentId: entry.agentId,
+			}),
+			reads = vi.spyOn(db, "collection")
+		const bad =
+			which === "owner"
+				? { ...token, agentId: "foreign" }
+				: { ...token, kind: "erase" }
+		await expect(
+			Reflect.apply(rejectQuarantined, undefined, [
+				{ db, prefix, ...entry, admission: bad },
+			]),
+		).rejects.toMatchObject({ code: "ERASURE_GATE_CONFLICT" })
+		expect(reads).not.toHaveBeenCalled()
+	},
+)
 it("rejects stale admission over a recreated quarantine identity", async () => {
 	const entry = await seed(),
 		token = await captureAdmissionToken({ db, prefix, agentId: entry.agentId })
@@ -166,37 +170,37 @@ it("rejects stale admission over a recreated quarantine identity", async () => {
 		gate,
 	)
 })
-it.each([
-	false,
-	true,
-])("commits rejected decision and audit, recovered=%s", async (recovered) => {
-	const entry = await seed()
-	if (recovered)
-		await db.collection(`${prefix}memory_quarantine`).updateOne(
-			{ quarantineId: entry.quarantineId },
-			{
-				$set: {
-					status: "promoting",
-					promoteLeaseExpiresAt: new Date(Date.now() - 10000),
+it.each([false, true])(
+	"commits rejected decision and audit, recovered=%s",
+	async (recovered) => {
+		const entry = await seed()
+		if (recovered)
+			await db.collection(`${prefix}memory_quarantine`).updateOne(
+				{ quarantineId: entry.quarantineId },
+				{
+					$set: {
+						status: "promoting",
+						promoteLeaseExpiresAt: new Date(Date.now() - 10000),
+					},
 				},
-			},
-		)
-	const gate = await readErasureGate({ db, prefix, agentId: entry.agentId }),
-		result = await reject(entry),
-		actual = await rows(entry.agentId)
-	expect(result.status).toBe("rejected")
-	expect(result.auditError).toBeUndefined()
-	expect(result.mutationId).toBeTypeOf("string")
-	expect(actual.memory_quarantine[0]).toMatchObject({
-		status: "rejected",
-		reviewerId: "reviewer",
-		reviewNotes: "fixture reviewed content",
-	})
-	expect(actual.memory_mutations).toHaveLength(1)
-	expect(
-		(await readErasureGate({ db, prefix, agentId: entry.agentId }))?.serial,
-	).toBe((gate?.serial ?? 0) + 2)
-})
+			)
+		const gate = await readErasureGate({ db, prefix, agentId: entry.agentId }),
+			result = await reject(entry),
+			actual = await rows(entry.agentId)
+		expect(result.status).toBe("rejected")
+		expect(result.auditError).toBeUndefined()
+		expect(result.mutationId).toBeTypeOf("string")
+		expect(actual.memory_quarantine[0]).toMatchObject({
+			status: "rejected",
+			reviewerId: "reviewer",
+			reviewNotes: "fixture reviewed content",
+		})
+		expect(actual.memory_mutations).toHaveLength(1)
+		expect(
+			(await readErasureGate({ db, prefix, agentId: entry.agentId }))?.serial,
+		).toBe((gate?.serial ?? 0) + 2)
+	},
+)
 it("keeps durable decision when generic audit failure returns auditError", async () => {
 	const entry = await seed(),
 		gate = await readErasureGate({ db, prefix, agentId: entry.agentId }),
@@ -368,56 +372,56 @@ it("keeps manager admission captured before actual erase and recreated review ro
 		gate,
 	)
 })
-it.each([
-	false,
-	true,
-])("replays an aborted decision under the same original admission, erase=%s", async (erased) => {
-	const entry = await seed(),
-		start = client.startSession.bind(client),
-		gate = await readErasureGate({ db, prefix, agentId: entry.agentId })
-	let reached = false,
-		before: Awaited<ReturnType<typeof rows>> | undefined
-	vi.spyOn(client, "startSession").mockImplementation((...args) => {
-		const session = start(...args),
-			commit = session.commitTransaction.bind(session)
-		vi.spyOn(session, "commitTransaction").mockImplementation(
-			async (...commitArgs) => {
-				if (!reached) {
-					reached = true
-					await session.abortTransaction()
-					if (erased) {
-						await erase(entry.agentId)
-						before = await rows(entry.agentId)
+it.each([false, true])(
+	"replays an aborted decision under the same original admission, erase=%s",
+	async (erased) => {
+		const entry = await seed(),
+			start = client.startSession.bind(client),
+			gate = await readErasureGate({ db, prefix, agentId: entry.agentId })
+		let reached = false,
+			before: Awaited<ReturnType<typeof rows>> | undefined
+		vi.spyOn(client, "startSession").mockImplementation((...args) => {
+			const session = start(...args),
+				commit = session.commitTransaction.bind(session)
+			vi.spyOn(session, "commitTransaction").mockImplementation(
+				async (...commitArgs) => {
+					if (!reached) {
+						reached = true
+						await session.abortTransaction()
+						if (erased) {
+							await erase(entry.agentId)
+							before = await rows(entry.agentId)
+						}
+						const error = new MongoServerError({
+							message: "owned reject transient decision",
+						})
+						error.addErrorLabel("TransientTransactionError")
+						throw error
 					}
-					const error = new MongoServerError({
-						message: "owned reject transient decision",
-					})
-					error.addErrorLabel("TransientTransactionError")
-					throw error
-				}
-				return commit(...commitArgs)
-			},
-		)
-		return session
-	})
-	const result = await outcome(reject(entry))
-	expect(reached).toBe(true)
-	if (erased) {
-		expect(result).toMatchObject({
-			kind: "rejected",
-			error: { code: "ERASURE_GATE_CONFLICT" },
+					return commit(...commitArgs)
+				},
+			)
+			return session
 		})
-		expect(await rows(entry.agentId)).toEqual(before)
-	} else {
-		expect(result).toMatchObject({
-			kind: "resolved",
-			value: { status: "rejected" },
-		})
-		const actual = await rows(entry.agentId)
-		expect(actual.memory_quarantine[0]).toMatchObject({ status: "rejected" })
-		expect(actual.memory_mutations).toHaveLength(1)
-		expect(
-			(await readErasureGate({ db, prefix, agentId: entry.agentId }))?.serial,
-		).toBe((gate?.serial ?? 0) + 2)
-	}
-})
+		const result = await outcome(reject(entry))
+		expect(reached).toBe(true)
+		if (erased) {
+			expect(result).toMatchObject({
+				kind: "rejected",
+				error: { code: "ERASURE_GATE_CONFLICT" },
+			})
+			expect(await rows(entry.agentId)).toEqual(before)
+		} else {
+			expect(result).toMatchObject({
+				kind: "resolved",
+				value: { status: "rejected" },
+			})
+			const actual = await rows(entry.agentId)
+			expect(actual.memory_quarantine[0]).toMatchObject({ status: "rejected" })
+			expect(actual.memory_mutations).toHaveLength(1)
+			expect(
+				(await readErasureGate({ db, prefix, agentId: entry.agentId }))?.serial,
+			).toBe((gate?.serial ?? 0) + 2)
+		}
+	},
+)

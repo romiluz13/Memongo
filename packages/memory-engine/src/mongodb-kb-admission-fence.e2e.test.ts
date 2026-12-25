@@ -400,8 +400,7 @@ function kbAutoRefresh(manager: MongoDBMemoryManager): Promise<void> {
 // ---------------------------------------------------------------------------
 
 type AttemptOutcome =
-	| { settled: "resolved" }
-	| { settled: "rejected"; error: unknown }
+	{ settled: "resolved" } | { settled: "rejected"; error: unknown }
 
 function captureOutcome(promise: Promise<unknown>): Promise<AttemptOutcome> {
 	return promise.then(

@@ -24,13 +24,10 @@ import {
  * retry hint, so it carries none.
  */
 export type SearchFailureCode =
-	| "SEARCH_LANES_UNAVAILABLE"
-	| "SEARCH_BUDGET_EXHAUSTED"
-	| "SEARCH_LANES_FAILED"
+	"SEARCH_LANES_UNAVAILABLE" | "SEARCH_BUDGET_EXHAUSTED" | "SEARCH_LANES_FAILED"
 
 export type SearchHttpMapping =
-	| { status: 200 }
-	| { status: 500 | 503; code: SearchFailureCode }
+	{ status: 200 } | { status: 500 | 503; code: SearchFailureCode }
 
 const UNAVAILABLE_REASONS: ReadonlySet<string> = new Set([
 	"lane-unavailable",

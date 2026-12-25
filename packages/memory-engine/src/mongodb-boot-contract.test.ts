@@ -996,16 +996,17 @@ describe("enforceBootContract: safe diagnostics", () => {
 		],
 	]
 
-	it.each(
-		surfaces,
-	)("never carries a URI, host, database or secret from a %s driver error", async (_surface, build) => {
-		for (const text of hostileTexts) {
-			const { run } = harness(build(text))
-			const err = await bootError(run())
-			expectNoLeak(serialized(err))
-			expect(err.message).toContain("HostUnreachable")
-		}
-	})
+	it.each(surfaces)(
+		"never carries a URI, host, database or secret from a %s driver error",
+		async (_surface, build) => {
+			for (const text of hostileTexts) {
+				const { run } = harness(build(text))
+				const err = await bootError(run())
+				expectNoLeak(serialized(err))
+				expect(err.message).toContain("HostUnreachable")
+			}
+		},
+	)
 
 	it("keeps the typed code, index and requirement on a rejected definition", async () => {
 		const { run } = harness({

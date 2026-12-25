@@ -52,21 +52,24 @@ describe("HTTP quarantine-list status validation", () => {
 		})
 		expect(bridge.memongoBridgeListQuarantined).not.toHaveBeenCalled()
 	})
-	it.each([
-		"pending-review",
-		"promoting",
-		"promoted",
-		"rejected",
-	])("preserves valid status %s", async (status) => {
-		const response = await request(
-			`?status=${status}&agentId=agent&limit=5&${TENANT}`,
-		)
-		expect(response.status).toBe(200)
-		expect(await response.json()).toEqual([])
-		expect(bridge.memongoBridgeListQuarantined).toHaveBeenCalledExactlyOnceWith(
-			{ status, agentId: "agent", ...TENANT_ARGS, limit: 5 },
-		)
-	})
+	it.each(["pending-review", "promoting", "promoted", "rejected"])(
+		"preserves valid status %s",
+		async (status) => {
+			const response = await request(
+				`?status=${status}&agentId=agent&limit=5&${TENANT}`,
+			)
+			expect(response.status).toBe(200)
+			expect(await response.json()).toEqual([])
+			expect(
+				bridge.memongoBridgeListQuarantined,
+			).toHaveBeenCalledExactlyOnceWith({
+				status,
+				agentId: "agent",
+				...TENANT_ARGS,
+				limit: 5,
+			})
+		},
+	)
 	it("preserves omitted status as all stages", async () => {
 		expect((await request(`?agentId=agent&limit=5&${TENANT}`)).status).toBe(200)
 		expect(bridge.memongoBridgeListQuarantined).toHaveBeenCalledExactlyOnceWith(

@@ -161,66 +161,70 @@ it("argument-free startup repair still drains all 501 events", async () => {
 	expect(await e.repair()).toEqual({ eventsProcessed: 501, chunksCreated: 501 })
 	expect((await rows(e)).chunks).toHaveLength(501)
 })
-it.each([
-	"bulk",
-	"marker",
-])("worker %s failure rolls back the batch and a later tick heals it", async (stage) => {
-	const e = entry()
-	await seed(e)
-	const admission = await captureAdmissionToken({
-			db,
-			prefix,
-			agentId: e.agentId,
-		}),
-		bulk = Collection.prototype.bulkWrite,
-		mark = Collection.prototype.updateMany
-	let hit = false
-	const fault =
-		stage === "bulk"
-			? vi
-					.spyOn(Collection.prototype, "bulkWrite")
-					.mockImplementation(async function (this: Collection, ops, options) {
-						const result = await Reflect.apply(bulk, this, [ops, options])
-						if (this.collectionName === `${prefix}chunks`) {
-							hit = true
-							throw new Error("owned bulk failure")
-						}
-						return result
-					})
-			: vi
-					.spyOn(Collection.prototype, "updateMany")
-					.mockImplementation(async function (
-						this: Collection,
-						filter,
-						update,
-						options,
-					) {
-						const result = await Reflect.apply(mark, this, [
+it.each(["bulk", "marker"])(
+	"worker %s failure rolls back the batch and a later tick heals it",
+	async (stage) => {
+		const e = entry()
+		await seed(e)
+		const admission = await captureAdmissionToken({
+				db,
+				prefix,
+				agentId: e.agentId,
+			}),
+			bulk = Collection.prototype.bulkWrite,
+			mark = Collection.prototype.updateMany
+		let hit = false
+		const fault =
+			stage === "bulk"
+				? vi
+						.spyOn(Collection.prototype, "bulkWrite")
+						.mockImplementation(async function (
+							this: Collection,
+							ops,
+							options,
+						) {
+							const result = await Reflect.apply(bulk, this, [ops, options])
+							if (this.collectionName === `${prefix}chunks`) {
+								hit = true
+								throw new Error("owned bulk failure")
+							}
+							return result
+						})
+				: vi
+						.spyOn(Collection.prototype, "updateMany")
+						.mockImplementation(async function (
+							this: Collection,
 							filter,
 							update,
 							options,
-						])
-						if (this.collectionName === `${prefix}events`) {
-							hit = true
-							throw new Error("owned marker failure")
-						}
-						return result
-					})
-	await e.jobs.drainMemoryJobQueue({ admission })
-	fault.mockRestore()
-	expect(hit).toBe(true)
-	const failed = await rows(e)
-	expect(failed.chunks).toEqual([])
-	expect(failed.events[0]).not.toHaveProperty("projectedAt")
-	expect(e.host.chunkCount).toBe(0)
-	expect(failed.runs).toEqual([
-		expect.objectContaining({ status: "failed", itemsProjected: 0 }),
-	])
-	await e.jobs.drainMemoryJobQueue({ admission })
-	expect((await rows(e)).chunks).toHaveLength(1)
-	expect(e.host.chunkCount).toBe(1)
-	evidence(`rollback-${stage}`, { failed, healed: await rows(e) })
-})
+						) {
+							const result = await Reflect.apply(mark, this, [
+								filter,
+								update,
+								options,
+							])
+							if (this.collectionName === `${prefix}events`) {
+								hit = true
+								throw new Error("owned marker failure")
+							}
+							return result
+						})
+		await e.jobs.drainMemoryJobQueue({ admission })
+		fault.mockRestore()
+		expect(hit).toBe(true)
+		const failed = await rows(e)
+		expect(failed.chunks).toEqual([])
+		expect(failed.events[0]).not.toHaveProperty("projectedAt")
+		expect(e.host.chunkCount).toBe(0)
+		expect(failed.runs).toEqual([
+			expect.objectContaining({ status: "failed", itemsProjected: 0 }),
+		])
+		await e.jobs.drainMemoryJobQueue({ admission })
+		expect((await rows(e)).chunks).toHaveLength(1)
+		expect(e.host.chunkCount).toBe(1)
+		evidence(`rollback-${stage}`, { failed, healed: await rows(e) })
+	},
+)
 it("queued worker epoch refuses after outbox pause and same-ID fresh reimport without an event read", async () => {
 	const e = entry()
 	await seed(e)
@@ -296,29 +300,33 @@ it("queued worker epoch refuses after outbox pause and same-ID fresh reimport wi
 	})
 })
 
-it.each([
-	"kind",
-	"owner",
-])("supplied %s refuses before snapshot even with no unprojected events", async (mode) => {
-	const e = entry(),
-		admission = await captureAdmissionToken({ db, prefix, agentId: e.agentId })
-	const supplied =
-		mode === "kind"
-			? { ...admission, kind: "erasure", runId: "wrong" }
-			: { ...admission, agentId: "foreign" }
-	const find = Collection.prototype.find
-	let reads = 0
-	const spy = vi
-		.spyOn(Collection.prototype, "find")
-		.mockImplementation(function (this: Collection, filter, options) {
-			if (this.dbName === name && this.collectionName === `${prefix}events`)
-				reads++
-			return Reflect.apply(find, this, [filter, options])
-		})
-	await expect(
-		e.repair({ admission: supplied as AdmissionToken, singleBatch: true }),
-	).rejects.toMatchObject({ code: "ERASURE_GATE_CONFLICT" })
-	spy.mockRestore()
-	expect(reads).toBe(0)
-	expect(e.host.chunkCount).toBe(0)
-})
+it.each(["kind", "owner"])(
+	"supplied %s refuses before snapshot even with no unprojected events",
+	async (mode) => {
+		const e = entry(),
+			admission = await captureAdmissionToken({
+				db,
+				prefix,
+				agentId: e.agentId,
+			})
+		const supplied =
+			mode === "kind"
+				? { ...admission, kind: "erasure", runId: "wrong" }
+				: { ...admission, agentId: "foreign" }
+		const find = Collection.prototype.find
+		let reads = 0
+		const spy = vi
+			.spyOn(Collection.prototype, "find")
+			.mockImplementation(function (this: Collection, filter, options) {
+				if (this.dbName === name && this.collectionName === `${prefix}events`)
+					reads++
+				return Reflect.apply(find, this, [filter, options])
+			})
+		await expect(
+			e.repair({ admission: supplied as AdmissionToken, singleBatch: true }),
+		).rejects.toMatchObject({ code: "ERASURE_GATE_CONFLICT" })
+		spy.mockRestore()
+		expect(reads).toBe(0)
+		expect(e.host.chunkCount).toBe(0)
+	},
+)

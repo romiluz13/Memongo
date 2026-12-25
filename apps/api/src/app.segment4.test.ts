@@ -806,35 +806,32 @@ describe("createApp", () => {
 		expect(call.fusionMethod).toBeUndefined()
 	})
 
-	it.each([
-		"js-merge",
-		"made-up",
-		"",
-		null,
-		42,
-	])("rejects fusionMethod %j on /v1/search-kb with a typed 400 and never searches", async (fusionMethod) => {
-		const res = await createApp().request("/v1/search-kb", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				query: "architecture",
-				agentId: "agent-42",
-				fusionMethod,
-			}),
-		})
+	it.each(["js-merge", "made-up", "", null, 42])(
+		"rejects fusionMethod %j on /v1/search-kb with a typed 400 and never searches",
+		async (fusionMethod) => {
+			const res = await createApp().request("/v1/search-kb", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					query: "architecture",
+					agentId: "agent-42",
+					fusionMethod,
+				}),
+			})
 
-		expect(res.status).toBe(400)
-		const body = (await res.json()) as {
-			error: { code: string; message: string }
-		}
-		expect(body.error.code).toBe("VALIDATION_ERROR")
-		expect(body.error.message).toBe(
-			"fusionMethod must be scoreFusion or rankFusion",
-		)
-		expect(
-			bridgeMocks.memongoBridgeSearchKBWithDegradation,
-		).not.toHaveBeenCalled()
-	})
+			expect(res.status).toBe(400)
+			const body = (await res.json()) as {
+				error: { code: string; message: string }
+			}
+			expect(body.error.code).toBe("VALIDATION_ERROR")
+			expect(body.error.message).toBe(
+				"fusionMethod must be scoreFusion or rankFusion",
+			)
+			expect(
+				bridgeMocks.memongoBridgeSearchKBWithDegradation,
+			).not.toHaveBeenCalled()
+		},
+	)
 
 	it("schedules background extraction for one event", async () => {
 		const res = await createApp().request("/v1/extract", {
@@ -1028,24 +1025,25 @@ describe("createApp", () => {
 		})
 	})
 
-	it.each([
-		["llmDedup", 1],
-	])("rejects malformed consolidate %s", async (field, value) => {
-		const res = await createApp().request("/v1/consolidate", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ [field]: value }),
-		})
+	it.each([["llmDedup", 1]])(
+		"rejects malformed consolidate %s",
+		async (field, value) => {
+			const res = await createApp().request("/v1/consolidate", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ [field]: value }),
+			})
 
-		expect(res.status).toBe(400)
-		await expect(res.json()).resolves.toEqual({
-			error: {
-				code: "VALIDATION_ERROR",
-				message: `${field} must be a boolean when provided`,
-			},
-		})
-		expect(bridgeMocks.memongoBridgeConsolidate).not.toHaveBeenCalled()
-	})
+			expect(res.status).toBe(400)
+			await expect(res.json()).resolves.toEqual({
+				error: {
+					code: "VALIDATION_ERROR",
+					message: `${field} must be a boolean when provided`,
+				},
+			})
+			expect(bridgeMocks.memongoBridgeConsolidate).not.toHaveBeenCalled()
+		},
+	)
 
 	it("edits core memory block via self-edit", async () => {
 		bridgeMocks.memongoBridgeSelfEdit.mockResolvedValue({
@@ -1319,25 +1317,28 @@ describe("WS-08 chain-trace collection validation (C-015)", () => {
 		["scope", { scopeRef: "workspace:demo" }],
 		["scopeRef", { scope: "workspace" }],
 		["scope and scopeRef", {}],
-	])("rejects a trace with no %s before the engine is reached (M2 T13)", async (_label, identity) => {
-		const res = await createApp().request("/v1/chain-trace", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				factId: "fact-1",
-				collection: "structured_mem",
-				...identity,
-			}),
-		})
-		expect(res.status).toBe(400)
-		await expect(res.json()).resolves.toEqual({
-			error: {
-				code: "VALIDATION_ERROR",
-				message: "scope and scopeRef are required",
-			},
-		})
-		expect(bridgeMocks.memongoBridgeTraceChain).not.toHaveBeenCalled()
-	})
+	])(
+		"rejects a trace with no %s before the engine is reached (M2 T13)",
+		async (_label, identity) => {
+			const res = await createApp().request("/v1/chain-trace", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					factId: "fact-1",
+					collection: "structured_mem",
+					...identity,
+				}),
+			})
+			expect(res.status).toBe(400)
+			await expect(res.json()).resolves.toEqual({
+				error: {
+					code: "VALIDATION_ERROR",
+					message: "scope and scopeRef are required",
+				},
+			})
+			expect(bridgeMocks.memongoBridgeTraceChain).not.toHaveBeenCalled()
+		},
+	)
 
 	it.each([
 		"structured_mem",

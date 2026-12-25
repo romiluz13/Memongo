@@ -180,18 +180,17 @@ describe("a userId key with no value", () => {
 		expect(onError).toHaveBeenCalled()
 	})
 
-	it.each([
-		{},
-		{ memongo: {} },
-		{ memongo: { sessionId: "s" } },
-	])("is not added by the adapter for %j", async (providerOptions) => {
-		await generateText({
-			model: withMemongo(model, { ...bot, userId: "dana" }),
-			prompt: "salary",
-			providerOptions,
-		})
-		expect(sent.map((body) => body.scopeRef)).toContain("user:dana")
-	})
+	it.each([{}, { memongo: {} }, { memongo: { sessionId: "s" } }])(
+		"is not added by the adapter for %j",
+		async (providerOptions) => {
+			await generateText({
+				model: withMemongo(model, { ...bot, userId: "dana" }),
+				prompt: "salary",
+				providerOptions,
+			})
+			expect(sent.map((body) => body.scopeRef)).toContain("user:dana")
+		},
+	)
 
 	it("is not the same as no key, which means no user", async () => {
 		await createMemongoMiddlewareCore(bot).captureTurn({}, turn)

@@ -58,62 +58,62 @@ function entry(): ProcedureEntry {
 		provenance: { origin: "fixture" },
 	}
 }
-it.each([
-	"admitted",
-	"external transaction",
-] as const)("records persisted create payload with %s", async (mode) => {
-	const value = entry(),
-		params = { db, prefix, entry: value, embeddingMode: "automated" as const }
-	if (mode === "admitted")
-		await writeProcedure({
-			...params,
-			admission: await captureAdmissionToken({
-				db,
-				prefix,
-				agentId: value.agentId,
-			}),
-		})
-	else
-		await client.withSession(async (session) => {
-			await session.withTransaction(async () => {
-				await writeProcedure({
-					...params,
-					session,
-					transactionalSideEffects: "inline",
+it.each(["admitted", "external transaction"] as const)(
+	"records persisted create payload with %s",
+	async (mode) => {
+		const value = entry(),
+			params = { db, prefix, entry: value, embeddingMode: "automated" as const }
+		if (mode === "admitted")
+			await writeProcedure({
+				...params,
+				admission: await captureAdmissionToken({
+					db,
+					prefix,
+					agentId: value.agentId,
+				}),
+			})
+		else
+			await client.withSession(async (session) => {
+				await session.withTransaction(async () => {
+					await writeProcedure({
+						...params,
+						session,
+						transactionalSideEffects: "inline",
+					})
 				})
 			})
+		const row = await col.findOne({ agentId: value.agentId }),
+			audit = await audits.findOne({ agentId: value.agentId })
+		expect(row).not.toBeNull()
+		expect(audit).toMatchObject({
+			operation: "create",
+			oldValue: null,
+			documentId: value.procedureId,
 		})
-	const row = await col.findOne({ agentId: value.agentId }),
-		audit = await audits.findOne({ agentId: value.agentId })
-	expect(row).not.toBeNull()
-	expect(audit).toMatchObject({
-		operation: "create",
-		oldValue: null,
-		documentId: value.procedureId,
-	})
-	const payload = { ...row }
-	delete payload._id
-	expect(audit?.newValue).toEqual(payload)
-	expect(audit?.changedFields).toEqual(
-		expect.arrayContaining([
-			"procedureId",
-			"agentId",
-			"scope",
-			"scopeRef",
-			"name",
-			"steps",
-			"revision",
-			"validFrom",
-			"version",
-			"successCount",
-			"failCount",
-			"evolutionHistory",
-		]),
-	)
-	expect(audit?.changedFields).not.toContain("_id")
-	expect(audit?.changedFields).not.toContain("createdAt")
-	expect(audit?.changedFields).not.toContain("updatedAt")
-})
+		const payload = { ...row }
+		delete payload._id
+		expect(audit?.newValue).toEqual(payload)
+		expect(audit?.changedFields).toEqual(
+			expect.arrayContaining([
+				"procedureId",
+				"agentId",
+				"scope",
+				"scopeRef",
+				"name",
+				"steps",
+				"revision",
+				"validFrom",
+				"version",
+				"successCount",
+				"failCount",
+				"evolutionHistory",
+			]),
+		)
+		expect(audit?.changedFields).not.toContain("_id")
+		expect(audit?.changedFields).not.toContain("createdAt")
+		expect(audit?.changedFields).not.toContain("updatedAt")
+	},
+)
 it("no-op replay adds no audit and subsequent update carries changed steps", async () => {
 	const value = entry(),
 		admission = await captureAdmissionToken({

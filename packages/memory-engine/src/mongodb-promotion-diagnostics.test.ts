@@ -116,19 +116,22 @@ describe("privacy of added debug extraction/promotion decision records", () => {
 				f.table("test_events")[0].body = "private unrelated canonical body"
 			},
 		],
-	] as const)("reports %s admission rejection without weakening it", async (_name, reason, mutate) => {
-		const f = fixture()
-		mutate(f)
-		const prepared = await prepare(f)
-		expect(prepared.structuredCandidates).toHaveLength(0)
-		expect(decisions()).toEqual(
-			expect.arrayContaining([
-				expect.objectContaining({ stage: "prepare", reason }),
-			]),
-		)
-		expect(lines.join("\n")).not.toContain("private unrelated")
-		expect(lines.join("\n")).not.toContain(FACT)
-	})
+	] as const)(
+		"reports %s admission rejection without weakening it",
+		async (_name, reason, mutate) => {
+			const f = fixture()
+			mutate(f)
+			const prepared = await prepare(f)
+			expect(prepared.structuredCandidates).toHaveLength(0)
+			expect(decisions()).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({ stage: "prepare", reason }),
+				]),
+			)
+			expect(lines.join("\n")).not.toContain("private unrelated")
+			expect(lines.join("\n")).not.toContain(FACT)
+		},
+	)
 	it("distinguishes a successful attempt from an existing receipt and an invalidated guard", async () => {
 		const f = fixture()
 		const prepared = await prepare(f)
@@ -214,20 +217,22 @@ describe("privacy of added debug extraction/promotion decision records", () => {
 		).toBe(false)
 		expect(lines.join("\n")).not.toContain("offline structured write failure")
 	})
-	it.each([
-		"user",
-		"assistant",
-	] as const)("keeps %s witness admission unchanged when the diagnostic sink throws", async (role) => {
-		vi.mocked(console.debug).mockImplementation(() => {
-			throw Error("offline sink failure")
-		})
-		const f = fixture()
-		for (const row of f.table("test_events")) row.role = role
-		const prepared = await prepare(f)
-		const result = await persist(f, prepared)
-		expect(result.structuredCreated).toBe(role === "user" ? 1 : 0)
-		expect(f.table("test_structured_mem")).toHaveLength(role === "user" ? 1 : 0)
-	})
+	it.each(["user", "assistant"] as const)(
+		"keeps %s witness admission unchanged when the diagnostic sink throws",
+		async (role) => {
+			vi.mocked(console.debug).mockImplementation(() => {
+				throw Error("offline sink failure")
+			})
+			const f = fixture()
+			for (const row of f.table("test_events")) row.role = role
+			const prepared = await prepare(f)
+			const result = await persist(f, prepared)
+			expect(result.structuredCreated).toBe(role === "user" ? 1 : 0)
+			expect(f.table("test_structured_mem")).toHaveLength(
+				role === "user" ? 1 : 0,
+			)
+		},
+	)
 	it("remains opt-in at the existing debug log level", async () => {
 		vi.stubEnv("MEMONGO_LOG_LEVEL", "info")
 		const f = fixture()

@@ -19,29 +19,15 @@ export type InternalMemoryStoredSource = LegacyMemorySource | "conversation"
 
 export type MemorySearchTrustConfidence = "high" | "medium" | "low"
 export type MemorySearchTrustFreshness =
-	| "fresh"
-	| "aging"
-	| "stale"
-	| "timeless"
-	| "unknown"
+	"fresh" | "aging" | "stale" | "timeless" | "unknown"
 export type MemorySearchTrustExactness =
-	| "exact-id"
-	| "exact-locator"
-	| "approximate"
+	"exact-id" | "exact-locator" | "approximate"
 export type MemorySearchTrustContradiction =
-	| "none"
-	| "conflicted"
-	| "invalidated"
+	"none" | "conflicted" | "invalidated"
 export type MemorySearchTrustScopeMatch =
-	| "exact"
-	| "partial"
-	| "unknown"
-	| "mismatch"
+	"exact" | "partial" | "unknown" | "mismatch"
 export type MemorySearchTrustProvenance =
-	| "dense"
-	| "partial"
-	| "sparse"
-	| "none"
+	"dense" | "partial" | "sparse" | "none"
 
 export type MemoryResultTrust = {
 	score: number
@@ -79,12 +65,7 @@ export type MemorySearchTrustSummary = {
  *   - "reference": verbatim spans of ingested external documents (KB)
  */
 export type MemoryResultDerivation =
-	| "user"
-	| "user-extracted"
-	| "agent"
-	| "derived"
-	| "inferred"
-	| "reference"
+	"user" | "user-extracted" | "agent" | "derived" | "inferred" | "reference"
 
 /**
  * Authoring role of the underlying event turn, when the source lane
@@ -218,8 +199,7 @@ export type MemoryProcedureStableHandle = MemoryStableHandleBase & {
 }
 
 export type MemoryStableHandle =
-	| MemoryStructuredStableHandle
-	| MemoryProcedureStableHandle
+	MemoryStructuredStableHandle | MemoryProcedureStableHandle
 
 export type MemoryLifecycleStructuredData = {
 	type: string
@@ -342,17 +322,9 @@ export type MemoryProviderStatus = {
 
 export type MemorySearchMode = "auto" | "direct" | "agentic"
 export type MemorySearchSourcePreference =
-	| MemorySource
-	| "procedural"
-	| "episodic"
-	| "graph"
+	MemorySource | "procedural" | "episodic" | "graph"
 export type MemorySearchClassification =
-	| "direct"
-	| "family"
-	| "comparison"
-	| "temporal"
-	| "scoped"
-	| "multi-hop"
+	"direct" | "family" | "comparison" | "temporal" | "scoped" | "multi-hop"
 export type EvidenceCoverage = "direct" | "partial" | "indirect" | "none"
 export type MemorySearchTimeRangePreset =
 	| "today"
@@ -370,11 +342,7 @@ export type MemorySearchTimeRange = {
 }
 
 export type SearchRecipe =
-	| "fast"
-	| "hybrid"
-	| "deep"
-	| "temporal"
-	| "chain-of-thought"
+	"fast" | "hybrid" | "deep" | "temporal" | "chain-of-thought"
 
 export type SearchFusionMethod = "scoreFusion" | "rankFusion"
 
@@ -574,17 +542,10 @@ export type MemorySearchResponse = {
 }
 
 export type MemoryDiscoveryProjectionKind =
-	| "entity-brief"
-	| "topic-brief"
-	| "what-changed"
-	| "contradiction-report"
+	"entity-brief" | "topic-brief" | "what-changed" | "contradiction-report"
 
 export type MemoryDiscoveryProjectionSource =
-	| "graph"
-	| "structured"
-	| "procedural"
-	| "episodic"
-	| "conversation"
+	"graph" | "structured" | "procedural" | "episodic" | "conversation"
 
 export type MemoryDiscoveryProjectionEvidence = {
 	title: string
@@ -648,9 +609,7 @@ export type MemoryActiveSlateKind =
 	| "recent-anchor"
 
 export type MemoryActiveSlateSource =
-	| "structured"
-	| "procedural"
-	| "conversation"
+	"structured" | "procedural" | "conversation"
 
 export type MemoryActiveSlateItem = {
 	kind: MemoryActiveSlateKind
@@ -975,9 +934,7 @@ export interface MemorySearchManager {
 
 /** Source attribution hierarchy for memory confidence. */
 export type MemoryConfidenceSource =
-	| "user_stated"
-	| "agent_extracted"
-	| "inferred"
+	"user_stated" | "agent_extracted" | "inferred"
 
 /** Default confidence by source: user_stated=1.0, agent_extracted=0.7, inferred=0.4. */
 export const CONFIDENCE_BY_SOURCE: Record<MemoryConfidenceSource, number> = {
@@ -1069,18 +1026,10 @@ export type RecallTrace = {
 // ---------------------------------------------------------------------------
 
 export type MemoryJobType =
-	| "consolidation"
-	| "extraction"
-	| "import"
-	| "materialization"
-	| "enrichment"
+	"consolidation" | "extraction" | "import" | "materialization" | "enrichment"
 
 export type MemoryJobStatus =
-	| "pending"
-	| "running"
-	| "completed"
-	| "failed"
-	| "cancelled"
+	"pending" | "running" | "completed" | "failed" | "cancelled"
 
 export type MemoryExtractionJobPayload = {
 	eventId: string
@@ -1878,8 +1827,7 @@ export type BenchmarkHiddenOutputTokensUnavailableReason =
 	| "total-below-prompt-plus-completion"
 
 export type BenchmarkProviderCallStatus =
-	| BenchmarkAnswerAttemptStatus
-	| BenchmarkJudgeAttemptStatus
+	BenchmarkAnswerAttemptStatus | BenchmarkJudgeAttemptStatus
 
 export type BenchmarkCostAccounting = {
 	currency: null
@@ -2109,10 +2057,7 @@ export type BenchmarkAnswerCallUsage = {
  * other: DNS-guard, SSRF and redirect refusals and any other error.
  */
 export type BenchmarkAnswerTransportFailure =
-	| "timeout"
-	| "network"
-	| "http-status"
-	| "other"
+	"timeout" | "network" | "http-status" | "other"
 
 /**
  * custom-v3 (D): what the reader budget admitted for one case. Token counts

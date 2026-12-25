@@ -1,13 +1,7 @@
 import { redactSensitiveText } from "./redact.js"
 
 export type LogLevel =
-	| "trace"
-	| "debug"
-	| "info"
-	| "warn"
-	| "error"
-	| "fatal"
-	| "silent"
+	"trace" | "debug" | "info" | "warn" | "error" | "fatal" | "silent"
 
 const LEVEL_PRIORITY: Record<LogLevel, number> = {
 	trace: 0,

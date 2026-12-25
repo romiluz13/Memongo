@@ -10,12 +10,7 @@ export type MemongoUserId = string | number
 
 /** Tenant-isolation scope understood by the API. */
 export type MemongoScope =
-	| "session"
-	| "user"
-	| "agent"
-	| "workspace"
-	| "tenant"
-	| "global"
+	"session" | "user" | "agent" | "workspace" | "tenant" | "global"
 
 /** #101: opt-in search visibility barrier on a write. */
 export type MemongoSearchBarrierRequest = {
@@ -171,8 +166,7 @@ export type MemongoProcedureStableHandle = MemongoStableHandleBase & {
 }
 
 export type MemongoStableHandle =
-	| MemongoStructuredStableHandle
-	| MemongoProcedureStableHandle
+	MemongoStructuredStableHandle | MemongoProcedureStableHandle
 
 export type MemongoLifecycleStructuredData = {
 	type: string
@@ -791,10 +785,7 @@ export type MemongoEraseAgentResponse = {
 // ---------------------------------------------------------------------------
 
 export type MemongoQuarantineStatus =
-	| "pending-review"
-	| "promoting"
-	| "promoted"
-	| "rejected"
+	"pending-review" | "promoting" | "promoted" | "rejected"
 
 /** One memory_quarantine row as surfaced to a reviewer. */
 export type MemongoQuarantinedMemory = {
@@ -935,18 +926,10 @@ export type MemongoRecallTrace = {
 }
 
 export type MemongoMemoryJobStatus =
-	| "pending"
-	| "running"
-	| "completed"
-	| "failed"
-	| "cancelled"
+	"pending" | "running" | "completed" | "failed" | "cancelled"
 
 export type MemongoMemoryJobType =
-	| "consolidation"
-	| "extraction"
-	| "import"
-	| "materialization"
-	| "enrichment"
+	"consolidation" | "extraction" | "import" | "materialization" | "enrichment"
 
 export type MemongoMemoryJob = {
 	jobId: string
@@ -989,11 +972,7 @@ export type MemongoDegradation = {
 
 /** #101: per-row search outcome; `failed` and `budget-denied` rows name a bounded reason. */
 export type MemongoSearchLaneOutcomeStatus =
-	| "ok"
-	| "ok-empty"
-	| "not-applicable"
-	| "failed"
-	| "budget-denied"
+	"ok" | "ok-empty" | "not-applicable" | "failed" | "budget-denied"
 
 /** #101: the bounded reason vocabulary. Values never carry query, body or provider text. */
 export type MemongoSearchOutcomeReason =

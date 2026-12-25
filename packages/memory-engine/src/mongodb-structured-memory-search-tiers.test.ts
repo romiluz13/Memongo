@@ -251,19 +251,22 @@ describe("searchStructuredMemory tiers (#101 matrix 1d)", () => {
 			"per-index availability is unknown",
 			{ ...withText, queryableSearchIndexes: undefined },
 		],
-	])("R1/R2: the $search tier is capability-absent when %s", async (_label, capabilities) => {
-		const { collection, pipelines } = fixture((pipeline) =>
-			first(pipeline) === "$vectorSearch" ? [] : [doc],
-		)
-		const { results, rows } = await run(collection, { capabilities })
-		expect(results).toEqual([])
-		expect(pipelines.map(first)).toEqual(["$vectorSearch"])
-		expect(rows.at(-1)).toEqual({
-			stage: "atlas-search",
-			outcome: "not-applicable",
-			reason: "capability-absent",
-		})
-	})
+	])(
+		"R1/R2: the $search tier is capability-absent when %s",
+		async (_label, capabilities) => {
+			const { collection, pipelines } = fixture((pipeline) =>
+				first(pipeline) === "$vectorSearch" ? [] : [doc],
+			)
+			const { results, rows } = await run(collection, { capabilities })
+			expect(results).toEqual([])
+			expect(pipelines.map(first)).toEqual(["$vectorSearch"])
+			expect(rows.at(-1)).toEqual({
+				stage: "atlas-search",
+				outcome: "not-applicable",
+				reason: "capability-absent",
+			})
+		},
+	)
 
 	it("3.5: with neither tier available the lane is a typed lane-unavailable failure", async () => {
 		const { collection, pipelines } = fixture()

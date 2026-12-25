@@ -129,50 +129,50 @@ describe("evicted manager and ownership controls", () => {
 		expect(clientClose).toHaveBeenCalledTimes(1)
 	})
 
-	it.each([
-		false,
-		true,
-	])("awaits a borrowed real sync and queue, prior LRU eviction=%s", async (priorEviction) => {
-		vi.stubEnv("MEMONGO_MANAGER_CACHE_MAX", "1")
-		const { manager } = await getMemorySearchManager({
-			cfg,
-			agentId: "borrowed",
-		})
-		const provider = deferred()
-		// Real sync() returns the outstanding provider-backed sync; the facade
-		// must release its borrow before real close() starts draining the queue.
-		Reflect.set(managers[0], "syncing", provider.promise)
-		const close = vi.spyOn(managers[0], "close")
-		const operation = manager?.sync?.()
-		if (priorEviction) {
-			await getMemorySearchManager({ cfg, agentId: "replacement" })
-			queues[1].resolve()
-		}
-		const shutdown = closeAllMemorySearchManagers()
-		let finished = false
-		void shutdown.then(() => {
-			finished = true
-		})
-		try {
-			await setImmediate()
-			expect(close).not.toHaveBeenCalled()
-			expect(clientClose).not.toHaveBeenCalled()
-			expect(finished).toBe(false)
-			provider.resolve()
-			await operation
-			await setImmediate()
+	it.each([false, true])(
+		"awaits a borrowed real sync and queue, prior LRU eviction=%s",
+		async (priorEviction) => {
+			vi.stubEnv("MEMONGO_MANAGER_CACHE_MAX", "1")
+			const { manager } = await getMemorySearchManager({
+				cfg,
+				agentId: "borrowed",
+			})
+			const provider = deferred()
+			// Real sync() returns the outstanding provider-backed sync; the facade
+			// must release its borrow before real close() starts draining the queue.
+			Reflect.set(managers[0], "syncing", provider.promise)
+			const close = vi.spyOn(managers[0], "close")
+			const operation = manager?.sync?.()
+			if (priorEviction) {
+				await getMemorySearchManager({ cfg, agentId: "replacement" })
+				queues[1].resolve()
+			}
+			const shutdown = closeAllMemorySearchManagers()
+			let finished = false
+			void shutdown.then(() => {
+				finished = true
+			})
+			try {
+				await setImmediate()
+				expect(close).not.toHaveBeenCalled()
+				expect(clientClose).not.toHaveBeenCalled()
+				expect(finished).toBe(false)
+				provider.resolve()
+				await operation
+				await setImmediate()
+				expect(close).toHaveBeenCalledTimes(1)
+				expect(clientClose).not.toHaveBeenCalled()
+				expect(finished).toBe(false)
+			} finally {
+				provider.resolve()
+				queues[0].resolve()
+				await operation
+				await shutdown
+			}
 			expect(close).toHaveBeenCalledTimes(1)
-			expect(clientClose).not.toHaveBeenCalled()
-			expect(finished).toBe(false)
-		} finally {
-			provider.resolve()
-			queues[0].resolve()
-			await operation
-			await shutdown
-		}
-		expect(close).toHaveBeenCalledTimes(1)
-		expect(clientClose).toHaveBeenCalledTimes(1)
-	})
+			expect(clientClose).toHaveBeenCalledTimes(1)
+		},
+	)
 
 	it("drains a legacy manager before its owned client is closed", async () => {
 		vi.stubEnv("MEMONGO_SHARED_CLIENT", "0")

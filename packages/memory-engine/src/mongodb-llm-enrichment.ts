@@ -15,9 +15,7 @@ import {
 // ---------------------------------------------------------------------------
 
 export type EnrichmentAuthStyle =
-	| "authorization-bearer"
-	| "api-key"
-	| "x-api-key"
+	"authorization-bearer" | "api-key" | "x-api-key"
 export type EnrichmentTokenParam = "max_tokens" | "max_completion_tokens"
 
 export type EnrichmentProviderConfig = {

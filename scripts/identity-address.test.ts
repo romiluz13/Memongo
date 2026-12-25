@@ -132,27 +132,23 @@ describe.each(Object.keys(doors))("one address per user: %s", (door) => {
 	})
 })
 
-describe.each([
-	"raw HTTP",
-	"client",
-	"tools",
-	"middleware",
-])("ids an environment variable cannot carry: %s", (door) => {
-	it("accepts an exact numeric id", async () => {
-		await doors[door]({ userId: 42, sessionId: "main" })
-		expect(addresses()).toEqual(["main user user:42"])
-	})
+describe.each(["raw HTTP", "client", "tools", "middleware"])(
+	"ids an environment variable cannot carry: %s",
+	(door) => {
+		it("accepts an exact numeric id", async () => {
+			await doors[door]({ userId: 42, sessionId: "main" })
+			expect(addresses()).toEqual(["main user user:42"])
+		})
 
-	it.each([
-		2 ** 53,
-		1.5,
-		"x\ud800",
-		null,
-	])("refuses %j and writes nothing", async (userId) => {
-		await doors[door]({ userId, sessionId: "main" }).catch(() => {})
-		expect(addresses()).toEqual([])
-	})
-})
+		it.each([2 ** 53, 1.5, "x\ud800", null])(
+			"refuses %j and writes nothing",
+			async (userId) => {
+				await doors[door]({ userId, sessionId: "main" }).catch(() => {})
+				expect(addresses()).toEqual([])
+			},
+		)
+	},
+)
 
 it("a pinned tool cannot follow a handle into another agent", async () => {
 	const tools = createMemongoTools(new MemongoClient(), { userId: "dana" })

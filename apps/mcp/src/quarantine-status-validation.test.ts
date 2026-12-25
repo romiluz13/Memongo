@@ -21,52 +21,51 @@ describe("MCP quarantine-list status validation", () => {
 		{ value: "archived" },
 		{ value: " pending-review" },
 		{ value: "Pending-Review" },
-	])("rejects explicit invalid status before the client call (%#)", async ({
-		value,
-	}) => {
-		const client = new MemongoClient({
-			baseUrl: "https://fixture.invalid",
-			apiKey: "fixture",
-		})
-		const list = vi.spyOn(client, "listQuarantined").mockResolvedValue([])
-		const fetch = vi
-			.spyOn(globalThis, "fetch")
-			.mockRejectedValue(new Error("unexpected fetch"))
-		const result = await handleToolCall(
-			"memongo_quarantine_list",
-			{ status: value },
-			client,
-		)
-		expect(result.isError).toBe(true)
-		expect(result.structuredContent).toEqual({ error })
-		expect(JSON.parse(result.content[0]?.text ?? "null")).toEqual({ error })
-		expect(list).not.toHaveBeenCalled()
-		expect(fetch).not.toHaveBeenCalled()
-	})
-	it.each([
-		"pending-review",
-		"promoting",
-		"promoted",
-		"rejected",
-	] as const)("forwards valid %s unchanged", async (status) => {
-		const client = new MemongoClient({
-			baseUrl: "https://fixture.invalid",
-			apiKey: "fixture",
-		})
-		const list = vi.spyOn(client, "listQuarantined").mockResolvedValue([])
-		const result = await handleToolCall(
-			"memongo_quarantine_list",
-			{ status, agentId: "agent", limit: 5, ...TENANT },
-			client,
-		)
-		expect(result.isError).not.toBe(true)
-		expect(list).toHaveBeenCalledExactlyOnceWith({
-			status,
-			agentId: "agent",
-			limit: 5,
-			...TENANT,
-		})
-	})
+	])(
+		"rejects explicit invalid status before the client call (%#)",
+		async ({ value }) => {
+			const client = new MemongoClient({
+				baseUrl: "https://fixture.invalid",
+				apiKey: "fixture",
+			})
+			const list = vi.spyOn(client, "listQuarantined").mockResolvedValue([])
+			const fetch = vi
+				.spyOn(globalThis, "fetch")
+				.mockRejectedValue(new Error("unexpected fetch"))
+			const result = await handleToolCall(
+				"memongo_quarantine_list",
+				{ status: value },
+				client,
+			)
+			expect(result.isError).toBe(true)
+			expect(result.structuredContent).toEqual({ error })
+			expect(JSON.parse(result.content[0]?.text ?? "null")).toEqual({ error })
+			expect(list).not.toHaveBeenCalled()
+			expect(fetch).not.toHaveBeenCalled()
+		},
+	)
+	it.each(["pending-review", "promoting", "promoted", "rejected"] as const)(
+		"forwards valid %s unchanged",
+		async (status) => {
+			const client = new MemongoClient({
+				baseUrl: "https://fixture.invalid",
+				apiKey: "fixture",
+			})
+			const list = vi.spyOn(client, "listQuarantined").mockResolvedValue([])
+			const result = await handleToolCall(
+				"memongo_quarantine_list",
+				{ status, agentId: "agent", limit: 5, ...TENANT },
+				client,
+			)
+			expect(result.isError).not.toBe(true)
+			expect(list).toHaveBeenCalledExactlyOnceWith({
+				status,
+				agentId: "agent",
+				limit: 5,
+				...TENANT,
+			})
+		},
+	)
 	it("preserves omitted status as an all-stage request", async () => {
 		const client = new MemongoClient({
 			baseUrl: "https://fixture.invalid",

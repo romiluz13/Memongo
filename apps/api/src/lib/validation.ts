@@ -39,8 +39,7 @@ export function isInvalidJsonError(error: unknown): error is InvalidJsonError {
 }
 
 export type SchemaValidation<T> =
-	| { ok: true; value: T }
-	| { ok: false; message: string }
+	{ ok: true; value: T } | { ok: false; message: string }
 
 /**
  * Validate `raw` against `schema`, reporting the FIRST zod issue as

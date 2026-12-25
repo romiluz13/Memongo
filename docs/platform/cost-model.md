@@ -26,12 +26,12 @@ monthly reporting cycles on the same data.
 
 ## What the counters mean
 
-| Counter | Channel | Unit |
-| --- | --- | --- |
-| `inputTokens` / `outputTokens` | `llm` | tokens reported by the enrichment provider transport (`prompt_tokens`/`completion_tokens` for OpenAI-compatible gateways, `input_tokens`/`output_tokens` for Anthropic) |
-| `embedUnits` | `indexing` | one write that triggers a server-side autoEmbed of an indexed field |
-| `embedUnits` | `search` | one query-time lane probe (counted from the per-request search budget) |
-| `embedUnits` | `consolidation` | one consolidator similarity probe |
+| Counter                        | Channel         | Unit                                                                                                                                                                    |
+| ------------------------------ | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `inputTokens` / `outputTokens` | `llm`           | tokens reported by the enrichment provider transport (`prompt_tokens`/`completion_tokens` for OpenAI-compatible gateways, `input_tokens`/`output_tokens` for Anthropic) |
+| `embedUnits`                   | `indexing`      | one write that triggers a server-side autoEmbed of an indexed field                                                                                                     |
+| `embedUnits`                   | `search`        | one query-time lane probe (counted from the per-request search budget)                                                                                                  |
+| `embedUnits`                   | `consolidation` | one consolidator similarity probe                                                                                                                                       |
 
 Embedding spend is counted in **operations**, not billable tokens: with
 automated embedding the embed runs server-side inside mongot, and MongoDB
@@ -49,11 +49,11 @@ on. Convert at read time with this table — replace the illustrative rates
 with the numbers from your own price sheet, then regenerate the table when
 either model changes.
 
-| Counter | Rate source | Illustrative rate | Dollars per unit |
-| --- | --- | --- | --- |
-| `inputTokens` | price sheet for your `MEMONGO_ENRICHMENT_MODEL` | $3.00 / 1M input tokens | `inputTokens × 3.00 / 1_000_000` |
-| `outputTokens` | price sheet for your `MEMONGO_ENRICHMENT_MODEL` | $15.00 / 1M output tokens | `outputTokens × 15.00 / 1_000_000` |
-| `embedUnits` | price sheet for the autoEmbed model (`voyage-4-large`, the single source of truth in `packages/memory-engine/src/mongodb-schema-search-definitions.ts`) | $0.06 / 1M embeddings | `embedUnits × 0.06 / 1_000_000` |
+| Counter        | Rate source                                                                                                                                             | Illustrative rate         | Dollars per unit                   |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- | ---------------------------------- |
+| `inputTokens`  | price sheet for your `MEMONGO_ENRICHMENT_MODEL`                                                                                                         | $3.00 / 1M input tokens   | `inputTokens × 3.00 / 1_000_000`   |
+| `outputTokens` | price sheet for your `MEMONGO_ENRICHMENT_MODEL`                                                                                                         | $15.00 / 1M output tokens | `outputTokens × 15.00 / 1_000_000` |
+| `embedUnits`   | price sheet for the autoEmbed model (`voyage-4-large`, the single source of truth in `packages/memory-engine/src/mongodb-schema-search-definitions.ts`) | $0.06 / 1M embeddings     | `embedUnits × 0.06 / 1_000_000`    |
 
 Illustrative figures are round numbers chosen to show the arithmetic, not
 quoted prices; look up the current rates before billing anything. The

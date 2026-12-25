@@ -289,31 +289,31 @@ describe("searchV2 lane gate on the request's index snapshot (M2 decision 8)", (
 			reason: "index-unavailable",
 		},
 		{ name: "deleted", patch: null, reason: "index-unavailable" },
-	] as const)("$name: the structured lane fails typed and never runs, the episodic sibling stands", async ({
-		patch,
-		reason,
-	}) => {
-		plan(["structured", "episodic"])
-		const { source, indexes } = harness()
-		setStatus(indexes, STRUCTURED_TEXT, patch)
+	] as const)(
+		"$name: the structured lane fails typed and never runs, the episodic sibling stands",
+		async ({ patch, reason }) => {
+			plan(["structured", "episodic"])
+			const { source, indexes } = harness()
+			setStatus(indexes, STRUCTURED_TEXT, patch)
 
-		const result = await request(source, ["structured", "episodic"])
+			const result = await request(source, ["structured", "episodic"])
 
-		expect(rowsFor(result.metadata.laneOutcomes, "structured")).toEqual([
-			{
-				lane: "structured",
-				stage: "index-health",
-				outcome: "failed",
-				reason,
-			},
-		])
-		expect(searchStructuredMemory).not.toHaveBeenCalled()
-		expect(searchEpisodes).toHaveBeenCalledTimes(1)
-		expect(rowsFor(result.metadata.laneOutcomes, "episodic")).toContainEqual(
-			expect.objectContaining({ stage: "lane", outcome: "ok-empty" }),
-		)
-		expect(result.metadata.outcomeStatus).toBe("partial")
-	})
+			expect(rowsFor(result.metadata.laneOutcomes, "structured")).toEqual([
+				{
+					lane: "structured",
+					stage: "index-health",
+					outcome: "failed",
+					reason,
+				},
+			])
+			expect(searchStructuredMemory).not.toHaveBeenCalled()
+			expect(searchEpisodes).toHaveBeenCalledTimes(1)
+			expect(rowsFor(result.metadata.laneOutcomes, "episodic")).toContainEqual(
+				expect.objectContaining({ stage: "lane", outcome: "ok-empty" }),
+			)
+			expect(result.metadata.outcomeStatus).toBe("partial")
+		},
+	)
 
 	it("a request whose only lane is unhealthy is failed, never an empty success", async () => {
 		plan(["structured"])

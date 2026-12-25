@@ -1119,52 +1119,50 @@ describe("createApp", () => {
 			body: { events: [{ role: "user", body: "remember this" }] },
 			bridge: bridgeMocks.memongoBridgeWriteConversationEventsBatch,
 		},
-	])("maps an erasure gate conflict from $path to a redacted 409", async ({
-		path,
-		body,
-		bridge,
-	}) => {
-		const conflict = new Error(
-			"erasure gate conflict at mongodb://writer:super-secret@localhost",
-		)
-		conflict.name = "ErasureGateConflictError"
-		bridge.mockRejectedValueOnce(conflict)
+	])(
+		"maps an erasure gate conflict from $path to a redacted 409",
+		async ({ path, body, bridge }) => {
+			const conflict = new Error(
+				"erasure gate conflict at mongodb://writer:super-secret@localhost",
+			)
+			conflict.name = "ErasureGateConflictError"
+			bridge.mockRejectedValueOnce(conflict)
 
-		const res = await createApp().request(path, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify(body),
-		})
+			const res = await createApp().request(path, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(body),
+			})
 
-		expect(res.status).toBe(409)
-		const payload = (await res.json()) as {
-			error: { code: string; message: string }
-		}
-		expect(payload.error.code).toBe("ERASURE_GATE_CONFLICT")
-		expect(payload.error.message).toBe("write conflicts with active erasure")
-		expect(payload.error.message).not.toContain("super-secret")
-	})
+			expect(res.status).toBe(409)
+			const payload = (await res.json()) as {
+				error: { code: string; message: string }
+			}
+			expect(payload.error.code).toBe("ERASURE_GATE_CONFLICT")
+			expect(payload.error.message).toBe("write conflicts with active erasure")
+			expect(payload.error.message).not.toContain("super-secret")
+		},
+	)
 
-	it.each([
-		"timestamp",
-		"validAt",
-		"invalidAt",
-	])("rejects an invalid write-event %s", async (field) => {
-		const res = await createApp().request("/v1/write-event", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				role: "assistant",
-				body: "invalid dated memory",
-				[field]: "not-a-date",
-			}),
-		})
+	it.each(["timestamp", "validAt", "invalidAt"])(
+		"rejects an invalid write-event %s",
+		async (field) => {
+			const res = await createApp().request("/v1/write-event", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					role: "assistant",
+					body: "invalid dated memory",
+					[field]: "not-a-date",
+				}),
+			})
 
-		expect(res.status).toBe(400)
-		expect(
-			bridgeMocks.memongoBridgeWriteConversationEvent,
-		).not.toHaveBeenCalled()
-	})
+			expect(res.status).toBe(400)
+			expect(
+				bridgeMocks.memongoBridgeWriteConversationEvent,
+			).not.toHaveBeenCalled()
+		},
+	)
 
 	it("rejects a write-event validity window that does not advance", async () => {
 		const res = await createApp().request("/v1/write-event", {

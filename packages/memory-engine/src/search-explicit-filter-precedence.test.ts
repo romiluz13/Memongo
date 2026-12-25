@@ -71,44 +71,43 @@ it.each([
 		expected: { tags: ["owned"] },
 	},
 	{ query: "file notes", scope: { source: "" }, expected: undefined },
-])("caller KB scope $scope with '$query' resolves to $expected", async ({
-	query,
-	scope,
-	expected,
-}) => {
-	await searchV2({} as Db, "test_", query, "agent-1", {
-		availablePaths: new Set(["kb"]),
-		searchOptions: {
-			referenceScope: scope as MemoryReferenceScope,
-			capabilities: HEALTHY_TEST_CAPABILITIES,
-		},
-	})
-	expect(searchKB).toHaveBeenCalledOnce()
-	const options = vi.mocked(searchKB).mock.calls[0][3]
-	expect(options.filter).toEqual(expected)
-	expect(options.scopeRef).toBe("agent:agent-1")
-})
+])(
+	"caller KB scope $scope with '$query' resolves to $expected",
+	async ({ query, scope, expected }) => {
+		await searchV2({} as Db, "test_", query, "agent-1", {
+			availablePaths: new Set(["kb"]),
+			searchOptions: {
+				referenceScope: scope as MemoryReferenceScope,
+				capabilities: HEALTHY_TEST_CAPABILITIES,
+			},
+		})
+		expect(searchKB).toHaveBeenCalledOnce()
+		const options = vi.mocked(searchKB).mock.calls[0][3]
+		expect(options.filter).toEqual(expected)
+		expect(options.scopeRef).toBe("agent:agent-1")
+	},
+)
 it.each([
 	{ scope: { type: "fact" }, expected: "fact" },
 	{ scope: {}, expected: undefined },
 	{ scope: { type: "" }, expected: undefined },
-])("structured caller scope $scope is the only type restriction", async ({
-	scope,
-	expected,
-}) => {
-	await searchV2({} as Db, "test_", "preference notes", "agent-1", {
-		availablePaths: new Set(["structured"]),
-		searchOptions: {
-			structuredScope: scope as MemoryStructuredScope,
-			capabilities: HEALTHY_TEST_CAPABILITIES,
-		},
-	})
-	expect(searchStructuredMemory).toHaveBeenCalledOnce()
-	const filter = vi.mocked(searchStructuredMemory).mock.calls[0][3].filter
-	expect(filter?.type).toBe(expected)
-	expect(filter).toMatchObject({
-		agentId: "agent-1",
-		scope: "agent",
-		scopeRef: "agent:agent-1",
-	})
-})
+])(
+	"structured caller scope $scope is the only type restriction",
+	async ({ scope, expected }) => {
+		await searchV2({} as Db, "test_", "preference notes", "agent-1", {
+			availablePaths: new Set(["structured"]),
+			searchOptions: {
+				structuredScope: scope as MemoryStructuredScope,
+				capabilities: HEALTHY_TEST_CAPABILITIES,
+			},
+		})
+		expect(searchStructuredMemory).toHaveBeenCalledOnce()
+		const filter = vi.mocked(searchStructuredMemory).mock.calls[0][3].filter
+		expect(filter?.type).toBe(expected)
+		expect(filter).toMatchObject({
+			agentId: "agent-1",
+			scope: "agent",
+			scopeRef: "agent:agent-1",
+		})
+	},
+)

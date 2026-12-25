@@ -190,52 +190,52 @@ it("coverage failure leaves the earlier episode and markers durable", async () =
 		(await readErasureGate({ db, prefix, agentId: e.agentId }))?.serial,
 	).toBe(4)
 })
-it.each([
-	false,
-	true,
-])("known-aborted coverage retry erasure=%s", async (erasedReplay) => {
-	const e = await entry(),
-		start = client.startSession.bind(client)
-	let explicit = 0,
-		attempts = 0,
-		erased: Awaited<ReturnType<typeof erase>> | undefined
-	vi.spyOn(client, "startSession").mockImplementation((...args) => {
-		const session = start(...args)
-		if (session.explicit && ++explicit === 5) {
-			const commit = session.commitTransaction.bind(session)
-			vi.spyOn(session, "commitTransaction").mockImplementation(
-				async (...args) => {
-					if (++attempts === 1) {
-						await session.abortTransaction()
-						if (erasedReplay) erased = await erase(e.agentId)
-						throw new MongoServerError({
-							message: "E127b retry",
-							code: 112,
-							errorLabels: ["TransientTransactionError"],
-						})
-					}
-					return commit(...args)
-				},
+it.each([false, true])(
+	"known-aborted coverage retry erasure=%s",
+	async (erasedReplay) => {
+		const e = await entry(),
+			start = client.startSession.bind(client)
+		let explicit = 0,
+			attempts = 0,
+			erased: Awaited<ReturnType<typeof erase>> | undefined
+		vi.spyOn(client, "startSession").mockImplementation((...args) => {
+			const session = start(...args)
+			if (session.explicit && ++explicit === 5) {
+				const commit = session.commitTransaction.bind(session)
+				vi.spyOn(session, "commitTransaction").mockImplementation(
+					async (...args) => {
+						if (++attempts === 1) {
+							await session.abortTransaction()
+							if (erasedReplay) erased = await erase(e.agentId)
+							throw new MongoServerError({
+								message: "E127b retry",
+								code: 112,
+								errorLabels: ["TransientTransactionError"],
+							})
+						}
+						return commit(...args)
+					},
+				)
+			}
+			return session
+		})
+		await e.run()
+		if (erasedReplay) {
+			expect(erased).toBeDefined()
+			expect(attempts).toBe(1)
+			expect(await coverage(e.agentId)).toBeNull()
+			expect(await readErasureGate({ db, prefix, agentId: e.agentId })).toEqual(
+				erased,
 			)
+		} else {
+			expect(attempts).toBe(2)
+			expect((await coverage(e.agentId))?.lanes.episodic.count).toBe(1)
+			expect(
+				(await readErasureGate({ db, prefix, agentId: e.agentId }))?.serial,
+			).toBe(5)
 		}
-		return session
-	})
-	await e.run()
-	if (erasedReplay) {
-		expect(erased).toBeDefined()
-		expect(attempts).toBe(1)
-		expect(await coverage(e.agentId)).toBeNull()
-		expect(await readErasureGate({ db, prefix, agentId: e.agentId })).toEqual(
-			erased,
-		)
-	} else {
-		expect(attempts).toBe(2)
-		expect((await coverage(e.agentId))?.lanes.episodic.count).toBe(1)
-		expect(
-			(await readErasureGate({ db, prefix, agentId: e.agentId }))?.serial,
-		).toBe(5)
-	}
-})
+	},
+)
 it("legacy queue does not create an erasure gate", async () => {
 	const e = await entry(false)
 	await e.run()

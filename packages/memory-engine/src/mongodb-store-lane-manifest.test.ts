@@ -179,30 +179,31 @@ describe("boot verifies the store-lane mappings", () => {
 		expect(writeCalls(calls)).toEqual([])
 	})
 
-	it.each(
-		Object.keys(PRE_T7),
-	)("updates %s in place when the cluster still serves its pre-T7 mapping", async (name) => {
-		const { calls, indexes, run } = boot({
-			indexes: serving((candidate) =>
-				candidate.name === name
-					? PRE_T7[name](candidate.definition)
-					: undefined,
-			),
-		})
-		await expect(run()).resolves.toBeDefined()
-		const target = entry(name)
-		expect(writeCalls(calls)).toEqual([
-			{
-				op: "updateSearchIndex",
-				collection: target.collectionName,
-				name,
-			},
-		])
-		const repaired = (indexes[target.collectionName] ?? []).find(
-			(index) => index.name === name,
-		)
-		expect(repaired?.latestDefinition).toEqual(target.definition)
-	})
+	it.each(Object.keys(PRE_T7))(
+		"updates %s in place when the cluster still serves its pre-T7 mapping",
+		async (name) => {
+			const { calls, indexes, run } = boot({
+				indexes: serving((candidate) =>
+					candidate.name === name
+						? PRE_T7[name](candidate.definition)
+						: undefined,
+				),
+			})
+			await expect(run()).resolves.toBeDefined()
+			const target = entry(name)
+			expect(writeCalls(calls)).toEqual([
+				{
+					op: "updateSearchIndex",
+					collection: target.collectionName,
+					name,
+				},
+			])
+			const repaired = (indexes[target.collectionName] ?? []).find(
+				(index) => index.name === name,
+			)
+			expect(repaired?.latestDefinition).toEqual(target.definition)
+		},
+	)
 
 	it("repairs all three together and never drops", async () => {
 		const { calls, run } = boot({

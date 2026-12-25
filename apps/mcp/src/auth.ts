@@ -90,8 +90,7 @@ export function isMcpAuthActive(config: McpAuthConfig): boolean {
 }
 
 export type BearerAuthResult =
-	| { ok: true; scope: "standard" | "admin" }
-	| { ok: false; presented: boolean }
+	{ ok: true; scope: "standard" | "admin" } | { ok: false; presented: boolean }
 
 /**
  * Authenticate one request's Authorization header against the configured

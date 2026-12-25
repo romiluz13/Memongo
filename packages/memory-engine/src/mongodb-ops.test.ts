@@ -291,44 +291,47 @@ describe("mongodb-ops", () => {
 			"relations",
 			"structured-promotion",
 			"procedures",
-		] as const)("reads the extraction jobs for the %s lane", async (projectionType) => {
-			const eventsCol = createMockCollection()
-			const jobsCol = createMockCollection({
-				aggregate: vi.fn().mockReturnValue({
-					toArray: vi.fn().mockResolvedValue([]),
-				}),
-			})
-			const db = createMockDb({
-				[`${PREFIX}events`]: eventsCol,
-				[`${PREFIX}memory_jobs`]: jobsCol,
-			})
+		] as const)(
+			"reads the extraction jobs for the %s lane",
+			async (projectionType) => {
+				const eventsCol = createMockCollection()
+				const jobsCol = createMockCollection({
+					aggregate: vi.fn().mockReturnValue({
+						toArray: vi.fn().mockResolvedValue([]),
+					}),
+				})
+				const db = createMockDb({
+					[`${PREFIX}events`]: eventsCol,
+					[`${PREFIX}memory_jobs`]: jobsCol,
+				})
 
-			const lag = await getProjectionLag({
-				db,
-				prefix: PREFIX,
-				agentId: "agent-1",
-				projectionType,
-			})
+				const lag = await getProjectionLag({
+					db,
+					prefix: PREFIX,
+					agentId: "agent-1",
+					projectionType,
+				})
 
-			expect(lag).toBeNull()
-			expect(eventsCol.findOne).toHaveBeenCalledWith(
-				expect.objectContaining({
-					agentId: "agent-1",
-					extractionJobPendingAt: { $type: "date" },
-				}),
-				expect.objectContaining({ sort: { extractionJobPendingAt: 1 } }),
-			)
-			expect(jobsCol.findOne).toHaveBeenCalledWith(
-				{
-					agentId: "agent-1",
-					jobType: "extraction",
-					status: { $in: ["pending", "running", "failed"] },
-					deadLetterAt: { $exists: false },
-					stagedAt: { $exists: false },
-				},
-				expect.objectContaining({ sort: { createdAt: 1 } }),
-			)
-		})
+				expect(lag).toBeNull()
+				expect(eventsCol.findOne).toHaveBeenCalledWith(
+					expect.objectContaining({
+						agentId: "agent-1",
+						extractionJobPendingAt: { $type: "date" },
+					}),
+					expect.objectContaining({ sort: { extractionJobPendingAt: 1 } }),
+				)
+				expect(jobsCol.findOne).toHaveBeenCalledWith(
+					{
+						agentId: "agent-1",
+						jobType: "extraction",
+						status: { $in: ["pending", "running", "failed"] },
+						deadLetterAt: { $exists: false },
+						stagedAt: { $exists: false },
+					},
+					expect.objectContaining({ sort: { createdAt: 1 } }),
+				)
+			},
+		)
 
 		it("uses the dreamer pending marker for the episodes lane", async () => {
 			const eventsCol = createMockCollection({

@@ -167,50 +167,54 @@ it("rejects foreign outcome token before DB", async () => {
 	).rejects.toMatchObject({ code: "ERASURE_GATE_CONFLICT" })
 	expect(reads).not.toHaveBeenCalled()
 })
-it.each([
-	true,
-	false,
-])("rejects old admission for success=%s over recreated identity", async (success) => {
-	const handle = await seed(),
-		token = await captureAdmissionToken({ db, prefix, agentId: handle.agentId })
-	await erase(handle.agentId)
-	await seed(handle.agentId)
-	const before = await rows(handle.agentId),
-		gate = await readErasureGate({ db, prefix, agentId: handle.agentId })
-	await expect(leaf(handle, token, success)).rejects.toMatchObject({
-		code: "ERASURE_GATE_CONFLICT",
-	})
-	expect(await rows(handle.agentId)).toEqual(before)
-	expect(
-		await readErasureGate({ db, prefix, agentId: handle.agentId }),
-	).toEqual(gate)
-})
-it.each([
-	true,
-	false,
-])("commits fresh outcome success=%s without advancing revision", async (success) => {
-	const handle = await seed(),
-		gate = await readErasureGate({ db, prefix, agentId: handle.agentId }),
-		before = await rows(handle.agentId)
-	expect(before.query_cache).toHaveLength(1)
-	const result = await report(handle, success),
-		actual = await rows(handle.agentId)
-	expect(result?.handle).toMatchObject({ revision: 1, state: "active" })
-	expect(actual.query_cache).toEqual([])
-	expect(actual.memory_mutations).toHaveLength(
-		before.memory_mutations.length + 1,
-	)
-	expect(actual.procedure_revisions).toEqual([])
-	expect(actual.procedures[0]).toMatchObject({
-		revision: 1,
-		...(success
-			? { successCount: 1, failCount: 0 }
-			: { successCount: 0, failCount: 1 }),
-	})
-	expect(
-		(await readErasureGate({ db, prefix, agentId: handle.agentId }))?.serial,
-	).toBe((gate?.serial ?? 0) + 1)
-})
+it.each([true, false])(
+	"rejects old admission for success=%s over recreated identity",
+	async (success) => {
+		const handle = await seed(),
+			token = await captureAdmissionToken({
+				db,
+				prefix,
+				agentId: handle.agentId,
+			})
+		await erase(handle.agentId)
+		await seed(handle.agentId)
+		const before = await rows(handle.agentId),
+			gate = await readErasureGate({ db, prefix, agentId: handle.agentId })
+		await expect(leaf(handle, token, success)).rejects.toMatchObject({
+			code: "ERASURE_GATE_CONFLICT",
+		})
+		expect(await rows(handle.agentId)).toEqual(before)
+		expect(
+			await readErasureGate({ db, prefix, agentId: handle.agentId }),
+		).toEqual(gate)
+	},
+)
+it.each([true, false])(
+	"commits fresh outcome success=%s without advancing revision",
+	async (success) => {
+		const handle = await seed(),
+			gate = await readErasureGate({ db, prefix, agentId: handle.agentId }),
+			before = await rows(handle.agentId)
+		expect(before.query_cache).toHaveLength(1)
+		const result = await report(handle, success),
+			actual = await rows(handle.agentId)
+		expect(result?.handle).toMatchObject({ revision: 1, state: "active" })
+		expect(actual.query_cache).toEqual([])
+		expect(actual.memory_mutations).toHaveLength(
+			before.memory_mutations.length + 1,
+		)
+		expect(actual.procedure_revisions).toEqual([])
+		expect(actual.procedures[0]).toMatchObject({
+			revision: 1,
+			...(success
+				? { successCount: 1, failCount: 0 }
+				: { successCount: 0, failCount: 1 }),
+		})
+		expect(
+			(await readErasureGate({ db, prefix, agentId: handle.agentId }))?.serial,
+		).toBe((gate?.serial ?? 0) + 1)
+	},
+)
 it("rolls back outcome on cache failure", async () => {
 	const handle = await seed(),
 		before = await rows(handle.agentId),

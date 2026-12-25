@@ -251,51 +251,55 @@ it.each(kinds)("fresh managed %s writes admitted diagnostics", async (kind) => {
 	)
 	expect(gate?.serial).toBe(kind === "bundle" ? 5 : 1)
 })
-it.each(
-	kinds,
-)("managed %s keeps pre-read token when read straddles erasure", async (kind) => {
-	const { agentId } = await seed(),
-		barrier = pauseRead(agentId)
-	const result = await managed(kind, agentId)
-	expect(result).toBeDefined()
-	expect(barrier.wasPaused()).toBe(true)
-	const gate = await readErasureGate({ db, prefix, agentId })
-	await flush(agentId)
-	expect(await rows(agentId)).toEqual({ telemetry: [], projection: [] })
-	expect(await readErasureGate({ db, prefix, agentId })).toEqual(gate)
-})
+it.each(kinds)(
+	"managed %s keeps pre-read token when read straddles erasure",
+	async (kind) => {
+		const { agentId } = await seed(),
+			barrier = pauseRead(agentId)
+		const result = await managed(kind, agentId)
+		expect(result).toBeDefined()
+		expect(barrier.wasPaused()).toBe(true)
+		const gate = await readErasureGate({ db, prefix, agentId })
+		await flush(agentId)
+		expect(await rows(agentId)).toEqual({ telemetry: [], projection: [] })
+		expect(await readErasureGate({ db, prefix, agentId })).toEqual(gate)
+	},
+)
 it.each(
 	kinds.flatMap((kind) =>
 		["owner", "kind"].map((which) => [kind, which] as const),
 	),
-)("wrong %s admission %s rejects before reads even sampling disabled", async (kind, which) => {
-	vi.stubEnv("MEMONGO_TELEMETRY_ENABLED", "false")
-	const { agentId } = await seed(),
-		token = await captureAdmissionToken({ db, prefix, agentId }),
-		read = vi.spyOn(db, "collection")
-	const bad =
-		which === "owner"
-			? { ...token, agentId: "foreign" }
-			: { ...token, kind: "erasure", runId: "fixture" }
-	await expect(invoke(kind, agentId, bad)).rejects.toMatchObject({
-		code: "ERASURE_GATE_CONFLICT",
-	})
-	expect(read).not.toHaveBeenCalled()
-})
-it.each([
-	"slate",
-	"discovery",
-] as const)("old %s failure telemetry retains original read epoch", async (kind) => {
-	const { agentId } = await seed(),
-		admission = await captureAdmissionToken({ db, prefix, agentId }),
-		barrier = pauseRead(agentId, true)
-	await expect(invoke(kind, agentId, admission)).rejects.toBe(barrier.error)
-	expect(barrier.wasPaused()).toBe(true)
-	const gate = await readErasureGate({ db, prefix, agentId })
-	await flush(agentId)
-	expect(await rows(agentId)).toEqual({ telemetry: [], projection: [] })
-	expect(await readErasureGate({ db, prefix, agentId })).toEqual(gate)
-})
+)(
+	"wrong %s admission %s rejects before reads even sampling disabled",
+	async (kind, which) => {
+		vi.stubEnv("MEMONGO_TELEMETRY_ENABLED", "false")
+		const { agentId } = await seed(),
+			token = await captureAdmissionToken({ db, prefix, agentId }),
+			read = vi.spyOn(db, "collection")
+		const bad =
+			which === "owner"
+				? { ...token, agentId: "foreign" }
+				: { ...token, kind: "erasure", runId: "fixture" }
+		await expect(invoke(kind, agentId, bad)).rejects.toMatchObject({
+			code: "ERASURE_GATE_CONFLICT",
+		})
+		expect(read).not.toHaveBeenCalled()
+	},
+)
+it.each(["slate", "discovery"] as const)(
+	"old %s failure telemetry retains original read epoch",
+	async (kind) => {
+		const { agentId } = await seed(),
+			admission = await captureAdmissionToken({ db, prefix, agentId }),
+			barrier = pauseRead(agentId, true)
+		await expect(invoke(kind, agentId, admission)).rejects.toBe(barrier.error)
+		expect(barrier.wasPaused()).toBe(true)
+		const gate = await readErasureGate({ db, prefix, agentId })
+		await flush(agentId)
+		expect(await rows(agentId)).toEqual({ telemetry: [], projection: [] })
+		expect(await readErasureGate({ db, prefix, agentId })).toEqual(gate)
+	},
+)
 it("profile source failure after erase keeps original error and emits no stale row", async () => {
 	const { agentId } = await seed(),
 		admission = await captureAdmissionToken({ db, prefix, agentId }),
@@ -337,46 +341,46 @@ it("projection run failure rolls back run and serial while preserving result", a
 	expect(await rows(agentId)).toEqual({ telemetry: [], projection: [] })
 	expect(await readErasureGate({ db, prefix, agentId })).toEqual(gate)
 })
-it.each([
-	false,
-	true,
-])("projection transaction replay keeps original admission erased=%s", async (erased) => {
-	const { agentId } = await seed(),
-		admission = await captureAdmissionToken({ db, prefix, agentId }),
-		start = client.startSession.bind(client)
-	let attempts = 0
-	vi.spyOn(client, "startSession").mockImplementation((...args) => {
-		const session = start(...args)
-		if (session.explicit) {
-			const commit = session.commitTransaction.bind(session)
-			vi.spyOn(session, "commitTransaction").mockImplementation(
-				async (...commitArgs) => {
-					if (++attempts === 1) {
-						await session.abortTransaction()
-						if (erased) await erase(agentId)
-						throw new MongoServerError({
-							message: "E123 replay",
-							code: 112,
-							errorLabels: ["TransientTransactionError"],
-						})
-					}
-					return commit(...commitArgs)
-				},
-			)
+it.each([false, true])(
+	"projection transaction replay keeps original admission erased=%s",
+	async (erased) => {
+		const { agentId } = await seed(),
+			admission = await captureAdmissionToken({ db, prefix, agentId }),
+			start = client.startSession.bind(client)
+		let attempts = 0
+		vi.spyOn(client, "startSession").mockImplementation((...args) => {
+			const session = start(...args)
+			if (session.explicit) {
+				const commit = session.commitTransaction.bind(session)
+				vi.spyOn(session, "commitTransaction").mockImplementation(
+					async (...commitArgs) => {
+						if (++attempts === 1) {
+							await session.abortTransaction()
+							if (erased) await erase(agentId)
+							throw new MongoServerError({
+								message: "E123 replay",
+								code: 112,
+								errorLabels: ["TransientTransactionError"],
+							})
+						}
+						return commit(...commitArgs)
+					},
+				)
+			}
+			return session
+		})
+		expect(await invoke("discovery", agentId, admission)).toBeDefined()
+		await flush(agentId)
+		const actual = await rows(agentId),
+			gate = await readErasureGate({ db, prefix, agentId })
+		if (erased) {
+			expect(actual).toEqual({ telemetry: [], projection: [] })
+			expect(gate?.epoch).toBe(admission.epoch + 1)
+		} else {
+			expect(actual.projection).toHaveLength(1)
+			expect(actual.telemetry).toHaveLength(0)
+			expect(gate?.serial).toBe(1)
+			expect(attempts).toBe(2)
 		}
-		return session
-	})
-	expect(await invoke("discovery", agentId, admission)).toBeDefined()
-	await flush(agentId)
-	const actual = await rows(agentId),
-		gate = await readErasureGate({ db, prefix, agentId })
-	if (erased) {
-		expect(actual).toEqual({ telemetry: [], projection: [] })
-		expect(gate?.epoch).toBe(admission.epoch + 1)
-	} else {
-		expect(actual.projection).toHaveLength(1)
-		expect(actual.telemetry).toHaveLength(0)
-		expect(gate?.serial).toBe(1)
-		expect(attempts).toBe(2)
-	}
-})
+	},
+)

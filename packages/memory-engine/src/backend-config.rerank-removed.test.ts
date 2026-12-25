@@ -47,20 +47,17 @@ describe("explicitly enabling rerank is rerank-unsupported at boot", () => {
 		expect(err.message).toContain("memory.mongodb.reranking.enabled")
 	})
 
-	it.each([
-		"true",
-		"1",
-		"yes",
-		"on",
-		"enabled",
-	])("rejects MEMONGO_RERANKING_ENABLED=%s", (value) => {
-		const err = failureOf(() =>
-			resolveWith(undefined, { MEMONGO_RERANKING_ENABLED: value }),
-		)
-		expect(err.code).toBe("rerank-unsupported")
-		expect(err.setting).toBe("MEMONGO_RERANKING_ENABLED")
-		expect(err.message).toContain("MEMONGO_RERANKING_ENABLED")
-	})
+	it.each(["true", "1", "yes", "on", "enabled"])(
+		"rejects MEMONGO_RERANKING_ENABLED=%s",
+		(value) => {
+			const err = failureOf(() =>
+				resolveWith(undefined, { MEMONGO_RERANKING_ENABLED: value }),
+			)
+			expect(err.code).toBe("rerank-unsupported")
+			expect(err.setting).toBe("MEMONGO_RERANKING_ENABLED")
+			expect(err.message).toContain("MEMONGO_RERANKING_ENABLED")
+		},
+	)
 
 	it("rejects an enabling config even when the env says false", () => {
 		const err = failureOf(() =>
@@ -88,12 +85,15 @@ describe("rerank off is the only accepted state", () => {
 		["reranking.enabled false", { enabled: false }, {}],
 		["env false", undefined, { MEMONGO_RERANKING_ENABLED: "false" }],
 		["env 0", undefined, { MEMONGO_RERANKING_ENABLED: "0" }],
-	] as const)("boots with %s and resolves no HTTP rerank settings", (_label, reranking, env) => {
-		const resolved = resolveWith(reranking, { ...env })
-		expect(resolved.mongodb?.reranking).toEqual({
-			temporalProximityBoost: 0.1,
-		})
-	})
+	] as const)(
+		"boots with %s and resolves no HTTP rerank settings",
+		(_label, reranking, env) => {
+			const resolved = resolveWith(reranking, { ...env })
+			expect(resolved.mongodb?.reranking).toEqual({
+				temporalProximityBoost: 0.1,
+			})
+		},
+	)
 
 	it("keeps reranking.temporalProximityBoost, including its 0 off-switch", () => {
 		expect(

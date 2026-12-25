@@ -282,18 +282,17 @@ describe("findExactProcedureMatches on $search equals", () => {
 		})
 	})
 
-	it.each([
-		undefined,
-		"1250",
-		"not-a-number",
-	])("applies the existing processing limit for setting %s", async (setting) => {
-		vi.stubEnv("MEMONGO_SEARCH_MAX_TIME_MS", setting)
-		const stage = fake([])
-		await findExactProcedureMatches(stage.collection, "deploy", lane)
-		expect(stage.options).toEqual([
-			{ maxTimeMS: setting === "1250" ? 1250 : 10000 },
-		])
-	})
+	it.each([undefined, "1250", "not-a-number"])(
+		"applies the existing processing limit for setting %s",
+		async (setting) => {
+			vi.stubEnv("MEMONGO_SEARCH_MAX_TIME_MS", setting)
+			const stage = fake([])
+			await findExactProcedureMatches(stage.collection, "deploy", lane)
+			expect(stage.options).toEqual([
+				{ maxTimeMS: setting === "1250" ? 1250 : 10000 },
+			])
+		},
+	)
 
 	it("keeps empty queries free of database calls and reports them", async () => {
 		const stage = fake([])

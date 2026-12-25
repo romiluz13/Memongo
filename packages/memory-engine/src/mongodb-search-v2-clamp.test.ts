@@ -115,16 +115,15 @@ describe("searchV2 top-level query clamp (F206)", () => {
 		).toHaveLength(1)
 	})
 
-	it.each([
-		"hello",
-		head,
-		clampSearchQuery(full),
-	])("does not emit another clamp event for an already bounded query", async (query) => {
-		denyAdmission()
-		await searchV2(fakeDb, "t_", query, "agent-a", context)
-		expect(clampEvents()).toHaveLength(0)
-		expect(vi.mocked(planRetrieval).mock.lastCall?.[0]).toBe(query)
-	})
+	it.each(["hello", head, clampSearchQuery(full)])(
+		"does not emit another clamp event for an already bounded query",
+		async (query) => {
+			denyAdmission()
+			await searchV2(fakeDb, "t_", query, "agent-a", context)
+			expect(clampEvents()).toHaveLength(0)
+			expect(vi.mocked(planRetrieval).mock.lastCall?.[0]).toBe(query)
+		},
+	)
 
 	it("applies the existing ceiling at 2001 code units without adding trimming", async () => {
 		const query = " " + "a".repeat(MAX_SEARCH_QUERY_LENGTH)

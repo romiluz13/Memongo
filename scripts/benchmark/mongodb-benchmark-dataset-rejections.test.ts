@@ -193,20 +193,23 @@ describe("rejection totals reach receipts and completeness", () => {
 			}),
 			{ rejectedTurns: 1, rejectedConversations: 0 },
 		],
-	])("maps %s into the ingest and import receipts", async (_label, broken, counts) => {
-		const datasetPath = await file("lme.json", JSON.stringify([kept, broken]))
-		const receipt = await ingestBenchmarkDataset({
-			datasetPath,
-			writeTurn: async () => {},
-		})
-		expect(receipt).toMatchObject({ failedLines: 0, ...counts })
-		expect(describeIngestFailures(receipt).length).toBeGreaterThan(0)
-		const imported = await importConversationDataset({
-			datasetPath,
-			writeTurn: async () => {},
-		})
-		expect(imported).toMatchObject({ ...counts, rejections: [] })
-	})
+	])(
+		"maps %s into the ingest and import receipts",
+		async (_label, broken, counts) => {
+			const datasetPath = await file("lme.json", JSON.stringify([kept, broken]))
+			const receipt = await ingestBenchmarkDataset({
+				datasetPath,
+				writeTurn: async () => {},
+			})
+			expect(receipt).toMatchObject({ failedLines: 0, ...counts })
+			expect(describeIngestFailures(receipt).length).toBeGreaterThan(0)
+			const imported = await importConversationDataset({
+				datasetPath,
+				writeTurn: async () => {},
+			})
+			expect(imported).toMatchObject({ ...counts, rejections: [] })
+		},
+	)
 
 	it("keeps informational skips out of the completeness counters", async () => {
 		const receipt = await ingestBenchmarkDataset({

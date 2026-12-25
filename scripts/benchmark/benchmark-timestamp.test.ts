@@ -70,13 +70,16 @@ describe("pinned LoCoMo grammar with literal twelve-hour labels", () => {
 		["1:56 pm on 8 May, 2023", "2023-05-08T13:56:00.000Z"],
 		["12:05 am on 8 May, 2023", "2023-05-08T00:05:00.000Z"],
 		["12:05 pm on 8 May, 2023", "2023-05-08T12:05:00.000Z"],
-	])("maps %s without silently correcting the published label", (raw, expected) => {
-		const result = parseBenchmarkTimestamp("locomo", raw)
-		expect(result.ok && result.instant.toISOString()).toBe(expected)
-		expect(result.ok && result.literalMidnightLabel).toBe(
-			raw.includes("12:05 am"),
-		)
-	})
+	])(
+		"maps %s without silently correcting the published label",
+		(raw, expected) => {
+			const result = parseBenchmarkTimestamp("locomo", raw)
+			expect(result.ok && result.instant.toISOString()).toBe(expected)
+			expect(result.ok && result.literalMidnightLabel).toBe(
+				raw.includes("12:05 am"),
+			)
+		},
+	)
 	it.each([
 		"0:01 am on 8 May, 2023",
 		"13:01 pm on 8 May, 2023",

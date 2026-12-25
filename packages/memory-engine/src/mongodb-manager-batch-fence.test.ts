@@ -385,28 +385,31 @@ describe("MongoDBManagerWriteOps fenced batch", () => {
 			{ value: "2026-09-08T12:00:00.000Z" },
 		],
 		["RegExp", { value: /alpha/i }, { value: /beta/i }],
-	])("preserves BSON-distinct %s metadata for local followers", async (_label, leaderMetadata, followerMetadata) => {
-		const leader = {
-			role: "user" as const,
-			body: "typed metadata",
-			scope: "agent" as const,
-			metadata: leaderMetadata,
-			idempotencyKey: "typed-metadata",
-		}
-		const follower = { ...leader, metadata: followerMetadata }
-		expect(computeIdempotencyFingerprint(leader, "agent-1")).toBe(
-			computeIdempotencyFingerprint(follower, "agent-1"),
-		)
-		const { writer } = createWriter()
+	])(
+		"preserves BSON-distinct %s metadata for local followers",
+		async (_label, leaderMetadata, followerMetadata) => {
+			const leader = {
+				role: "user" as const,
+				body: "typed metadata",
+				scope: "agent" as const,
+				metadata: leaderMetadata,
+				idempotencyKey: "typed-metadata",
+			}
+			const follower = { ...leader, metadata: followerMetadata }
+			expect(computeIdempotencyFingerprint(leader, "agent-1")).toBe(
+				computeIdempotencyFingerprint(follower, "agent-1"),
+			)
+			const { writer } = createWriter()
 
-		const receipts = await write(writer, [leader, follower])
+			const receipts = await write(writer, [leader, follower])
 
-		expect(receipts[0]).toMatchObject({ ok: true })
-		expect(receipts[1]).toMatchObject({
-			ok: false,
-			code: "IDEMPOTENCY_CONFLICT",
-		})
-	})
+			expect(receipts[0]).toMatchObject({ ok: true })
+			expect(receipts[1]).toMatchObject({
+				ok: false,
+				code: "IDEMPOTENCY_CONFLICT",
+			})
+		},
+	)
 
 	it("isolates a local follower whose metadata cannot be BSON-serialized", async () => {
 		const leader = {
@@ -656,86 +659,98 @@ describe("MongoDBManagerWriteOps fenced batch", () => {
 		label: string
 		input: Partial<WriteConversationEventInput>
 		change: (event: Document) => Document
-	}>)("keeps a $label majority-confirmation document uncertain", async ({
-		input,
-		change,
-	}) => {
-		let inserted: Document[] = []
-		const collection = createCollection({
-			insertMany: async (docs) => {
-				inserted = docs
-				return { acknowledged: true }
-			},
-		})
-		collection.find.mockImplementation(() => ({
-			toArray: vi.fn(async () => [change(inserted[0] ?? {})]),
-		}))
-		mocks.eventsCollection.mockReturnValue(collection as unknown as Collection)
-		mocks.withFencedWrite.mockImplementationOnce(
-			async ({ fn }: { fn: (session: ClientSession) => Promise<unknown> }) => {
-				await fn({} as ClientSession)
-				throw new Error("response lost after commit")
-			},
-		)
-		const { host, writer } = createWriter()
+	}>)(
+		"keeps a $label majority-confirmation document uncertain",
+		async ({ input, change }) => {
+			let inserted: Document[] = []
+			const collection = createCollection({
+				insertMany: async (docs) => {
+					inserted = docs
+					return { acknowledged: true }
+				},
+			})
+			collection.find.mockImplementation(() => ({
+				toArray: vi.fn(async () => [change(inserted[0] ?? {})]),
+			}))
+			mocks.eventsCollection.mockReturnValue(
+				collection as unknown as Collection,
+			)
+			mocks.withFencedWrite.mockImplementationOnce(
+				async ({
+					fn,
+				}: {
+					fn: (session: ClientSession) => Promise<unknown>
+				}) => {
+					await fn({} as ClientSession)
+					throw new Error("response lost after commit")
+				},
+			)
+			const { host, writer } = createWriter()
 
-		const receipts = await write(writer, [
-			{
-				role: "user",
-				body: "committed",
-				scope: "agent",
-				...input,
-			},
-		])
+			const receipts = await write(writer, [
+				{
+					role: "user",
+					body: "committed",
+					scope: "agent",
+					...input,
+				},
+			])
 
-		expect(receipts[0]).toEqual({
-			ok: false,
-			code: "WRITE_ERROR",
-			message:
-				"event durability unconfirmed; a keyless outcome cannot be retried safely",
-		})
-		expect(host.schedulePostWriteDerivations).not.toHaveBeenCalled()
-	})
+			expect(receipts[0]).toEqual({
+				ok: false,
+				code: "WRITE_ERROR",
+				message:
+					"event durability unconfirmed; a keyless outcome cannot be retried safely",
+			})
+			expect(host.schedulePostWriteDerivations).not.toHaveBeenCalled()
+		},
+	)
 
-	it.each([
-		"malformed",
-		"mismatched",
-	] as const)("keeps a %s majority-confirmation document uncertain", async (confirmation) => {
-		let inserted: Document[] = []
-		const collection = createCollection({
-			insertMany: async (docs) => {
-				inserted = docs
-				return { acknowledged: true }
-			},
-		})
-		collection.find.mockImplementation(() => ({
-			toArray: vi.fn(async () =>
-				confirmation === "malformed"
-					? [{ eventId: inserted[0]?.eventId }]
-					: [{ ...inserted[0], body: "different body" }],
-			),
-		}))
-		mocks.eventsCollection.mockReturnValue(collection as unknown as Collection)
-		mocks.withFencedWrite.mockImplementationOnce(
-			async ({ fn }: { fn: (session: ClientSession) => Promise<unknown> }) => {
-				await fn({} as ClientSession)
-				throw new Error("response lost after commit")
-			},
-		)
-		const { host, writer } = createWriter()
+	it.each(["malformed", "mismatched"] as const)(
+		"keeps a %s majority-confirmation document uncertain",
+		async (confirmation) => {
+			let inserted: Document[] = []
+			const collection = createCollection({
+				insertMany: async (docs) => {
+					inserted = docs
+					return { acknowledged: true }
+				},
+			})
+			collection.find.mockImplementation(() => ({
+				toArray: vi.fn(async () =>
+					confirmation === "malformed"
+						? [{ eventId: inserted[0]?.eventId }]
+						: [{ ...inserted[0], body: "different body" }],
+				),
+			}))
+			mocks.eventsCollection.mockReturnValue(
+				collection as unknown as Collection,
+			)
+			mocks.withFencedWrite.mockImplementationOnce(
+				async ({
+					fn,
+				}: {
+					fn: (session: ClientSession) => Promise<unknown>
+				}) => {
+					await fn({} as ClientSession)
+					throw new Error("response lost after commit")
+				},
+			)
+			const { host, writer } = createWriter()
 
-		const receipts = await write(writer, [
-			{ role: "user", body: "committed", scope: "agent" },
-		])
+			const receipts = await write(writer, [
+				{ role: "user", body: "committed", scope: "agent" },
+			])
 
-		expect(receipts[0]).toEqual({
-			ok: false,
-			code: "WRITE_ERROR",
-			message:
-				"event durability unconfirmed; a keyless outcome cannot be retried safely",
-		})
-		expect(host.schedulePostWriteDerivations).not.toHaveBeenCalled()
-	})
+			expect(receipts[0]).toEqual({
+				ok: false,
+				code: "WRITE_ERROR",
+				message:
+					"event durability unconfirmed; a keyless outcome cannot be retried safely",
+			})
+			expect(host.schedulePostWriteDerivations).not.toHaveBeenCalled()
+		},
+	)
 
 	it("does not claim that a keyless uncertain outcome is safely retryable", async () => {
 		const collection = createCollection()

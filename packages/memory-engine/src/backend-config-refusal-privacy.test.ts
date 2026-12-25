@@ -85,45 +85,47 @@ describe("configuration refusals never echo the rejected value", () => {
 		],
 	]
 
-	it.each(
-		refusals,
-	)("the resolver error for %s carries no sentinel", (_setting, input) => {
-		for (const [key, value] of Object.entries(input.env ?? {})) {
-			vi.stubEnv(key, value)
-		}
-		let thrown: unknown
-		try {
-			resolveMemoryBackendConfig({
+	it.each(refusals)(
+		"the resolver error for %s carries no sentinel",
+		(_setting, input) => {
+			for (const [key, value] of Object.entries(input.env ?? {})) {
+				vi.stubEnv(key, value)
+			}
+			let thrown: unknown
+			try {
+				resolveMemoryBackendConfig({
+					cfg: input.cfg ?? cfgWith({}),
+					agentId: "main",
+				})
+			} catch (err) {
+				thrown = err
+			}
+			expect(thrown).toBeInstanceOf(Error)
+			expectNoSentinel((thrown as Error).message)
+		},
+	)
+
+	it.each(refusals)(
+		"getMemorySearchManager refuses %s without leaking it into the result or a log",
+		async (_setting, input) => {
+			for (const [key, value] of Object.entries(input.env ?? {})) {
+				vi.stubEnv(key, value)
+			}
+			vi.stubEnv("MEMONGO_MONGODB_URI", "mongodb://localhost:27017")
+
+			const result = await getMemorySearchManager({
 				cfg: input.cfg ?? cfgWith({}),
 				agentId: "main",
 			})
-		} catch (err) {
-			thrown = err
-		}
-		expect(thrown).toBeInstanceOf(Error)
-		expectNoSentinel((thrown as Error).message)
-	})
 
-	it.each(
-		refusals,
-	)("getMemorySearchManager refuses %s without leaking it into the result or a log", async (_setting, input) => {
-		for (const [key, value] of Object.entries(input.env ?? {})) {
-			vi.stubEnv(key, value)
-		}
-		vi.stubEnv("MEMONGO_MONGODB_URI", "mongodb://localhost:27017")
-
-		const result = await getMemorySearchManager({
-			cfg: input.cfg ?? cfgWith({}),
-			agentId: "main",
-		})
-
-		expect(result.manager).toBeNull()
-		expect(result.error).toEqual(expect.any(String))
-		expectNoSentinel(result.error ?? "")
-		expectNoSentinel((result.cause as Error).message)
-		expect(consoleLines.length).toBeGreaterThan(0)
-		expectNoSentinel(consoleLines.join("\n"))
-	})
+			expect(result.manager).toBeNull()
+			expect(result.error).toEqual(expect.any(String))
+			expectNoSentinel(result.error ?? "")
+			expectNoSentinel((result.cause as Error).message)
+			expect(consoleLines.length).toBeGreaterThan(0)
+			expectNoSentinel(consoleLines.join("\n"))
+		},
+	)
 
 	it("an invalid search default scope names the setting, not the value", () => {
 		expect(() => resolveSearchDefaultScope(SENTINEL_URI)).toThrow(

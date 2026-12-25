@@ -173,25 +173,25 @@ it("creates fresh jobs with the original epoch and wake token", async () => {
 	expect(start).toHaveBeenCalledWith(admission, 0)
 	expect((await readErasureGate({ db, prefix, agentId }))?.serial).toBe(1)
 })
-it.each([
-	1,
-	"bad",
-])("rejects an explicitly incompatible stored epoch %s", async (stored) => {
-	const agentId = `epoch-${randomUUID()}`,
-		admission = await captureAdmissionToken({ db, prefix, agentId }),
-		{ ops, start } = manager(agentId)
-	await failed(agentId, "old", stored)
-	const gate = await readErasureGate({ db, prefix, agentId })
-	await expect(schedule(ops, "old", admission)).rejects.toMatchObject({
-		code: "ERASURE_GATE_CONFLICT",
-	})
-	expect(await jobs.findOne({ agentId })).toMatchObject({
-		status: "failed",
-		admissionEpoch: stored,
-	})
-	expect(start).not.toHaveBeenCalled()
-	expect(await readErasureGate({ db, prefix, agentId })).toEqual(gate)
-})
+it.each([1, "bad"])(
+	"rejects an explicitly incompatible stored epoch %s",
+	async (stored) => {
+		const agentId = `epoch-${randomUUID()}`,
+			admission = await captureAdmissionToken({ db, prefix, agentId }),
+			{ ops, start } = manager(agentId)
+		await failed(agentId, "old", stored)
+		const gate = await readErasureGate({ db, prefix, agentId })
+		await expect(schedule(ops, "old", admission)).rejects.toMatchObject({
+			code: "ERASURE_GATE_CONFLICT",
+		})
+		expect(await jobs.findOne({ agentId })).toMatchObject({
+			status: "failed",
+			admissionEpoch: stored,
+		})
+		expect(start).not.toHaveBeenCalled()
+		expect(await readErasureGate({ db, prefix, agentId })).toEqual(gate)
+	},
+)
 it("upgrades a legacy failed retry under the current original admission", async () => {
 	const agentId = `legacy-${randomUUID()}`,
 		admission = await captureAdmissionToken({ db, prefix, agentId }),

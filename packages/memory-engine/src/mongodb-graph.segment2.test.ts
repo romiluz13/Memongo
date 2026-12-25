@@ -420,68 +420,71 @@ describe("mongodb-graph", () => {
 			["entities", "bulkWrite entity upserts failed"],
 			["relations", "bulkWrite relation upserts failed"],
 			["entity_links", "bulkWrite entity-link upserts failed"],
-		])("%s: keeps the transaction labels and code but bounds the message", async (name, message) => {
-			vi.clearAllMocks()
-			const session = {} as ClientSession
-			const privateMarker = "private-server-marker-9f3c"
-			const transient = new MongoServerError({
-				ok: 0,
-				code: 251,
-				errmsg: `transaction entity write failed: ${privateMarker}`,
-				errorLabels: ["TransientTransactionError"],
-			})
-			const failing = createMockCollection({
-				bulkWrite: vi.fn().mockRejectedValue(transient),
-			})
-			const db = createMockDb({
-				[`${PREFIX}entities`]: createMockCollection(),
-				[`${PREFIX}relations`]: createMockCollection(),
-				[`${PREFIX}entity_links`]: createMockCollection(),
-				[`${PREFIX}${name}`]: failing,
-			})
+		])(
+			"%s: keeps the transaction labels and code but bounds the message",
+			async (name, message) => {
+				vi.clearAllMocks()
+				const session = {} as ClientSession
+				const privateMarker = "private-server-marker-9f3c"
+				const transient = new MongoServerError({
+					ok: 0,
+					code: 251,
+					errmsg: `transaction entity write failed: ${privateMarker}`,
+					errorLabels: ["TransientTransactionError"],
+				})
+				const failing = createMockCollection({
+					bulkWrite: vi.fn().mockRejectedValue(transient),
+				})
+				const db = createMockDb({
+					[`${PREFIX}entities`]: createMockCollection(),
+					[`${PREFIX}relations`]: createMockCollection(),
+					[`${PREFIX}entity_links`]: createMockCollection(),
+					[`${PREFIX}${name}`]: failing,
+				})
 
-			const error = await extractAndUpsertEntities({
-				db,
-				prefix: PREFIX,
-				agentId: "agent-1",
-				eventContent: "Talked to @alice and @bob",
-				scope: "agent",
-				sourceEventId: "evt-transaction",
-				session,
-				recordRun: false,
-			}).then(
-				() => undefined,
-				(err: unknown) => err as MongoServerError,
-			)
-			// withTransaction retries only a MongoError that carries the label.
-			expect(error).toBeInstanceOf(MongoError)
-			expect(error?.message).toBe(message)
-			expect(error?.hasErrorLabel("TransientTransactionError")).toBe(true)
-			expect(error?.code).toBe(251)
-			expect(error?.cause).toBe(transient)
-			expect(failing.bulkWrite).toHaveBeenCalledWith(expect.any(Array), {
-				ordered: false,
-				session,
-			})
-			expect(failing.bulkWrite).toHaveBeenCalledOnce()
-			expect(failing.updateOne).not.toHaveBeenCalled()
-			expect(emitTelemetry).not.toHaveBeenCalled()
-			expect(recordProjectionRun).not.toHaveBeenCalled()
-			expect(loggerMocks.debug).not.toHaveBeenCalled()
-			expect(loggerMocks.info).not.toHaveBeenCalled()
-			expect(loggerMocks.warn).not.toHaveBeenCalled()
-			expect(loggerMocks.error).not.toHaveBeenCalled()
-			expect(
-				JSON.stringify([
-					...(emitTelemetry as ReturnType<typeof vi.fn>).mock.calls,
-					...(recordProjectionRun as ReturnType<typeof vi.fn>).mock.calls,
-					...loggerMocks.debug.mock.calls,
-					...loggerMocks.info.mock.calls,
-					...loggerMocks.warn.mock.calls,
-					...loggerMocks.error.mock.calls,
-				]),
-			).not.toContain(privateMarker)
-		})
+				const error = await extractAndUpsertEntities({
+					db,
+					prefix: PREFIX,
+					agentId: "agent-1",
+					eventContent: "Talked to @alice and @bob",
+					scope: "agent",
+					sourceEventId: "evt-transaction",
+					session,
+					recordRun: false,
+				}).then(
+					() => undefined,
+					(err: unknown) => err as MongoServerError,
+				)
+				// withTransaction retries only a MongoError that carries the label.
+				expect(error).toBeInstanceOf(MongoError)
+				expect(error?.message).toBe(message)
+				expect(error?.hasErrorLabel("TransientTransactionError")).toBe(true)
+				expect(error?.code).toBe(251)
+				expect(error?.cause).toBe(transient)
+				expect(failing.bulkWrite).toHaveBeenCalledWith(expect.any(Array), {
+					ordered: false,
+					session,
+				})
+				expect(failing.bulkWrite).toHaveBeenCalledOnce()
+				expect(failing.updateOne).not.toHaveBeenCalled()
+				expect(emitTelemetry).not.toHaveBeenCalled()
+				expect(recordProjectionRun).not.toHaveBeenCalled()
+				expect(loggerMocks.debug).not.toHaveBeenCalled()
+				expect(loggerMocks.info).not.toHaveBeenCalled()
+				expect(loggerMocks.warn).not.toHaveBeenCalled()
+				expect(loggerMocks.error).not.toHaveBeenCalled()
+				expect(
+					JSON.stringify([
+						...(emitTelemetry as ReturnType<typeof vi.fn>).mock.calls,
+						...(recordProjectionRun as ReturnType<typeof vi.fn>).mock.calls,
+						...loggerMocks.debug.mock.calls,
+						...loggerMocks.info.mock.calls,
+						...loggerMocks.warn.mock.calls,
+						...loggerMocks.error.mock.calls,
+					]),
+				).not.toContain(privateMarker)
+			},
+		)
 
 		it("creates candidate_same links for ambiguous person mentions via bulkWrite", async () => {
 			const entitiesCol = createMockCollection()

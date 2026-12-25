@@ -63,45 +63,52 @@ describe("agent-only self-edit owner selection", () => {
 		[false, "prepend", "New value\nOwned value"],
 		[true, "append", "Owned value\nNew value"],
 		[true, "prepend", "New value\nOwned value"],
-	] as const)("transaction=%s %s reads the owner it writes", async (transaction, action, value) => {
-		const { client, findOne, endSession } = setup()
-		await selfEditBlock({ ...base, action, ...(transaction ? { client } : {}) })
-		expect(findOne).toHaveBeenCalledOnce()
-		expect(findOne.mock.calls[0]?.[0]).toEqual(
-			expect.objectContaining({
-				agentId: "agent1",
-				scope: "agent",
-				scopeRef: "agent:agent1",
-				type: "preference",
-				key: "core:user",
-			}),
-		)
-		const entry = vi.mocked(writeStructuredMemory).mock.calls[0]?.[0].entry
-		expect(entry).not.toHaveProperty("scope")
-		expect(entry).not.toHaveProperty("scopeRef")
-		expect(writeStructuredMemory).toHaveBeenCalledExactlyOnceWith(
-			expect.objectContaining({
-				entry: expect.objectContaining({ agentId: "agent1", value }),
-			}),
-		)
-		if (transaction) expect(endSession).toHaveBeenCalledOnce()
-	})
-	it.each([
-		false,
-		true,
-	])("does not copy a foreign-only block, transaction=%s", async (transaction) => {
-		const { client } = setup(false)
-		await selfEditBlock({
-			...base,
-			action: "append",
-			...(transaction ? { client } : {}),
-		})
-		expect(writeStructuredMemory).toHaveBeenCalledExactlyOnceWith(
-			expect.objectContaining({
-				entry: expect.objectContaining({ value: "New value" }),
-			}),
-		)
-	})
+	] as const)(
+		"transaction=%s %s reads the owner it writes",
+		async (transaction, action, value) => {
+			const { client, findOne, endSession } = setup()
+			await selfEditBlock({
+				...base,
+				action,
+				...(transaction ? { client } : {}),
+			})
+			expect(findOne).toHaveBeenCalledOnce()
+			expect(findOne.mock.calls[0]?.[0]).toEqual(
+				expect.objectContaining({
+					agentId: "agent1",
+					scope: "agent",
+					scopeRef: "agent:agent1",
+					type: "preference",
+					key: "core:user",
+				}),
+			)
+			const entry = vi.mocked(writeStructuredMemory).mock.calls[0]?.[0].entry
+			expect(entry).not.toHaveProperty("scope")
+			expect(entry).not.toHaveProperty("scopeRef")
+			expect(writeStructuredMemory).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({
+					entry: expect.objectContaining({ agentId: "agent1", value }),
+				}),
+			)
+			if (transaction) expect(endSession).toHaveBeenCalledOnce()
+		},
+	)
+	it.each([false, true])(
+		"does not copy a foreign-only block, transaction=%s",
+		async (transaction) => {
+			const { client } = setup(false)
+			await selfEditBlock({
+				...base,
+				action: "append",
+				...(transaction ? { client } : {}),
+			})
+			expect(writeStructuredMemory).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({
+					entry: expect.objectContaining({ value: "New value" }),
+				}),
+			)
+		},
+	)
 	it("replace retains its existing no-read behavior", async () => {
 		const { findOne } = setup()
 		await selfEditBlock({ ...base, action: "replace" })

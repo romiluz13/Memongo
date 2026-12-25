@@ -22,28 +22,26 @@ vi.mock(
 )
 beforeEach(() => vi.clearAllMocks())
 describe("quarantine promoting list filter", () => {
-	it.each([
-		"pending-review",
-		"promoting",
-		"promoted",
-		"rejected",
-	])("forwards %s", async (status) => {
-		const result = await new Hono()
-			.route("/v1", createV1Router())
-			.request(
-				`/v1/admin/quarantine?agentId=agent1&scope=workspace&scopeRef=workspace%3Ademo&status=${status}&limit=5`,
-			)
-		expect(result.status).toBe(200)
-		expect(bridge.memongoBridgeListQuarantined).toHaveBeenCalledExactlyOnceWith(
-			{
+	it.each(["pending-review", "promoting", "promoted", "rejected"])(
+		"forwards %s",
+		async (status) => {
+			const result = await new Hono()
+				.route("/v1", createV1Router())
+				.request(
+					`/v1/admin/quarantine?agentId=agent1&scope=workspace&scopeRef=workspace%3Ademo&status=${status}&limit=5`,
+				)
+			expect(result.status).toBe(200)
+			expect(
+				bridge.memongoBridgeListQuarantined,
+			).toHaveBeenCalledExactlyOnceWith({
 				agentId: "agent1",
 				scope: "workspace",
 				scopeRef: "workspace:demo",
 				status,
 				limit: 5,
-			},
-		)
-	})
+			})
+		},
+	)
 	it("rejects unsupported status before invoking the bridge", async () => {
 		const result = await new Hono()
 			.route("/v1", createV1Router())

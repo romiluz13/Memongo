@@ -365,15 +365,15 @@ describe("searchKB: ledger", () => {
 		return { cost, charged: budget }
 	}
 
-	it.each([
-		"scoreFusion",
-		"rankFusion",
-	] as const)("%s: a healthy zero hit charges exactly one aggregation and one embed", async (fusionMethod) => {
-		const { cost, charged } = await chargedWithin(fusionMethod, [])
+	it.each(["scoreFusion", "rankFusion"] as const)(
+		"%s: a healthy zero hit charges exactly one aggregation and one embed",
+		async (fusionMethod) => {
+			const { cost, charged } = await chargedWithin(fusionMethod, [])
 
-		expect(cost).toEqual({ aggregations: 1, embeds: 1 })
-		expect(charged).toMatchObject({ aggregations: 1, embeds: 1 })
-	})
+			expect(cost).toEqual({ aggregations: 1, embeds: 1 })
+			expect(charged).toMatchObject({ aggregations: 1, embeds: 1 })
+		},
+	)
 })
 
 describe("searchKB: lifecycle of a chunk past its retention deadline", () => {
@@ -392,47 +392,48 @@ describe("searchKB: lifecycle of a chunk past its retention deadline", () => {
 		...(expiresAt === undefined ? {} : { expiresAt }),
 	})
 
-	it.each([
-		"scoreFusion",
-		"rankFusion",
-	] as const)("%s: an expired chunk is excluded; a future and an absent deadline are kept", async (fusionMethod) => {
-		const double = createKbFusionDouble([
-			chunk("expired.md", new Date(Date.now() - day)),
-			chunk("future.md", new Date(Date.now() + day)),
-			chunk("permanent.md"),
-		])
+	it.each(["scoreFusion", "rankFusion"] as const)(
+		"%s: an expired chunk is excluded; a future and an absent deadline are kept",
+		async (fusionMethod) => {
+			const double = createKbFusionDouble([
+				chunk("expired.md", new Date(Date.now() - day)),
+				chunk("future.md", new Date(Date.now() + day)),
+				chunk("permanent.md"),
+			])
 
-		const results = await searchKB(double.collection, "policy", null, {
-			...baseOpts,
-			fusionMethod,
-		})
+			const results = await searchKB(double.collection, "policy", null, {
+				...baseOpts,
+				fusionMethod,
+			})
 
-		expect(results.map((result) => result.filePath).toSorted()).toEqual([
-			"future.md",
-			"permanent.md",
-		])
-	})
+			expect(results.map((result) => result.filePath).toSorted()).toEqual([
+				"future.md",
+				"permanent.md",
+			])
+		},
+	)
 
-	it.each([
-		"scoreFusion",
-		"rankFusion",
-	] as const)("%s: the vector and the text input both re-check expiry on the hydrated document", async (fusionMethod) => {
-		const double = createKbFusionDouble([chunk("permanent.md")])
+	it.each(["scoreFusion", "rankFusion"] as const)(
+		"%s: the vector and the text input both re-check expiry on the hydrated document",
+		async (fusionMethod) => {
+			const double = createKbFusionDouble([chunk("permanent.md")])
 
-		await searchKB(double.collection, "policy", null, {
-			...baseOpts,
-			fusionMethod,
-		})
+			await searchKB(double.collection, "policy", null, {
+				...baseOpts,
+				fusionMethod,
+			})
 
-		const fusion =
-			double.pipelines[0][0].$scoreFusion ?? double.pipelines[0][0].$rankFusion
-		for (const input of Object.values(
-			fusion.input.pipelines as Record<string, Document[]>,
-		)) {
-			const match = input.find((stage) => stage.$match)?.$match
-			expect(JSON.stringify(match)).toContain('"expiresAt"')
-		}
-	})
+			const fusion =
+				double.pipelines[0][0].$scoreFusion ??
+				double.pipelines[0][0].$rankFusion
+			for (const input of Object.values(
+				fusion.input.pipelines as Record<string, Document[]>,
+			)) {
+				const match = input.find((stage) => stage.$match)?.$match
+				expect(JSON.stringify(match)).toContain('"expiresAt"')
+			}
+		},
+	)
 
 	it("keeps the scopeRef tenant predicate and the Search prefilters unchanged", async () => {
 		const double = createKbFusionDouble([chunk("permanent.md")])

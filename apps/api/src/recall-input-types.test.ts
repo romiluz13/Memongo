@@ -49,17 +49,20 @@ describe("recall optional primitive input validation", () => {
 		["includeToolMessages", "true"],
 		["includeToolMessages", 123],
 		["includeToolMessages", null],
-	] as const)("rejects wrong type %s=%j before recall", async (field, value) => {
-		const response = await request({ [field]: value })
-		expect(response.status).toBe(400)
-		expect(await response.json()).toEqual({
-			error: {
-				code: "VALIDATION_ERROR",
-				message: expect.stringContaining(field),
-			},
-		})
-		expect(bridge.memongoBridgeRecallConversation).not.toHaveBeenCalled()
-	})
+	] as const)(
+		"rejects wrong type %s=%j before recall",
+		async (field, value) => {
+			const response = await request({ [field]: value })
+			expect(response.status).toBe(400)
+			expect(await response.json()).toEqual({
+				error: {
+					code: "VALIDATION_ERROR",
+					message: expect.stringContaining(field),
+				},
+			})
+			expect(bridge.memongoBridgeRecallConversation).not.toHaveBeenCalled()
+		},
+	)
 	it.each([
 		{},
 		{

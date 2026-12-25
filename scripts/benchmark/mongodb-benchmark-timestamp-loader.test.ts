@@ -60,15 +60,14 @@ it.each([
 		"timestamp",
 	)
 })
-it.each([
-	null,
-	"",
-	"bad",
-])("rejects invalid present question date %j", async (question_date) => {
-	await expect(load([{ ...entry(), question_date }])).rejects.toThrow(
-		"timestamp",
-	)
-})
+it.each([null, "", "bad"])(
+	"rejects invalid present question date %j",
+	async (question_date) => {
+		await expect(load([{ ...entry(), question_date }])).rejects.toThrow(
+			"timestamp",
+		)
+	},
+)
 it("allows an absent date without manufacturing an instant", async () => {
 	const dataset = await load([entry()])
 	expect(dataset.conversations[0]?.turns[0]?.timestamp).toBeUndefined()

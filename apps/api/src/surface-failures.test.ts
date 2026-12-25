@@ -341,36 +341,36 @@ describe("POST /v1/search-detailed searchConfig.fusionMethod (X-05)", () => {
 		metadata: { outcomeStatus: "complete", laneOutcomes: [] },
 	}
 
-	it.each([
-		"js-merge",
-		"reciprocal",
-	])("rejects %s with a typed 400 before the engine runs", async (fusionMethod) => {
-		const response = await post("/v1/search-detailed", {
-			query: "q",
-			searchConfig: { fusionMethod },
-		})
+	it.each(["js-merge", "reciprocal"])(
+		"rejects %s with a typed 400 before the engine runs",
+		async (fusionMethod) => {
+			const response = await post("/v1/search-detailed", {
+				query: "q",
+				searchConfig: { fusionMethod },
+			})
 
-		expect(response.status).toBe(400)
-		const body = await json(response)
-		expect(body.error?.code).toBe("VALIDATION_ERROR")
-		expect(body.error?.message).toContain("searchConfig.fusionMethod")
-		expect(bridge.memongoBridgeSearchDetailed).not.toHaveBeenCalled()
-	})
+			expect(response.status).toBe(400)
+			const body = await json(response)
+			expect(body.error?.code).toBe("VALIDATION_ERROR")
+			expect(body.error?.message).toContain("searchConfig.fusionMethod")
+			expect(bridge.memongoBridgeSearchDetailed).not.toHaveBeenCalled()
+		},
+	)
 
-	it.each([
-		"scoreFusion",
-		"rankFusion",
-	])("accepts the native %s mode", async (fusionMethod) => {
-		bridge.memongoBridgeSearchDetailed.mockResolvedValue(detailed)
+	it.each(["scoreFusion", "rankFusion"])(
+		"accepts the native %s mode",
+		async (fusionMethod) => {
+			bridge.memongoBridgeSearchDetailed.mockResolvedValue(detailed)
 
-		const response = await post("/v1/search-detailed", {
-			query: "q",
-			searchConfig: { fusionMethod },
-		})
+			const response = await post("/v1/search-detailed", {
+				query: "q",
+				searchConfig: { fusionMethod },
+			})
 
-		expect(response.status).toBe(200)
-		expect(bridge.memongoBridgeSearchDetailed).toHaveBeenCalledWith(
-			expect.objectContaining({ searchConfig: { fusionMethod } }),
-		)
-	})
+			expect(response.status).toBe(200)
+			expect(bridge.memongoBridgeSearchDetailed).toHaveBeenCalledWith(
+				expect.objectContaining({ searchConfig: { fusionMethod } }),
+			)
+		},
+	)
 })

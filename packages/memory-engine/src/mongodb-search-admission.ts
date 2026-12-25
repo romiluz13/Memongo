@@ -57,8 +57,7 @@ export type SearchAdmissionLimits = {
 }
 
 export type SearchAdmissionDecision =
-	| { ok: true }
-	| { ok: false; retryAfterMs: number }
+	{ ok: true } | { ok: false; retryAfterMs: number }
 
 export const DEFAULT_SEARCH_ADMISSION_RPM = 1200
 export const DEFAULT_SEARCH_ADMISSION_BURST = 240

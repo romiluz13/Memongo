@@ -242,13 +242,14 @@ describe("caller stable logical request identity", () => {
 				},
 			],
 		},
-	])("does not capture reasoning or tool-only outputs as assistant text", async ({
-		content,
-	}) => {
-		await withMemongo(model(content), options).doGenerate(params("logical"))
-		expect(writes).toHaveLength(1)
-		expect(writes[0]).toMatchObject({ role: "user", body: "repeat" })
-	})
+	])(
+		"does not capture reasoning or tool-only outputs as assistant text",
+		async ({ content }) => {
+			await withMemongo(model(content), options).doGenerate(params("logical"))
+			expect(writes).toHaveLength(1)
+			expect(writes[0]).toMatchObject({ role: "user", body: "repeat" })
+		},
+	)
 	it.each([
 		{
 			stream: [
@@ -271,23 +272,24 @@ describe("caller stable logical request identity", () => {
 				},
 			],
 		},
-	])("does not capture reasoning or tool-only streams as assistant text", async ({
-		stream,
-	}) => {
-		const result = await withMemongo(model([], stream), options).doStream(
-			params("logical"),
-		)
-		const reader = result.stream.getReader()
-		const received: LanguageModelV2StreamPart[] = []
-		for (;;) {
-			const next = await reader.read()
-			if (next.done) break
-			received.push(next.value)
-		}
-		expect(received).toEqual(stream)
-		expect(writes).toHaveLength(1)
-		expect(writes[0]).toMatchObject({ role: "user", body: "repeat" })
-	})
+	])(
+		"does not capture reasoning or tool-only streams as assistant text",
+		async ({ stream }) => {
+			const result = await withMemongo(model([], stream), options).doStream(
+				params("logical"),
+			)
+			const reader = result.stream.getReader()
+			const received: LanguageModelV2StreamPart[] = []
+			for (;;) {
+				const next = await reader.read()
+				if (next.done) break
+				received.push(next.value)
+			}
+			expect(received).toEqual(stream)
+			expect(writes).toHaveLength(1)
+			expect(writes[0]).toMatchObject({ role: "user", body: "repeat" })
+		},
+	)
 	it("Vercel ignores nonstring IDs and leaves context coordinates unchanged", async () => {
 		const wrapped = withMemongo(model(), { ...options, requestId: "default" })
 		const input = params()

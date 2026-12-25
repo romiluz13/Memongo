@@ -222,27 +222,25 @@ describe.each(ROUTES)("$path typed section failures", (route) => {
 				reason: "budget-reservation",
 			},
 		},
-	])("maps $name to a typed $status $code, never an empty 200", async ({
-		err,
-		status,
-		code,
-		row,
-	}) => {
-		const typed = Object.assign(new Error(`bad regex ${SECRET_QUERY}`), err)
-		route.mock.mockRejectedValue(typed)
+	])(
+		"maps $name to a typed $status $code, never an empty 200",
+		async ({ err, status, code, row }) => {
+			const typed = Object.assign(new Error(`bad regex ${SECRET_QUERY}`), err)
+			route.mock.mockRejectedValue(typed)
 
-		const res = await post(route.path, route.body)
+			const res = await post(route.path, route.body)
 
-		expect(res.status).toBe(status)
-		const text = await res.text()
-		expect(text).not.toContain("SECRETTAIL")
-		const json = JSON.parse(text) as {
-			error: { code: string }
-			outcomes: { status: string; lanes: unknown[] }
-		}
-		expect(json.error.code).toBe(code)
-		expect(json.outcomes).toEqual({ status: "failed", lanes: [row] })
-	})
+			expect(res.status).toBe(status)
+			const text = await res.text()
+			expect(text).not.toContain("SECRETTAIL")
+			const json = JSON.parse(text) as {
+				error: { code: string }
+				outcomes: { status: string; lanes: unknown[] }
+			}
+			expect(json.error.code).toBe(code)
+			expect(json.outcomes).toEqual({ status: "failed", lanes: [row] })
+		},
+	)
 
 	it("keeps the route's internal error code for an untyped failure", async () => {
 		route.mock.mockRejectedValue(new Error(`boom ${SECRET_QUERY}`))
@@ -276,31 +274,31 @@ describe.each(
 			reason: "index-unavailable",
 			lane: "structured",
 		},
-	])("maps $name to a typed 503 SEARCH_LANES_UNAVAILABLE with its failure row, never an empty 200", async ({
-		reason,
-		lane,
-	}) => {
-		const typed = Object.assign(new Error(`stale ${SECRET_QUERY}`), {
-			name: "SearchLaneError",
-			lane,
-			stage: "index-health",
-			reason,
-		})
-		route.mock.mockRejectedValue(typed)
+	])(
+		"maps $name to a typed 503 SEARCH_LANES_UNAVAILABLE with its failure row, never an empty 200",
+		async ({ reason, lane }) => {
+			const typed = Object.assign(new Error(`stale ${SECRET_QUERY}`), {
+				name: "SearchLaneError",
+				lane,
+				stage: "index-health",
+				reason,
+			})
+			route.mock.mockRejectedValue(typed)
 
-		const res = await post(route.path, route.body)
+			const res = await post(route.path, route.body)
 
-		expect(res.status).toBe(503)
-		const text = await res.text()
-		expect(text).not.toContain("SECRETTAIL")
-		const json = JSON.parse(text) as {
-			error: { code: string }
-			outcomes: { status: string; lanes: unknown[] }
-		}
-		expect(json.error.code).toBe("SEARCH_LANES_UNAVAILABLE")
-		expect(json.outcomes).toEqual({
-			status: "failed",
-			lanes: [{ lane, stage: "index-health", outcome: "failed", reason }],
-		})
-	})
+			expect(res.status).toBe(503)
+			const text = await res.text()
+			expect(text).not.toContain("SECRETTAIL")
+			const json = JSON.parse(text) as {
+				error: { code: string }
+				outcomes: { status: string; lanes: unknown[] }
+			}
+			expect(json.error.code).toBe("SEARCH_LANES_UNAVAILABLE")
+			expect(json.outcomes).toEqual({
+				status: "failed",
+				lanes: [{ lane, stage: "index-health", outcome: "failed", reason }],
+			})
+		},
+	)
 })

@@ -115,12 +115,12 @@ it("preserves rejection of scoped policies without a concrete reference constrai
 	)
 	expect(bridge.memongoBridgeSearchKBWithDegradation).not.toHaveBeenCalled()
 })
-it.each([
-	{},
-	{ scope: 42 },
-])("preserves lenient omitted or wrongly typed scope %j", async (body) => {
-	expect((await request(body)).status).toBe(200)
-	expect(
-		bridge.memongoBridgeSearchKBWithDegradation.mock.calls[0][0].scope,
-	).toBeUndefined()
-})
+it.each([{}, { scope: 42 }])(
+	"preserves lenient omitted or wrongly typed scope %j",
+	async (body) => {
+		expect((await request(body)).status).toBe(200)
+		expect(
+			bridge.memongoBridgeSearchKBWithDegradation.mock.calls[0][0].scope,
+		).toBeUndefined()
+	},
+)

@@ -80,18 +80,14 @@ describe("internalError structural logging", () => {
 		expect(record.error).toEqual({ code: 7 })
 		expect(convert).not.toHaveBeenCalled()
 	})
-	it.each([
-		"synthetic content",
-		3,
-		null,
-		undefined,
-		true,
-		7n,
-	])("omits primitive error text for %s", async (err) => {
-		const { res, record } = await logError(err)
-		expect(res.status).toBe(500)
-		expect(record.error).toEqual({})
-	})
+	it.each(["synthetic content", 3, null, undefined, true, 7n])(
+		"omits primitive error text for %s",
+		async (err) => {
+			const { res, record } = await logError(err)
+			expect(res.status).toBe(500)
+			expect(record.error).toEqual({})
+		},
+	)
 	it.each([
 		Number.NaN,
 		Number.POSITIVE_INFINITY,

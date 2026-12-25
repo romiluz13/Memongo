@@ -1482,25 +1482,22 @@ describe("fenced locator reads — transient retry (U7)", () => {
 // ---------------------------------------------------------------------------
 
 describe("fenced locator reads — legacy miss-shape controls (U8)", () => {
-	it.each(
-		SHAPE_TABLE,
-	)("control: $relPath misses with the family miss shape and no title/type/key extras", async ({
-		relPath,
-		path,
-		source,
-	}) => {
-		const ops = makeOps()
+	it.each(SHAPE_TABLE)(
+		"control: $relPath misses with the family miss shape and no title/type/key extras",
+		async ({ relPath, path, source }) => {
+			const ops = makeOps()
 
-		const result = await ops.readFile({ relPath })
+			const result = await ops.readFile({ relPath })
 
-		expect(result).toStrictEqual({
-			text: "",
-			path,
-			locator: path,
-			source,
-			sourceType: source,
-		})
-	})
+			expect(result).toStrictEqual({
+				text: "",
+				path,
+				locator: path,
+				source,
+				sourceType: source,
+			})
+		},
+	)
 
 	it("control: an empty path throws before any gate work", async () => {
 		const ops = makeOps()
@@ -1533,42 +1530,40 @@ describe("fenced locator reads — legacy miss-shape controls (U8)", () => {
 // ---------------------------------------------------------------------------
 
 describe("fenced locator reads — erasure conflict is a typed rejection (C6)", () => {
-	it.each(
-		SHAPE_TABLE,
-	)("admission conflict: $relPath rejects with the typed erasure error and zero tenant access", async ({
-		relPath,
-	}) => {
-		const ops = makeOps()
-		seedGate("agent-1", {
-			epoch: 3,
-			state: "erasing",
-			serial: 0,
-			erase: { runId: "run-c6-a", startedAt: new Date() },
-		})
+	it.each(SHAPE_TABLE)(
+		"admission conflict: $relPath rejects with the typed erasure error and zero tenant access",
+		async ({ relPath }) => {
+			const ops = makeOps()
+			seedGate("agent-1", {
+				epoch: 3,
+				state: "erasing",
+				serial: 0,
+				erase: { runId: "run-c6-a", startedAt: new Date() },
+			})
 
-		await expect(ops.readFile({ relPath })).rejects.toBeInstanceOf(
-			ErasureGateConflictError,
-		)
-		expectZeroTenantAccess()
-		expect(captureCalls()).toHaveLength(1)
-	})
+			await expect(ops.readFile({ relPath })).rejects.toBeInstanceOf(
+				ErasureGateConflictError,
+			)
+			expectZeroTenantAccess()
+			expect(captureCalls()).toHaveLength(1)
+		},
+	)
 
-	it.each(
-		SHAPE_TABLE,
-	)("in-fence conflict: $relPath rejects with the typed erasure error and zero tenant access", async ({
-		relPath,
-	}) => {
-		const ops = makeOps()
-		seedGate("agent-1", { epoch: 3, state: "open", serial: 0 })
-		metaFake.setFlipOnCapture(flipToErasing(4, "run-c6-b"))
+	it.each(SHAPE_TABLE)(
+		"in-fence conflict: $relPath rejects with the typed erasure error and zero tenant access",
+		async ({ relPath }) => {
+			const ops = makeOps()
+			seedGate("agent-1", { epoch: 3, state: "open", serial: 0 })
+			metaFake.setFlipOnCapture(flipToErasing(4, "run-c6-b"))
 
-		await expect(ops.readFile({ relPath })).rejects.toBeInstanceOf(
-			ErasureGateConflictError,
-		)
-		expectZeroTenantAccess()
-		expect(captureCalls()).toHaveLength(1)
-		expect(fenceSeam.state.fenceCalls).toHaveLength(1)
-	})
+			await expect(ops.readFile({ relPath })).rejects.toBeInstanceOf(
+				ErasureGateConflictError,
+			)
+			expectZeroTenantAccess()
+			expect(captureCalls()).toHaveLength(1)
+			expect(fenceSeam.state.fenceCalls).toHaveLength(1)
+		},
+	)
 })
 
 // ---------------------------------------------------------------------------
@@ -1579,46 +1574,47 @@ describe("fenced locator reads — indeterminate commits (U9)", () => {
 	it.each([
 		{ disposition: "staged writes applied", applyStaged: true },
 		{ disposition: "staged writes discarded", applyStaged: false },
-	])("U9: an indeterminate commit fails closed ($disposition) — the exact error, no fabricated miss, no fresh-token retry", async ({
-		applyStaged,
-	}) => {
-		const ops = makeOps()
-		collections.tenants.structured.seed({ _id: "s1", openedCount: 0 })
-		collections.tenants.structured.scriptFindOne([STRUCTURED_LIVE])
-		const injected = new Error(
-			"indeterminate commit: touch outcome unknown after write-concern timeout",
-		)
-		// C5: a real indeterminate commit leaves the persisted-touch
-		// outcome UNKNOWN, so BOTH dispositions are played by the
-		// fixture — neither is claimed as the driver's real behavior.
-		fenceSeam.knobs.failCommitOnce = { error: injected, applyStaged }
-
-		const error = await ops
-			.readFile({
-				relPath: `structured:fact:sky?${TENANT_QUERY}`,
-			})
-			.then(
-				() => null,
-				(err: unknown) => err,
+	])(
+		"U9: an indeterminate commit fails closed ($disposition) — the exact error, no fabricated miss, no fresh-token retry",
+		async ({ applyStaged }) => {
+			const ops = makeOps()
+			collections.tenants.structured.seed({ _id: "s1", openedCount: 0 })
+			collections.tenants.structured.scriptFindOne([STRUCTURED_LIVE])
+			const injected = new Error(
+				"indeterminate commit: touch outcome unknown after write-concern timeout",
 			)
+			// C5: a real indeterminate commit leaves the persisted-touch
+			// outcome UNKNOWN, so BOTH dispositions are played by the
+			// fixture — neither is claimed as the driver's real behavior.
+			fenceSeam.knobs.failCommitOnce = { error: injected, applyStaged }
 
-		expect(fenceSeam.state.fenceCalls).toHaveLength(1)
-		// the EXACT injected error propagates — never wrapped, never a
-		// fabricated miss
-		expect(error).toBe(injected)
-		// no fresh-token retry, no recapture — indeterminate is terminal
-		expect(captureCalls()).toHaveLength(1)
-		expect(fenceSeam.state.attempts).toBe(1)
-		// the scripted disposition played out on the staged writes (the
-		// store reflects it), but the read still fails closed either way
-		const openedCount =
-			collections.tenants.structured.store.get("s1")?.openedCount ?? 0
-		expect(openedCount).toBe(applyStaged ? 1 : 0)
-		// C5: the ONE injected commit fault was actually fired and consumed
-		// (knob reset to null) — neither disposition can pass without the
-		// fault firing exactly once
-		expect(fenceSeam.knobs.failCommitOnce).toBeNull()
-	})
+			const error = await ops
+				.readFile({
+					relPath: `structured:fact:sky?${TENANT_QUERY}`,
+				})
+				.then(
+					() => null,
+					(err: unknown) => err,
+				)
+
+			expect(fenceSeam.state.fenceCalls).toHaveLength(1)
+			// the EXACT injected error propagates — never wrapped, never a
+			// fabricated miss
+			expect(error).toBe(injected)
+			// no fresh-token retry, no recapture — indeterminate is terminal
+			expect(captureCalls()).toHaveLength(1)
+			expect(fenceSeam.state.attempts).toBe(1)
+			// the scripted disposition played out on the staged writes (the
+			// store reflects it), but the read still fails closed either way
+			const openedCount =
+				collections.tenants.structured.store.get("s1")?.openedCount ?? 0
+			expect(openedCount).toBe(applyStaged ? 1 : 0)
+			// C5: the ONE injected commit fault was actually fired and consumed
+			// (knob reset to null) — neither disposition can pass without the
+			// fault firing exactly once
+			expect(fenceSeam.knobs.failCommitOnce).toBeNull()
+		},
+	)
 
 	it("U9: a fence commit driver failure propagates, never a silent serve", async () => {
 		const ops = makeOps()

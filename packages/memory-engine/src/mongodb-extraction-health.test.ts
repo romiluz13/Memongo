@@ -62,19 +62,18 @@ function expectLanes(
 }
 
 describe("status reads the extraction jobs", () => {
-	it.each([
-		"pending",
-		"running",
-		"failed",
-	])("is behind while a job has been %s for two days", async (state) => {
-		const result = await status({
-			events: [message()],
-			memory_jobs: [job({ status: state, createdAt: ago(2 * DAY) })],
-		})
+	it.each(["pending", "running", "failed"])(
+		"is behind while a job has been %s for two days",
+		async (state) => {
+			const result = await status({
+				events: [message()],
+				memory_jobs: [job({ status: state, createdAt: ago(2 * DAY) })],
+			})
 
-		expectLanes(result, "projection-behind", "degraded")
-		expect(result.projectionLag.entities).toBeGreaterThanOrEqual(2 * DAY)
-	})
+			expectLanes(result, "projection-behind", "degraded")
+			expect(result.projectionLag.entities).toBeGreaterThanOrEqual(2 * DAY)
+		},
+	)
 
 	it("is not ok once a job is dead, however young", async () => {
 		const result = await status({

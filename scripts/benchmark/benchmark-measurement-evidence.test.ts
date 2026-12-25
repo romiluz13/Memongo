@@ -286,35 +286,38 @@ describe("B08 failed ingest is never complete QA evidence", () => {
 	it.each([
 		["failedTurns", { ...INGEST_OK, failedTurns: 3 }, "3 turns failed ingest"],
 		["failedLines", { ...INGEST_OK, failedLines: 2 }, "2 dataset lines failed"],
-	])("fails execution completeness on %s even when every case executed", (_name, ingest, text) => {
-		const report = reportWith({ ingest })
-		const gate = report.releaseGates.find(
-			(entry) => entry.gate === "execution-completeness",
-		)
-		expect(gate?.status).toBe("failed")
-		expect(gate?.evidence).toContain(text)
-		expect(report.publicationDecision.publishable).toBe(false)
-		expect(report.publicationDecision.failedGates).toContain(
-			"execution-completeness",
-		)
-	})
+	])(
+		"fails execution completeness on %s even when every case executed",
+		(_name, ingest, text) => {
+			const report = reportWith({ ingest })
+			const gate = report.releaseGates.find(
+				(entry) => entry.gate === "execution-completeness",
+			)
+			expect(gate?.status).toBe("failed")
+			expect(gate?.evidence).toContain(text)
+			expect(report.publicationDecision.publishable).toBe(false)
+			expect(report.publicationDecision.failedGates).toContain(
+				"execution-completeness",
+			)
+		},
+	)
 })
 
 describe("B08:C06 QA envelopes after failed ingest", () => {
-	it.each([
-		"official",
-		"custom-judge",
-	] as const)("%s: every question judged over a whole corpus stays full and complete", async (protocol) => {
-		const { envelope, block } = await summarizeTwoJudged({
-			protocol,
-			ingest: { failedTurns: 0, failedLines: 0 },
-		})
-		expect(block?.coverage).toBe("full")
-		expect(block?.accountingCompleteness).toBe("complete")
-		expect(block?.overallAccuracy).toBe(0.5)
-		expect(envelope.accuracy).toBe(0.5)
-		expect(envelope.unavailableReason).toBeUndefined()
-	})
+	it.each(["official", "custom-judge"] as const)(
+		"%s: every question judged over a whole corpus stays full and complete",
+		async (protocol) => {
+			const { envelope, block } = await summarizeTwoJudged({
+				protocol,
+				ingest: { failedTurns: 0, failedLines: 0 },
+			})
+			expect(block?.coverage).toBe("full")
+			expect(block?.accountingCompleteness).toBe("complete")
+			expect(block?.overallAccuracy).toBe(0.5)
+			expect(envelope.accuracy).toBe(0.5)
+			expect(envelope.unavailableReason).toBeUndefined()
+		},
+	)
 
 	it.each([
 		["official", { failedTurns: 3, failedLines: 0 }, "3 turns failed ingest"],
@@ -333,40 +336,43 @@ describe("B08:C06 QA envelopes after failed ingest", () => {
 			{ failedTurns: 0, failedLines: 2 },
 			"2 dataset lines failed to parse",
 		],
-	] as const)("%s: labels judged evidence partial and incomplete with %o and keeps per-case scores", async (protocol, ingest, text) => {
-		const whole = await summarizeTwoJudged({ protocol })
-		const { envelope, block } = await summarizeTwoJudged({ protocol, ingest })
-		expect(block?.coverage).toBe("partial")
-		expect(block?.accountingCompleteness).toBe("incomplete")
-		expect(block?.missingQuestionIds).toEqual([])
-		expect(block?.overallAccuracy).toBeNull()
-		expect(envelope.accuracy).toBeNull()
-		expect(envelope.unavailableReason).toContain(text)
-		expect(envelope.unavailableReason).toContain("QA evidence is incomplete")
-		expect(block?.perType).toEqual(whole.block?.perType)
-		expect(envelope.caseResults).toEqual(whole.envelope.caseResults)
-		expect(envelope.cases).toEqual(whole.envelope.cases)
-		expect(block?.export?.kind).toBe("sample")
-	})
+	] as const)(
+		"%s: labels judged evidence partial and incomplete with %o and keeps per-case scores",
+		async (protocol, ingest, text) => {
+			const whole = await summarizeTwoJudged({ protocol })
+			const { envelope, block } = await summarizeTwoJudged({ protocol, ingest })
+			expect(block?.coverage).toBe("partial")
+			expect(block?.accountingCompleteness).toBe("incomplete")
+			expect(block?.missingQuestionIds).toEqual([])
+			expect(block?.overallAccuracy).toBeNull()
+			expect(envelope.accuracy).toBeNull()
+			expect(envelope.unavailableReason).toContain(text)
+			expect(envelope.unavailableReason).toContain("QA evidence is incomplete")
+			expect(block?.perType).toEqual(whole.block?.perType)
+			expect(envelope.caseResults).toEqual(whole.envelope.caseResults)
+			expect(envelope.cases).toEqual(whole.envelope.cases)
+			expect(block?.export?.kind).toBe("sample")
+		},
+	)
 
-	it.each([
-		"official",
-		"custom-judge",
-	] as const)("%s: a resumed run with restored ingest failures stays partial", async (protocol) => {
-		const resumedWhole = await summarizeTwoJudged({
-			protocol,
-			resumedFromCheckpoint: true,
-		})
-		expect(resumedWhole.block?.coverage).toBe("full")
-		expect(resumedWhole.block?.accountingCompleteness).toBe("incomplete")
-		const { block } = await summarizeTwoJudged({
-			protocol,
-			resumedFromCheckpoint: true,
-			ingest: { failedTurns: 1, failedLines: 0 },
-		})
-		expect(block?.coverage).toBe("partial")
-		expect(block?.accountingCompleteness).toBe("incomplete")
-	})
+	it.each(["official", "custom-judge"] as const)(
+		"%s: a resumed run with restored ingest failures stays partial",
+		async (protocol) => {
+			const resumedWhole = await summarizeTwoJudged({
+				protocol,
+				resumedFromCheckpoint: true,
+			})
+			expect(resumedWhole.block?.coverage).toBe("full")
+			expect(resumedWhole.block?.accountingCompleteness).toBe("incomplete")
+			const { block } = await summarizeTwoJudged({
+				protocol,
+				resumedFromCheckpoint: true,
+				ingest: { failedTurns: 1, failedLines: 0 },
+			})
+			expect(block?.coverage).toBe("partial")
+			expect(block?.accountingCompleteness).toBe("incomplete")
+		},
+	)
 
 	it("fails the answer-quality gate without answer thresholds when QA evidence was emitted", () => {
 		expect(

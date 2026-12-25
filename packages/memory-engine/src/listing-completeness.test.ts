@@ -21,47 +21,47 @@ describe("listing completeness", () => {
 	it("retains the initially absent default-root control", async () => {
 		await expect(list(workspace)).resolves.toEqual([])
 	})
-	it.each([
-		"root",
-		"nested",
-	] as const)("propagates real ENOENT after a %s directory was observed", async (mode) => {
-		const root = path.join(workspace, "memory"),
-			child = path.join(root, "nested")
-		await fs.mkdir(child, { recursive: true })
-		await fs.writeFile(path.join(child, "note.md"), "owned")
-		const original = fs.readdir
-		let removed = false
-		let actualError: unknown
-		vi.spyOn(fs, "readdir").mockImplementation(async (...args) => {
-			if (mode === "root" && String(args[0]) === root && !removed) {
-				removed = true
-				await fs.rm(root, { recursive: true })
-			}
-			try {
-				const entries = await Reflect.apply(original, fs, args)
-				if (mode === "nested" && String(args[0]) === root && !removed) {
+	it.each(["root", "nested"] as const)(
+		"propagates real ENOENT after a %s directory was observed",
+		async (mode) => {
+			const root = path.join(workspace, "memory"),
+				child = path.join(root, "nested")
+			await fs.mkdir(child, { recursive: true })
+			await fs.writeFile(path.join(child, "note.md"), "owned")
+			const original = fs.readdir
+			let removed = false
+			let actualError: unknown
+			vi.spyOn(fs, "readdir").mockImplementation(async (...args) => {
+				if (mode === "root" && String(args[0]) === root && !removed) {
 					removed = true
-					await fs.rm(child, { recursive: true })
+					await fs.rm(root, { recursive: true })
 				}
-				return entries
-			} catch (error) {
-				actualError = error
-				throw error
-			}
-		})
-		await expect(list(workspace)).rejects.toMatchObject({
-			code: "ENOENT",
-			path: mode === "root" ? root : child,
-		})
-		expect(removed).toBe(true)
-		expect(actualError).toMatchObject({ code: "ENOENT" })
-		vi.restoreAllMocks()
-		await fs.mkdir(root, { recursive: true })
-		await fs.writeFile(path.join(root, "fresh.md"), "fresh")
-		await expect(list(workspace)).resolves.toEqual([
-			path.join(root, "fresh.md"),
-		])
-	})
+				try {
+					const entries = await Reflect.apply(original, fs, args)
+					if (mode === "nested" && String(args[0]) === root && !removed) {
+						removed = true
+						await fs.rm(child, { recursive: true })
+					}
+					return entries
+				} catch (error) {
+					actualError = error
+					throw error
+				}
+			})
+			await expect(list(workspace)).rejects.toMatchObject({
+				code: "ENOENT",
+				path: mode === "root" ? root : child,
+			})
+			expect(removed).toBe(true)
+			expect(actualError).toMatchObject({ code: "ENOENT" })
+			vi.restoreAllMocks()
+			await fs.mkdir(root, { recursive: true })
+			await fs.writeFile(path.join(root, "fresh.md"), "fresh")
+			await expect(list(workspace)).resolves.toEqual([
+				path.join(root, "fresh.md"),
+			])
+		},
+	)
 	it("rejects a configured missing extra rather than returning a partial list", async () => {
 		const root = path.join(workspace, "memory"),
 			missing = path.join(workspace, "missing-extra")

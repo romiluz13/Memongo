@@ -189,12 +189,15 @@ describe("withRemoteHttpResponse SSRF error text", () => {
 			},
 			0,
 		],
-	])("keeps every URL part out of %s", async (_name, params, expectedFetches) => {
-		const { error, fetches } = await failure(params)
-		expect(error?.message).toContain("SSRF guard")
-		expectNoSecret(error)
-		expect(fetches).toBe(expectedFetches)
-	})
+	])(
+		"keeps every URL part out of %s",
+		async (_name, params, expectedFetches) => {
+			const { error, fetches } = await failure(params)
+			expect(error?.message).toContain("SSRF guard")
+			expectNoSecret(error)
+			expect(fetches).toBe(expectedFetches)
+		},
+	)
 
 	it("refuses embedded credentials before the request is constructed", async () => {
 		const { error, fetches } = await failure({

@@ -96,202 +96,203 @@ const kinds = [
 	"source-stale",
 ] as const
 for (const path of ["worker", "direct"] as const) {
-	it.each(
-		kinds,
-	)(`${path} %s cannot retire from rejected source`, async (kind) => {
-		const agentId = randomUUID(),
-			eventId = randomUUID(),
-			now = new Date()
-		const scope = "agent" as const,
-			scopeRef = `agent:${agentId}`
-		const event = {
-			eventId,
-			agentId,
-			scope,
-			scopeRef,
-			role: "user" as const,
-			body: "Remember this: moved to Paris",
-			timestamp: now,
-		}
-		await captureAdmissionToken({ db, prefix, agentId })
-		await db.collection(`${prefix}events`).insertOne(event)
-		const col = db.collection(`${prefix}structured_mem`)
-		await col.insertOne({
-			agentId,
-			scope,
-			scopeRef,
-			type: "fact",
-			key: "city",
-			value: "Lives in London",
-			state: "active",
-			revision: 1,
-			createdAt: now,
-			updatedAt: now,
-		})
-		const targetBefore = await col.findOne({ agentId, key: "city" })
-		if (kind !== "guard-rejected" && kind !== "fresh-happy")
+	it.each(kinds)(
+		`${path} %s cannot retire from rejected source`,
+		async (kind) => {
+			const agentId = randomUUID(),
+				eventId = randomUUID(),
+				now = new Date()
+			const scope = "agent" as const,
+				scopeRef = `agent:${agentId}`
+			const event = {
+				eventId,
+				agentId,
+				scope,
+				scopeRef,
+				role: "user" as const,
+				body: "Remember this: moved to Paris",
+				timestamp: now,
+			}
+			await captureAdmissionToken({ db, prefix, agentId })
+			await db.collection(`${prefix}events`).insertOne(event)
+			const col = db.collection(`${prefix}structured_mem`)
 			await col.insertOne({
 				agentId,
 				scope,
 				scopeRef,
 				type: "fact",
-				key: "relocation",
-				value: "Moved to Paris",
-				state:
-					kind === "invalidated" || kind === "conflicted" ? kind : "active",
+				key: "city",
+				value: "Lives in London",
+				state: "active",
 				revision: 1,
-				sourceEventIds: [eventId],
 				createdAt: now,
 				updatedAt: now,
 			})
-		const sourceBefore = await col.findOne({ agentId, key: "relocation" })
-		const prepared: PreparedDerivedMemoryPromotion = {
-			structuredCandidates: [
-				{
+			const targetBefore = await col.findOne({ agentId, key: "city" })
+			if (kind !== "guard-rejected" && kind !== "fresh-happy")
+				await col.insertOne({
 					agentId,
 					scope,
 					scopeRef,
 					type: "fact",
 					key: "relocation",
 					value: "Moved to Paris",
-					sourceEventIds: [eventId],
-				},
-			],
-			promotionGuards: {
-				"fact\0relocation":
-					kind === "guard-rejected"
-						? {
-								kind: "existing",
-								revision: 1,
-								value: "Missing durable evidence",
-							}
-						: { kind: "immediate" },
-			},
-		}
-		transport.prepared = prepared
-		transport.calls = 0
-		let changed = false
-		transport.wait = async () => {
-			if (kind === "source-stale") {
-				changed = true
-				await col.updateOne(
-					{ agentId, key: "relocation" },
-					{ $set: { value: "Moved to Rome", revision: 2 } },
-				)
-			}
-		}
-		if (path === "worker") {
-			const jobId = randomUUID()
-			await createMemoryJob({
-				db,
-				prefix,
-				job: {
-					jobId,
-					jobType: "extraction",
-					agentId,
-					status: "pending",
-					payload: { eventId },
-				},
-			})
-			const job = await claimMemoryJob({
-				db,
-				prefix,
-				agentId,
-				jobType: "extraction",
-				workerId: "owned-fixture",
-				leaseMs: 60000,
-			})
-			expect(job).not.toBeNull()
-			if (!job) throw new Error("fixture lease missing")
-			const host = {
-				client,
-				db,
-				prefix,
-				agentId,
-				config: { mongodb: { embeddingMode: "automated" } },
-				workspaceDir: "/tmp/memongo-e160",
-				memoryJobOperationContexts: new Map(),
-				runIndexHealthRequest: <T>(fn: () => Promise<T>) => fn(),
-			} as unknown as MongoDBManagerHost
-			await new MongoDBManagerJobsOps(host).runClaimedBackgroundExtractionJob(
-				job,
-			)
-			expect(
-				await db.collection(`${prefix}memory_jobs`).findOne({ jobId }),
-			).toMatchObject({ status: "completed" })
-		} else {
-			const enrichment = await import("./mongodb-llm-enrichment.js")
-			await promoteDerivedMemoryFromEvent({
-				db,
-				prefix,
-				client,
-				event,
-				prepared,
-				embeddingMode: "automated",
-				contradictionProvider: enrichment.resolveEnrichmentProvider(
-					process.env,
-				),
-			})
-		}
-		const target = await col.findOne({ agentId, key: "city" })
-		const source = await col.findOne({ agentId, key: "relocation" })
-		if (kind === "happy" || kind === "fresh-happy") {
-			expect(transport.calls).toBe(1)
-			expect(target).toMatchObject({
-				state: "invalidated",
-				revision: 2,
-				invalidatedBy: {
-					byKey: "relocation",
-					byValue: "Moved to Paris",
-					runId: eventId,
-				},
-			})
-			if (kind === "fresh-happy") {
-				expect(source).toMatchObject({
-					agentId,
-					type: "fact",
-					key: "relocation",
-					value: "Moved to Paris",
-					state: "active",
+					state:
+						kind === "invalidated" || kind === "conflicted" ? kind : "active",
 					revision: 1,
 					sourceEventIds: [eventId],
+					createdAt: now,
+					updatedAt: now,
 				})
-			} else expect(source).toEqual(sourceBefore)
-			expect(
-				await db
-					.collection(`${prefix}memory_mutations`)
-					.countDocuments({ agentId, operation: "invalidate" }),
-			).toBe(1)
-		} else {
-			expect(target).toEqual(targetBefore)
-			expect(
-				await db
-					.collection(`${prefix}memory_mutations`)
-					.countDocuments({ agentId, operation: "invalidate" }),
-			).toBe(0)
-			expect(
-				await db
-					.collection(`${prefix}structured_mem_revisions`)
-					.countDocuments({ agentId, key: "city" }),
-			).toBe(0)
-			if (kind === "source-stale") {
-				expect(changed).toBe(true)
-				expect(transport.calls).toBe(1)
-				expect(source).toEqual({
-					...sourceBefore,
-					value: "Moved to Rome",
-					revision: 2,
-				})
-			} else {
-				expect(transport.calls).toBe(0)
-				expect(source).toEqual(sourceBefore)
+			const sourceBefore = await col.findOne({ agentId, key: "relocation" })
+			const prepared: PreparedDerivedMemoryPromotion = {
+				structuredCandidates: [
+					{
+						agentId,
+						scope,
+						scopeRef,
+						type: "fact",
+						key: "relocation",
+						value: "Moved to Paris",
+						sourceEventIds: [eventId],
+					},
+				],
+				promotionGuards: {
+					"fact\0relocation":
+						kind === "guard-rejected"
+							? {
+									kind: "existing",
+									revision: 1,
+									value: "Missing durable evidence",
+								}
+							: { kind: "immediate" },
+				},
 			}
-		}
-		evidence(`${path}-${kind}`, {
-			calls: transport.calls,
-			changed,
-			target,
-			source,
-		})
-	})
+			transport.prepared = prepared
+			transport.calls = 0
+			let changed = false
+			transport.wait = async () => {
+				if (kind === "source-stale") {
+					changed = true
+					await col.updateOne(
+						{ agentId, key: "relocation" },
+						{ $set: { value: "Moved to Rome", revision: 2 } },
+					)
+				}
+			}
+			if (path === "worker") {
+				const jobId = randomUUID()
+				await createMemoryJob({
+					db,
+					prefix,
+					job: {
+						jobId,
+						jobType: "extraction",
+						agentId,
+						status: "pending",
+						payload: { eventId },
+					},
+				})
+				const job = await claimMemoryJob({
+					db,
+					prefix,
+					agentId,
+					jobType: "extraction",
+					workerId: "owned-fixture",
+					leaseMs: 60000,
+				})
+				expect(job).not.toBeNull()
+				if (!job) throw new Error("fixture lease missing")
+				const host = {
+					client,
+					db,
+					prefix,
+					agentId,
+					config: { mongodb: { embeddingMode: "automated" } },
+					workspaceDir: "/tmp/memongo-e160",
+					memoryJobOperationContexts: new Map(),
+					runIndexHealthRequest: <T>(fn: () => Promise<T>) => fn(),
+				} as unknown as MongoDBManagerHost
+				await new MongoDBManagerJobsOps(host).runClaimedBackgroundExtractionJob(
+					job,
+				)
+				expect(
+					await db.collection(`${prefix}memory_jobs`).findOne({ jobId }),
+				).toMatchObject({ status: "completed" })
+			} else {
+				const enrichment = await import("./mongodb-llm-enrichment.js")
+				await promoteDerivedMemoryFromEvent({
+					db,
+					prefix,
+					client,
+					event,
+					prepared,
+					embeddingMode: "automated",
+					contradictionProvider: enrichment.resolveEnrichmentProvider(
+						process.env,
+					),
+				})
+			}
+			const target = await col.findOne({ agentId, key: "city" })
+			const source = await col.findOne({ agentId, key: "relocation" })
+			if (kind === "happy" || kind === "fresh-happy") {
+				expect(transport.calls).toBe(1)
+				expect(target).toMatchObject({
+					state: "invalidated",
+					revision: 2,
+					invalidatedBy: {
+						byKey: "relocation",
+						byValue: "Moved to Paris",
+						runId: eventId,
+					},
+				})
+				if (kind === "fresh-happy") {
+					expect(source).toMatchObject({
+						agentId,
+						type: "fact",
+						key: "relocation",
+						value: "Moved to Paris",
+						state: "active",
+						revision: 1,
+						sourceEventIds: [eventId],
+					})
+				} else expect(source).toEqual(sourceBefore)
+				expect(
+					await db
+						.collection(`${prefix}memory_mutations`)
+						.countDocuments({ agentId, operation: "invalidate" }),
+				).toBe(1)
+			} else {
+				expect(target).toEqual(targetBefore)
+				expect(
+					await db
+						.collection(`${prefix}memory_mutations`)
+						.countDocuments({ agentId, operation: "invalidate" }),
+				).toBe(0)
+				expect(
+					await db
+						.collection(`${prefix}structured_mem_revisions`)
+						.countDocuments({ agentId, key: "city" }),
+				).toBe(0)
+				if (kind === "source-stale") {
+					expect(changed).toBe(true)
+					expect(transport.calls).toBe(1)
+					expect(source).toEqual({
+						...sourceBefore,
+						value: "Moved to Rome",
+						revision: 2,
+					})
+				} else {
+					expect(transport.calls).toBe(0)
+					expect(source).toEqual(sourceBefore)
+				}
+			}
+			evidence(`${path}-${kind}`, {
+				calls: transport.calls,
+				changed,
+				target,
+				source,
+			})
+		},
+	)
 }

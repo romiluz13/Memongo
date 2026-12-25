@@ -404,26 +404,29 @@ describe("benchmark artifacts and errors under synthetic credentials", () => {
 			`http://127.0.0.1:9/${encodeURIComponent(C.answerPath)}/v1?api_key=${encodeURIComponent(C.answerToken)}`,
 			1,
 		],
-	])("keeps every credential out of a provider preflight failure with %s", async (_name, answerUrl, minimumFetches) => {
-		process.env.MEMONGO_BENCHMARK_ANSWER_BASE_URL = answerUrl
-		const dir = await mkdtemp(path.join(tmpdir(), "credential-canary-"))
-		dirs.push(dir)
-		const checkpointPath = path.join(dir, "preflight.json")
-		const error = await prepareOfficialQa({
-			env: process.env,
-			checkpointPath,
-			runId: "run-preflight",
-			configurationHash: "c".repeat(64),
-			datasetSha256: "d".repeat(64),
-		}).then(
-			() => null,
-			(failure: Error) => failure,
-		)
-		expect(error?.message).toContain("preflight failed")
-		expect(error?.message).toContain("SSRF guard")
-		expect(fetchCalls).toBeGreaterThanOrEqual(minimumFetches)
-		if (minimumFetches === 0) expect(fetchCalls).toBe(0)
-		const text = `${error?.message}\n${String(error?.cause ?? "")}\n${await filesUnder(dir)}`
-		expect(exposures(text)).toEqual([])
-	})
+	])(
+		"keeps every credential out of a provider preflight failure with %s",
+		async (_name, answerUrl, minimumFetches) => {
+			process.env.MEMONGO_BENCHMARK_ANSWER_BASE_URL = answerUrl
+			const dir = await mkdtemp(path.join(tmpdir(), "credential-canary-"))
+			dirs.push(dir)
+			const checkpointPath = path.join(dir, "preflight.json")
+			const error = await prepareOfficialQa({
+				env: process.env,
+				checkpointPath,
+				runId: "run-preflight",
+				configurationHash: "c".repeat(64),
+				datasetSha256: "d".repeat(64),
+			}).then(
+				() => null,
+				(failure: Error) => failure,
+			)
+			expect(error?.message).toContain("preflight failed")
+			expect(error?.message).toContain("SSRF guard")
+			expect(fetchCalls).toBeGreaterThanOrEqual(minimumFetches)
+			if (minimumFetches === 0) expect(fetchCalls).toBe(0)
+			const text = `${error?.message}\n${String(error?.cause ?? "")}\n${await filesUnder(dir)}`
+			expect(exposures(text)).toEqual([])
+		},
+	)
 })

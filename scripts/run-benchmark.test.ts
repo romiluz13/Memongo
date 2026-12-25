@@ -501,33 +501,38 @@ describe("CLI control flow (parseArgs → publishable → pre-ingest gate)", () 
 		["missing", undefined],
 		["63 hex characters", "f".repeat(63)],
 		["non-hex", `${"f".repeat(40)}x${"f".repeat(23)}`],
-	])("refuses a %s fingerprint key before the recall gate or manager", async (_name, key) => {
-		stubFullRunEnv({ MEMONGO_BENCHMARK_FINGERPRINT_KEY: key })
-		const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
-		vi.spyOn(console, "log").mockImplementation(() => {})
-		const recall = vi.fn(offlineDeps.runRecallRegression)
-		const readDigest = vi.fn(offlineDeps.readDatasetDigest)
+	])(
+		"refuses a %s fingerprint key before the recall gate or manager",
+		async (_name, key) => {
+			stubFullRunEnv({ MEMONGO_BENCHMARK_FINGERPRINT_KEY: key })
+			const consoleError = vi
+				.spyOn(console, "error")
+				.mockImplementation(() => {})
+			vi.spyOn(console, "log").mockImplementation(() => {})
+			const recall = vi.fn(offlineDeps.runRecallRegression)
+			const readDigest = vi.fn(offlineDeps.readDatasetDigest)
 
-		await expect(
-			main([], {
-				...offlineDeps,
-				runRecallRegression: recall,
-				readDatasetDigest: readDigest,
-			}),
-		).rejects.toThrow("process.exit called")
-		expect(consoleError).toHaveBeenCalledWith(
-			expect.stringContaining("MEMONGO_BENCHMARK_FINGERPRINT_KEY must be"),
-		)
-		if (key)
-			expect(consoleError).not.toHaveBeenCalledWith(
-				expect.stringContaining(key),
+			await expect(
+				main([], {
+					...offlineDeps,
+					runRecallRegression: recall,
+					readDatasetDigest: readDigest,
+				}),
+			).rejects.toThrow("process.exit called")
+			expect(consoleError).toHaveBeenCalledWith(
+				expect.stringContaining("MEMONGO_BENCHMARK_FINGERPRINT_KEY must be"),
 			)
-		expect(readDigest).not.toHaveBeenCalled()
-		expect(recall).not.toHaveBeenCalled()
-		expect(getManagerMock).not.toHaveBeenCalled()
-		expect(relevanceBenchmarkMock).not.toHaveBeenCalled()
-		expect(resolveEnrichmentProviderMock).not.toHaveBeenCalled()
-	})
+			if (key)
+				expect(consoleError).not.toHaveBeenCalledWith(
+					expect.stringContaining(key),
+				)
+			expect(readDigest).not.toHaveBeenCalled()
+			expect(recall).not.toHaveBeenCalled()
+			expect(getManagerMock).not.toHaveBeenCalled()
+			expect(relevanceBenchmarkMock).not.toHaveBeenCalled()
+			expect(resolveEnrichmentProviderMock).not.toHaveBeenCalled()
+		},
+	)
 
 	it("refuses an explicit custom-v1 full run before any external work", async () => {
 		stubFullRunEnv({ MEMONGO_BENCHMARK_QA_PROTOCOL: "custom-v1" })

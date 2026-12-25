@@ -97,51 +97,50 @@ it("rejects the original-read trace after completed erasure", async () => {
 	expect(afterGate).toEqual(gate)
 })
 
-it.each([
-	"none",
-	"redacted-hash",
-	"raw",
-] as const)("persists fresh %s privacy mode with the supplied trace identity", async (privacyMode) => {
-	const agentId = `fresh-${privacyMode}-${randomUUID()}`
-	const admission = await captureAdmissionToken({ db, prefix, agentId })
-	const traceId = randomUUID(),
-		timestamp = new Date("2026-09-29T12:00:00Z")
-	expect(
-		await recordRecallTrace({
-			db,
-			prefix,
-			admission,
-			privacyMode,
-			trace: {
-				agentId,
-				traceId,
-				timestamp,
-				query: "סוד private 123",
-				totalHits: 1,
-				lanesUsed: ["hybrid"],
-			},
-		}),
-	).toBe(traceId)
-	const traces = await db
-		.collection(`${prefix}recall_traces`)
-		.find({ agentId })
-		.toArray()
-	const gate = await readErasureGate({ db, prefix, agentId })
-	evidence(`fresh-${privacyMode}`, { traces, gate })
-	expect(traces).toHaveLength(1)
-	expect(traces[0]?.traceId).toBe(traceId)
-	expect(traces[0]?.timestamp).toEqual(timestamp)
-	expect(gate?.serial).toBe(1)
-	if (privacyMode === "none") {
-		expect(traces[0]).not.toHaveProperty("query")
-		expect(traces[0]).not.toHaveProperty("queryHash")
-	} else {
-		expect(traces[0]?.queryHash).toMatch(/^[a-f0-9]{64}$/)
-		expect(traces[0]?.query).toBe(
-			privacyMode === "raw" ? "סוד private 123" : "xxx xxxxxxx xxx",
-		)
-	}
-})
+it.each(["none", "redacted-hash", "raw"] as const)(
+	"persists fresh %s privacy mode with the supplied trace identity",
+	async (privacyMode) => {
+		const agentId = `fresh-${privacyMode}-${randomUUID()}`
+		const admission = await captureAdmissionToken({ db, prefix, agentId })
+		const traceId = randomUUID(),
+			timestamp = new Date("2026-09-29T12:00:00Z")
+		expect(
+			await recordRecallTrace({
+				db,
+				prefix,
+				admission,
+				privacyMode,
+				trace: {
+					agentId,
+					traceId,
+					timestamp,
+					query: "סוד private 123",
+					totalHits: 1,
+					lanesUsed: ["hybrid"],
+				},
+			}),
+		).toBe(traceId)
+		const traces = await db
+			.collection(`${prefix}recall_traces`)
+			.find({ agentId })
+			.toArray()
+		const gate = await readErasureGate({ db, prefix, agentId })
+		evidence(`fresh-${privacyMode}`, { traces, gate })
+		expect(traces).toHaveLength(1)
+		expect(traces[0]?.traceId).toBe(traceId)
+		expect(traces[0]?.timestamp).toEqual(timestamp)
+		expect(gate?.serial).toBe(1)
+		if (privacyMode === "none") {
+			expect(traces[0]).not.toHaveProperty("query")
+			expect(traces[0]).not.toHaveProperty("queryHash")
+		} else {
+			expect(traces[0]?.queryHash).toMatch(/^[a-f0-9]{64}$/)
+			expect(traces[0]?.query).toBe(
+				privacyMode === "raw" ? "סוד private 123" : "xxx xxxxxxx xxx",
+			)
+		}
+	},
+)
 it("rejects a different agent's token before writing either gate", async () => {
 	const agentId = `owner-${randomUUID()}`,
 		otherId = `other-${randomUUID()}`

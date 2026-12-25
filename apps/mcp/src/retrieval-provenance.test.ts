@@ -89,29 +89,25 @@ const cases = [
 	},
 ] as const
 describe("remaining MCP retrieval provenance labels", () => {
-	it.each(
-		cases,
-	)("$name labels preserved payload and structured mirror", async ({
-		name,
-		method,
-		args,
-		payload,
-	}) => {
-		const dispatch = vi.fn().mockResolvedValue(payload)
-		const out = await handleToolCall(name, args, {
-			[method]: dispatch,
-		} as unknown as MemongoClient)
-		expect(out.isError).toBeUndefined()
-		expect(dispatch).toHaveBeenCalledTimes(1)
-		const decoded = JSON.parse(out.content[0].text)
-		expect(decoded).toEqual({
-			provenance: UNTRUSTED_MEMORY_PROVENANCE,
-			...payload,
-		})
-		expect(Object.keys(decoded)[0]).toBe("provenance")
-		expect(out.structuredContent).toEqual(decoded)
-		expect(CallToolResultSchema.safeParse(out).success).toBe(true)
-	})
+	it.each(cases)(
+		"$name labels preserved payload and structured mirror",
+		async ({ name, method, args, payload }) => {
+			const dispatch = vi.fn().mockResolvedValue(payload)
+			const out = await handleToolCall(name, args, {
+				[method]: dispatch,
+			} as unknown as MemongoClient)
+			expect(out.isError).toBeUndefined()
+			expect(dispatch).toHaveBeenCalledTimes(1)
+			const decoded = JSON.parse(out.content[0].text)
+			expect(decoded).toEqual({
+				provenance: UNTRUSTED_MEMORY_PROVENANCE,
+				...payload,
+			})
+			expect(Object.keys(decoded)[0]).toBe("provenance")
+			expect(out.structuredContent).toEqual(decoded)
+			expect(CallToolResultSchema.safeParse(out).success).toBe(true)
+		},
+	)
 	it("keeps invalid scope as an unlabeled error before dispatch", async () => {
 		const dispatch = vi.fn()
 		const out = await handleToolCall(

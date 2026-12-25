@@ -361,15 +361,18 @@ describe("beginErasure", () => {
 	it.each([
 		["unknown state", { agentId: AGENT, epoch: 3, state: "garbage" }],
 		["fractional epoch", { agentId: AGENT, epoch: 1.5 }],
-	])("rejects malformed retained state before mutation: %s", async (_label, raw) => {
-		const meta = createMockCollection({
-			findOne: vi.fn().mockResolvedValue(raw),
-		})
-		await expect(
-			beginErasure({ db: dbWithMeta(meta), prefix: PREFIX, agentId: AGENT }),
-		).rejects.toSatisfy(isMalformedGateError)
-		expect(meta.findOneAndUpdate).not.toHaveBeenCalled()
-	})
+	])(
+		"rejects malformed retained state before mutation: %s",
+		async (_label, raw) => {
+			const meta = createMockCollection({
+				findOne: vi.fn().mockResolvedValue(raw),
+			})
+			await expect(
+				beginErasure({ db: dbWithMeta(meta), prefix: PREFIX, agentId: AGENT }),
+			).rejects.toSatisfy(isMalformedGateError)
+			expect(meta.findOneAndUpdate).not.toHaveBeenCalled()
+		},
+	)
 
 	it("propagates gate infrastructure errors unchanged", async () => {
 		const failure = new Error("socket closed")

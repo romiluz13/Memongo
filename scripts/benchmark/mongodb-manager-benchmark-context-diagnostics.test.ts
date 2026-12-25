@@ -300,19 +300,22 @@ describe("pass-0 context diagnostics reach each legacy e2eQa case result", () =>
 		["unresolved", "partial", null],
 		["emptyid", "partial", null],
 		["partial", "complete", 1],
-	] as const)("leaves the %s case unknown, not absent", async (caseId, lastProvenance, sentRank) => {
-		const { get } = await caseResults()
-		const result = get(caseId)
-		expect(result.contextPassages?.at(-1)?.provenance).toBe(lastProvenance)
-		expect(result.gold).toMatchObject({
-			turns: [{ sentStatus: "unknown", sentRank, candidateDefect: false }],
-			counts: { candidate: 0, present: 0, unknown: 1 },
-		})
-		expect(result.goldTurnInContext).toEqual({
-			any: "unknown",
-			all: "unknown",
-		})
-	})
+	] as const)(
+		"leaves the %s case unknown, not absent",
+		async (caseId, lastProvenance, sentRank) => {
+			const { get } = await caseResults()
+			const result = get(caseId)
+			expect(result.contextPassages?.at(-1)?.provenance).toBe(lastProvenance)
+			expect(result.gold).toMatchObject({
+				turns: [{ sentStatus: "unknown", sentRank, candidateDefect: false }],
+				counts: { candidate: 0, present: 0, unknown: 1 },
+			})
+			expect(result.goldTurnInContext).toEqual({
+				any: "unknown",
+				all: "unknown",
+			})
+		},
+	)
 
 	it("keeps abstention and no-marker cases in the results as not-applicable with their real verdict", async () => {
 		const { envelope, get } = await caseResults()
@@ -378,27 +381,30 @@ describe("pass-0 context diagnostics reach each legacy e2eQa case result", () =>
 	it.each([
 		["captext", "absent", true],
 		["captextunk", "unknown", false],
-	] as const)("never reads %s as present when the turn's full text appears only in retrieved result 22, beyond the cap", async (caseId, sentStatus, candidateDefect) => {
-		const { get } = await caseResults()
-		const result = get(caseId)
-		expect(result.passagesSentCount).toBe(20)
-		expect(result.contextPassages?.map((p) => p.preview)).not.toContain(
-			"Reminder: The garage code is 4417.",
-		)
-		expect(result.gold).toMatchObject({
-			turns: [
-				{
-					turnId: `${caseId}::s1::turn_3`,
-					retrieved: true,
-					retrievedRank: 22,
-					sentRank: null,
-					sentStatus,
-					sessionRetrieved: true,
-					candidateDefect,
-				},
-			],
-		})
-	})
+	] as const)(
+		"never reads %s as present when the turn's full text appears only in retrieved result 22, beyond the cap",
+		async (caseId, sentStatus, candidateDefect) => {
+			const { get } = await caseResults()
+			const result = get(caseId)
+			expect(result.passagesSentCount).toBe(20)
+			expect(result.contextPassages?.map((p) => p.preview)).not.toContain(
+				"Reminder: The garage code is 4417.",
+			)
+			expect(result.gold).toMatchObject({
+				turns: [
+					{
+						turnId: `${caseId}::s1::turn_3`,
+						retrieved: true,
+						retrievedRank: 22,
+						sentRank: null,
+						sentStatus,
+						sessionRetrieved: true,
+						candidateDefect,
+					},
+				],
+			})
+		},
+	)
 
 	it("keeps each target's status when gold session A is retrieved with its turn present and gold session B is not retrieved", async () => {
 		const { get } = await caseResults()

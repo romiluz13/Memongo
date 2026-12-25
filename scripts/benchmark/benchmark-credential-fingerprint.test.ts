@@ -168,23 +168,24 @@ describe("keyed credential identity from the real producer", () => {
 			)
 	})
 
-	it.each(
-		INPUTS,
-	)("binds a change of %s to exactly that fingerprint", (setting, field) => {
-		const base = produce(keyed(KEY_A))
-		const changed = produce(
-			keyed(KEY_A, {
-				[field]: `${CREDENTIALS[field as keyof typeof CREDENTIALS]}x`,
-			}),
-		)
-		expect(changed.configurationHash).not.toBe(base.configurationHash)
-		const differing = Object.keys(base.configuration.settings).filter(
-			(name) =>
-				base.configuration.settings[name] !==
-				changed.configuration.settings[name],
-		)
-		expect(differing).toEqual([setting])
-	})
+	it.each(INPUTS)(
+		"binds a change of %s to exactly that fingerprint",
+		(setting, field) => {
+			const base = produce(keyed(KEY_A))
+			const changed = produce(
+				keyed(KEY_A, {
+					[field]: `${CREDENTIALS[field as keyof typeof CREDENTIALS]}x`,
+				}),
+			)
+			expect(changed.configurationHash).not.toBe(base.configurationHash)
+			const differing = Object.keys(base.configuration.settings).filter(
+				(name) =>
+					base.configuration.settings[name] !==
+					changed.configuration.settings[name],
+			)
+			expect(differing).toEqual([setting])
+		},
+	)
 
 	it("records an absent credential as null under the same key domain", () => {
 		const { configuration } = produce({

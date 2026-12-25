@@ -196,30 +196,27 @@ describe("discovery gates its Search read on the request's index snapshot", () =
 			{ ...surface, damage: "STALE", reason: "index-stale" },
 			{ ...surface, damage: "missing", reason: "index-unavailable" },
 		]),
-	)("$kind: a $damage $collection index is a typed $reason section failure and is never queried", async ({
-		kind,
-		collection,
-		section,
-		damage,
-		reason,
-	}) => {
-		setIndex(
-			collection,
-			indexNameOf(collection, "search"),
-			damage === "STALE" ? { status: "STALE" } : null,
-		)
+	)(
+		"$kind: a $damage $collection index is a typed $reason section failure and is never queried",
+		async ({ kind, collection, section, damage, reason }) => {
+			setIndex(
+				collection,
+				indexNameOf(collection, "search"),
+				damage === "STALE" ? { status: "STALE" } : null,
+			)
 
-		const projection = await inRequestScope(() => discover(kind, "pager"))
+			const projection = await inRequestScope(() => discover(kind, "pager"))
 
-		expect(projection.metadata.failures).toContainEqual({
-			section,
-			stage: "index-health",
-			outcome: "failed",
-			reason,
-		})
-		expect(projection.metadata.partial).toBe(true)
-		expect(model.searchPipelines(collection)).toEqual([])
-	})
+			expect(projection.metadata.failures).toContainEqual({
+				section,
+				stage: "index-health",
+				outcome: "failed",
+				reason,
+			})
+			expect(projection.metadata.partial).toBe(true)
+			expect(model.searchPipelines(collection)).toEqual([])
+		},
+	)
 
 	it("sibling sections of a brief still serve when one index is unhealthy", async () => {
 		setIndex("structured_mem", indexNameOf("structured_mem", "search"), {
@@ -408,31 +405,31 @@ describe("the context bundle gates its episode-summary Search on the request's i
 	it.each([
 		{ damage: "STALE", reason: "index-stale", patch: { status: "STALE" } },
 		{ damage: "missing", reason: "index-unavailable", patch: null },
-	])("a $damage episodes index is a typed $reason episode-summary row, is never queried, and the healthy sections survive", async ({
-		patch,
-		reason,
-	}) => {
-		setIndex("episodes", indexNameOf("episodes", "search"), patch)
+	])(
+		"a $damage episodes index is a typed $reason episode-summary row, is never queried, and the healthy sections survive",
+		async ({ patch, reason }) => {
+			setIndex("episodes", indexNameOf("episodes", "search"), patch)
 
-		const result = await inRequestScope(() => bundle({ query: "pager" }))
+			const result = await inRequestScope(() => bundle({ query: "pager" }))
 
-		expect(result.metadata.failures).toEqual([
-			{
-				section: "episode-summary",
-				stage: "index-health",
-				outcome: "failed",
-				reason,
-			},
-		])
-		expect(result.metadata.partial).toBe(true)
-		expect(model.searchPipelines("episodes")).toEqual([])
-		expect(summaryTitles(result)).toEqual([])
-		expect(result.metadata.pathsExecuted).not.toContain("episode-summary")
-		// The one event is a slate anchor, so recent events has nothing new to show.
-		expect(result.metadata.pathsExecuted).toContain("recent-events")
-		expect(result.metadata.sectionsIncluded).toContain("active-slate")
-		expect(result.rendered.split('("events/ev-1")')).toHaveLength(2)
-	})
+			expect(result.metadata.failures).toEqual([
+				{
+					section: "episode-summary",
+					stage: "index-health",
+					outcome: "failed",
+					reason,
+				},
+			])
+			expect(result.metadata.partial).toBe(true)
+			expect(model.searchPipelines("episodes")).toEqual([])
+			expect(summaryTitles(result)).toEqual([])
+			expect(result.metadata.pathsExecuted).not.toContain("episode-summary")
+			// The one event is a slate anchor, so recent events has nothing new to show.
+			expect(result.metadata.pathsExecuted).toContain("recent-events")
+			expect(result.metadata.sectionsIncluded).toContain("active-slate")
+			expect(result.rendered.split('("events/ev-1")')).toHaveLength(2)
+		},
+	)
 
 	it("a healthy episodes index serves the summary with no failure row", async () => {
 		const result = await inRequestScope(() => bundle({ query: "pager" }))

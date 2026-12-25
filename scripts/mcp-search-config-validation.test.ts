@@ -84,29 +84,37 @@ describe("MCP search constraints reach the API validation", () => {
 		{ searchConfig: { allowHybridBackstop: "false" } },
 		{ searchConfig: { typoConstraint: true } },
 		{ searchConfig: { lexicalPrefilter: "disabled" } },
-	])("reports invalid constraints via HTTP 400 and MCP isError (%#)", async (args) => {
-		const result = await sdkCall(args)
-		expect(requests).toEqual([{ query: "memory", ...args }])
-		expect(statuses).toEqual([400])
-		expect(result.isError).toBe(true)
-		expect(result.structuredContent).toEqual({
-			error: expect.stringContaining("VALIDATION_ERROR"),
-			code: "VALIDATION_ERROR",
-			status: 400,
-		})
-		expect(bridge.memongoBridgeSearchDetailed).not.toHaveBeenCalled()
-	})
+	])(
+		"reports invalid constraints via HTTP 400 and MCP isError (%#)",
+		async (args) => {
+			const result = await sdkCall(args)
+			expect(requests).toEqual([{ query: "memory", ...args }])
+			expect(statuses).toEqual([400])
+			expect(result.isError).toBe(true)
+			expect(result.structuredContent).toEqual({
+				error: expect.stringContaining("VALIDATION_ERROR"),
+				code: "VALIDATION_ERROR",
+				status: 400,
+			})
+			expect(bridge.memongoBridgeSearchDetailed).not.toHaveBeenCalled()
+		},
+	)
 
 	it.each([
 		{ searchConfig: { fusionMethod: "sum" } },
 		{ searchConfig: { fusionMethod: "js-merge" } },
-	])("rejects a non-native fusionMethod in MCP before any HTTP call (%#)", async (args) => {
-		const result = await sdkCall(args)
-		expect(requests).toEqual([])
-		expect(result.isError).toBe(true)
-		expect(result.structuredContent).toMatchObject({ code: "VALIDATION_ERROR" })
-		expect(bridge.memongoBridgeSearchDetailed).not.toHaveBeenCalled()
-	})
+	])(
+		"rejects a non-native fusionMethod in MCP before any HTTP call (%#)",
+		async (args) => {
+			const result = await sdkCall(args)
+			expect(requests).toEqual([])
+			expect(result.isError).toBe(true)
+			expect(result.structuredContent).toMatchObject({
+				code: "VALIDATION_ERROR",
+			})
+			expect(bridge.memongoBridgeSearchDetailed).not.toHaveBeenCalled()
+		},
+	)
 	it("preserves every supported nested control through SDK, client and API", async () => {
 		const searchConfig = {
 			recipe: "hybrid",

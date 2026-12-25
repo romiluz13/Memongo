@@ -63,57 +63,58 @@ describe("unified state total failure", () => {
 		expect(materializeBlocks).not.toHaveBeenCalled()
 	})
 
-	it.each([
-		1, 2, 3, 4, 5, 6, 7,
-	])("omits each rejected section and names it in a failure row for lane mask %i", async (mask) => {
-		const profile = { profile: [] }
-		const slate = { items: [] }
-		const bundle = { sections: [], metadata: { partial: true } }
-		const mocks = [
-			manager.synthesizeProfile,
-			manager.hydrateActiveSlate,
-			manager.buildContextBundle,
-		]
-		const values = [profile, slate, bundle]
-		for (const [index, mock] of mocks.entries()) {
-			if (mask & (1 << index)) mock.mockResolvedValue(values[index])
-			else mock.mockRejectedValue(new Error("private lane failure"))
-		}
-		const state = await memongoBridgeGetState({
-			agentId: "agent",
-			scope: "workspace",
-			scopeRef: "workspace:one",
-			kbRestricted: true,
-		})
-		const failures = [
-			...(mask & 1 ? [] : [{ section: "profile", reason: "internal-error" }]),
-			...(mask & 2 ? [] : [{ section: "blocks", reason: "internal-error" }]),
-			...(mask & 4 ? [] : [{ section: "bundle", reason: "internal-error" }]),
-		]
-		expect(state).toEqual({
-			...(mask & 1 ? { profile } : {}),
-			...(mask & 2 ? { blocks } : {}),
-			...(mask & 4 ? { bundle } : {}),
-			...(mask === 7 ? {} : { partial: true, failures }),
-		})
-		expect("profile" in state).toBe((mask & 1) !== 0)
-		expect("blocks" in state).toBe((mask & 2) !== 0)
-		expect("bundle" in state).toBe((mask & 4) !== 0)
-		expect(JSON.stringify(state)).not.toContain("private")
-		for (const mock of mocks)
-			expect(mock).toHaveBeenCalledWith(
-				expect.objectContaining({
-					scope: "workspace",
-					scopeRef: "workspace:one",
-				}),
+	it.each([1, 2, 3, 4, 5, 6, 7])(
+		"omits each rejected section and names it in a failure row for lane mask %i",
+		async (mask) => {
+			const profile = { profile: [] }
+			const slate = { items: [] }
+			const bundle = { sections: [], metadata: { partial: true } }
+			const mocks = [
+				manager.synthesizeProfile,
+				manager.hydrateActiveSlate,
+				manager.buildContextBundle,
+			]
+			const values = [profile, slate, bundle]
+			for (const [index, mock] of mocks.entries()) {
+				if (mask & (1 << index)) mock.mockResolvedValue(values[index])
+				else mock.mockRejectedValue(new Error("private lane failure"))
+			}
+			const state = await memongoBridgeGetState({
+				agentId: "agent",
+				scope: "workspace",
+				scopeRef: "workspace:one",
+				kbRestricted: true,
+			})
+			const failures = [
+				...(mask & 1 ? [] : [{ section: "profile", reason: "internal-error" }]),
+				...(mask & 2 ? [] : [{ section: "blocks", reason: "internal-error" }]),
+				...(mask & 4 ? [] : [{ section: "bundle", reason: "internal-error" }]),
+			]
+			expect(state).toEqual({
+				...(mask & 1 ? { profile } : {}),
+				...(mask & 2 ? { blocks } : {}),
+				...(mask & 4 ? { bundle } : {}),
+				...(mask === 7 ? {} : { partial: true, failures }),
+			})
+			expect("profile" in state).toBe((mask & 1) !== 0)
+			expect("blocks" in state).toBe((mask & 2) !== 0)
+			expect("bundle" in state).toBe((mask & 4) !== 0)
+			expect(JSON.stringify(state)).not.toContain("private")
+			for (const mock of mocks)
+				expect(mock).toHaveBeenCalledWith(
+					expect.objectContaining({
+						scope: "workspace",
+						scopeRef: "workspace:one",
+					}),
+				)
+			expect(manager.buildContextBundle).toHaveBeenCalledWith(
+				expect.objectContaining({ kbRestricted: true }),
 			)
-		expect(manager.buildContextBundle).toHaveBeenCalledWith(
-			expect.objectContaining({ kbRestricted: true }),
-		)
-		expect(vi.mocked(getMemorySearchManager).mock.calls).toHaveLength(3)
-		for (const call of vi.mocked(getMemorySearchManager).mock.calls)
-			expect(call[0]).toEqual(expect.objectContaining({ agentId: "agent" }))
-	})
+			expect(vi.mocked(getMemorySearchManager).mock.calls).toHaveLength(3)
+			for (const call of vi.mocked(getMemorySearchManager).mock.calls)
+				expect(call[0]).toEqual(expect.objectContaining({ agentId: "agent" }))
+		},
+	)
 
 	it("types each failure row by its reason without carrying the message", async () => {
 		const network = Object.assign(new Error("private network detail"), {

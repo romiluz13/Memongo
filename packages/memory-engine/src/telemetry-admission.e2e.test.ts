@@ -240,41 +240,42 @@ it("skips retained time-series telemetry without changing the gate", async () =>
 	expect(info[0]?.type).toBe("timeseries")
 	expect(afterGate).toEqual(gate)
 })
-it.each([
-	"disabled",
-	"rate-zero",
-] as const)("%s emission touches no gate or sink", async (mode) => {
-	const agentId = `sampling-${randomUUID()}`,
-		oldEnabled = process.env.MEMONGO_TELEMETRY_ENABLED,
-		oldRate = process.env.MEMONGO_TELEMETRY_SAMPLE_RATE
-	try {
-		if (mode === "disabled") process.env.MEMONGO_TELEMETRY_ENABLED = "false"
-		else process.env.MEMONGO_TELEMETRY_SAMPLE_RATE = "0"
-		await emitTelemetry(
-			db,
-			prefix,
-			{ meta: { agentId, operation: "search" }, durationMs: 1, ok: true },
-			{ admission: { kind: "admission", agentId, epoch: 0 } },
-		)
-		expect(
-			emitTelemetry(db, prefix, {
-				meta: { agentId, operation: "search" },
-				durationMs: 1,
-				ok: true,
-			}),
-		).toBeUndefined()
-	} finally {
-		if (oldEnabled === undefined) delete process.env.MEMONGO_TELEMETRY_ENABLED
-		else process.env.MEMONGO_TELEMETRY_ENABLED = oldEnabled
-		if (oldRate === undefined) delete process.env.MEMONGO_TELEMETRY_SAMPLE_RATE
-		else process.env.MEMONGO_TELEMETRY_SAMPLE_RATE = oldRate
-	}
-	const gate = await readErasureGate({ db, prefix, agentId }),
-		rows = await db
-			.collection(`${prefix}memory_telemetry`)
-			.find({ "meta.agentId": agentId })
-			.toArray()
-	evidence(mode, { gate, rows })
-	expect(gate).toBeNull()
-	expect(rows).toEqual([])
-})
+it.each(["disabled", "rate-zero"] as const)(
+	"%s emission touches no gate or sink",
+	async (mode) => {
+		const agentId = `sampling-${randomUUID()}`,
+			oldEnabled = process.env.MEMONGO_TELEMETRY_ENABLED,
+			oldRate = process.env.MEMONGO_TELEMETRY_SAMPLE_RATE
+		try {
+			if (mode === "disabled") process.env.MEMONGO_TELEMETRY_ENABLED = "false"
+			else process.env.MEMONGO_TELEMETRY_SAMPLE_RATE = "0"
+			await emitTelemetry(
+				db,
+				prefix,
+				{ meta: { agentId, operation: "search" }, durationMs: 1, ok: true },
+				{ admission: { kind: "admission", agentId, epoch: 0 } },
+			)
+			expect(
+				emitTelemetry(db, prefix, {
+					meta: { agentId, operation: "search" },
+					durationMs: 1,
+					ok: true,
+				}),
+			).toBeUndefined()
+		} finally {
+			if (oldEnabled === undefined) delete process.env.MEMONGO_TELEMETRY_ENABLED
+			else process.env.MEMONGO_TELEMETRY_ENABLED = oldEnabled
+			if (oldRate === undefined)
+				delete process.env.MEMONGO_TELEMETRY_SAMPLE_RATE
+			else process.env.MEMONGO_TELEMETRY_SAMPLE_RATE = oldRate
+		}
+		const gate = await readErasureGate({ db, prefix, agentId }),
+			rows = await db
+				.collection(`${prefix}memory_telemetry`)
+				.find({ "meta.agentId": agentId })
+				.toArray()
+		evidence(mode, { gate, rows })
+		expect(gate).toBeNull()
+		expect(rows).toEqual([])
+	},
+)

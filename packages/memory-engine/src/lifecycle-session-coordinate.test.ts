@@ -77,18 +77,18 @@ describe.each(wrappers)("$name session coordinate", ({ mock, call }) => {
 			expect.objectContaining({ scope: "session", scopeRef: "" }),
 		)
 	})
-	it.each([
-		"agent",
-		"global",
-	] as const)("ignores a session coordinate for explicit %s scope", async (scope) => {
-		await call({ scope, sessionId: "session-one" })
-		expect(mock).toHaveBeenCalledWith(
-			expect.objectContaining({
-				scope,
-				scopeRef: scope === "agent" ? "agent:agent1" : "global",
-			}),
-		)
-	})
+	it.each(["agent", "global"] as const)(
+		"ignores a session coordinate for explicit %s scope",
+		async (scope) => {
+			await call({ scope, sessionId: "session-one" })
+			expect(mock).toHaveBeenCalledWith(
+				expect.objectContaining({
+					scope,
+					scopeRef: scope === "agent" ? "agent:agent1" : "global",
+				}),
+			)
+		},
+	)
 	it("keeps agent default with an unused session hint", async () => {
 		await call({ sessionId: "session-one" })
 		expect(mock).toHaveBeenCalledWith(

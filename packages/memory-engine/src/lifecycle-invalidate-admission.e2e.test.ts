@@ -180,228 +180,232 @@ afterAll(async () => {
 	}
 })
 
-it.each([
-	"structured",
-	"procedure",
-] as const)("rejects %s owner mismatch before database access", async (family) => {
-	const handle = await seed(family),
-		reads = vi.spyOn(db, "collection")
-	await expect(
-		manager(`foreign-${randomUUID()}`).invalidateLifecycleItem(handle),
-	).rejects.toMatchObject({ code: "ERASURE_GATE_CONFLICT" })
-	expect(reads).not.toHaveBeenCalled()
-})
-it.each([
-	"structured",
-	"procedure",
-] as const)("rejects foreign %s admission before database access", async (family) => {
-	const handle = await seed(family),
-		token = await captureAdmissionToken({
-			db,
-			prefix,
-			agentId: `foreign-${randomUUID()}`,
-		}),
-		reads = vi.spyOn(db, "collection")
-	await expect(leaf(handle, token)).rejects.toMatchObject({
-		code: "ERASURE_GATE_CONFLICT",
-	})
-	expect(reads).not.toHaveBeenCalled()
-})
-it.each([
-	"structured",
-	"procedure",
-] as const)("rejects admitted %s with external session before database access", async (family) => {
-	const handle = await seed(family),
-		token = await captureAdmissionToken({
-			db,
-			prefix,
-			agentId: handle.agentId,
-		}),
-		session = client.startSession(),
-		reads = vi.spyOn(db, "collection")
-	try {
-		await expect(leaf(handle, token, session)).rejects.toThrow()
+it.each(["structured", "procedure"] as const)(
+	"rejects %s owner mismatch before database access",
+	async (family) => {
+		const handle = await seed(family),
+			reads = vi.spyOn(db, "collection")
+		await expect(
+			manager(`foreign-${randomUUID()}`).invalidateLifecycleItem(handle),
+		).rejects.toMatchObject({ code: "ERASURE_GATE_CONFLICT" })
 		expect(reads).not.toHaveBeenCalled()
-	} finally {
-		await session.endSession()
-	}
-})
-it.each([
-	"structured",
-	"procedure",
-] as const)("rejects old %s admission over recreated identity", async (family) => {
-	const handle = await seed(family),
-		token = await captureAdmissionToken({ db, prefix, agentId: handle.agentId })
-	await erase(handle.agentId)
-	await seed(family, handle.agentId)
-	const before = await rows(handle.agentId),
-		gate = await readErasureGate({ db, prefix, agentId: handle.agentId })
-	await expect(leaf(handle, token)).rejects.toMatchObject({
-		code: "ERASURE_GATE_CONFLICT",
-	})
-	expect(await rows(handle.agentId)).toEqual(before)
-	expect(
-		await readErasureGate({ db, prefix, agentId: handle.agentId }),
-	).toEqual(gate)
-})
-it.each([
-	"structured",
-	"procedure",
-] as const)("commits fresh %s invalidation and current-handle semantic no-op", async (family) => {
-	const handle = await seed(family),
-		ops = manager(handle.agentId),
-		gate = await readErasureGate({ db, prefix, agentId: handle.agentId }),
-		before = await rows(handle.agentId)
-	const first = await ops.invalidateLifecycleItem(handle)
-	expect(first?.handle).toMatchObject({ state: "invalidated", revision: 2 })
-	const after = await rows(handle.agentId)
-	expect(before.query_cache).toHaveLength(1)
-	expect(after.query_cache).toEqual([])
-	expect(
-		after[
-			family === "structured"
-				? "structured_mem_revisions"
-				: "procedure_revisions"
-		],
-	).toHaveLength(1)
-	expect(after.memory_mutations).toHaveLength(
-		before.memory_mutations.length + 1,
-	)
-	expect(
-		(await readErasureGate({ db, prefix, agentId: handle.agentId }))?.serial,
-	).toBe((gate?.serial ?? 0) + 1)
-	expect(first).not.toBeNull()
-	if (!first) throw new Error("fresh invalidation returned null")
-	await expect(
-		ops.invalidateLifecycleItem(first.handle),
-	).resolves.toMatchObject({ handle: { state: "invalidated", revision: 2 } })
-	expect(await rows(handle.agentId)).toEqual(after)
-	expect(
-		(await readErasureGate({ db, prefix, agentId: handle.agentId }))?.serial,
-	).toBe((gate?.serial ?? 0) + 2)
-})
-it.each([
-	"structured",
-	"procedure",
-] as const)("rolls back %s invalidation on cache failure", async (family) => {
-	const handle = await seed(family),
-		before = await rows(handle.agentId),
-		gate = await readErasureGate({ db, prefix, agentId: handle.agentId }),
-		error = new Error("owned invalidation cache failure"),
-		original = Collection.prototype.deleteMany
-	let hit = false
-	vi.spyOn(Collection.prototype, "deleteMany").mockImplementation(function (
-		this: Collection,
-		...args
-	) {
-		if (
-			this.collectionName === `${prefix}query_cache` &&
-			Reflect.get(Object(args[0]), "agentId") === handle.agentId
-		) {
-			hit = true
-			return Promise.reject(error)
+	},
+)
+it.each(["structured", "procedure"] as const)(
+	"rejects foreign %s admission before database access",
+	async (family) => {
+		const handle = await seed(family),
+			token = await captureAdmissionToken({
+				db,
+				prefix,
+				agentId: `foreign-${randomUUID()}`,
+			}),
+			reads = vi.spyOn(db, "collection")
+		await expect(leaf(handle, token)).rejects.toMatchObject({
+			code: "ERASURE_GATE_CONFLICT",
+		})
+		expect(reads).not.toHaveBeenCalled()
+	},
+)
+it.each(["structured", "procedure"] as const)(
+	"rejects admitted %s with external session before database access",
+	async (family) => {
+		const handle = await seed(family),
+			token = await captureAdmissionToken({
+				db,
+				prefix,
+				agentId: handle.agentId,
+			}),
+			session = client.startSession(),
+			reads = vi.spyOn(db, "collection")
+		try {
+			await expect(leaf(handle, token, session)).rejects.toThrow()
+			expect(reads).not.toHaveBeenCalled()
+		} finally {
+			await session.endSession()
 		}
-		return Reflect.apply(original, this, args)
-	})
-	const actual = await outcome(
-		manager(handle.agentId).invalidateLifecycleItem(handle),
-	)
-	expect(hit).toBe(true)
-	expect(actual).toEqual({ kind: "rejected", error })
-	expect(await rows(handle.agentId)).toEqual(before)
-	expect(
-		await readErasureGate({ db, prefix, agentId: handle.agentId }),
-	).toEqual(gate)
-})
-it.each([
-	"structured",
-	"procedure",
-] as const)("rolls back %s invalidation on audit failure", async (family) => {
-	const handle = await seed(family),
-		before = await rows(handle.agentId),
-		gate = await readErasureGate({ db, prefix, agentId: handle.agentId }),
-		error = new Error("owned invalidation audit failure"),
-		original = Collection.prototype.insertOne
-	let hit = false
-	vi.spyOn(Collection.prototype, "insertOne").mockImplementation(function (
-		this: Collection,
-		...args
-	) {
-		if (
-			this.collectionName === `${prefix}memory_mutations` &&
-			Reflect.get(Object(args[0]), "operation") === "invalidate"
+	},
+)
+it.each(["structured", "procedure"] as const)(
+	"rejects old %s admission over recreated identity",
+	async (family) => {
+		const handle = await seed(family),
+			token = await captureAdmissionToken({
+				db,
+				prefix,
+				agentId: handle.agentId,
+			})
+		await erase(handle.agentId)
+		await seed(family, handle.agentId)
+		const before = await rows(handle.agentId),
+			gate = await readErasureGate({ db, prefix, agentId: handle.agentId })
+		await expect(leaf(handle, token)).rejects.toMatchObject({
+			code: "ERASURE_GATE_CONFLICT",
+		})
+		expect(await rows(handle.agentId)).toEqual(before)
+		expect(
+			await readErasureGate({ db, prefix, agentId: handle.agentId }),
+		).toEqual(gate)
+	},
+)
+it.each(["structured", "procedure"] as const)(
+	"commits fresh %s invalidation and current-handle semantic no-op",
+	async (family) => {
+		const handle = await seed(family),
+			ops = manager(handle.agentId),
+			gate = await readErasureGate({ db, prefix, agentId: handle.agentId }),
+			before = await rows(handle.agentId)
+		const first = await ops.invalidateLifecycleItem(handle)
+		expect(first?.handle).toMatchObject({ state: "invalidated", revision: 2 })
+		const after = await rows(handle.agentId)
+		expect(before.query_cache).toHaveLength(1)
+		expect(after.query_cache).toEqual([])
+		expect(
+			after[
+				family === "structured"
+					? "structured_mem_revisions"
+					: "procedure_revisions"
+			],
+		).toHaveLength(1)
+		expect(after.memory_mutations).toHaveLength(
+			before.memory_mutations.length + 1,
+		)
+		expect(
+			(await readErasureGate({ db, prefix, agentId: handle.agentId }))?.serial,
+		).toBe((gate?.serial ?? 0) + 1)
+		expect(first).not.toBeNull()
+		if (!first) throw new Error("fresh invalidation returned null")
+		await expect(
+			ops.invalidateLifecycleItem(first.handle),
+		).resolves.toMatchObject({ handle: { state: "invalidated", revision: 2 } })
+		expect(await rows(handle.agentId)).toEqual(after)
+		expect(
+			(await readErasureGate({ db, prefix, agentId: handle.agentId }))?.serial,
+		).toBe((gate?.serial ?? 0) + 2)
+	},
+)
+it.each(["structured", "procedure"] as const)(
+	"rolls back %s invalidation on cache failure",
+	async (family) => {
+		const handle = await seed(family),
+			before = await rows(handle.agentId),
+			gate = await readErasureGate({ db, prefix, agentId: handle.agentId }),
+			error = new Error("owned invalidation cache failure"),
+			original = Collection.prototype.deleteMany
+		let hit = false
+		vi.spyOn(Collection.prototype, "deleteMany").mockImplementation(function (
+			this: Collection,
+			...args
 		) {
-			hit = true
-			return Promise.reject(error)
-		}
-		return Reflect.apply(original, this, args)
-	})
-	const actual = await outcome(
-		manager(handle.agentId).invalidateLifecycleItem(handle),
-	)
-	expect(hit).toBe(true)
-	expect(actual).toEqual({ kind: "rejected", error })
-	expect(await rows(handle.agentId)).toEqual(before)
-	expect(
-		await readErasureGate({ db, prefix, agentId: handle.agentId }),
-	).toEqual(gate)
-})
-it.each([
-	"structured",
-	"procedure",
-] as const)("rejects %s callback replay after precommit abort and real erasure", async (family) => {
-	const handle = await seed(family),
-		start = client.startSession.bind(client),
-		insert = Collection.prototype.insertOne,
-		audits: Promise<unknown>[] = []
-	let reached = false,
-		before: Awaited<ReturnType<typeof rows>> | undefined
-	vi.spyOn(Collection.prototype, "insertOne").mockImplementation(function (
-		this: Collection,
-		...args
-	) {
-		const promise = Reflect.apply(insert, this, args)
-		if (
-			this.collectionName === `${prefix}memory_mutations` &&
-			Reflect.get(Object(args[0]), "operation") === "invalidate"
+			if (
+				this.collectionName === `${prefix}query_cache` &&
+				Reflect.get(Object(args[0]), "agentId") === handle.agentId
+			) {
+				hit = true
+				return Promise.reject(error)
+			}
+			return Reflect.apply(original, this, args)
+		})
+		const actual = await outcome(
+			manager(handle.agentId).invalidateLifecycleItem(handle),
 		)
-			audits.push(promise)
-		return promise
-	})
-	vi.spyOn(client, "startSession").mockImplementation((...args) => {
-		const session = start(...args),
-			commit = session.commitTransaction.bind(session)
-		vi.spyOn(session, "commitTransaction").mockImplementation(
-			async (...commitArgs) => {
-				if (!reached) {
-					reached = true
-					await session.abortTransaction()
-					await erase(handle.agentId)
-					before = await rows(handle.agentId)
-					const error = new MongoServerError({
-						message: "owned transient precommit replay",
-					})
-					error.addErrorLabel("TransientTransactionError")
-					throw error
-				}
-				return commit(...commitArgs)
-			},
+		expect(hit).toBe(true)
+		expect(actual).toEqual({ kind: "rejected", error })
+		expect(await rows(handle.agentId)).toEqual(before)
+		expect(
+			await readErasureGate({ db, prefix, agentId: handle.agentId }),
+		).toEqual(gate)
+	},
+)
+it.each(["structured", "procedure"] as const)(
+	"rolls back %s invalidation on audit failure",
+	async (family) => {
+		const handle = await seed(family),
+			before = await rows(handle.agentId),
+			gate = await readErasureGate({ db, prefix, agentId: handle.agentId }),
+			error = new Error("owned invalidation audit failure"),
+			original = Collection.prototype.insertOne
+		let hit = false
+		vi.spyOn(Collection.prototype, "insertOne").mockImplementation(function (
+			this: Collection,
+			...args
+		) {
+			if (
+				this.collectionName === `${prefix}memory_mutations` &&
+				Reflect.get(Object(args[0]), "operation") === "invalidate"
+			) {
+				hit = true
+				return Promise.reject(error)
+			}
+			return Reflect.apply(original, this, args)
+		})
+		const actual = await outcome(
+			manager(handle.agentId).invalidateLifecycleItem(handle),
 		)
-		return session
-	})
-	const actual = await outcome(
-		manager(handle.agentId).invalidateLifecycleItem(handle),
-	)
-	await Promise.allSettled(audits)
-	expect(reached).toBe(true)
-	expect(await rows(handle.agentId)).toEqual(before)
-	expect(actual).toMatchObject({
-		kind: "rejected",
-		error: { code: "ERASURE_GATE_CONFLICT" },
-	})
-	evidence(`replay-${family}`, {
-		actual,
-		before,
-		after: await rows(handle.agentId),
-	})
-})
+		expect(hit).toBe(true)
+		expect(actual).toEqual({ kind: "rejected", error })
+		expect(await rows(handle.agentId)).toEqual(before)
+		expect(
+			await readErasureGate({ db, prefix, agentId: handle.agentId }),
+		).toEqual(gate)
+	},
+)
+it.each(["structured", "procedure"] as const)(
+	"rejects %s callback replay after precommit abort and real erasure",
+	async (family) => {
+		const handle = await seed(family),
+			start = client.startSession.bind(client),
+			insert = Collection.prototype.insertOne,
+			audits: Promise<unknown>[] = []
+		let reached = false,
+			before: Awaited<ReturnType<typeof rows>> | undefined
+		vi.spyOn(Collection.prototype, "insertOne").mockImplementation(function (
+			this: Collection,
+			...args
+		) {
+			const promise = Reflect.apply(insert, this, args)
+			if (
+				this.collectionName === `${prefix}memory_mutations` &&
+				Reflect.get(Object(args[0]), "operation") === "invalidate"
+			)
+				audits.push(promise)
+			return promise
+		})
+		vi.spyOn(client, "startSession").mockImplementation((...args) => {
+			const session = start(...args),
+				commit = session.commitTransaction.bind(session)
+			vi.spyOn(session, "commitTransaction").mockImplementation(
+				async (...commitArgs) => {
+					if (!reached) {
+						reached = true
+						await session.abortTransaction()
+						await erase(handle.agentId)
+						before = await rows(handle.agentId)
+						const error = new MongoServerError({
+							message: "owned transient precommit replay",
+						})
+						error.addErrorLabel("TransientTransactionError")
+						throw error
+					}
+					return commit(...commitArgs)
+				},
+			)
+			return session
+		})
+		const actual = await outcome(
+			manager(handle.agentId).invalidateLifecycleItem(handle),
+		)
+		await Promise.allSettled(audits)
+		expect(reached).toBe(true)
+		expect(await rows(handle.agentId)).toEqual(before)
+		expect(actual).toMatchObject({
+			kind: "rejected",
+			error: { code: "ERASURE_GATE_CONFLICT" },
+		})
+		evidence(`replay-${family}`, {
+			actual,
+			before,
+			after: await rows(handle.agentId),
+		})
+	},
+)

@@ -179,33 +179,36 @@ describe("settled diagnostic privacy with real modules and driver errors", () =>
 		"topic-brief",
 		"what-changed",
 		"contradiction-report",
-	] as const)("rejects direct %s discovery when every section fails", async (kind) => {
-		const error = new MongoServerError({
-			errmsg: `bad ${QUERY}`,
-			code: 2,
-			codeName: "BadValue",
-		})
-		const lines = captureLogs()
-		const rejection = await rejectionOf(
-			buildDiscoveryProjection({
-				db: failingDb(error),
-				prefix: "test_",
-				agentId: "agent-1",
-				scope: "agent",
-				scopeRef: "agent:agent-1",
-				kind,
-				query: QUERY,
-			}),
-		)
-		assertTypedAndPrivate(rejection, QUERY)
-		assertPrivate(lines, QUERY)
-		const warnings = lines.filter((line) => line.includes(" query failed"))
-		expect(warnings.length).toBeGreaterThan(0)
-		for (const line of warnings) {
-			expect(line).toContain('"code":2')
-			expect(line).toContain('"queryDigest":')
-		}
-	})
+	] as const)(
+		"rejects direct %s discovery when every section fails",
+		async (kind) => {
+			const error = new MongoServerError({
+				errmsg: `bad ${QUERY}`,
+				code: 2,
+				codeName: "BadValue",
+			})
+			const lines = captureLogs()
+			const rejection = await rejectionOf(
+				buildDiscoveryProjection({
+					db: failingDb(error),
+					prefix: "test_",
+					agentId: "agent-1",
+					scope: "agent",
+					scopeRef: "agent:agent-1",
+					kind,
+					query: QUERY,
+				}),
+			)
+			assertTypedAndPrivate(rejection, QUERY)
+			assertPrivate(lines, QUERY)
+			const warnings = lines.filter((line) => line.includes(" query failed"))
+			expect(warnings.length).toBeGreaterThan(0)
+			for (const line of warnings) {
+				expect(line).toContain('"code":2')
+				expect(line).toContain('"queryDigest":')
+			}
+		},
+	)
 
 	it("keeps query-free discovery warnings structural", async () => {
 		const lines = captureLogs()
@@ -231,25 +234,19 @@ describe("settled diagnostic privacy with real modules and driver errors", () =>
 })
 
 describe("settled failure structural metadata", () => {
-	it.each([
-		NaN,
-		Infinity,
-		-Infinity,
-		"2",
-		"SECRETTAIL",
-	])("omits unsafe code %s", (code) => {
-		expect(settledFailureMeta({ code })).toEqual({})
-	})
+	it.each([NaN, Infinity, -Infinity, "2", "SECRETTAIL"])(
+		"omits unsafe code %s",
+		(code) => {
+			expect(settledFailureMeta({ code })).toEqual({})
+		},
+	)
 
-	it.each([
-		null,
-		undefined,
-		"SECRETTAIL",
-		2,
-		true,
-	])("omits thrown primitive %s", (error) => {
-		expect(settledFailureMeta(error)).toEqual({})
-	})
+	it.each([null, undefined, "SECRETTAIL", 2, true])(
+		"omits thrown primitive %s",
+		(error) => {
+			expect(settledFailureMeta(error)).toEqual({})
+		},
+	)
 
 	it("reads only own numeric data without invoking accessors or serialization", () => {
 		const code = vi.fn(() => {

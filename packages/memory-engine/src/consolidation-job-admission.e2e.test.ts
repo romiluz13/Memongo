@@ -99,102 +99,103 @@ async function stage(agentId: string) {
 	).stageAutoConsolidationJob(admission)
 }
 describe("consolidation job admission on the owned database", () => {
-	it.each([
-		"tracking",
-		"automatic",
-	] as const)("does not recreate a %s row after erasure", async (kind) => {
-		const agentId = `agent-${randomUUID()}`
-		await captureAdmissionToken({ db, prefix, agentId })
-		let release = () => {}
-		let reached = () => {}
-		const paused = new Promise<void>((resolve) => {
-			reached = resolve
-		})
-		const resume = new Promise<void>((resolve) => {
-			release = resolve
-		})
-		const original = Collection.prototype.findOneAndUpdate
-		let intercepted = false
-		const spy = vi
-			.spyOn(Collection.prototype, "findOneAndUpdate")
-			.mockImplementation(async function (
-				this: Collection<Document>,
-				...args: [
-					Filter<Document>,
-					Document | Document[],
-					FindOneAndUpdateOptions?,
-				]
-			) {
-				const result = await Reflect.apply(original, this, args)
-				if (
-					!intercepted &&
-					this.collectionName === `${prefix}meta` &&
-					(args[0] as Document)._id === `tenant-erasure-epoch:${agentId}` &&
-					!Array.isArray(args[1]) &&
-					args[1].$setOnInsert &&
-					!args[2]?.session
-				) {
-					intercepted = true
-					reached()
-					await resume
-				}
-				return result
+	it.each(["tracking", "automatic"] as const)(
+		"does not recreate a %s row after erasure",
+		async (kind) => {
+			const agentId = `agent-${randomUUID()}`
+			await captureAdmissionToken({ db, prefix, agentId })
+			let release = () => {}
+			let reached = () => {}
+			const paused = new Promise<void>((resolve) => {
+				reached = resolve
 			})
-		fenceError.code = ""
-		const run = (
-			kind === "tracking"
-				? new MongoDBManagerLifecycleOps(host(agentId)).consolidate({
-						maxEvents: 1,
-					})
-				: stage(agentId)
-		).then(
-			() => ({ code: "" }),
-			(error: Error & { code?: string }) => ({
-				code: error.code ?? error.name,
-			}),
-		)
-		try {
-			await Promise.race([
-				paused,
-				new Promise<never>((_, reject) => {
-					const timer = setTimeout(
-						() => reject(new Error("job insertion barrier not reached")),
-						10000,
-					)
-					timer.unref()
+			const resume = new Promise<void>((resolve) => {
+				release = resolve
+			})
+			const original = Collection.prototype.findOneAndUpdate
+			let intercepted = false
+			const spy = vi
+				.spyOn(Collection.prototype, "findOneAndUpdate")
+				.mockImplementation(async function (
+					this: Collection<Document>,
+					...args: [
+						Filter<Document>,
+						Document | Document[],
+						FindOneAndUpdateOptions?,
+					]
+				) {
+					const result = await Reflect.apply(original, this, args)
+					if (
+						!intercepted &&
+						this.collectionName === `${prefix}meta` &&
+						(args[0] as Document)._id === `tenant-erasure-epoch:${agentId}` &&
+						!Array.isArray(args[1]) &&
+						args[1].$setOnInsert &&
+						!args[2]?.session
+					) {
+						intercepted = true
+						reached()
+						await resume
+					}
+					return result
+				})
+			fenceError.code = ""
+			const run = (
+				kind === "tracking"
+					? new MongoDBManagerLifecycleOps(host(agentId)).consolidate({
+							maxEvents: 1,
+						})
+					: stage(agentId)
+			).then(
+				() => ({ code: "" }),
+				(error: Error & { code?: string }) => ({
+					code: error.code ?? error.name,
 				}),
-			])
-			expect((await deleteAllForAgent({ db, prefix, agentId })).status).toBe(
-				"complete",
 			)
-			const afterErase = await readErasureGate({ db, prefix, agentId })
-			expect(afterErase).toMatchObject({ epoch: 1, state: "open" })
-			release()
-			const result = await run
-			const jobs = await db
-				.collection(`${prefix}memory_jobs`)
-				.find({ agentId })
-				.toArray()
-			const leases = await db
-				.collection(`${prefix}consolidation_runs`)
-				.find({ agentId })
-				.toArray()
-			const gate = await readErasureGate({ db, prefix, agentId })
-			writeFileSync(
-				`${process.env.E22_FETCH_EVIDENCE_DIR}/${kind}-race-readback.json`,
-				JSON.stringify({ result, jobs, leases, gate, afterErase }),
-			)
-			expect(fenceError.code).toBe("ERASURE_GATE_CONFLICT")
-			if (kind === "tracking") expect(result.code).toBe("ERASURE_GATE_CONFLICT")
-			expect(jobs).toEqual([])
-			expect(leases).toEqual([])
-			expect(gate).toEqual(afterErase)
-		} finally {
-			release()
-			await run
-			spy.mockRestore()
-		}
-	})
+			try {
+				await Promise.race([
+					paused,
+					new Promise<never>((_, reject) => {
+						const timer = setTimeout(
+							() => reject(new Error("job insertion barrier not reached")),
+							10000,
+						)
+						timer.unref()
+					}),
+				])
+				expect((await deleteAllForAgent({ db, prefix, agentId })).status).toBe(
+					"complete",
+				)
+				const afterErase = await readErasureGate({ db, prefix, agentId })
+				expect(afterErase).toMatchObject({ epoch: 1, state: "open" })
+				release()
+				const result = await run
+				const jobs = await db
+					.collection(`${prefix}memory_jobs`)
+					.find({ agentId })
+					.toArray()
+				const leases = await db
+					.collection(`${prefix}consolidation_runs`)
+					.find({ agentId })
+					.toArray()
+				const gate = await readErasureGate({ db, prefix, agentId })
+				writeFileSync(
+					`${process.env.E22_FETCH_EVIDENCE_DIR}/${kind}-race-readback.json`,
+					JSON.stringify({ result, jobs, leases, gate, afterErase }),
+				)
+				expect(fenceError.code).toBe("ERASURE_GATE_CONFLICT")
+				if (kind === "tracking")
+					expect(result.code).toBe("ERASURE_GATE_CONFLICT")
+				expect(jobs).toEqual([])
+				expect(leases).toEqual([])
+				expect(gate).toEqual(afterErase)
+			} finally {
+				release()
+				await run
+				spy.mockRestore()
+			}
+		},
+	)
 	it("keeps an ordinary tracking and automatic staging control", async () => {
 		const directAgent = `agent-${randomUUID()}`
 		await new MongoDBManagerLifecycleOps(host(directAgent)).consolidate({

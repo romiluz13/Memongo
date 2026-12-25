@@ -84,22 +84,22 @@ describe("toolList", () => {
 		)
 	})
 
-	it.each([
-		"memongo_recall_messages",
-		"memongo_import_conversation_history",
-	])("%s publishes canonical tenant coordinates", (toolName) => {
-		const tool = toolList.find((candidate) => candidate.name === toolName)
+	it.each(["memongo_recall_messages", "memongo_import_conversation_history"])(
+		"%s publishes canonical tenant coordinates",
+		(toolName) => {
+			const tool = toolList.find((candidate) => candidate.name === toolName)
 
-		expect(tool?.inputSchema.properties).toEqual(
-			expect.objectContaining({
-				scope: expect.objectContaining({
-					type: "string",
-					enum: ["session", "user", "agent", "workspace", "tenant", "global"],
+			expect(tool?.inputSchema.properties).toEqual(
+				expect.objectContaining({
+					scope: expect.objectContaining({
+						type: "string",
+						enum: ["session", "user", "agent", "workspace", "tenant", "global"],
+					}),
+					scopeRef: expect.objectContaining({ type: "string" }),
 				}),
-				scopeRef: expect.objectContaining({ type: "string" }),
-			}),
-		)
-	})
+			)
+		},
+	)
 
 	it("keeps benchmark-only controls off detailed search", () => {
 		const detailedSearch = toolList.find(
@@ -249,23 +249,24 @@ describe("handleToolCall", () => {
 		expect(out.isError).toBeUndefined()
 	})
 
-	it.each([
-		["llmDedup", 1],
-	])("rejects malformed consolidation %s", async (field, value) => {
-		const consolidate = vi.fn()
+	it.each([["llmDedup", 1]])(
+		"rejects malformed consolidation %s",
+		async (field, value) => {
+			const consolidate = vi.fn()
 
-		const out = await handleToolCall(
-			"memongo_consolidate",
-			{ [field]: value },
-			{ consolidate } as any,
-		)
+			const out = await handleToolCall(
+				"memongo_consolidate",
+				{ [field]: value },
+				{ consolidate } as any,
+			)
 
-		expect(consolidate).not.toHaveBeenCalled()
-		expect(out.isError).toBe(true)
-		expect(parseTextPayload(out)).toEqual({
-			error: `${field} must be a boolean when provided`,
-		})
-	})
+			expect(consolidate).not.toHaveBeenCalled()
+			expect(out.isError).toBe(true)
+			expect(parseTextPayload(out)).toEqual({
+				error: `${field} must be a boolean when provided`,
+			})
+		},
+	)
 
 	it("returns a tool execution error when semantic recall alias receives invalid roles", async () => {
 		const recallConversation = vi.fn()
@@ -651,21 +652,24 @@ describe("memongo quarantine review (C-004)", () => {
 		["scope", { scopeRef: "workspace:demo" }],
 		["scopeRef", { scope: "workspace" }],
 		["scope and scopeRef", {}],
-	])("rejects a quarantine list with no %s before calling the client (M2 T13)", async (_label, identity) => {
-		const listQuarantined = vi.fn().mockResolvedValue([])
+	])(
+		"rejects a quarantine list with no %s before calling the client (M2 T13)",
+		async (_label, identity) => {
+			const listQuarantined = vi.fn().mockResolvedValue([])
 
-		const result = await handleToolCall(
-			"memongo_quarantine_list",
-			{ status: "pending-review", ...identity },
-			{ listQuarantined } as unknown as MemongoClient,
-		)
+			const result = await handleToolCall(
+				"memongo_quarantine_list",
+				{ status: "pending-review", ...identity },
+				{ listQuarantined } as unknown as MemongoClient,
+			)
 
-		expect(result.isError).toBe(true)
-		expect(parseTextPayload(result)).toEqual({
-			error: "scope and scopeRef are required",
-		})
-		expect(listQuarantined).not.toHaveBeenCalled()
-	})
+			expect(result.isError).toBe(true)
+			expect(parseTextPayload(result)).toEqual({
+				error: "scope and scopeRef are required",
+			})
+			expect(listQuarantined).not.toHaveBeenCalled()
+		},
+	)
 
 	it("rejects an unrecognized status before calling the client", async () => {
 		const listQuarantined = vi.fn().mockResolvedValue([])
@@ -728,24 +732,24 @@ describe("memongo quarantine review (C-004)", () => {
 		expect(parseTextPayload(out)).toEqual(rejectReceipt)
 	})
 
-	it.each([
-		"memongo_quarantine_promote",
-		"memongo_quarantine_reject",
-	])("%s rejects a missing quarantineId before calling the client", async (toolName) => {
-		const client = {
-			promoteQuarantined: vi.fn(),
-			rejectQuarantined: vi.fn(),
-		}
+	it.each(["memongo_quarantine_promote", "memongo_quarantine_reject"])(
+		"%s rejects a missing quarantineId before calling the client",
+		async (toolName) => {
+			const client = {
+				promoteQuarantined: vi.fn(),
+				rejectQuarantined: vi.fn(),
+			}
 
-		const out = await handleToolCall(toolName, {}, client as any)
+			const out = await handleToolCall(toolName, {}, client as any)
 
-		expect(client.promoteQuarantined).not.toHaveBeenCalled()
-		expect(client.rejectQuarantined).not.toHaveBeenCalled()
-		expect(out.isError).toBe(true)
-		expect(parseTextPayload(out)).toEqual({
-			error: "quarantineId is required",
-		})
-	})
+			expect(client.promoteQuarantined).not.toHaveBeenCalled()
+			expect(client.rejectQuarantined).not.toHaveBeenCalled()
+			expect(out.isError).toBe(true)
+			expect(parseTextPayload(out)).toEqual({
+				error: "quarantineId is required",
+			})
+		},
+	)
 })
 
 describe("structuredContent envelopes (P1.2)", () => {
@@ -867,18 +871,21 @@ describe("scope validation (P2.8)", () => {
 			"importConversations",
 			{ datasetPath: "data.json" },
 		],
-	] as const)("rejects an invalid scope on %s", async (toolName, clientMethod, requiredArgs) => {
-		const clientCall = vi.fn()
-		const out = await handleToolCall(
-			toolName,
-			{ ...requiredArgs, scope: "bogus" },
-			{ [clientMethod]: clientCall } as any,
-		)
+	] as const)(
+		"rejects an invalid scope on %s",
+		async (toolName, clientMethod, requiredArgs) => {
+			const clientCall = vi.fn()
+			const out = await handleToolCall(
+				toolName,
+				{ ...requiredArgs, scope: "bogus" },
+				{ [clientMethod]: clientCall } as any,
+			)
 
-		expect(out.isError).toBe(true)
-		expect(parseTextPayload(out)).toEqual({ error: SCOPE_ERROR })
-		expect(clientCall).not.toHaveBeenCalled()
-	})
+			expect(out.isError).toBe(true)
+			expect(parseTextPayload(out)).toEqual({ error: SCOPE_ERROR })
+			expect(clientCall).not.toHaveBeenCalled()
+		},
+	)
 
 	it("rejects an invalid scope on memongo_hydrate_active_slate instead of casting it through", async () => {
 		const hydrateActiveSlate = vi.fn()
@@ -1048,17 +1055,22 @@ describe("handleToolCall B2a contract field forwarding", () => {
 		["memongo_recall_conversation", { query: "q", scope: "agent" }],
 		["memongo_recall_conversation", { query: "q", scopeRef: "agent:a1" }],
 		["memongo_recall_messages", { query: "q" }],
-	])("refuses %s without its full tenant %j instead of recalling every scope", async (name, args) => {
-		const recallConversation = vi.fn()
+	])(
+		"refuses %s without its full tenant %j instead of recalling every scope",
+		async (name, args) => {
+			const recallConversation = vi.fn()
 
-		const out = await handleToolCall(name, args, { recallConversation } as any)
+			const out = await handleToolCall(name, args, {
+				recallConversation,
+			} as any)
 
-		expect(out.isError).toBe(true)
-		expect(parseTextPayload(out)).toEqual({
-			error: "scope and scopeRef are required",
-		})
-		expect(recallConversation).not.toHaveBeenCalled()
-	})
+			expect(out.isError).toBe(true)
+			expect(parseTextPayload(out)).toEqual({
+				error: "scope and scopeRef are required",
+			})
+			expect(recallConversation).not.toHaveBeenCalled()
+		},
+	)
 
 	it("exposes and forwards scope/scopeRef on memongo_profile", async () => {
 		const profileTool = toolList.find((tool) => tool.name === "memongo_profile")
@@ -1489,19 +1501,22 @@ describe("chain-trace collection validation (WS-08 / C-015)", () => {
 		["scope", { scopeRef: "workspace:demo" }],
 		["scopeRef", { scope: "workspace" }],
 		["scope and scopeRef", {}],
-	])("rejects a trace with no %s before calling the client (M2 T13)", async (_label, identity) => {
-		const traceChain = vi.fn()
-		const out = await handleToolCall(
-			"memongo_chain_trace",
-			{ factId: "fact-1", collection: "structured_mem", ...identity },
-			{ traceChain } as unknown as MemongoClient,
-		)
-		expect(traceChain).not.toHaveBeenCalled()
-		expect(out.isError).toBe(true)
-		expect(parseTextPayload(out)).toEqual({
-			error: "scope and scopeRef are required",
-		})
-	})
+	])(
+		"rejects a trace with no %s before calling the client (M2 T13)",
+		async (_label, identity) => {
+			const traceChain = vi.fn()
+			const out = await handleToolCall(
+				"memongo_chain_trace",
+				{ factId: "fact-1", collection: "structured_mem", ...identity },
+				{ traceChain } as unknown as MemongoClient,
+			)
+			expect(traceChain).not.toHaveBeenCalled()
+			expect(out.isError).toBe(true)
+			expect(parseTextPayload(out)).toEqual({
+				error: "scope and scopeRef are required",
+			})
+		},
+	)
 
 	it("rejects a missing factId before calling the client", async () => {
 		const traceChain = vi.fn()
@@ -1556,26 +1571,27 @@ describe("untrusted-memory provenance label on retrieval results (C-040)", () =>
 		},
 	] as const
 
-	it.each(
-		RETRIEVAL_SURFACES,
-	)("$name labels its serialized payload as untrusted memory, label first", async (surface) => {
-		const { name, method, payload } = surface
-		const args = "args" in surface ? surface.args : {}
-		const client = { [method]: vi.fn().mockResolvedValue(payload) }
-		const out = await handleToolCall(name, args, client as any)
+	it.each(RETRIEVAL_SURFACES)(
+		"$name labels its serialized payload as untrusted memory, label first",
+		async (surface) => {
+			const { name, method, payload } = surface
+			const args = "args" in surface ? surface.args : {}
+			const client = { [method]: vi.fn().mockResolvedValue(payload) }
+			const out = await handleToolCall(name, args, client as any)
 
-		expect(out.isError).toBeUndefined()
-		const text = parseTextPayload(out) as Record<string, unknown>
-		expect(text.provenance).toBe(UNTRUSTED_MEMORY_PROVENANCE)
-		// First field in the serialized JSON: the label precedes every
-		// retrieved-content field and survives payload truncation.
-		expect(Object.keys(text)[0]).toBe("provenance")
-		for (const [key, value] of Object.entries(payload)) {
-			expect(text[key]).toEqual(value)
-		}
-		// jsonResult mirrors the labeled payload into structuredContent.
-		expect(out.structuredContent).toEqual(text)
-	})
+			expect(out.isError).toBeUndefined()
+			const text = parseTextPayload(out) as Record<string, unknown>
+			expect(text.provenance).toBe(UNTRUSTED_MEMORY_PROVENANCE)
+			// First field in the serialized JSON: the label precedes every
+			// retrieved-content field and survives payload truncation.
+			expect(Object.keys(text)[0]).toBe("provenance")
+			for (const [key, value] of Object.entries(payload)) {
+				expect(text[key]).toEqual(value)
+			}
+			// jsonResult mirrors the labeled payload into structuredContent.
+			expect(out.structuredContent).toEqual(text)
+		},
+	)
 
 	it("labels the semantic recall alias identically to the canonical tool", async () => {
 		const recallConversation = vi.fn().mockResolvedValue({ results: [] })

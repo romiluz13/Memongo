@@ -1747,8 +1747,7 @@ async function searchV2WithBudget(
 			)
 
 		type ConversationEvidenceOutcome =
-			| { results: MemorySearchResult[] }
-			| { error: unknown }
+			{ results: MemorySearchResult[] } | { error: unknown }
 		const captureConversationEvidence = (
 			promise: Promise<MemorySearchResult[]>,
 		): Promise<ConversationEvidenceOutcome> =>

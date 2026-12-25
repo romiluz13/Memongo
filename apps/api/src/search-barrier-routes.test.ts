@@ -81,88 +81,75 @@ const ROUTES = [
 ] as const
 
 describe("search barrier on write routes", () => {
-	it.each(
-		ROUTES,
-	)("$path forwards the barrier request and returns the result", async ({
-		path,
-		body,
-		mock,
-		receipt,
-	}) => {
-		mock.mockResolvedValue({ ...receipt, searchBarrier: SEARCHABLE })
-		const res = await post(path, {
-			...body,
-			searchBarrier: { timeoutMs: 2_000 },
-		})
-		expect(res.status).toBe(200)
-		const json = (await res.json()) as Record<string, unknown>
-		expect(json.searchBarrier).toEqual(SEARCHABLE)
-		const forwarded = mock.mock.calls[0]?.[0] as {
-			searchBarrier?: { timeoutMs?: number; signal?: unknown }
-		}
-		expect(forwarded.searchBarrier?.timeoutMs).toBe(2_000)
-		expect(forwarded.searchBarrier?.signal).toBeInstanceOf(AbortSignal)
-	})
+	it.each(ROUTES)(
+		"$path forwards the barrier request and returns the result",
+		async ({ path, body, mock, receipt }) => {
+			mock.mockResolvedValue({ ...receipt, searchBarrier: SEARCHABLE })
+			const res = await post(path, {
+				...body,
+				searchBarrier: { timeoutMs: 2_000 },
+			})
+			expect(res.status).toBe(200)
+			const json = (await res.json()) as Record<string, unknown>
+			expect(json.searchBarrier).toEqual(SEARCHABLE)
+			const forwarded = mock.mock.calls[0]?.[0] as {
+				searchBarrier?: { timeoutMs?: number; signal?: unknown }
+			}
+			expect(forwarded.searchBarrier?.timeoutMs).toBe(2_000)
+			expect(forwarded.searchBarrier?.signal).toBeInstanceOf(AbortSignal)
+		},
+	)
 
-	it.each(
-		ROUTES,
-	)("$path returns a committed not-yet-searchable outcome with its normal status", async ({
-		path,
-		body,
-		mock,
-		receipt,
-	}) => {
-		const pending = {
-			committed: true,
-			status: "not-yet-searchable",
-			reason: "timeout",
-			targets: [],
-		}
-		mock.mockResolvedValue({ ...receipt, searchBarrier: pending })
-		const res = await post(path, { ...body, searchBarrier: {} })
-		expect(res.status).toBe(200)
-		expect(
-			((await res.json()) as Record<string, unknown>).searchBarrier,
-		).toEqual(pending)
-	})
+	it.each(ROUTES)(
+		"$path returns a committed not-yet-searchable outcome with its normal status",
+		async ({ path, body, mock, receipt }) => {
+			const pending = {
+				committed: true,
+				status: "not-yet-searchable",
+				reason: "timeout",
+				targets: [],
+			}
+			mock.mockResolvedValue({ ...receipt, searchBarrier: pending })
+			const res = await post(path, { ...body, searchBarrier: {} })
+			expect(res.status).toBe(200)
+			expect(
+				((await res.json()) as Record<string, unknown>).searchBarrier,
+			).toEqual(pending)
+		},
+	)
 
-	it.each(ROUTES)("$path leaves an ordinary write unchanged", async ({
-		path,
-		body,
-		mock,
-		receipt,
-	}) => {
-		mock.mockResolvedValue(receipt)
-		const res = await post(path, body)
-		expect(res.status).toBe(200)
-		expect(await res.json()).not.toHaveProperty("searchBarrier")
-		expect(mock.mock.calls[0]?.[0]).not.toHaveProperty("searchBarrier")
-	})
+	it.each(ROUTES)(
+		"$path leaves an ordinary write unchanged",
+		async ({ path, body, mock, receipt }) => {
+			mock.mockResolvedValue(receipt)
+			const res = await post(path, body)
+			expect(res.status).toBe(200)
+			expect(await res.json()).not.toHaveProperty("searchBarrier")
+			expect(mock.mock.calls[0]?.[0]).not.toHaveProperty("searchBarrier")
+		},
+	)
 
-	it.each(
-		ROUTES,
-	)("$path maps barrier-unsupported to 400 with its bounded reason", async ({
-		path,
-		body,
-		mock,
-	}) => {
-		mock.mockRejectedValue(
-			Object.assign(new Error("search barrier unsupported: target-missing"), {
-				name: "SearchBarrierUnsupportedError",
-				code: "BARRIER_UNSUPPORTED",
-				reason: "target-missing",
-			}),
-		)
-		const res = await post(path, { ...body, searchBarrier: {} })
-		expect(res.status).toBe(400)
-		expect(await res.json()).toEqual({
-			error: {
-				code: "BARRIER_UNSUPPORTED",
-				message: "search barrier unsupported: target-missing",
-				reason: "target-missing",
-			},
-		})
-	})
+	it.each(ROUTES)(
+		"$path maps barrier-unsupported to 400 with its bounded reason",
+		async ({ path, body, mock }) => {
+			mock.mockRejectedValue(
+				Object.assign(new Error("search barrier unsupported: target-missing"), {
+					name: "SearchBarrierUnsupportedError",
+					code: "BARRIER_UNSUPPORTED",
+					reason: "target-missing",
+				}),
+			)
+			const res = await post(path, { ...body, searchBarrier: {} })
+			expect(res.status).toBe(400)
+			expect(await res.json()).toEqual({
+				error: {
+					code: "BARRIER_UNSUPPORTED",
+					message: "search barrier unsupported: target-missing",
+					reason: "target-missing",
+				},
+			})
+		},
+	)
 
 	it.each([
 		["an array", []],
@@ -170,18 +157,21 @@ describe("search barrier on write routes", () => {
 		["null", null],
 		["a non-numeric timeout", { timeoutMs: "fast" }],
 		["an unknown field", { timeoutMs: 1_000, mode: "ann" }],
-	])("rejects %s as a validation error before the write", async (_label, value) => {
-		const res = await post("/v1/write-event", {
-			role: "user",
-			body: "synthetic",
-			searchBarrier: value,
-		})
-		expect(res.status).toBe(400)
-		expect(await res.json()).toMatchObject({
-			error: { code: "VALIDATION_ERROR" },
-		})
-		expect(bridge.memongoBridgeWriteConversationEvent).not.toHaveBeenCalled()
-	})
+	])(
+		"rejects %s as a validation error before the write",
+		async (_label, value) => {
+			const res = await post("/v1/write-event", {
+				role: "user",
+				body: "synthetic",
+				searchBarrier: value,
+			})
+			expect(res.status).toBe(400)
+			expect(await res.json()).toMatchObject({
+				error: { code: "VALIDATION_ERROR" },
+			})
+			expect(bridge.memongoBridgeWriteConversationEvent).not.toHaveBeenCalled()
+		},
+	)
 
 	it.each([
 		{
@@ -194,22 +184,21 @@ describe("search barrier on write routes", () => {
 			body: { handle: {}, patch: {} },
 			mock: bridge.memongoBridgeUpdateLifecycleItem,
 		},
-	])("$path rejects a barrier request as write-family-unsupported before the write", async ({
-		path,
-		body,
-		mock,
-	}) => {
-		const res = await post(path, { ...body, searchBarrier: {} })
-		expect(res.status).toBe(400)
-		expect(await res.json()).toEqual({
-			error: {
-				code: "BARRIER_UNSUPPORTED",
-				message: "search barrier unsupported: write-family-unsupported",
-				reason: "write-family-unsupported",
-			},
-		})
-		expect(mock).not.toHaveBeenCalled()
-	})
+	])(
+		"$path rejects a barrier request as write-family-unsupported before the write",
+		async ({ path, body, mock }) => {
+			const res = await post(path, { ...body, searchBarrier: {} })
+			expect(res.status).toBe(400)
+			expect(await res.json()).toEqual({
+				error: {
+					code: "BARRIER_UNSUPPORTED",
+					message: "search barrier unsupported: write-family-unsupported",
+					reason: "write-family-unsupported",
+				},
+			})
+			expect(mock).not.toHaveBeenCalled()
+		},
+	)
 
 	it("marks an uncertain commit on the error body without claiming a commit", async () => {
 		bridge.memongoBridgeWriteConversationEvent.mockRejectedValue(

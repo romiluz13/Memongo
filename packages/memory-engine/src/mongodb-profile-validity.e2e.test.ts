@@ -360,21 +360,24 @@ describe("synthesizeProfile validity and availability (e2e)", () => {
 		{ maxEntities: 0, maxEpisodes: 1 },
 		{ maxEntities: 1, maxEpisodes: 0 },
 		{ maxEntities: 0, maxEpisodes: 0 },
-	])("returns empty disabled lanes with entity limit $maxEntities and episode limit $maxEpisodes", async (limits) => {
-		const profile = await synthesizeProfile({
-			db,
-			prefix: PREFIX,
-			agentId: AGENT_TEMPORAL,
-			scope: SCOPE,
-			scopeRef: `${AGENT_TEMPORAL}-ref`,
-			...limits,
-		})
+	])(
+		"returns empty disabled lanes with entity limit $maxEntities and episode limit $maxEpisodes",
+		async (limits) => {
+			const profile = await synthesizeProfile({
+				db,
+				prefix: PREFIX,
+				agentId: AGENT_TEMPORAL,
+				scope: SCOPE,
+				scopeRef: `${AGENT_TEMPORAL}-ref`,
+				...limits,
+			})
 
-		expect(profile.topEntities).toHaveLength(limits.maxEntities)
-		expect(profile.recentEpisodes).toHaveLength(limits.maxEpisodes)
-		expect(profile.facts.map((fact) => fact.key)).toEqual(["fact-current"])
-		expect(profile.activityPatterns.totalEvents).toBe(2)
-	})
+			expect(profile.topEntities).toHaveLength(limits.maxEntities)
+			expect(profile.recentEpisodes).toHaveLength(limits.maxEpisodes)
+			expect(profile.facts.map((fact) => fact.key)).toEqual(["fact-current"])
+			expect(profile.activityPatterns.totalEvents).toBe(2)
+		},
+	)
 
 	it("keeps the real profile lane healthy in a wake-up bundle", async () => {
 		const filledBundle = await buildContextBundle({

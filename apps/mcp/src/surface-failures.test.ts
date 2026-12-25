@@ -102,27 +102,26 @@ describe("MCP rejects js-merge and unknown fusion modes (X-05)", () => {
 			method: "searchDetailed",
 			args: { searchConfig: {} },
 		},
-	])("$tool rejects js-merge as a typed validation error", async ({
-		tool,
-		method,
-		args,
-	}) => {
-		const dispatch = vi.fn()
-		const fusion = { fusionMethod: "js-merge" }
-		const callArgs =
-			"searchConfig" in args
-				? { query: "q", searchConfig: fusion }
-				: { query: "q", ...fusion }
+	])(
+		"$tool rejects js-merge as a typed validation error",
+		async ({ tool, method, args }) => {
+			const dispatch = vi.fn()
+			const fusion = { fusionMethod: "js-merge" }
+			const callArgs =
+				"searchConfig" in args
+					? { query: "q", searchConfig: fusion }
+					: { query: "q", ...fusion }
 
-		const out = await handleToolCall(tool, callArgs, {
-			[method]: dispatch,
-		} as unknown as MemongoClient)
+			const out = await handleToolCall(tool, callArgs, {
+				[method]: dispatch,
+			} as unknown as MemongoClient)
 
-		expect(out.isError).toBe(true)
-		expect(payload(out)).toMatchObject({ code: "VALIDATION_ERROR" })
-		expect(payload(out).error).toContain("fusionMethod")
-		expect(dispatch).not.toHaveBeenCalled()
-	})
+			expect(out.isError).toBe(true)
+			expect(payload(out)).toMatchObject({ code: "VALIDATION_ERROR" })
+			expect(payload(out).error).toContain("fusionMethod")
+			expect(dispatch).not.toHaveBeenCalled()
+		},
+	)
 
 	it("memongo_search_detailed rejects an unknown mode", async () => {
 		const searchDetailed = vi.fn()

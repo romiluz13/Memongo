@@ -101,73 +101,76 @@ beforeEach(() => {
 	resetSearchAdmissionForTests(Date.now())
 })
 
-describe.each([
-	"scoreFusion",
-	"rankFusion",
-] as const)("direct KB search (%s) at the return boundary", (fusionMethod) => {
-	it("returns unexpired and permanent chunks and never an expired one", async () => {
-		useChunks([
-			chunk("expired.md", new Date(Date.now() - day)),
-			chunk("future.md", new Date(Date.now() + day)),
-			chunk("permanent.md"),
-		])
+describe.each(["scoreFusion", "rankFusion"] as const)(
+	"direct KB search (%s) at the return boundary",
+	(fusionMethod) => {
+		it("returns unexpired and permanent chunks and never an expired one", async () => {
+			useChunks([
+				chunk("expired.md", new Date(Date.now() - day)),
+				chunk("future.md", new Date(Date.now() + day)),
+				chunk("permanent.md"),
+			])
 
-		const results = await searchOps(fusionMethod).searchKB("policy", {
-			minScore: 0,
+			const results = await searchOps(fusionMethod).searchKB("policy", {
+				minScore: 0,
+			})
+
+			expect(results.map((result) => result.path).toSorted()).toEqual([
+				"kb:future.md",
+				"kb:permanent.md",
+			])
 		})
 
-		expect(results.map((result) => result.path).toSorted()).toEqual([
-			"kb:future.md",
-			"kb:permanent.md",
-		])
-	})
+		it("is a typed erasure conflict when erasure began while Search ran, never the chunks", async () => {
+			const double = useChunks([chunk("permanent.md")])
+			double.duringSearch.hook = () => {
+				gate.erasing = true
+			}
+			const outcomes: SearchOutcomeSummary[] = []
 
-	it("is a typed erasure conflict when erasure began while Search ran, never the chunks", async () => {
-		const double = useChunks([chunk("permanent.md")])
-		double.duringSearch.hook = () => {
+			const failure = await searchOps(fusionMethod)
+				.searchKB("policy", {
+					minScore: 0,
+					onOutcomes: (o) => outcomes.push(o),
+				})
+				.then(
+					(value) => ({ value }),
+					(error: unknown) => ({ error }),
+				)
+
+			expect(failure).toHaveProperty("error")
+			expect(
+				isErasureGateConflictError((failure as { error: unknown }).error),
+			).toBe(true)
+			expect(outcomes).toEqual([])
+		})
+
+		it("is the same typed conflict, before any Search, when erasure is already in progress", async () => {
+			const double = useChunks([chunk("permanent.md")])
 			gate.erasing = true
-		}
-		const outcomes: SearchOutcomeSummary[] = []
 
-		const failure = await searchOps(fusionMethod)
-			.searchKB("policy", { minScore: 0, onOutcomes: (o) => outcomes.push(o) })
-			.then(
-				(value) => ({ value }),
-				(error: unknown) => ({ error }),
-			)
+			const failure = await searchOps(fusionMethod)
+				.searchKB("policy", { minScore: 0 })
+				.then(
+					() => undefined,
+					(error: unknown) => error,
+				)
 
-		expect(failure).toHaveProperty("error")
-		expect(
-			isErasureGateConflictError((failure as { error: unknown }).error),
-		).toBe(true)
-		expect(outcomes).toEqual([])
-	})
-
-	it("is the same typed conflict, before any Search, when erasure is already in progress", async () => {
-		const double = useChunks([chunk("permanent.md")])
-		gate.erasing = true
-
-		const failure = await searchOps(fusionMethod)
-			.searchKB("policy", { minScore: 0 })
-			.then(
-				() => undefined,
-				(error: unknown) => error,
-			)
-
-		expect(isErasureGateConflictError(failure)).toBe(true)
-		expect(double.pipelines).toEqual([])
-	})
-
-	it("reports the lane outcome once on a read that no erasure interrupted", async () => {
-		useChunks([chunk("permanent.md")])
-		const outcomes: SearchOutcomeSummary[] = []
-
-		await searchOps(fusionMethod).searchKB("policy", {
-			minScore: 0,
-			onOutcomes: (o) => outcomes.push(o),
+			expect(isErasureGateConflictError(failure)).toBe(true)
+			expect(double.pipelines).toEqual([])
 		})
 
-		expect(outcomes).toHaveLength(1)
-		expect(outcomes[0].status).toBe("complete")
-	})
-})
+		it("reports the lane outcome once on a read that no erasure interrupted", async () => {
+			useChunks([chunk("permanent.md")])
+			const outcomes: SearchOutcomeSummary[] = []
+
+			await searchOps(fusionMethod).searchKB("policy", {
+				minScore: 0,
+				onOutcomes: (o) => outcomes.push(o),
+			})
+
+			expect(outcomes).toHaveLength(1)
+			expect(outcomes[0].status).toBe("complete")
+		})
+	},
+)
