@@ -481,7 +481,12 @@ describe.skipIf(!hasAtlasModelKey(process.env.VOYAGE_API_KEY))(
 				agentId,
 				options: { maxEvents: 1000, minIntervalMs: 0 },
 			})
-			await hasRead
+			await Promise.race([
+				hasRead,
+				consolidation.then(() => {
+					throw new Error("consolidation finished without reading its batch")
+				}),
+			])
 
 			for (const secret of secrets) {
 				const first = (await manager.forget({
