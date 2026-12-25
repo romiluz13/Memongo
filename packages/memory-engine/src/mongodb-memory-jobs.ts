@@ -455,6 +455,42 @@ export async function renewMemoryJobLease(params: {
 	return result.matchedCount === 1
 }
 
+/**
+ * Puts claimed jobs this worker never started back as pending, without the
+ * attempt their claim counted. Only rows still under this worker's live lease.
+ */
+export async function releaseClaimedMemoryJobs(params: {
+	db: Db
+	prefix: string
+	agentId: string
+	jobs: ClaimedMemoryJob[]
+}): Promise<void> {
+	await memoryJobsCollection(params.db, params.prefix).updateMany(
+		{
+			agentId: params.agentId,
+			status: "running",
+			leaseExpiresAt: { $gt: new Date() },
+			$or: params.jobs.map(({ jobId, leaseOwner, leaseToken }) => ({
+				jobId,
+				leaseOwner,
+				leaseToken,
+			})),
+		},
+		{
+			$set: { status: "pending" },
+			$inc: { attempts: -1 },
+			$unset: {
+				leaseOwner: "",
+				leaseToken: "",
+				leaseExpiresAt: "",
+				heartbeatAt: "",
+				startedAt: "",
+			},
+		},
+		{ writeConcern: DURABLE_JOB_WRITE_CONCERN },
+	)
+}
+
 export class MemoryJobOwnershipLostError extends Error {
 	readonly code = "MEMORY_JOB_OWNERSHIP_LOST"
 

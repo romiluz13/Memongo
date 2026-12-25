@@ -347,7 +347,99 @@ describe("a stopped worker", () => {
 
 		await drain()
 
-		expect(statuses(fake)).toEqual({ completed: 2, running: 4 })
+		expect(statuses(fake)).toEqual({ completed: 2, pending: 4 })
+	})
+})
+
+/** Stop the worker once its claimed jobs are about to run. */
+function stopBeforeRunning(
+	fake: Fake,
+	manager: MongoDBMemoryManager,
+	alsoThen = () => {},
+) {
+	const events = fake.collection("events")
+	const find = events.find.bind(events)
+	return vi.spyOn(events, "find").mockImplementation((...args) => {
+		Reflect.set(manager, "memoryJobWorkerStopped", true)
+		alsoThen()
+		return find(...args)
+	})
+}
+
+describe("jobs a stopped worker claimed and did not start", () => {
+	it("go back uncounted, so three stops cost them nothing", async () => {
+		const { fake, manager, drain } = setup()
+		await write({ fake, manager }, 6)
+		const jobs = fake.collection("memory_jobs").docs
+		jobs[5].attempts = 1
+		const stop = stopBeforeRunning(fake, manager)
+
+		for (let round = 0; round < 3; round++) {
+			Reflect.set(manager, "memoryJobWorkerStopped", false)
+			await drain()
+
+			expect(statuses(fake)).toEqual({ pending: 6 })
+			expect(jobs.map((job) => job.attempts)).toEqual([0, 0, 0, 0, 0, 1])
+			for (const job of jobs) {
+				for (const field of [
+					"leaseOwner",
+					"leaseToken",
+					"leaseExpiresAt",
+					"heartbeatAt",
+					"startedAt",
+				]) {
+					expect(job).not.toHaveProperty(field)
+				}
+			}
+		}
+		stop.mockRestore()
+		Reflect.set(manager, "memoryJobWorkerStopped", false)
+		await drain()
+
+		expect(statuses(fake)).toEqual({ completed: 6 })
+	})
+
+	it("leaves a job another worker took over", async () => {
+		const { fake, manager, drain } = setup()
+		await write({ fake, manager }, 6)
+		const taken = fake.collection("memory_jobs").docs[2]
+		stopBeforeRunning(fake, manager, () => {
+			Object.assign(taken, {
+				leaseOwner: "worker-2",
+				leaseToken: "another-token",
+			})
+		})
+
+		await drain()
+
+		expect(statuses(fake)).toEqual({ pending: 5, running: 1 })
+		expect(taken).toMatchObject({
+			status: "running",
+			attempts: 1,
+			leaseOwner: "worker-2",
+			leaseToken: "another-token",
+		})
+	})
+
+	it("stay leased when the hand-back fails, and the stop goes on", async () => {
+		const { fake, manager, drain } = setup()
+		await write({ fake, manager }, 6)
+		stopBeforeRunning(fake, manager)
+		const jobs = fake.collection("memory_jobs")
+		const updateMany = jobs.updateMany.bind(jobs)
+		const handBack = vi.fn()
+		vi.spyOn(jobs, "updateMany").mockImplementation(async (...args) => {
+			if (JSON.stringify(args[1]).includes('"pending"')) {
+				handBack()
+				throw new Error("injected hand-back failure")
+			}
+			return updateMany(...args)
+		})
+
+		await drain()
+
+		expect(handBack).toHaveBeenCalledTimes(1)
+		expect(statuses(fake)).toEqual({ running: 6 })
 	})
 })
 

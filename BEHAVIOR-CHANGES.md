@@ -932,7 +932,7 @@ When no extraction model is configured (the default, or `MEMONGO_EXTRACTION_LLM=
 - **One group of an agent at a time** in one process. Groups of different agents run side by side.
 - **`MEMONGO_JOB_WORKER_CONCURRENCY`** (default 3) has no effect without a model. With a model configured, jobs run as before: each in its own transactions, that many side by side, because a job there reads what earlier jobs stored (duplicate facts, contradictions, typed relations).
 - **A live write of the same agent** can wait until a group commits. A group makes its database calls one after another (about 230 for 20 short messages), so the wait grows with the distance to the database: about 2.3 s at 10 ms per call.
-- **A stopped worker** starts no further group or job. Claimed jobs it did not run are claimed again after their 60 s lease expires, on their next attempt.
+- **A stopped worker** starts no further group or job. Jobs it claimed and did not start go back to `pending`, claimable at once, with that attempt not counted. If handing them back fails, or the process dies instead, they are claimed again when their 60 s lease expires and the attempt counts.
 
 ## Status reads the extraction jobs
 
