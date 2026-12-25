@@ -417,13 +417,15 @@ export async function promoteQuarantined(params: {
 		: await claimPromotion()
 
 	let writeResult: { upserted: boolean; id: string; historyOnly?: boolean }
-	try {
-		writeResult = await writeStructuredMemory({
+	const write = (session?: ClientSession) =>
+		writeStructuredMemory({
 			db,
 			prefix,
 			entry: memoryEntry,
 			embeddingMode,
-			...(admission ? { admission } : {}),
+			...(session
+				? { session, transactionalSideEffects: "inline" as const }
+				: {}),
 			// C-008: the review IS the overrule. This write re-enters the
 			// write-structured path AFTER a human reviewed the flagged
 			// content (the row only reaches "promoting" through
@@ -432,6 +434,27 @@ export async function promoteQuarantined(params: {
 			// would loop straight back into quarantine.
 			injectionClassification: "skip",
 		})
+	try {
+		writeResult = admission
+			? await withFencedWrite({
+					db,
+					prefix,
+					token: admission,
+					fn: async (session) => {
+						// A forget can take the claimed row before this write.
+						const claimed = await collection.findOne(
+							{ quarantineId, agentId, status: "promoting" },
+							{ session },
+						)
+						if (!claimed)
+							throw new QuarantineReviewError(
+								"not-found",
+								`quarantine entry not found: ${quarantineId}`,
+							)
+						return write(session)
+					},
+				})
+			: await write()
 	} catch (err) {
 		if (admission && isErasureGateConflictError(err)) throw err
 		// Compensating revert: the claim holds the row in "promoting", but no

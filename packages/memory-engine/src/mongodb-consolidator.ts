@@ -111,6 +111,7 @@ import {
 	structuredEntryInjectionText,
 	type StructuredMemoryType,
 } from "./mongodb-structured-memory.js"
+import { factsStillPresent, readSourceEvents } from "./mongodb-source-events.js"
 import {
 	CONFIDENCE_BY_SOURCE,
 	type ConsolidationCandidate,
@@ -765,6 +766,17 @@ async function runConsolidation(
 				return runFencedWrite(fn)
 			}),
 		)
+	const sourceIsLive = async (eventId: string, session: ClientSession) =>
+		(
+			await readSourceEvents({
+				db,
+				prefix,
+				agentId,
+				eventIds: [eventId],
+				session,
+				live: true,
+			})
+		).size > 0
 	// Set once the run row holds its terminal state, so the catch below marks a
 	// run failed only when nothing else already did.
 	let runFinished = false
@@ -1083,11 +1095,12 @@ async function runConsolidation(
 						sourceEventIds: [candidate.eventId],
 						validFrom: candidate.timestamp,
 					}
-					await withConsolidationWrite((session) =>
-						memoryQuarantineCollection(db, prefix).insertOne(quarantine, {
+					await withConsolidationWrite(async (session) => {
+						if (!(await sourceIsLive(candidate.eventId, session))) return
+						await memoryQuarantineCollection(db, prefix).insertOne(quarantine, {
 							session,
-						}),
-					)
+						})
+					})
 					log.warn(
 						`quarantined candidate event=${candidate.eventId}: injection patterns=${injectionVerdict.matchedPatterns.join(",")}`,
 					)
@@ -1233,7 +1246,10 @@ async function runConsolidation(
 				// caller's options disagreed with the candidate, we already threw
 				// above.
 				let heldForReview = false
+				let sourceGone = false
 				await withConsolidationWrite(async (session) => {
+					sourceGone = !(await sourceIsLive(candidate.eventId, session))
+					if (sourceGone) return
 					const written = await writeStructuredMemory({
 						db,
 						prefix,
@@ -1339,7 +1355,7 @@ async function runConsolidation(
 						)
 				})
 
-				if (!heldForReview) factsPromoted++
+				if (!heldForReview && !sourceGone) factsPromoted++
 			} catch (err) {
 				if (
 					isErasureGateConflictError(err) ||
@@ -1432,8 +1448,10 @@ async function runConsolidation(
 				const extractionStartMs = Date.now()
 				let diagnostics: EntityExtractionDiagnostics
 				try {
-					const extracted = await withConsolidationWrite((session) =>
-						extractAndUpsertEntities({
+					const extracted = await withConsolidationWrite(async (session) => {
+						if (!(await sourceIsLive(event.eventId as string, session)))
+							return null
+						return extractAndUpsertEntities({
 							db,
 							prefix,
 							agentId,
@@ -1467,8 +1485,9 @@ async function runConsolidation(
 									: undefined,
 							session,
 							recordRun: false,
-						}),
-					)
+						})
+					})
+					if (!extracted) continue
 					diagnostics = extracted.diagnostics as EntityExtractionDiagnostics
 				} catch (err) {
 					if (
@@ -1554,7 +1573,12 @@ async function runConsolidation(
 				// inference derived from tenant B's data could surface to tenant A.
 				const groups = new Map<
 					string,
-					{ scope?: MemoryScope; scopeRef?: string; values: string[] }
+					{
+						scope?: MemoryScope
+						scopeRef?: string
+						ids: Document["_id"][]
+						values: string[]
+					}
 				>()
 				for (const doc of factDocs) {
 					const value = typeof doc.value === "string" ? doc.value : ""
@@ -1566,7 +1590,13 @@ async function runConsolidation(
 					const scopeRef =
 						typeof doc.scopeRef === "string" ? doc.scopeRef : undefined
 					const groupKey = `${scope ?? ""}\u0000${scopeRef ?? ""}`
-					const group = groups.get(groupKey) ?? { scope, scopeRef, values: [] }
+					const group = groups.get(groupKey) ?? {
+						scope,
+						scopeRef,
+						ids: [],
+						values: [],
+					}
+					group.ids.push(doc._id)
 					group.values.push(value)
 					groups.set(groupKey, group)
 				}
@@ -1608,17 +1638,25 @@ async function runConsolidation(
 							scopeRef: group.scopeRef,
 							runId,
 						})
-						const result = await withConsolidationWrite((session) =>
-							writeStructuredMemory({
+						const result = await withConsolidationWrite(async (session) => {
+							// An inference quotes its inputs: forgetting or retracting one
+							// after they were read drops it.
+							const present = await factsStillPresent({
+								facts: structuredCol,
+								ids: group.ids,
+								session,
+							})
+							if (!present) return null
+							return writeStructuredMemory({
 								db,
 								prefix,
 								entry,
 								embeddingMode: "automated",
 								session,
 								transactionalSideEffects: "inline",
-							}),
-						)
-						if (result.upserted) factsInferred++
+							})
+						})
+						if (result?.upserted) factsInferred++
 					}
 				}
 				if (factsInferred > 0) {
