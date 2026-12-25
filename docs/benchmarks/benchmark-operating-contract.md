@@ -80,6 +80,25 @@ bunx vitest run packages/memory-engine/src/mongodb-manager.test.ts
 bunx vitest run scripts/benchmark/mongodb-conversation-recall-benchmark.test.ts
 ```
 
+## Bundle mode (`--bundle`)
+
+The reader gets exactly `rendered` from the default context-bundle call; a plain
+vector search over the same turns is a second arm under the same token budget.
+Each run loads through the normal run, keeping the data, then asks both arms:
+
+```bash
+bun run benchmark --bundle --questions benchmarks/data/longmemeval_b2_frozen50_dataset.json
+```
+
+- `--search-only` loads nothing and reuses kept data; a question whose data is
+  missing or partial stops the run. The context-bundle call itself still records
+  its recall trace and read telemetry.
+- `--token-budget N` sets the bundle call's budget.
+- Reader and judge use `MEMONGO_BENCHMARK_ANSWER_*` and
+  `MEMONGO_BENCHMARK_JUDGE_*` (Gemini through its OpenAI-compatible URL).
+- One row per question and arm (text, tokens, answer, judge reply) is saved as
+  `*.bundle-<time>.jsonl` beside the checkpoint. Bundle runs are not publishable.
+
 ## Report envelope
 
 Every standalone benchmark run through `bun run benchmark` includes a
