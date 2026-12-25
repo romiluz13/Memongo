@@ -38,6 +38,7 @@ import {
 import { toTypedSearchError } from "./search-outcomes.js"
 import {
 	clipStatement,
+	opensWithQuestion,
 	saysSomething,
 	splitStatements,
 } from "./statement-text.js"
@@ -271,7 +272,7 @@ const SIMILARITY_THRESHOLD_PRUNE = 0.92
  */
 export function matchUserStatement(body: string): PatternMatch | null {
 	const [first] = splitStatements(body)
-	if (!first || first.endsWith("?")) return null
+	if (!first || opensWithQuestion(first)) return null
 	const sentence = clipStatement(first)
 	const match = matchPatterns(sentence)
 	if (!match || !saysSomething(match.key)) return null
