@@ -1,33 +1,16 @@
-import type { Db } from "mongodb"
-import type { MemoryScope } from "@memongo/lib"
-import {
-	detectContradictions,
-	invalidateContradictedFacts,
-	prepareContradictionInvalidations,
-	persistPreparedContradictionInvalidations,
-	type PreparedContradictionInvalidation,
-} from "./mongodb-contradiction.js"
-import type { AdmissionToken } from "./mongodb-erasure-epoch.js"
-import { withFencedWrite } from "./mongodb-write-fence.js"
 import {
 	EnrichmentParseError,
 	type EnrichmentProvider,
 } from "./mongodb-llm-enrichment.js"
-import { structuredMemCollection } from "./mongodb-schema.js"
-import { buildUnexpiredClause } from "./mongodb-temporal.js"
 
 /**
- * LLM adjudication helpers for the consolidation loop (P4.4).
+ * LLM adjudication helper for the consolidation loop (P4.4).
  *
- *   - resolveConflictedCandidate (P4.4.2): when a promotion candidate
- *     conflicts with existing structured memory, resolve instead of skip —
- *     detectContradictions → invalidateContradictedFacts (losing side) → the
- *     caller re-evaluates the candidate through the normal pipeline.
  *   - adjudicateFactMerge (P4.4.3): 1-by-1 LLM merge verdict for fact pairs
- *     in the similarity band [LLM_DEDUP_MIN_SIMILARITY, LLM_DEDUP_MAX_SIMILARITY]
- *     between the NOOP gate (0.85) and prune (> 0.92). On MERGE the caller
- *     writes the synthesized union text and folds sourceEventIds as the
- *     proof-count analog.
+ *     in the similarity band [LLM_DEDUP_MIN_SIMILARITY, LLM_DEDUP_MAX_SIMILARITY],
+ *     below the prune threshold (> 0.92). On MERGE the caller writes the
+ *     synthesized union text and folds sourceEventIds as the proof-count
+ *     analog.
  *
  * Same conventions as mongodb-contradiction.ts / mongodb-consolidation-reasoning.ts:
  * strict JSON parsing (code fences stripped). A provider, parse or store
@@ -54,10 +37,6 @@ export const MAX_SOURCE_EVENT_IDS = 200
 export const LLM_DEDUP_MIN_SIMILARITY = 0.75
 export const LLM_DEDUP_MAX_SIMILARITY = 0.92
 
-// Ceiling on the active facts compared against per conflicted candidate;
-// mirrors MAX_EXISTING in mongodb-contradiction.ts.
-const MAX_EXISTING_FACTS = 40
-
 const MAX_TOKENS = 2048
 
 // ---------------------------------------------------------------------------
@@ -83,164 +62,6 @@ export function foldSourceEventIds(
 	return merged.length > MAX_SOURCE_EVENT_IDS
 		? merged.slice(merged.length - MAX_SOURCE_EVENT_IDS)
 		: merged
-}
-
-// ---------------------------------------------------------------------------
-// P4.4.2 — resolveConflictedCandidate
-// ---------------------------------------------------------------------------
-
-/**
- * Resolve a promotion candidate that conflicts with existing structured
- * memory, following the invalidation semantics of
- * invalidateContradictedFacts: the candidate is compared against the agent's
- * existing ACTIVE facts — strictly within the same (agentId, scope, scopeRef)
- * tenant boundary — and any fact the candidate makes false is the LOSING side
- * and gets invalidated (state flip, validTo close, revision, invalidatedBy
- * provenance).
- *
- * Winner decision: the candidate wins only when the LLM confirms it
- * contradicts at least one existing fact AND the invalidation lands. When the
- * LLM finds nothing the candidate supersedes, the candidate itself is the
- * loser — the caller preserves the historical skip (the candidate is never
- * written, so there is nothing to invalidate in the store).
- *
- * Returns { resolved, invalidatedCount }. `resolved: true` means the caller
- * should re-evaluate the candidate through the normal pipeline instead of
- * skipping it. `resolved: false` means the model found nothing the candidate
- * supersedes; a failure to decide throws, with or without admission.
- */
-export async function resolveConflictedCandidate(params: {
-	db: Db
-	prefix: string
-	provider: EnrichmentProvider
-	model: string
-	agentId: string
-	candidate: {
-		key: string
-		value: string
-		scope?: MemoryScope
-		scopeRef?: string
-	}
-	runId?: string
-	admission?: AdmissionToken
-}): Promise<{ resolved: boolean; invalidatedCount: number }> {
-	const { db, prefix, provider, model, agentId, candidate, runId } = params
-	const unresolved = { resolved: false, invalidatedCount: 0 }
-	if (!candidate.key || !candidate.value) {
-		return unresolved
-	}
-	// Default to the same tenant the write path would land on
-	// (writeStructuredMemory: scope "agent", scopeRef `agent:<agentId>`), so the
-	// comparison set and the eventual promoted fact share one boundary.
-	const scope: MemoryScope = candidate.scope ?? "agent"
-	const scopeRef = candidate.scopeRef ?? `agent:${agentId}`
-
-	if (!(await candidateSupersedesExistingFact(params))) return unresolved
-	// invalidate the losing (existing) side per invalidateContradictedFacts
-	// semantics, then let the caller re-evaluate the surviving candidate.
-	const invalidation = {
-		db,
-		prefix,
-		provider,
-		model,
-		agentId,
-		scope,
-		scopeRef,
-		newFacts: [{ key: candidate.key, value: candidate.value }],
-		...(runId ? { runId } : {}),
-	}
-	let invalidatedCount: number
-	if (params.admission) {
-		const prepared = await prepareContradictionInvalidations(invalidation)
-		invalidatedCount =
-			prepared.length === 0
-				? 0
-				: await withFencedWrite({
-						db,
-						prefix,
-						token: params.admission,
-						fn: (session) =>
-							persistPreparedContradictionInvalidations({
-								db,
-								prefix,
-								agentId,
-								scope,
-								scopeRef,
-								prepared,
-								runId,
-								session,
-							}),
-					})
-	} else {
-		invalidatedCount = await invalidateContradictedFacts(invalidation)
-	}
-	return { resolved: invalidatedCount > 0, invalidatedCount }
-}
-
-async function candidateSupersedesExistingFact(
-	params: Parameters<typeof resolveConflictedCandidate>[0],
-): Promise<boolean> {
-	const { db, prefix, provider, model, agentId, candidate } = params
-	if (!candidate.key || !candidate.value) return false
-	const scope = candidate.scope ?? "agent"
-	const scopeRef = candidate.scopeRef ?? `agent:${agentId}`
-	// Same comparison set invalidateContradictedFacts builds: this tenant's
-	// active facts under DIFFERENT keys (same-key overwrite is already
-	// superseded by the canonical write).
-	const existing = await structuredMemCollection(db, prefix)
-		.find(
-			{
-				agentId,
-				scope,
-				scopeRef,
-				type: "fact",
-				state: "active",
-				key: { $ne: candidate.key },
-				// P4.4.1 (B1): an expired fact reads as gone — it must not feed
-				// the comparison set ahead of the TTL sweep.
-				...buildUnexpiredClause(),
-			},
-			{ projection: { key: 1, value: 1, _id: 0 } },
-		)
-		.sort({ updatedAt: -1 })
-		.limit(MAX_EXISTING_FACTS)
-		.toArray()
-	const existingFacts = existing
-		.map((doc) => ({ key: String(doc.key), value: String(doc.value ?? "") }))
-		.filter((fact) => fact.value)
-	if (existingFacts.length === 0) {
-		return false
-	}
-
-	// detect: does the candidate make any existing fact false?
-	const findings = await detectContradictions({
-		provider,
-		model,
-		newFact: { key: candidate.key, value: candidate.value },
-		existingFacts,
-	})
-	if (findings.length === 0) {
-		// The candidate supersedes nothing — IT is the loser.
-		return false
-	}
-
-	return true
-}
-
-export async function prepareConflictedCandidateResolution(
-	params: Parameters<typeof resolveConflictedCandidate>[0],
-): Promise<PreparedContradictionInvalidation[]> {
-	if (!(await candidateSupersedesExistingFact(params))) return []
-	return prepareContradictionInvalidations({
-		db: params.db,
-		prefix: params.prefix,
-		provider: params.provider,
-		model: params.model,
-		agentId: params.agentId,
-		scope: params.candidate.scope ?? "agent",
-		scopeRef: params.candidate.scopeRef ?? `agent:${params.agentId}`,
-		newFacts: [{ key: params.candidate.key, value: params.candidate.value }],
-	})
 }
 
 // ---------------------------------------------------------------------------

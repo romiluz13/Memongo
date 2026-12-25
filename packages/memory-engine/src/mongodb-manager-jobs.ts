@@ -1387,9 +1387,6 @@ export class MongoDBManagerJobsOps {
 		if (typeof metadata.minCombinedScore === "number") {
 			options.minCombinedScore = metadata.minCombinedScore
 		}
-		if (typeof metadata.resolveContradictions === "boolean") {
-			options.resolveContradictions = metadata.resolveContradictions
-		}
 		if (typeof metadata.llmDedup === "boolean") {
 			options.llmDedup = metadata.llmDedup
 		}

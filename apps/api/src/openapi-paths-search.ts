@@ -157,7 +157,7 @@ export function nonSearchFailureResponses(
 	// M2 review D3: a route whose operation can fail after it committed work
 	// (consolidation) says its error body carries the commit state.
 	const commitNote500 = options.reportsCommitState
-		? " An operation that had already committed work (a consolidation run that committed candidates before a later Search failure) keeps this status and code and adds error.commitState (none, committed or unknown) and error.commit (the run's identity and the work known to be committed) to the body; a body without error.commitState makes no commit claim."
+		? " An operation that had already committed work (a consolidation run that committed writes before a later Search failure) keeps this status and code and adds error.commitState (none, committed or unknown) and error.commit (the run's identity and the work known to be committed) to the body; a body without error.commitState makes no commit claim."
 		: ""
 	const commitNote503 = options.reportsCommitState
 		? " An operation that had already committed work keeps this status and code and adds error.commitState and error.commit to the body, as on 500."

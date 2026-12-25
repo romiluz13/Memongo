@@ -962,10 +962,8 @@ export async function handleToolCall(
 			return jsonResult(out)
 		}
 		if (name === "memongo_consolidate") {
-			for (const field of ["resolveContradictions", "llmDedup"] as const) {
-				if (field in args && typeof args[field] !== "boolean") {
-					throw new Error(`${field} must be a boolean when provided`)
-				}
+			if ("llmDedup" in args && typeof args.llmDedup !== "boolean") {
+				throw new Error("llmDedup must be a boolean when provided")
 			}
 			const out = await memongo.consolidate({
 				agentId: typeof args.agentId === "string" ? args.agentId : undefined,
@@ -974,10 +972,6 @@ export async function handleToolCall(
 				minCombinedScore:
 					typeof args.minCombinedScore === "number"
 						? args.minCombinedScore
-						: undefined,
-				resolveContradictions:
-					typeof args.resolveContradictions === "boolean"
-						? args.resolveContradictions
 						: undefined,
 				llmDedup:
 					typeof args.llmDedup === "boolean" ? args.llmDedup : undefined,

@@ -25,7 +25,7 @@
 
 import { randomUUID } from "node:crypto"
 import { MongoClient, type Db } from "mongodb"
-import { describe, it, expect, beforeAll, afterAll, vi } from "vitest"
+import { describe, it, expect, beforeAll, afterAll } from "vitest"
 import { writeEvent } from "./mongodb-events.js"
 import { writeStructuredMemory } from "./mongodb-structured-memory.js"
 import { traceReasoningChain } from "./mongodb-reasoning-chain.js"
@@ -36,8 +36,6 @@ import {
 	consolidateMemory,
 	markEventsDreamerProcessed,
 } from "./mongodb-consolidator.js"
-import * as enrichment from "./mongodb-llm-enrichment.js"
-import { echoModel } from "./test-helpers/echo-model.js"
 import { computeImportanceDecay } from "./mongodb-trust.js"
 import {
 	ensureCollections,
@@ -97,7 +95,6 @@ const scores: Record<string, number> = {
 	chainOrdering: 0,
 	noveltyAccuracy: 0,
 	noveltyDegradation: 0,
-	consolidationYield: 0,
 	consolidationIdempotency: 0,
 	importanceDecay: 0,
 	accessTracking: 0,
@@ -114,9 +111,8 @@ function computeWeightedScore(s: Record<string, number>): number {
 	const chainScore = (s.chainCompleteness + s.chainOrdering) / 2
 	// Novelty = max(noveltyAccuracy, noveltyDegradation) averaged, weight 15%
 	const noveltyScore = (s.noveltyAccuracy + s.noveltyDegradation) / 2
-	// Consolidation = max(consolidationYield, consolidationIdempotency) averaged, weight 20%
-	const consolidationScore =
-		(s.consolidationYield + s.consolidationIdempotency) / 2
+	// Consolidation = consolidationIdempotency, weight 20%
+	const consolidationScore = s.consolidationIdempotency
 
 	const weighted =
 		chainScore * 0.15 +
@@ -1578,49 +1574,18 @@ describe.skipIf(!HAS_REAL_EMBEDDINGS)("Phase B: Baseline Verification", () => {
 // ===========================================================================
 
 describe.skipIf(!HAS_REAL_EMBEDDINGS)("Phase C: Consolidation", () => {
-	/** Track promoted facts per agent for scoring. */
-	const promotedByAgent: Map<string, number> = new Map()
-	// Without a model consolidation stores no fact.
-	beforeAll(() => {
-		vi.spyOn(enrichment, "resolveEnrichmentProvider").mockReturnValue(echoModel)
-	})
-	afterAll(() => {
-		vi.restoreAllMocks()
-	})
-
-	it("consolidateMemory promotes preferences and decisions (arch agent)", async () => {
-		const result = await consolidateMemory({
-			db,
-			prefix: TEST_PREFIX,
-			agentId: CODING_AGENT_ARCH,
-			options: { minIntervalMs: 0 },
-		})
-
-		expect(result.eventsProcessed).toBeGreaterThan(0)
-		// The arch agent has 10 "I prefer" and 8 "I decided" statements, all of
-		// them durable. ">0" was too weak to notice that only one was surviving.
-		expect(result.factsPromoted).toBeGreaterThanOrEqual(16)
-		promotedByAgent.set(CODING_AGENT_ARCH, result.factsPromoted)
-	})
-
-	it("consolidateMemory runs for all agents", async () => {
-		const otherAgents = ALL_AGENTS.filter((a) => a !== CODING_AGENT_ARCH)
-		for (const agentId of otherAgents) {
+	it("consolidateMemory runs for all agents and takes no fact from their messages", async () => {
+		for (const agentId of ALL_AGENTS) {
 			const result = await consolidateMemory({
 				db,
 				prefix: TEST_PREFIX,
 				agentId,
 				options: { minIntervalMs: 0 },
 			})
-			promotedByAgent.set(agentId, result.factsPromoted)
-		}
 
-		// At least some agents should have promoted facts
-		const totalPromoted = [...promotedByAgent.values()].reduce(
-			(a, b) => a + b,
-			0,
-		)
-		expect(totalPromoted).toBeGreaterThan(0)
+			expect(result.eventsProcessed).toBeGreaterThan(0)
+			expect(result.factsPromoted).toBe(0)
+		}
 		// Give-up budget. Consolidating five agents now runs novelty over real
 		// embeddings rather than synthetic vectors, which is real work.
 	})
@@ -1639,28 +1604,6 @@ describe.skipIf(!HAS_REAL_EMBEDDINGS)("Phase C: Consolidation", () => {
 	})
 
 	it("score consolidation dimensions", () => {
-		// Count expected preference/decision events across agents
-		// Arch has 10 pref + 8 dec = 18 expected promotable
-		const archPromoted = promotedByAgent.get(CODING_AGENT_ARCH) ?? 0
-
-		// These bands used to top out at ">= 8 of 18", with the note "the actual
-		// count may be lower due to combinedScore filtering" — i.e. the scorecard
-		// was calibrated to a defect rather than to the contract. All 18 are
-		// durable preferences and decisions; the only legitimate losses are
-		// extraction misses, conflicts, and near-duplicate NOOPs, so the bar is
-		// now most of them rather than a third.
-		if (archPromoted >= 16) {
-			scores.consolidationYield = 100
-		} else if (archPromoted >= 12) {
-			scores.consolidationYield = 85
-		} else if (archPromoted >= 8) {
-			scores.consolidationYield = 70
-		} else if (archPromoted >= 1) {
-			scores.consolidationYield = 50
-		} else {
-			scores.consolidationYield = 0
-		}
-
 		// Idempotency: 100 (tested above, would have failed if not idempotent)
 		scores.consolidationIdempotency = 100
 	})

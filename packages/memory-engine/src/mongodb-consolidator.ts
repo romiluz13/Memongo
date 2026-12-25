@@ -3,14 +3,15 @@
  *
  *   Phase 0 — Gate: rate limiter + event count check
  *   Phase 1 — Orient: $facet parallel stats (unprocessed count, roles, top scopes)
- *   Phase 2 — Extract + Decide: the configured model reads each user message
- *             (no model, no fact) + $vectorSearch similarity-based ADD/NOOP
+ *   Phase 2 — Screen: injection-shaped events go to quarantine review. No
+ *             fact is taken from a message: the extraction job behind each
+ *             saved message does that.
  *   Phase 3 — Deduction: stub for future LLM agent
  *   Phase 4 — Induction: stub for future LLM agent
  *   Phase 5 — Prune + Profile: near-duplicate merge via $vectorSearch (> 0.92)
  *
- * The Dreamer writes promoted facts to `structured_memory` via the existing
- * `writeStructuredMemory()` function and marks processed events with
+ * The Dreamer writes inferred and merged facts to `structured_memory` via the
+ * existing `writeStructuredMemory()` function and marks processed events with
  * `dreamerProcessedAt` + `dreamerRunId`.
  *
  * This module does NOT use `markEventsConsolidated()` (which requires an
@@ -20,7 +21,7 @@
  * @module mongodb-consolidator
  */
 
-import { createHash, randomUUID } from "node:crypto"
+import { randomUUID } from "node:crypto"
 import { startConsolidationHeartbeat } from "./consolidation-heartbeat.js"
 import type { ClientSession, Collection, Db, Document } from "mongodb"
 import {
@@ -72,7 +73,6 @@ import {
 import { recordProjectionRun } from "./mongodb-ops.js"
 import { emitTelemetry } from "./mongodb-telemetry.js"
 import {
-	extractSessionEnrichment,
 	isExtractionLlmDisabled,
 	resolveEnrichmentProvider,
 } from "./mongodb-llm-enrichment.js"
@@ -86,12 +86,7 @@ import {
 	LLM_DEDUP_MIN_SIMILARITY,
 	adjudicateFactMerge,
 	foldSourceEventIds,
-	prepareConflictedCandidateResolution,
 } from "./mongodb-consolidation-adjudication.js"
-import {
-	persistPreparedContradictionInvalidations,
-	type PreparedContradictionInvalidation,
-} from "./mongodb-contradiction.js"
 import {
 	buildInferredMemoryEntry,
 	deduceFactsFromMemories,
@@ -106,7 +101,6 @@ import {
 	structuredEntryInjectionText,
 } from "./mongodb-structured-memory.js"
 import {
-	CONFIDENCE_BY_SOURCE,
 	type ConsolidationCandidate,
 	type ConsolidationOptions,
 	type ConsolidationResult,
@@ -139,22 +133,17 @@ const DEFAULT_ACCESS_WEIGHT = 0
 // An event missing from a SUCCESSFUL novelty report was never SCORED —
 // scanNovelty caps its candidate set — so its novelty is unknown, not zero.
 // Treating unknown as "perfectly duplicate" silently discarded every event past
-// that cap. Real duplicate detection is the $vectorSearch NOOP check in the
-// promotion loop. This is the neutral weight for events the scan did not cover;
-// a scan FAILURE never reaches it, because scanNovelty throws and the run fails.
+// that cap. This is the neutral weight for events the scan did not cover; a
+// scan FAILURE never reaches it, because scanNovelty throws and the run fails.
 const UNSCORED_NOVELTY = 0.5
 // One search ledger covers a whole consolidation run. The ceiling is the
-// run's own probe bounds (1 entity search, 30 novelty probes, up to
-// maxEvents * MODEL_FACTS_PER_EVENT similarity probes, 50 dedup probes, 50
-// prune probes) plus slack: it is accounting with a runaway cap, not a throttle
-// on normal work.
+// run's own probe bounds (1 entity search, 30 novelty probes, 50 dedup probes,
+// 50 prune probes) plus slack: it is accounting with a runaway cap, not a
+// throttle on normal work.
 const CONSOLIDATION_PROBE_CEILING = 200
-// The model does not bound its answer. A denied probe fails the prune phase,
-// which leaves every event unacknowledged, so the same run repeats forever.
-const MODEL_FACTS_PER_EVENT = 5
 
 /**
- * #122 R2: the similarity, dedup and prune probes query the structured-memory
+ * #122 R2: the dedup and prune probes query the structured-memory
  * vector index; each runs only when this request's snapshot finds it healthy.
  */
 function assertStructuredVectorHealthy(): Promise<void> {
@@ -168,9 +157,8 @@ export function consolidationSearchBudgetLimits(maxEvents: number): {
 	maxEmbeds: number
 } {
 	return {
-		maxAggregations:
-			maxEvents * MODEL_FACTS_PER_EVENT + CONSOLIDATION_PROBE_CEILING,
-		maxEmbeds: maxEvents * MODEL_FACTS_PER_EVENT + CONSOLIDATION_PROBE_CEILING,
+		maxAggregations: maxEvents + CONSOLIDATION_PROBE_CEILING,
+		maxEmbeds: maxEvents + CONSOLIDATION_PROBE_CEILING,
 	}
 }
 // Cap the facts fed to the reasoning phases so a large memory does not blow the
@@ -181,7 +169,6 @@ const REASONING_MAX_FACTS = 40
 // Similarity threshold constants
 // ---------------------------------------------------------------------------
 
-const SIMILARITY_THRESHOLD_NOOP = 0.85
 const SIMILARITY_THRESHOLD_PRUNE = 0.92
 
 /**
@@ -243,50 +230,6 @@ export async function markEventsDreamerProcessed(params: {
 		`marked ${result.modifiedCount} events as dreamer-processed (runId=${runId})`,
 	)
 	return result.modifiedCount
-}
-
-// ---------------------------------------------------------------------------
-// Conflict detection helper
-// ---------------------------------------------------------------------------
-
-/**
- * Check whether promoting a fact with the given key would conflict with
- * an existing structured memory entry. Uses the document state field
- * as the conflict signal.
- *
- * Returns true if a conflict is detected (promotion should be skipped).
- */
-async function hasConflict(params: {
-	db: Db
-	prefix: string
-	agentId: string
-	type: string
-	key: string
-	scope?: MemoryScope
-	scopeRef?: string
-}): Promise<boolean> {
-	const { db, prefix, agentId, type, key, scope, scopeRef } = params
-	const structuredCol = db.collection(`${prefix}structured_mem`)
-	const filter: Document = {
-		agentId,
-		type,
-		key,
-		state: { $ne: "invalidated" },
-		// P4.4.1 (B1): an expired entry reads as gone, so it must not block
-		// promotion as a conflict ahead of the TTL sweep.
-		...buildUnexpiredClause(),
-	}
-	if (scope) filter.scope = scope
-	if (scopeRef) filter.scopeRef = scopeRef
-	const existing = await structuredCol.findOne(filter)
-
-	if (!existing) {
-		return false
-	}
-
-	// A conflicted state indicates an existing conflict
-	const state = (existing.state as string) ?? "active"
-	return state === "conflicted"
 }
 
 // ---------------------------------------------------------------------------
@@ -453,13 +396,11 @@ async function runConsolidation(
 		options?.importanceWeight ?? DEFAULT_IMPORTANCE_WEIGHT
 	const accessWeight = options?.accessWeight ?? DEFAULT_ACCESS_WEIGHT
 
-	// P4.4.2 — contradiction wiring: resolve-instead-of-skip, default ON.
 	// P4.4.3 — LLM-adjudicated dedup: opt-in, default OFF.
-	const resolveContradictionsEnabled = options?.resolveContradictions ?? true
 	const llmDedupEnabled = options?.llmDedup ?? false
 
-	// Single LLM seam for the whole run: contradiction resolution (P4.4.2),
-	// deduction/induction (issue #31), and LLM-adjudicated dedup (P4.4.3) all
+	// Single LLM seam for the whole run: deduction/induction (issue #31) and
+	// LLM-adjudicated dedup (P4.4.3)
 	// share one provider resolution. No provider configured (or extraction
 	// switched off) is the declared deterministic-only mode: those phases are
 	// skipped together. A configured provider that cannot resolve throws
@@ -476,7 +417,7 @@ async function runConsolidation(
 			? null
 			: resolveEnrichmentProvider(process.env)
 		// C-017: reasoning LLM calls land in the per-tenant cost ledger;
-		// the same seam feeds contradiction/deduction/induction/dedup.
+		// the same seam feeds deduction/induction/dedup.
 		return (
 			resolved &&
 			instrumentProviderCostSpend({
@@ -639,7 +580,6 @@ async function runConsolidation(
 	// trackCommit; a write that rejects with an uncertain commit outcome is
 	// counted apart, because it may or may not have landed.
 	const commits = { committed: 0, uncertain: 0 }
-	let factsPromoted = 0
 	let factsInferred = 0
 	let factsMerged = 0
 	let prunedCount = 0
@@ -908,16 +848,10 @@ async function runConsolidation(
 			.toSorted((a, b) => b.combinedScore - a.combinedScore)
 
 		// ===================================================================
-		// Phase 2 — Extract + Decide (model facts + similarity-based ADD/NOOP)
+		// Phase 2 — Screen for injection
 		// ===================================================================
 
 		const structuredCol = db.collection(`${prefix}structured_mem`)
-		const userEventIds = new Set(
-			events
-				.filter((event) => event.role === "user")
-				.map((event) => event.eventId as string),
-		)
-		let conflictsResolved = 0
 		const failedEventIds = new Set<string>()
 		let firstCandidateError: unknown
 		const failCandidate = (eventId: string, err: unknown) => {
@@ -933,12 +867,6 @@ async function runConsolidation(
 				`candidate processing failed for event=${eventId}: ${err instanceof Error ? err.message : String(err)}`,
 			)
 		}
-		const proposals: {
-			candidate: ConsolidationCandidate
-			candidateScope?: MemoryScope
-			candidateScopeRef?: string
-			match: { type: "fact"; key: string; value: string }
-		}[] = []
 
 		for (const candidate of filteredCandidates) {
 			// Scope-isolation safety: derive scope isolation from the CANDIDATE
@@ -982,8 +910,8 @@ async function runConsolidation(
 			try {
 				// Injection-safety: injection / memory-poisoning defense.
 				// Route injection-shaped candidates to memory_quarantine with
-				// status="pending-review" BEFORE any pattern extraction or canonical
-				// write. Tier-1 classifier is always on; tier-2 LLM is off by default.
+				// status="pending-review". Tier-1 classifier is always on; tier-2
+				// LLM is off by default.
 				const injectionVerdict = classifyInjection({ content: candidate.body })
 				if (injectionVerdict.classification === "injection-likely") {
 					const quarantine = {
@@ -1010,279 +938,6 @@ async function runConsolidation(
 					)
 					continue
 				}
-
-				if (!llmProvider || !userEventIds.has(candidate.eventId)) continue
-				const { facts } = await extractSessionEnrichment(
-					llmProvider,
-					candidate.body,
-					llmModel,
-				)
-				const values = [...new Set(facts.map((fact) => fact.trim()))]
-				if (values.length > MODEL_FACTS_PER_EVENT)
-					log.warn(
-						`event=${candidate.eventId}: keeping ${MODEL_FACTS_PER_EVENT} of ${values.length} model facts`,
-					)
-				for (const value of values.slice(0, MODEL_FACTS_PER_EVENT)) {
-					// The write path's identity, so both reach the same row.
-					const key = `fact-${createHash("sha1").update(value.toLowerCase()).digest("hex").slice(0, 12)}`
-					proposals.push({
-						candidate,
-						candidateScope,
-						candidateScopeRef,
-						match: { type: "fact", key, value },
-					})
-				}
-			} catch (err) {
-				failCandidate(candidate.eventId, err)
-			}
-		}
-
-		for (const {
-			candidate,
-			candidateScope,
-			candidateScopeRef,
-			match,
-		} of proposals) {
-			try {
-				// Check for conflicts with existing structured memory
-				const conflicted = await hasConflict({
-					db,
-					prefix,
-					agentId,
-					type: match.type,
-					key: match.key,
-					scope: candidateScope,
-					scopeRef: candidateScopeRef,
-				})
-
-				let preparedContradictions: PreparedContradictionInvalidation[] = []
-				if (conflicted) {
-					// P4.4.2 — contradiction wiring: resolve instead of skip (default
-					// ON). Prepare retirement before the normal candidate filters;
-					// commit it with the surviving candidate so the
-					// surviving candidate is re-evaluated by the normal pipeline.
-					// Flag off, no LLM configured, or the candidate itself being the
-					// loser all preserve the historical skip exactly.
-					let conflictResolved = false
-					if (resolveContradictionsEnabled && llmProvider) {
-						preparedContradictions = await prepareConflictedCandidateResolution(
-							{
-								db,
-								prefix,
-								provider: llmProvider,
-								model: llmModel,
-								agentId,
-								candidate: {
-									key: match.key,
-									value: match.value,
-									...(candidateScope ? { scope: candidateScope } : {}),
-									...(candidateScopeRef ? { scopeRef: candidateScopeRef } : {}),
-								},
-								runId,
-								admission,
-							},
-						)
-						conflictResolved = preparedContradictions.length > 0
-						if (conflictResolved) {
-							log.info(
-								`contradiction resolved for ${match.type}/${match.key} from event=${candidate.eventId}: prepared ${preparedContradictions.length} contradicted fact(s), re-evaluating candidate`,
-							)
-						}
-					}
-					conflictsResolved++
-					if (!conflictResolved) {
-						log.warn(
-							`conflict detected for ${match.type}/${match.key} from event=${candidate.eventId}, skipping promotion`,
-						)
-						continue
-					}
-				}
-
-				// Similarity check via $vectorSearch — decide ADD vs NOOP.
-				// Scope is isolated to the SAME scope as the candidate so two
-				// events in different scopes can never be merged by the dreamer.
-				const simFilter: Document = { agentId, state: { $ne: "invalidated" } }
-				if (candidateScope) simFilter.scope = candidateScope
-				if (candidateScopeRef) simFilter.scopeRef = candidateScopeRef
-
-				// A failed probe throws a typed SearchLaneError (or a budget denial):
-				// the event fails and stays unacknowledged. The probe's answer is
-				// the only thing that can authorize an ADD. #122 R2: so is a
-				// structured-memory vector index observed unhealthy.
-				await assertStructuredVectorHealthy()
-				consumeSearchWorkOrThrow("vector", { aggregations: 1, embeds: 1 })
-				let similarResults: Document[]
-				try {
-					similarResults = await structuredCol
-						.aggregate([
-							{
-								$vectorSearch: {
-									index: `${prefix}structured_mem_vector`,
-									path: "value",
-									query: { text: match.value },
-									model: INDEX_AUTOEMBED_MODEL,
-									numCandidates: 100,
-									limit: 5,
-									filter: simFilter,
-								},
-							},
-							{ $addFields: { score: { $meta: "vectorSearchScore" } } },
-							// P4.4.1 (B1): an expired lookalike must not force a NOOP —
-							// expiresAt is not a serving-index filter field, so exclude
-							// post-ANN until the TTL sweep removes the doc.
-							{
-								$match: {
-									...simFilter,
-									"provenance.origin": { $ne: "llm-inference" },
-									...buildUnexpiredClause(),
-								},
-							},
-							{ $limit: 5 },
-						])
-						.toArray()
-				} catch (err) {
-					throw toTypedSearchError(err, "vector")
-				}
-				// C-017: the executed probe embedded match.value server-side
-				// (autoEmbed) — bill one consolidation embedding unit.
-				embeddingUsage.push({ at: new Date() })
-
-				if (similarResults.length > 0) {
-					// Check the top result's similarity score
-					const topScore =
-						typeof similarResults[0].score === "number"
-							? similarResults[0].score
-							: 0
-					if (topScore > SIMILARITY_THRESHOLD_NOOP) {
-						log.info(
-							`NOOP: similar memory found for event=${candidate.eventId} (score=${topScore.toFixed(3)})`,
-						)
-						continue
-					}
-				}
-
-				// Phase 3.7 — Quality filter: skip memories derivable from code/context
-				if (isDerivableFromContext(match.value)) {
-					log.info(
-						`quality-filter: skipping derivable memory for event=${candidate.eventId}: "${match.value.slice(0, 80)}"`,
-					)
-					continue
-				}
-
-				// Promote to structured memory (ADD) — preserve scope isolation by
-				// writing the CANDIDATE's scope/scopeRef, not the options. Phase 2
-				// Scope-isolation safety: since the source event is what generated the
-				// structured fact, the fact inherits the source's scope. If the
-				// caller's options disagreed with the candidate, we already threw
-				// above.
-				let heldForReview = false
-				await withConsolidationWrite(async (session) => {
-					const written = await writeStructuredMemory({
-						db,
-						prefix,
-						entry: {
-							type: match.type,
-							key: match.key,
-							value: match.value,
-							agentId,
-							source: "agent",
-							confidence: CONFIDENCE_BY_SOURCE.agent_extracted,
-							sourceAgent: { id: agentId, name: "dreamer", runId },
-							sourceEventIds: [candidate.eventId],
-							validFrom: candidate.timestamp,
-							provenance: { validTimeSource: "event" },
-							...(candidateScope
-								? {
-										scope: candidateScope as
-											| "session"
-											| "user"
-											| "agent"
-											| "workspace"
-											| "tenant"
-											| "global",
-									}
-								: {}),
-							...(candidateScopeRef ? { scopeRef: candidateScopeRef } : {}),
-						},
-						embeddingMode: "automated",
-						session,
-						transactionalSideEffects: "inline",
-					})
-					// The statement lives only in the event, so the review row must
-					// commit; nothing is retired for a fact that was not stored.
-					heldForReview = written.quarantined === true
-					if (heldForReview || preparedContradictions.length === 0) return
-					const scope = (candidateScope ?? "agent") as MemoryScope
-					const scopeRef = candidateScopeRef ?? `agent:${agentId}`
-					let retiring = preparedContradictions
-					if (written.historyOnly) {
-						// An older statement is filed in history, so there is no current
-						// row to verify, and it cannot retire a fact dated after it.
-						const newer = await structuredCol
-							.find(
-								{
-									agentId,
-									scope,
-									scopeRef,
-									type: "fact",
-									key: { $in: retiring.map((d) => d.target.key) },
-									"provenance.validTimeSource": { $exists: true },
-									validFrom: { $gt: candidate.timestamp },
-								},
-								{ projection: { key: 1 }, session },
-							)
-							.toArray()
-						for (const fact of newer)
-							log.warn(
-								`event=${candidate.eventId} contradicts ${fact.key} but is older than it: left current`,
-							)
-						retiring = retiring.filter(
-							(d) => !newer.some((fact) => fact.key === d.target.key),
-						)
-					} else {
-						const source = await structuredCol.findOne(
-							{
-								agentId,
-								scope,
-								scopeRef,
-								type: match.type,
-								key: match.key,
-								value: match.value,
-								state: "active",
-								...buildCurrentValidityClause(),
-								...buildUnexpiredClause(),
-							},
-							{ session },
-						)
-						if (
-							!source ||
-							!Number.isInteger(source.revision) ||
-							source.revision < 1
-						)
-							throw new Error(
-								"contradiction candidate was not persisted as an active source",
-							)
-					}
-					const retired = await persistPreparedContradictionInvalidations({
-						db,
-						prefix,
-						agentId,
-						scope,
-						scopeRef,
-						session,
-						runId,
-						prepared: retiring.map((decision) => ({
-							...decision,
-							newFact: { key: match.key, value: match.value, revision: 0 },
-						})),
-					})
-					if (retired !== retiring.length)
-						throw new Error(
-							"prepared contradiction targets changed before candidate commit",
-						)
-				})
-
-				if (!heldForReview) factsPromoted++
 			} catch (err) {
 				failCandidate(candidate.eventId, err)
 			}
@@ -1580,7 +1235,7 @@ async function runConsolidation(
 		// ===================================================================
 		// Phase 4.6 — LLM-adjudicated dedup (P4.4.3, flag-gated default OFF)
 		//
-		// Optional phase between the NOOP gate (0.85) and prune: fact pairs in
+		// Optional phase before prune: fact pairs in
 		// the similarity band [0.75, 0.92] get a 1-by-1 LLM merge verdict. Below
 		// the band the pair is distinct enough that merging is never right;
 		// above it the deterministic prune already handles the pair, so an LLM
@@ -2130,11 +1785,11 @@ async function runConsolidation(
 				status: firstCandidateError ? "failed" : "completed",
 				completedAt: new Date(),
 				eventsProcessed: successfulEventIds.length,
-				factsPromoted,
+				factsPromoted: 0,
 				factsInferred,
 				factsMerged,
 				factsPruned: prunedCount,
-				conflictsResolved,
+				conflictsResolved: 0,
 				durationMs,
 				searchBudget: getSearchBudgetSnapshot(),
 				...(firstCandidateError
@@ -2154,7 +1809,7 @@ async function runConsolidation(
 		}
 
 		log.info(
-			`consolidation run=${runId} completed: ${successfulEventIds.length} events processed, ${factsPromoted} facts promoted, ${prunedCount} pruned, ${durationMs}ms`,
+			`consolidation run=${runId} completed: ${successfulEventIds.length} events processed, ${prunedCount} pruned, ${durationMs}ms`,
 		)
 
 		// ===================================================================
@@ -2165,11 +1820,11 @@ async function runConsolidation(
 			runId,
 			agentId,
 			eventsProcessed: successfulEventIds.length,
-			factsPromoted,
+			factsPromoted: 0,
 			factsInferred,
 			factsMerged,
 			factsPruned: prunedCount,
-			conflictsResolved,
+			conflictsResolved: 0,
 			durationMs,
 			candidates: filteredCandidates,
 			orientStats,
@@ -2219,7 +1874,7 @@ async function runConsolidation(
 				operation: "consolidate",
 				runId,
 				eventsProcessed: eventsAcknowledged,
-				factsPromoted,
+				factsPromoted: 0,
 				factsInferred,
 				factsMerged,
 				factsPruned: prunedCount,

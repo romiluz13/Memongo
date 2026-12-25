@@ -652,7 +652,6 @@ export const MEMONGO_API_ROUTES: readonly ApiRouteContract[] = [
 			"agentId",
 			"maxEvents",
 			"minCombinedScore",
-			"resolveContradictions",
 			"llmDedup",
 			"scope",
 			"scopeRef",

@@ -2580,15 +2580,6 @@ export type ConsolidationOptions = {
 	 */
 	leaseMs?: number
 	/**
-	 * P4.4.2 — contradiction wiring inside the consolidation loop. When a
-	 * promotion candidate conflicts with an existing structured memory entry,
-	 * resolve instead of skip: detect contradictions, invalidate the losing
-	 * side, then re-evaluate the candidate. Requires an enrichment LLM; with
-	 * none configured the historical skip is preserved either way.
-	 * Default true.
-	 */
-	resolveContradictions?: boolean
-	/**
 	 * P4.4.3 — LLM-adjudicated dedup. Optional phase between the NOOP gate
 	 * (similarity 0.85) and prune: fact pairs in the similarity band
 	 * [0.75, 0.92] get a 1-by-1 LLM merge verdict; on MERGE the kept fact

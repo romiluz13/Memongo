@@ -149,7 +149,6 @@ describe("MemongoClient write idempotency", () => {
 
 		const client = new MemongoClient({ baseUrl: "http://127.0.0.1:3100" })
 		await client.consolidate({
-			resolveContradictions: false,
 			llmDedup: true,
 		})
 
@@ -157,7 +156,6 @@ describe("MemongoClient write idempotency", () => {
 		expect(calls[0].url).toBe("http://127.0.0.1:3100/v1/consolidate")
 		expect(JSON.parse(String(calls[0].init.body))).toEqual(
 			expect.objectContaining({
-				resolveContradictions: false,
 				llmDedup: true,
 			}),
 		)

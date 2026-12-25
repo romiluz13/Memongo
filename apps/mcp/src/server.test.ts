@@ -48,7 +48,6 @@ describe("toolList", () => {
 		)
 		expect(consolidate?.inputSchema.properties).toEqual(
 			expect.objectContaining({
-				resolveContradictions: expect.objectContaining({ type: "boolean" }),
 				llmDedup: expect.objectContaining({ type: "boolean" }),
 			}),
 		)
@@ -237,7 +236,6 @@ describe("handleToolCall", () => {
 		const out = await handleToolCall(
 			"memongo_consolidate",
 			{
-				resolveContradictions: false,
 				llmDedup: true,
 			},
 			{ consolidate } as any,
@@ -245,7 +243,6 @@ describe("handleToolCall", () => {
 
 		expect(consolidate).toHaveBeenCalledWith(
 			expect.objectContaining({
-				resolveContradictions: false,
 				llmDedup: true,
 			}),
 		)
@@ -253,7 +250,6 @@ describe("handleToolCall", () => {
 	})
 
 	it.each([
-		["resolveContradictions", "false"],
 		["llmDedup", 1],
 	])("rejects malformed consolidation %s", async (field, value) => {
 		const consolidate = vi.fn()

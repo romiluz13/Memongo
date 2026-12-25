@@ -1004,6 +1004,7 @@ describe("createApp", () => {
 				agentId: "agent-42",
 				maxEvents: 20,
 				minCombinedScore: 0.15,
+				// A retired setting an older client still sends: ignored, not refused.
 				resolveContradictions: false,
 				llmDedup: true,
 				scope: "workspace",
@@ -1022,14 +1023,12 @@ describe("createApp", () => {
 			agentId: "agent-42",
 			maxEvents: 20,
 			minCombinedScore: 0.15,
-			resolveContradictions: false,
 			llmDedup: true,
 			scope: "workspace",
 		})
 	})
 
 	it.each([
-		["resolveContradictions", "false"],
 		["llmDedup", 1],
 	])("rejects malformed consolidate %s", async (field, value) => {
 		const res = await createApp().request("/v1/consolidate", {

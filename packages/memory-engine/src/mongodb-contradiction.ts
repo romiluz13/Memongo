@@ -242,9 +242,7 @@ export async function prepareContradictionInvalidations(params: {
 		const pinned = sources.get(requested.key)
 		if (params.requirePersistedSource && !pinned) continue
 		if (pinned && pinned.value !== requested.value) continue
-		// A requested fact that is not yet persisted — a consolidator
-		// candidate evaluated before its promotion write — is its own source
-		// of truth: the provider evaluated exactly this content, so nothing
+		// A requested fact that is not persisted is its own source of truth: the provider evaluated exactly this content, so nothing
 		// could have changed underneath it. revision 0 marks it unpinned.
 		const source = pinned ?? { ...requested, revision: 0 }
 		const findings = await detectContradictions({

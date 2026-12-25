@@ -1,6 +1,6 @@
 import type { Collection, Db, Document, UpdateResult } from "mongodb"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { echoModel } from "./test-helpers/echo-model.js"
+import { quietModel } from "./test-helpers/quiet-model.js"
 
 // ---------------------------------------------------------------------------
 // Mock helpers
@@ -109,15 +109,9 @@ vi.mock("./mongodb-llm-enrichment.js", async () => {
 	return { ...actual, resolveEnrichmentProvider: resolveEnrichmentProviderMock }
 })
 
-const { resolveConflictedCandidateMock, adjudicateFactMergeMock } = vi.hoisted(
-	() => ({
-		resolveConflictedCandidateMock: vi.fn(async () => ({
-			resolved: false,
-			invalidatedCount: 0,
-		})),
-		adjudicateFactMergeMock: vi.fn(async () => ({ verdict: "NO_MERGE" })),
-	}),
-)
+const { adjudicateFactMergeMock } = vi.hoisted(() => ({
+	adjudicateFactMergeMock: vi.fn(async () => ({ verdict: "NO_MERGE" })),
+}))
 
 vi.mock("./mongodb-consolidation-adjudication.js", async () => {
 	const actual = await vi.importActual<
@@ -125,12 +119,11 @@ vi.mock("./mongodb-consolidation-adjudication.js", async () => {
 	>("./mongodb-consolidation-adjudication.js")
 	return {
 		...actual,
-		resolveConflictedCandidate: resolveConflictedCandidateMock,
 		adjudicateFactMerge: adjudicateFactMergeMock,
 	}
 })
 
-resolveEnrichmentProviderMock.mockImplementation(() => echoModel)
+resolveEnrichmentProviderMock.mockImplementation(() => quietModel)
 
 describe("consolidateMemory", () => {
 	beforeEach(() => {
@@ -460,70 +453,6 @@ describe("consolidateMemory", () => {
 		expect(result.orientStats?.byRole).toEqual([{ role: "user", count: 1 }])
 	})
 
-	it("uses similarity check to decide ADD vs NOOP (Phase 2 — Decide)", async () => {
-		const { consolidateMemory } = await import("./mongodb-consolidator.js")
-		const { writeStructuredMemory } = await import(
-			"./mongodb-structured-memory.js"
-		)
-		const consolidationRunsCol = mockCollection({
-			findOne: vi.fn(async () => null),
-		})
-		const eventsCol = mockCollection({
-			find: vi.fn(() => ({
-				sort: vi.fn(() => ({
-					limit: vi.fn(() => ({
-						toArray: vi.fn(async () => [
-							{
-								eventId: "e1",
-								agentId: "agent-1",
-								body: "I prefer TypeScript over JavaScript",
-								timestamp: new Date(),
-								role: "user",
-							},
-						]),
-					})),
-				})),
-			})),
-			updateMany: vi.fn(async () => ({ modifiedCount: 1 }) as UpdateResult),
-			aggregate: vi.fn(() => ({
-				toArray: vi.fn(async () => [
-					{ unprocessed: [{ n: 1 }], byType: [], topTopics: [] },
-				]),
-			})),
-		})
-		// Similarity check returns a highly similar existing memory (score > 0.85)
-		const structuredCol = mockCollection({
-			findOne: vi.fn(async () => null),
-			aggregate: vi.fn(() => ({
-				toArray: vi.fn(async () => [
-					{
-						_id: "existing-mem-1",
-						value: "I prefer TypeScript over JavaScript for all projects",
-						type: "preference",
-						agentId: "agent-1",
-						score: 0.92,
-					},
-				]),
-			})),
-		})
-		const db = mockDb({
-			test_consolidation_runs: consolidationRunsCol,
-			test_events: eventsCol,
-			test_structured_mem: structuredCol,
-		})
-
-		const result = await consolidateMemory({
-			db,
-			prefix: "test_",
-			agentId: "agent-1",
-			options: { minCombinedScore: 0 },
-		})
-
-		// High similarity → NOOP → no promotion
-		expect(result.factsPromoted).toBe(0)
-		expect(writeStructuredMemory).not.toHaveBeenCalled()
-	})
-
 	it("never invalidates a fact from another scope during pruning (Phase 5)", async () => {
 		// P0: with no options.scope, the prune filter degraded to agentId-only,
 		// so the older of two similar facts was invalidated ACROSS the tenant
@@ -745,63 +674,6 @@ describe("consolidateMemory", () => {
 					structured: { type: "preference", key: "old" },
 				}),
 				invalidatedBy: { reason: "near-duplicate-prune", runId: result.runId },
-			}),
-		)
-	})
-
-	it("promoted fact has confidence=0.7 and sourceAgent.name=dreamer", async () => {
-		const { consolidateMemory } = await import("./mongodb-consolidator.js")
-		const { writeStructuredMemory } = await import(
-			"./mongodb-structured-memory.js"
-		)
-		const consolidationRunsCol = mockCollection({
-			findOne: vi.fn(async () => null),
-		})
-		const eventsCol = mockCollection({
-			find: vi.fn(() => ({
-				sort: vi.fn(() => ({
-					limit: vi.fn(() => ({
-						toArray: vi.fn(async () => [
-							{
-								eventId: "e1",
-								agentId: "agent-1",
-								body: "I prefer TypeScript over JavaScript",
-								timestamp: new Date(),
-								role: "user",
-							},
-						]),
-					})),
-				})),
-			})),
-			updateMany: vi.fn(async () => ({ modifiedCount: 1 }) as UpdateResult),
-		})
-		const structuredCol = mockCollection({
-			findOne: vi.fn(async () => null),
-		})
-		const db = mockDb({
-			test_consolidation_runs: consolidationRunsCol,
-			test_events: eventsCol,
-			test_structured_mem: structuredCol,
-		})
-
-		const result = await consolidateMemory({
-			db,
-			prefix: "test_",
-			agentId: "agent-1",
-			options: { minCombinedScore: 0 },
-		})
-
-		expect(result.factsPromoted).toBe(1)
-		expect(writeStructuredMemory).toHaveBeenCalledWith(
-			expect.objectContaining({
-				entry: expect.objectContaining({
-					confidence: 0.7,
-					sourceAgent: expect.objectContaining({
-						id: "agent-1",
-						name: "dreamer",
-						runId: expect.any(String),
-					}),
-				}),
 			}),
 		)
 	})

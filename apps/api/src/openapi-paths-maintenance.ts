@@ -114,11 +114,6 @@ export const maintenancePaths = {
 									type: "number",
 									description: "Minimum combined score threshold.",
 								},
-								resolveContradictions: {
-									type: "boolean",
-									description:
-										"Whether consolidation resolves contradictory facts. Defaults to true.",
-								},
 								llmDedup: {
 									type: "boolean",
 									description:

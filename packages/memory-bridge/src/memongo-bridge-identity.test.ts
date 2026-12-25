@@ -124,13 +124,11 @@ describe("bridge tenant identity (issue #42)", () => {
 	it("forwards consolidation control flags to the engine manager", async () => {
 		await memongoBridgeConsolidate({
 			agentId: "agent-A",
-			resolveContradictions: false,
 			llmDedup: true,
 		})
 
 		expect(consolidate).toHaveBeenCalledWith(
 			expect.objectContaining({
-				resolveContradictions: false,
 				llmDedup: true,
 			}),
 		)

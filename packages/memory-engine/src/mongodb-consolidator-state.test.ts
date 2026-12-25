@@ -10,9 +10,7 @@
 //     all route through it.
 //   - extractAndUpsertEntities (Phase 2.5 side effect; graph subsystem has
 //     its own suites).
-import { echoExtraction } from "./test-helpers/echo-model.js"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { Document } from "mongodb"
 import { consolidateMemory } from "./mongodb-consolidator.js"
 import { runWithIndexHealth } from "./mongodb-index-health.js"
 import { createIndexHealthSource } from "./test-helpers/index-health-source.js"
@@ -38,8 +36,6 @@ vi.mock("./mongodb-llm-enrichment.js", async (importOriginal) => {
 			chatCompletion: async (params: {
 				messages: Array<{ role: string; content: string }>
 			}) => {
-				const echoed = echoExtraction(params.messages)
-				if (echoed) return echoed
 				const system = params.messages
 					.filter((message) => message.role === "system")
 					.map((message) => message.content)
@@ -141,7 +137,7 @@ beforeEach(() => {
 })
 
 describe("consolidation gate + promotion — collection state", () => {
-	it("claims the gate, promotes the model's fact, and marks every event dreamer-processed", async () => {
+	it("claims the gate, stores no fact from an event, and marks every event dreamer-processed", async () => {
 		const fake = createStatefulMongoFake({ prefix: PREFIX })
 		await seedEvent(fake, {
 			eventId: "evt-decision",
@@ -162,24 +158,8 @@ describe("consolidation gate + promotion — collection state", () => {
 		})
 
 		expect(result.eventsProcessed).toBe(2)
-		expect(result.factsPromoted).toBe(1)
-
-		// --- structured_mem state: one promoted fact with full provenance ---
-		const facts = fake.all("structured_mem")
-		expect(facts).toHaveLength(1)
-		const fact = facts[0]
-		expect(fact.type).toBe("fact")
-		expect(fact.key).toBe("fact-a66b241ac3a6")
-		expect(fact.value).toBe("We decided to use Biome for linting")
-		expect(fact.state).toBe("active")
-		expect(fact.scope).toBe("agent")
-		expect(fact.scopeRef).toBe(SCOPE_REF)
-		expect(fact.sourceEventIds).toEqual(["evt-decision"])
-		expect(fact.sourceAgent).toMatchObject({
-			id: AGENT,
-			name: "dreamer",
-			runId: result.runId,
-		})
+		expect(result.factsPromoted).toBe(0)
+		expect(fake.all("structured_mem")).toHaveLength(0)
 
 		// --- events state: both acked with the run id ---
 		const events = fake.all("events")
@@ -194,7 +174,7 @@ describe("consolidation gate + promotion — collection state", () => {
 		expect(gate?.runId).toBe(result.runId)
 		expect(gate?.status).toBe("completed")
 		expect(gate?.eventsProcessed).toBe(2)
-		expect(gate?.factsPromoted).toBe(1)
+		expect(gate?.factsPromoted).toBe(0)
 		expect(gate?.startedAt).toBeInstanceOf(Date)
 		expect(gate?.completedAt).toBeInstanceOf(Date)
 		expect(gate?.leaseToken).toBeUndefined()
@@ -270,119 +250,55 @@ describe("consolidation gate + promotion — collection state", () => {
 	})
 })
 
-describe("NOOP gate — similarity decision against stored state", () => {
-	it.each([
-		["invalidated", { state: "invalidated" }, false, 1],
-		["inferred", { provenance: { origin: "llm-inference" } }, false, 1],
-		["observed", { provenance: { origin: "user" } }, false, 0],
-		["legacy", { state: undefined, provenance: undefined }, false, 0],
-		["stale invalidated", { state: "invalidated" }, true, 1],
-		["stale owner", { agentId: "another-agent" }, true, 1],
-		["stale scope", { scope: "workspace" }, true, 1],
-		["stale scope reference", { scopeRef: "agent:another" }, true, 1],
-		["expired", { expiresAt: new Date(0) }, false, 1],
-		["low score", {}, true, 1],
-	] as const)("%s lookalike preserves the promotion decision", async (label, patch, staleIndex, promoted) => {
-		const fake = createStatefulMongoFake({ prefix: PREFIX })
-		await seedFact(fake, {
-			key: "existing decision record",
-			type: "decision",
-			value: "We decided to use Biome for linting",
-		})
-		const structured = fake.collection("structured_mem")
-		const fields: Document = { ...patch }
-		const unset: Document = {}
-		for (const key of Object.keys(fields)) {
-			if (fields[key] === undefined) {
-				unset[key] = ""
-				delete fields[key]
-			}
-		}
-		await structured.updateOne(
-			{ key: "existing decision record" },
-			{ $set: fields, $unset: unset },
-		)
-		const original = structured.aggregate.bind(structured)
-		const probes: Document[][] = []
-		const spy = vi
-			.spyOn(structured, "aggregate")
-			.mockImplementation((pipeline) => {
-				const vector = pipeline[0]?.$vectorSearch as Document | undefined
-				if (vector?.numCandidates !== 100) return original(pipeline)
-				probes.push(pipeline)
-				if (!staleIndex) return original(pipeline)
-				return original([
-					{ $match: { key: "existing decision record" } },
-					{ $addFields: { score: label === "low score" ? 0.5 : 0.99 } },
-					...pipeline.slice(2),
-				])
-			})
-		try {
-			await seedEvent(fake, {
-				eventId: "evt-repeat",
-				body: "We decided to use Biome for linting",
-			})
-			const result = await consolidateMemory({
-				db: fake.db,
-				prefix: PREFIX,
-				agentId: AGENT,
-			})
-			expect(probes).toHaveLength(1)
-			expect(result.factsPromoted).toBe(promoted)
-			expect(result.eventsProcessed).toBe(1)
-			if (promoted) {
-				expect(
-					fake.findDoc("structured_mem", { key: "fact-a66b241ac3a6" })
-						?.sourceEventIds,
-				).toEqual(["evt-repeat"])
-			}
-		} finally {
-			spy.mockRestore()
-		}
-	})
-
-	it("a failed similarity probe never authorizes ADD: typed failure, event unacknowledged, run failed", async () => {
-		const fake = createStatefulMongoFake({ prefix: PREFIX })
-		const structured = fake.collection("structured_mem")
-		const original = structured.aggregate.bind(structured)
-		const spy = vi
-			.spyOn(structured, "aggregate")
-			.mockImplementation((pipeline) => {
-				const vector = pipeline[0]?.$vectorSearch as Document | undefined
-				if (vector?.numCandidates !== 100) return original(pipeline)
-				throw new Error("owned probe failure")
-			})
-		try {
-			await seedEvent(fake, {
-				eventId: "evt-repeat",
-				body: "We decided to use Biome for linting",
-			})
-			await expect(
-				consolidateMemory({ db: fake.db, prefix: PREFIX, agentId: AGENT }),
-			).rejects.toMatchObject({
-				name: "SearchLaneError",
-				stage: "vector",
-				reason: "internal-error",
-			})
-			expect(fake.all("structured_mem")).toHaveLength(0)
-			expect(
-				fake.findDoc("events", { eventId: "evt-repeat" })?.dreamerProcessedAt,
-			).toBeUndefined()
-			expect(gateDoc(fake)?.status).toBe("failed")
-			expect(gateDoc(fake)?.error).toContain("search")
-		} finally {
-			spy.mockRestore()
-		}
-	})
-
-	it("a STALE structured-memory vector index in the run's snapshot fails the run typed: no probe, no ADD, event unacknowledged (#122 R2)", async () => {
-		const fake = createStatefulMongoFake({ prefix: PREFIX })
-		const structured = fake.collection("structured_mem")
-		const probe = vi.spyOn(structured, "aggregate")
+describe("prune probe — a failed or stale similarity index", () => {
+	async function seedPrunable(
+		fake: ReturnType<typeof createStatefulMongoFake>,
+	) {
 		await seedEvent(fake, {
-			eventId: "evt-repeat",
-			body: "We decided to use Biome for linting",
+			eventId: "evt-noise",
+			role: "assistant",
+			body: "the rain in spain stays mainly on the plain",
 		})
+		await seedFact(fake, {
+			key: "deploy window",
+			value: "the deploy window starts at 4pm",
+		})
+		await seedFact(fake, {
+			key: "release window",
+			value: "the deploy window starts at 4pm",
+		})
+	}
+
+	it("a failed similarity probe fails the run typed: event unacknowledged, no fact invalidated", async () => {
+		const fake = createStatefulMongoFake({ prefix: PREFIX })
+		await seedPrunable(fake)
+		const structured = fake.collection("structured_mem")
+		const original = structured.aggregate.bind(structured)
+		vi.spyOn(structured, "aggregate").mockImplementation((pipeline) => {
+			if (!pipeline[0]?.$vectorSearch) return original(pipeline)
+			throw new Error("owned probe failure")
+		})
+
+		await expect(
+			consolidateMemory({ db: fake.db, prefix: PREFIX, agentId: AGENT }),
+		).rejects.toMatchObject({
+			name: "SearchLaneError",
+			stage: "vector",
+			reason: "internal-error",
+		})
+		for (const fact of fake.all("structured_mem"))
+			expect(fact.state).toBe("active")
+		expect(
+			fake.findDoc("events", { eventId: "evt-noise" })?.dreamerProcessedAt,
+		).toBeUndefined()
+		expect(gateDoc(fake)?.status).toBe("failed")
+		expect(gateDoc(fake)?.error).toContain("search")
+	})
+
+	it("a STALE structured-memory vector index in the run's snapshot fails the run typed: no probe, event unacknowledged (#122 R2)", async () => {
+		const fake = createStatefulMongoFake({ prefix: PREFIX })
+		await seedPrunable(fake)
+		const probe = vi.spyOn(fake.collection("structured_mem"), "aggregate")
 		const health = createIndexHealthSource({
 			prefix: PREFIX,
 			patch: { structured_mem_vector: { status: "STALE" } },
@@ -398,148 +314,10 @@ describe("NOOP gate — similarity decision against stored state", () => {
 			reason: "index-stale",
 		})
 		expect(probe).not.toHaveBeenCalled()
-		expect(fake.all("structured_mem")).toHaveLength(0)
 		expect(
-			fake.findDoc("events", { eventId: "evt-repeat" })?.dreamerProcessedAt,
+			fake.findDoc("events", { eventId: "evt-noise" })?.dreamerProcessedAt,
 		).toBeUndefined()
 		expect(gateDoc(fake)?.status).toBe("failed")
-	})
-
-	it("does not promote a fact when an identical memory already exists", async () => {
-		const fake = createStatefulMongoFake({ prefix: PREFIX })
-		await seedFact(fake, {
-			key: "existing decision record",
-			type: "decision",
-			value: "We decided to use Biome for linting",
-			sourceEventIds: ["evt-original"],
-		})
-		await seedEvent(fake, {
-			eventId: "evt-repeat",
-			body: "We decided to use Biome for linting",
-		})
-
-		const result = await consolidateMemory({
-			db: fake.db,
-			prefix: PREFIX,
-			agentId: AGENT,
-		})
-
-		expect(result.factsPromoted).toBe(0)
-		// No new fact written; the existing one is untouched.
-		const facts = fake.all("structured_mem")
-		expect(facts).toHaveLength(1)
-		expect(facts[0].key).toBe("existing decision record")
-		expect(facts[0].sourceEventIds).toEqual(["evt-original"])
-		// The event was still processed (NOOP is a decision, not a failure).
-		expect(
-			fake.findDoc("events", { eventId: "evt-repeat" })?.dreamerRunId,
-		).toBe(result.runId)
-		expect(gateDoc(fake)?.status).toBe("completed")
-	})
-})
-
-describe("P4.4.2 contradiction resolution — collection state", () => {
-	it("invalidates the losing existing fact with provenance and promotes the winning candidate", async () => {
-		const fake = createStatefulMongoFake({ prefix: PREFIX })
-		// The conflicted same-key record that trips the hasConflict gate…
-		await seedFact(fake, {
-			key: "fact-5c29c9e33e67",
-			value: "stale conflicted statement",
-			state: "conflicted",
-		})
-		// …and the active different-key fact the candidate contradicts.
-		await seedFact(fake, {
-			key: "server status",
-			value: "The server is up and healthy",
-		})
-		await seedEvent(fake, {
-			eventId: "evt-outage",
-			body: "The server is down after the deploy",
-		})
-		llmState.contradictions = [
-			{
-				key: "server status",
-				rationale: "the server cannot be both up and down",
-			},
-		]
-
-		const result = await consolidateMemory({
-			db: fake.db,
-			prefix: PREFIX,
-			agentId: AGENT,
-		})
-
-		expect(result.conflictsResolved).toBe(1)
-		expect(result.factsPromoted).toBe(1)
-
-		// --- loser state: invalidated with contradiction provenance ---
-		const loser = fake.findDoc("structured_mem", { key: "server status" })
-		expect(loser?.state).toBe("invalidated")
-		expect(loser?.validTo).toBeInstanceOf(Date)
-		expect(loser?.revision).toBe(2)
-		expect(loser?.invalidatedBy).toMatchObject({
-			reason: "contradiction",
-			byKey: "fact-5c29c9e33e67",
-			byValue: "The server is down after the deploy",
-			rationale: "the server cannot be both up and down",
-		})
-
-		// --- winner state: the candidate was re-evaluated and written ---
-		const winner = fake.findDoc("structured_mem", {
-			key: "fact-5c29c9e33e67",
-		})
-		expect(winner?.state).toBe("active")
-		expect(winner?.value).toBe("The server is down after the deploy")
-		expect(winner?.sourceEventIds).toContain("evt-outage")
-		expect(winner?.revision).toBe(2)
-
-		// --- revision history records the invalidation ---
-		const revisions = fake.all("structured_mem_revisions")
-		expect(revisions.length).toBeGreaterThanOrEqual(1)
-		expect(
-			revisions.some((revision: Document) => revision.key === "server status"),
-		).toBe(true)
-
-		const gate = gateDoc(fake)
-		expect(gate?.status).toBe("completed")
-		expect(gate?.conflictsResolved).toBe(1)
-	})
-
-	it("a contradiction-detection failure fails the event and the run: no skip, no promotion, no invalidation", async () => {
-		const fake = createStatefulMongoFake({ prefix: PREFIX })
-		await seedFact(fake, {
-			key: "fact-5c29c9e33e67",
-			value: "stale conflicted statement",
-			state: "conflicted",
-		})
-		await seedFact(fake, {
-			key: "server status",
-			value: "The server is up and healthy",
-		})
-		await seedEvent(fake, {
-			eventId: "evt-outage",
-			body: "The server is down after the deploy",
-		})
-		llmState.contradictions = [
-			{ key: "server status", rationale: "cannot be both up and down" },
-		]
-		llmState.failOn = "contradictions"
-
-		await expect(
-			consolidateMemory({ db: fake.db, prefix: PREFIX, agentId: AGENT }),
-		).rejects.toThrow("injected contradictions provider failure")
-
-		expect(
-			fake.findDoc("structured_mem", { key: "server status" })?.state,
-		).toBe("active")
-		expect(
-			fake.findDoc("structured_mem", { key: "fact-5c29c9e33e67" })?.state,
-		).toBe("conflicted")
-		expect(
-			fake.findDoc("events", { eventId: "evt-outage" })?.dreamerProcessedAt,
-		).toBeUndefined()
-		expect(gateDoc(fake)?.status).toBe("failed")
-		expect(gateDoc(fake)?.error).toContain("injected contradictions")
 	})
 })
 

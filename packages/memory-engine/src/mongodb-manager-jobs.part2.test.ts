@@ -1528,7 +1528,8 @@ describe("MongoDBMemoryManager background extraction", () => {
 		lifecycle.wakeMemoryJobWorker.call(manager)
 		await manager.memoryJobWorkerPromise
 
-		// The run replays the stored options verbatim...
+		// The run replays the stored options (a job queued before an upgrade may
+		// still carry the retired resolveContradictions, which is dropped)...
 		expect(consolidateMemory).toHaveBeenCalledWith(
 			expect.objectContaining({
 				prefix: "test_",
@@ -1538,7 +1539,6 @@ describe("MongoDBMemoryManager background extraction", () => {
 					scopeRef: "workspace:ws-9",
 					maxEvents: 5,
 					minCombinedScore: 0.4,
-					resolveContradictions: false,
 					llmDedup: true,
 				},
 			}),

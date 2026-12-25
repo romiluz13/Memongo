@@ -105,15 +105,9 @@ vi.mock("./mongodb-llm-enrichment.js", async () => {
 	return { ...actual, resolveEnrichmentProvider: resolveEnrichmentProviderMock }
 })
 
-const { resolveConflictedCandidateMock, adjudicateFactMergeMock } = vi.hoisted(
-	() => ({
-		resolveConflictedCandidateMock: vi.fn(async () => ({
-			resolved: false,
-			invalidatedCount: 0,
-		})),
-		adjudicateFactMergeMock: vi.fn(async () => ({ verdict: "NO_MERGE" })),
-	}),
-)
+const { adjudicateFactMergeMock } = vi.hoisted(() => ({
+	adjudicateFactMergeMock: vi.fn(async () => ({ verdict: "NO_MERGE" })),
+}))
 
 vi.mock("./mongodb-consolidation-adjudication.js", async () => {
 	const actual = await vi.importActual<
@@ -121,7 +115,6 @@ vi.mock("./mongodb-consolidation-adjudication.js", async () => {
 	>("./mongodb-consolidation-adjudication.js")
 	return {
 		...actual,
-		resolveConflictedCandidate: resolveConflictedCandidateMock,
 		adjudicateFactMerge: adjudicateFactMergeMock,
 	}
 })

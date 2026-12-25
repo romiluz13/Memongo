@@ -133,7 +133,6 @@ export const MEMONGO_MCP_TOOL_FIELDS: Readonly<
 		"agentId",
 		"maxEvents",
 		"minCombinedScore",
-		"resolveContradictions",
 		"llmDedup",
 		"scope",
 		"scopeRef",
