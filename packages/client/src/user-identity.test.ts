@@ -205,6 +205,11 @@ describe("a pinned client", () => {
 		],
 		["a path without a tenant", (c) => c.readFile({ relPath: "MEMORY.md" })],
 		[
+			"a shared workspace file dressed as a tenant locator",
+			(c) =>
+				c.readFile({ relPath: "MEMORY.md?scope=user&scopeRef=user%3Adana" }),
+		],
+		[
 			"an agent-wide self edit",
 			(c) => c.selfEdit({ block: "user", action: "append", content: "x" }),
 		],

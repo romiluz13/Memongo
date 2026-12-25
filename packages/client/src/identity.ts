@@ -64,12 +64,16 @@ function address(userId: string, containers: Fields[], pinned: boolean) {
 	}
 }
 
+/** Any other path reads a workspace file that all of the agent's users share. */
+const TENANT_LOCATOR =
+	/^(?:(?:structured|entity|procedure|event|episode|relation|conversation|kb|reference):|(?:events|sessions)\/)/
+
 /** A locator names its own tenant in its query string, as the engine reads it. */
 function namesUser(relPath: unknown, userId: string): boolean {
-	const query = new URLSearchParams(
-		String(relPath).trim().split("?", 2)[1] ?? "",
-	)
+	const path = String(relPath).trim()
+	const query = new URLSearchParams(path.split("?", 2)[1] ?? "")
 	return (
+		TENANT_LOCATOR.test(path) &&
 		query.get("scope") === "user" &&
 		query.get("scopeRef") === userScopeRef(userId)
 	)
