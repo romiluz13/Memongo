@@ -231,27 +231,19 @@ describe("event write with a search barrier", () => {
 		expect(barrier.awaitSearchBarrier).not.toHaveBeenCalled()
 	})
 
-	it("returns committed projection-failed when the chunk projection fails", async () => {
+	it("fails the write and never starts the barrier when the chunk write fails", async () => {
 		const { barrier, events } = await barrierMocks()
 		mocked(events.projectEventChunk).mockRejectedValueOnce(
 			new Error("chunk write failed"),
 		)
-		const projectionFailed = {
-			committed: true as const,
-			status: "not-yet-searchable" as const,
-			reason: "projection-failed" as const,
-			targets: [],
-		}
-		mocked(barrier.awaitSearchBarrier).mockResolvedValueOnce(projectionFailed)
-		const result = await makeManager().writeConversationEvent(
-			{ role: "user", body: "barrier", scope: "agent" },
-			undefined,
-			{ searchBarrier: {} },
-		)
-		expect(result.searchBarrier).toEqual(projectionFailed)
-		expect(barrier.awaitSearchBarrier).toHaveBeenCalledWith(
-			expect.objectContaining({ projectionFailed: true }),
-		)
+		await expect(
+			makeManager().writeConversationEvent(
+				{ role: "user", body: "barrier", scope: "agent" },
+				undefined,
+				{ searchBarrier: {} },
+			),
+		).rejects.toThrow("chunk write failed")
+		expect(barrier.awaitSearchBarrier).not.toHaveBeenCalled()
 	})
 
 	it("annotates an uncertain commit and never starts the barrier", async () => {

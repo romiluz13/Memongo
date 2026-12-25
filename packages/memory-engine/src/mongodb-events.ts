@@ -478,6 +478,7 @@ export function buildCanonicalEventDocument(
 		...(event.extractionJobPendingAt
 			? { extractionJobPendingAt: event.extractionJobPendingAt }
 			: {}),
+		...(event.projectedAt ? { projectedAt: event.projectedAt } : {}),
 		...(event.expiresAt ? { expiresAt: event.expiresAt } : {}),
 		...(event.searchWriteToken
 			? { searchWriteToken: event.searchWriteToken }
@@ -1339,6 +1340,8 @@ export async function projectEventChunksBatch(params: {
 	events: CanonicalEvent[]
 	recordRun?: boolean
 	session?: ClientSession
+	/** The caller inserted these events, marked projected, in this session. */
+	newEvents?: boolean
 }): Promise<Array<{ chunkCreated: boolean }>> {
 	const { db, prefix, events } = params
 	const startMs = Date.now()
@@ -1351,15 +1354,16 @@ export async function projectEventChunksBatch(params: {
 		)
 	}
 	const chunks = chunksCollection(db, prefix)
-	const current = params.session
-		? await readSourceEvents({
-				db,
-				prefix,
-				agentId: events[0].agentId,
-				eventIds: events.map((event) => event.eventId),
-				session: params.session,
-			})
-		: undefined
+	const current =
+		params.session && !params.newEvents
+			? await readSourceEvents({
+					db,
+					prefix,
+					agentId: events[0].agentId,
+					eventIds: events.map((event) => event.eventId),
+					session: params.session,
+				})
+			: undefined
 	const sources = current
 		? events
 				.filter((event) => current.has(event.eventId))
@@ -1425,12 +1429,14 @@ export async function projectEventChunksBatch(params: {
 		const sessionUpsertedIndexes = new Set(
 			Object.keys(result.upsertedIds ?? {}).map((key) => Number(key)),
 		)
-		await markEventsProjected({
-			db,
-			prefix,
-			eventIds: sources.map((event) => event.eventId),
-			session: params.session,
-		})
+		if (!params.newEvents) {
+			await markEventsProjected({
+				db,
+				prefix,
+				eventIds: sources.map((event) => event.eventId),
+				session: params.session,
+			})
+		}
 		const created = new Set(
 			sources
 				.filter((_, index) => sessionUpsertedIndexes.has(index))
@@ -1522,6 +1528,8 @@ export async function projectEventChunk(params: {
 	session?: ClientSession
 	/** #101: barrier witness, set (not set-on-insert) so re-projection re-stamps. */
 	searchWriteToken?: string
+	/** The caller inserted this event, marked projected, in this session. */
+	newEvent?: boolean
 }): Promise<{ chunkCreated: boolean }> {
 	const { db, prefix } = params
 	if (params.session && params.recordRun !== false) {
@@ -1530,7 +1538,7 @@ export async function projectEventChunk(params: {
 		)
 	}
 	let event = params.event
-	if (params.session) {
+	if (params.session && !params.newEvent) {
 		const current = await readSourceEvents({
 			db,
 			prefix,
@@ -1605,7 +1613,9 @@ export async function projectEventChunk(params: {
 				eventIds: [event.eventId],
 				session: params.session,
 			})
-		if (params.session) {
+		if (params.newEvent) {
+			// The insert already carried the marker.
+		} else if (params.session) {
 			await markProjected()
 		} else {
 			await retryTransientMongoWrite("events.markProjected", markProjected)

@@ -416,12 +416,14 @@ describe("MongoDBMemoryManager background extraction", () => {
 		})
 	})
 
-	it("stages the event and extraction job in one majority transaction", async () => {
-		const { writeEvent, projectEventChunk, clearEventExtractionJobPending } =
-			await import("./mongodb-events.js")
+	it("writes the event and its claimable job in one majority transaction", async () => {
+		const { writeEvent, projectEventChunk } = await import(
+			"./mongodb-events.js"
+		)
 		const { extractAndUpsertEntities } = await import("./mongodb-graph.js")
-		const { claimMemoryJob, createMemoryJob, releaseStagedMemoryJob } =
-			await import("./mongodb-memory-jobs.js")
+		const { claimMemoryJob, createMemoryJob } = await import(
+			"./mongodb-memory-jobs.js"
+		)
 
 		const session = {
 			withTransaction: vi.fn(async (callback: () => Promise<void>) =>
@@ -445,7 +447,6 @@ describe("MongoDBMemoryManager background extraction", () => {
 		mocked(createMemoryJob).mockResolvedValue(
 			"extraction-evt-transactional-outbox",
 		)
-		mocked(releaseStagedMemoryJob).mockResolvedValue(true)
 		mocked(claimMemoryJob).mockResolvedValue(null)
 
 		const manager = Object.assign(
@@ -482,7 +483,7 @@ describe("MongoDBMemoryManager background extraction", () => {
 		})
 		await manager.memoryJobWorkerPromise
 
-		expect(client.startSession).toHaveBeenCalledTimes(9)
+		expect(client.startSession).toHaveBeenCalledTimes(5)
 		expect(session.withTransaction).toHaveBeenCalledWith(expect.any(Function), {
 			writeConcern: { w: "majority", wtimeoutMS: 5000 },
 		})
@@ -490,7 +491,7 @@ describe("MongoDBMemoryManager background extraction", () => {
 			expect.objectContaining({
 				session,
 				event: expect.objectContaining({
-					extractionJobPendingAt: expect.any(Date),
+					projectedAt: expect.any(Date),
 				}),
 			}),
 		)
@@ -500,99 +501,10 @@ describe("MongoDBMemoryManager background extraction", () => {
 				job: expect.objectContaining({
 					jobId: "extraction-evt-transactional-outbox",
 					status: "pending",
-					stagedAt: expect.any(Date),
 				}),
 			}),
 		)
-		expect(mocked(projectEventChunk).mock.invocationCallOrder[0]).toBeLessThan(
-			mocked(releaseStagedMemoryJob).mock.invocationCallOrder[0],
-		)
-		expect(clearEventExtractionJobPending).toHaveBeenCalledWith({
-			db: manager.db,
-			prefix: "test_",
-			eventId: "evt-transactional-outbox",
-			agentId: "agent-1",
-		})
-		expect(
-			mocked(releaseStagedMemoryJob).mock.invocationCallOrder[0],
-		).toBeLessThan(
-			mocked(clearEventExtractionJobPending).mock.invocationCallOrder[0],
-		)
-		expect(session.endSession).toHaveBeenCalledTimes(9)
-	})
-
-	it("accepts a staged job already released by a concurrent recovery worker", async () => {
-		const { writeEvent, projectEventChunk } = await import(
-			"./mongodb-events.js"
-		)
-		const { extractAndUpsertEntities } = await import("./mongodb-graph.js")
-		const {
-			claimMemoryJob,
-			createMemoryJob,
-			getMemoryJob,
-			releaseStagedMemoryJob,
-		} = await import("./mongodb-memory-jobs.js")
-		mocked(writeEvent).mockResolvedValue({
-			eventId: "evt-concurrent-outbox-repair",
-			timestamp: new Date("2026-04-09T12:00:00.000Z"),
-			scopeRef: "agent:agent-1",
-		})
-		mocked(projectEventChunk).mockResolvedValue({ chunkCreated: false })
-		mocked(extractAndUpsertEntities).mockResolvedValue({
-			entities: [],
-			relationsCreated: 0,
-		})
-		mocked(createMemoryJob).mockResolvedValue(
-			"extraction-evt-concurrent-outbox-repair",
-		)
-		mocked(releaseStagedMemoryJob).mockResolvedValue(false)
-		mocked(getMemoryJob).mockResolvedValue({
-			jobId: "extraction-evt-concurrent-outbox-repair",
-			jobType: "extraction",
-			agentId: "agent-1",
-			status: "pending",
-			createdAt: new Date("2026-04-09T12:00:00.000Z"),
-			payload: { eventId: "evt-concurrent-outbox-repair" },
-		})
-		mocked(claimMemoryJob).mockResolvedValue(null)
-
-		const manager = Object.assign(
-			Object.create(MongoDBMemoryManager.prototype),
-			{
-				db: {} as import("mongodb").Db,
-				prefix: "test_",
-				agentId: "agent-1",
-				client: undefined,
-				config: {
-					mongodb: {
-						embeddingMode: "automated",
-						episodes: { enabled: false, minEventsForEpisode: 6 },
-					},
-				},
-				workspaceDir: "/tmp/memongo",
-				writeQueue: Promise.resolve(),
-				derivationQueue: Promise.resolve(),
-				derivationSchedulingQueue: Promise.resolve(),
-				memoryJobWorkerId: "worker-concurrent-repair",
-				memoryJobWorkerStopped: false,
-				memoryJobWorkerActive: false,
-				memoryJobWorkerPromise: Promise.resolve(),
-				memoryJobOperationContexts: new Map(),
-				chunkCount: 0,
-				dirty: true,
-			},
-		) as MongoDBMemoryManager & { memoryJobWorkerPromise: Promise<void> }
-
-		await expect(
-			manager.writeConversationEvent({
-				role: "user",
-				body: "Allow a concurrent recovery worker to finish the outbox.",
-				scope: "agent",
-			}),
-		).resolves.toEqual({
-			eventId: "evt-concurrent-outbox-repair",
-			chunkCreated: false,
-		})
+		expect(session.endSession).toHaveBeenCalledTimes(5)
 	})
 
 	it("attributes shipped post-write provider failures to the benchmark run", async () => {

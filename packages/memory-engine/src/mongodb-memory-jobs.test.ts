@@ -808,35 +808,6 @@ describe("mongodb-memory-jobs", () => {
 		)
 	})
 
-	it("releases staged jobs in one batch update", async () => {
-		const { releaseStagedMemoryJobsBatch } = await import(
-			"./mongodb-memory-jobs.js"
-		)
-		const updateMany = vi.fn(async () => ({ matchedCount: 2 }) as UpdateResult)
-		const db = mockDb({
-			test_memory_jobs: mockCollection({ updateMany }),
-		})
-
-		await expect(
-			releaseStagedMemoryJobsBatch({
-				db,
-				prefix: "test_",
-				jobIds: ["job-1", "job-2"],
-				agentId: "agent-1",
-			}),
-		).resolves.toBe(2)
-		expect(updateMany).toHaveBeenCalledWith(
-			{
-				jobId: { $in: ["job-1", "job-2"] },
-				agentId: "agent-1",
-				status: "pending",
-				stagedAt: { $exists: true },
-			},
-			{ $unset: { stagedAt: "" } },
-			expect.any(Object),
-		)
-	})
-
 	it("creates many jobs in ONE unordered majority insertMany (P3.9)", async () => {
 		const { createMemoryJobsBatch } = await import("./mongodb-memory-jobs.js")
 		const insertMany = vi.fn(async () => ({

@@ -1387,15 +1387,21 @@ export function createStatefulMongoFake(params?: {
 		inTransaction: () => false,
 		withTransaction: async (fn: () => Promise<unknown>) => {
 			if (!params?.rollback) return fn()
-			const before = [...collections.values()].map(
-				(collection) =>
-					[collection, deepClone(collection.docs) as Document[]] as const,
+			const before = new Map(
+				[...collections.values()].map((collection) => [
+					collection,
+					deepClone(collection.docs) as Document[],
+				]),
 			)
 			try {
 				return await fn()
 			} catch (err) {
-				for (const [collection, docs] of before) {
-					collection.docs.splice(0, collection.docs.length, ...docs)
+				for (const collection of collections.values()) {
+					collection.docs.splice(
+						0,
+						collection.docs.length,
+						...(before.get(collection) ?? []),
+					)
 				}
 				throw err
 			}

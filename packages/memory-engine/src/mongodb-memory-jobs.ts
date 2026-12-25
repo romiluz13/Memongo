@@ -789,31 +789,6 @@ export async function releaseStagedMemoryJob(params: {
 	return result.matchedCount === 1
 }
 
-export async function releaseStagedMemoryJobsBatch(params: {
-	db: Db
-	prefix: string
-	jobIds: string[]
-	agentId: string
-}): Promise<number> {
-	if (params.jobIds.length === 0) {
-		return 0
-	}
-	const result = await memoryJobsCollection(
-		params.db,
-		params.prefix,
-	).updateMany(
-		{
-			jobId: { $in: params.jobIds },
-			agentId: params.agentId,
-			status: "pending",
-			stagedAt: { $exists: true },
-		},
-		{ $unset: { stagedAt: "" } },
-		{ writeConcern: DURABLE_JOB_WRITE_CONCERN },
-	)
-	return result.matchedCount
-}
-
 export async function updateMemoryJob(params: {
 	db: Db
 	prefix: string

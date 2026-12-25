@@ -1,0 +1,292 @@
+// One saved message, one transaction: the event, its chunk, its extraction job
+// and its run rows commit together. The real write fence runs against the
+// stateful Mongo fake, which restores every collection when a transaction body
+// throws.
+import type { ClientSession } from "mongodb"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { recordEmbeddingSpend } from "./mongodb-cost-ledger.js"
+import { MongoDBMemoryManager } from "./mongodb-manager.js"
+import type { OperationRunContext } from "./mongodb-operation-accounting.js"
+import { beginErasure } from "./mongodb-write-fence.js"
+import {
+	buildMockManager,
+	captureManagerPrototype,
+} from "./test-helpers/manager-test-kit.js"
+import { createStatefulMongoFake } from "./test-helpers/stateful-mongo-fake.js"
+
+vi.mock("./mongodb-cost-ledger.js", async (importOriginal) => ({
+	...(await importOriginal<typeof import("./mongodb-cost-ledger.js")>()),
+	recordEmbeddingSpend: vi.fn(async () => {}),
+}))
+
+captureManagerPrototype(MongoDBMemoryManager)
+
+const PREFIX = "test_"
+
+function setup() {
+	const fake = createStatefulMongoFake({ prefix: PREFIX, rollback: true })
+	const session = fake.db.client.startSession() as ClientSession
+	const run = session.withTransaction.bind(session)
+	const transaction = vi.fn(run)
+	session.withTransaction = transaction as ClientSession["withTransaction"]
+	const wake = vi.fn()
+	const contexts = new Map<string, unknown>()
+	const manager = buildMockManager({
+		db: fake.db,
+		prefix: PREFIX,
+		closed: false,
+		memoryJobWorkerStopped: false,
+		memoryJobOperationContexts: contexts,
+		shouldRunPostWriteDerivedWork: () => true,
+		startMemoryJobWorker: vi.fn(),
+		wakeMemoryJobWorker: wake,
+		schedulePostWriteDerivations: vi.fn(async () => {}),
+		scheduleQueryCacheInvalidation: vi.fn(),
+	}) as MongoDBMemoryManager & { chunkCount: number }
+	return { fake, manager, transaction, run, wake, contexts }
+}
+
+const MESSAGE = {
+	role: "user" as const,
+	body: "remember: the release train ships on Tuesdays",
+	sessionId: "s-1",
+}
+
+beforeEach(() => {
+	vi.clearAllMocks()
+})
+
+describe("writeConversationEvent in one transaction", () => {
+	it("commits the event, its chunk, its job and its run rows together", async () => {
+		const { fake, manager, transaction } = setup()
+
+		const receipt = await manager.writeConversationEvent(MESSAGE)
+
+		expect(transaction).toHaveBeenCalledTimes(1)
+		expect(receipt).toEqual({
+			eventId: expect.any(String),
+			chunkCreated: true,
+		})
+		const [event] = fake.all("events")
+		expect(event.projectedAt).toBeInstanceOf(Date)
+		expect(event.extractionJobPendingAt).toBeUndefined()
+		expect(fake.all("chunks")).toMatchObject([
+			{ path: `events/${receipt.eventId}` },
+		])
+		const [job] = fake.all("memory_jobs")
+		expect(job).toMatchObject({
+			jobId: `extraction-${receipt.eventId}`,
+			status: "pending",
+		})
+		expect(job.stagedAt).toBeUndefined()
+		expect(fake.all("projection_runs")).toMatchObject([
+			{ projectionType: "chunks", status: "ok", itemsProjected: 1 },
+		])
+		expect(fake.all("ingest_runs")).toMatchObject([
+			{ source: "event-write", status: "ok", itemsProcessed: 1 },
+		])
+		expect(fake.all("lane_coverage")).toMatchObject([
+			{ lanes: { "raw-window": { count: 1 }, hybrid: { count: 1 } } },
+		])
+	})
+})
+
+const WRITTEN_COLLECTIONS = [
+	"events",
+	"chunks",
+	"memory_jobs",
+	"projection_runs",
+	"ingest_runs",
+	"lane_coverage",
+]
+
+function stored(fake: ReturnType<typeof createStatefulMongoFake>) {
+	return WRITTEN_COLLECTIONS.filter((name) => fake.all(name).length > 0)
+}
+
+const RUN_CONTEXT = {} as OperationRunContext
+
+describe("a write that fails leaves nothing behind", () => {
+	it.each([
+		{ collection: "chunks", method: "updateOne" },
+		{ collection: "memory_jobs", method: "insertOne" },
+		{ collection: "projection_runs", method: "insertOne" },
+		{ collection: "lane_coverage", method: "updateOne" },
+		{ collection: "ingest_runs", method: "insertOne" },
+	])("when the $collection write fails", async ({ collection, method }) => {
+		const { fake, manager, wake, contexts } = setup()
+		fake.injectFailure({
+			collection,
+			method,
+			error: new Error("injected failure"),
+		})
+
+		await expect(
+			manager.writeConversationEvent(MESSAGE, RUN_CONTEXT),
+		).rejects.toThrow("injected failure")
+
+		expect(stored(fake)).toEqual([])
+		expect(wake).not.toHaveBeenCalled()
+		expect(recordEmbeddingSpend).not.toHaveBeenCalled()
+		expect(contexts.size).toBe(0)
+		expect(manager.chunkCount).toBe(0)
+	})
+})
+
+describe("a retry after a failed write", () => {
+	it("stores the message once, with its chunk and job", async () => {
+		const { fake, manager } = setup()
+		fake.injectFailure({
+			collection: "chunks",
+			method: "updateOne",
+			error: new Error("injected failure"),
+		})
+		const input = { ...MESSAGE, idempotencyKey: "key-1" }
+		await expect(manager.writeConversationEvent(input)).rejects.toThrow(
+			"injected failure",
+		)
+
+		const retry = await manager.writeConversationEvent(input)
+
+		expect(retry.chunkCreated).toBe(true)
+		expect(fake.all("events")).toHaveLength(1)
+		expect(fake.all("chunks")).toHaveLength(1)
+		expect(fake.all("memory_jobs")).toHaveLength(1)
+	})
+})
+
+describe("what follows the commit", () => {
+	it("happens once when the driver runs the transaction body again", async () => {
+		const { fake, manager, transaction, run, wake } = setup()
+		transaction.mockImplementationOnce(async (body, options) => {
+			await run(async (session) => {
+				await body(session)
+				throw new Error("transient abort")
+			}, options).catch(() => {})
+			return run(body, options)
+		})
+
+		await manager.writeConversationEvent(MESSAGE)
+
+		expect(manager.chunkCount).toBe(1)
+		expect(wake).toHaveBeenCalledTimes(1)
+		expect(recordEmbeddingSpend).toHaveBeenCalledTimes(1)
+		expect(fake.all("events")).toHaveLength(1)
+		expect(fake.all("ingest_runs")).toHaveLength(1)
+	})
+
+	it("has the job's run context in place before the job is visible", async () => {
+		const { manager, transaction, run, wake, contexts } = setup()
+		let atCommit: { contexts: string[]; wakes: number } | undefined
+		transaction.mockImplementationOnce((body, options) =>
+			run(async (session) => {
+				const result = await body(session)
+				atCommit = {
+					contexts: [...contexts.keys()],
+					wakes: wake.mock.calls.length,
+				}
+				return result
+			}, options),
+		)
+
+		const { eventId } = await manager.writeConversationEvent(
+			MESSAGE,
+			RUN_CONTEXT,
+		)
+
+		expect(atCommit).toEqual({
+			contexts: [`extraction-${eventId}`],
+			wakes: 0,
+		})
+		expect(wake).toHaveBeenCalledTimes(1)
+	})
+
+	it("keeps no run context for a replayed write", async () => {
+		const { manager, contexts } = setup()
+		const input = { ...MESSAGE, idempotencyKey: "key-1" }
+		await manager.writeConversationEvent(input)
+
+		await manager.writeConversationEvent(input, RUN_CONTEXT)
+
+		expect(contexts.size).toBe(0)
+	})
+})
+
+describe("an erasure that starts during the write", () => {
+	it("wins: nothing is stored", async () => {
+		const { fake, manager } = setup()
+		let release = () => {}
+		Object.assign(manager, {
+			writeQueue: new Promise<void>((resolve) => {
+				release = resolve
+			}),
+		})
+		const write = manager.writeConversationEvent(MESSAGE)
+		const rejected = expect(write).rejects.toMatchObject({
+			name: "ErasureGateConflictError",
+		})
+		await beginErasure({ db: fake.db, prefix: PREFIX, agentId: "agent-1" })
+		release()
+
+		await rejected
+		expect(stored(fake)).toEqual([])
+	})
+})
+
+describe("writeConversationEventsBatch", () => {
+	const BATCH = [MESSAGE, { ...MESSAGE, body: "and hotfixes on Fridays" }]
+
+	it("commits every event, chunk and job in one transaction", async () => {
+		const { fake, manager, transaction, contexts } = setup()
+
+		const receipts = await manager.writeConversationEventsBatch(
+			BATCH,
+			RUN_CONTEXT,
+		)
+
+		expect(receipts).toMatchObject([
+			{ ok: true, chunkCreated: true },
+			{ ok: true, chunkCreated: true },
+		])
+		// The ingest run summarizes every round, so it follows.
+		expect(transaction).toHaveBeenCalledTimes(2)
+		expect(fake.all("chunks")).toHaveLength(2)
+		expect(fake.all("memory_jobs").map((job) => job.stagedAt)).toEqual([
+			undefined,
+			undefined,
+		])
+		expect(fake.all("events").map((row) => row.extractionJobPendingAt)).toEqual(
+			[undefined, undefined],
+		)
+		expect(fake.all("projection_runs")).toMatchObject([
+			{ status: "ok", itemsProjected: 2 },
+		])
+		expect(contexts.size).toBe(2)
+		expect(manager.chunkCount).toBe(2)
+	})
+
+	it("stores nothing but the failed ingest run when a chunk write fails", async () => {
+		const { fake, manager, wake, contexts } = setup()
+		fake.injectFailure({
+			collection: "chunks",
+			method: "bulkWrite",
+			error: new Error("injected failure"),
+		})
+
+		const receipts = await manager.writeConversationEventsBatch(
+			BATCH,
+			RUN_CONTEXT,
+		)
+
+		expect(receipts).toMatchObject([
+			{ ok: false, code: "WRITE_ERROR" },
+			{ ok: false, code: "WRITE_ERROR" },
+		])
+		expect(stored(fake)).toEqual(["ingest_runs"])
+		expect(fake.all("ingest_runs")).toMatchObject([
+			{ status: "failed", itemsFailed: 2 },
+		])
+		expect(wake).not.toHaveBeenCalled()
+		expect(contexts.size).toBe(0)
+	})
+})

@@ -28,6 +28,12 @@ vi.mock("./mongodb-schema.js", async (importOriginal) => ({
 		insertMany: async () => ({ acknowledged: true, insertedCount: 1 }),
 	}),
 }))
+vi.mock("./mongodb-ops.js", async () =>
+	(await import("./test-helpers/manager-test-kit.js")).opsModuleMock(),
+)
+vi.mock("./mongodb-lane-coverage.js", async () =>
+	(await import("./test-helpers/manager-test-kit.js")).laneCoverageModuleMock(),
+)
 vi.mock("./mongodb-cost-ledger.js", () => ({
 	recordEmbeddingSpend: vi.fn(async () => {}),
 }))
