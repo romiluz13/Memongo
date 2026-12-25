@@ -3,7 +3,6 @@ import {
 	rrfScore,
 	normalizeVectorScore,
 	normalizeBM25Score,
-	normalizeRRFScore,
 	normalizeSearchResults,
 } from "./mongodb-hybrid.js"
 import type { MemorySearchResult } from "./types.js"
@@ -81,31 +80,6 @@ describe("normalizeBM25Score", () => {
 
 	it("approaches 1 for very high scores", () => {
 		expect(normalizeBM25Score(1000)).toBeGreaterThan(0.95)
-	})
-})
-
-// ---------------------------------------------------------------------------
-// normalizeRRFScore -- already [0, 1/k]
-// ---------------------------------------------------------------------------
-
-describe("normalizeRRFScore", () => {
-	it("scales RRF score to [0,1] range", () => {
-		// Top-ranked item: 1/(60+1) = 0.01639... should scale to ~1.0
-		const topScore = normalizeRRFScore(1 / 61)
-		expect(topScore).toBeCloseTo(1.0, 1)
-	})
-
-	it("returns 0 for 0 input", () => {
-		expect(normalizeRRFScore(0)).toBe(0)
-	})
-
-	it("stays in [0,1] range", () => {
-		for (let rank = 1; rank <= 100; rank++) {
-			const raw = 1 / (60 + rank)
-			const normalized = normalizeRRFScore(raw)
-			expect(normalized).toBeGreaterThanOrEqual(0)
-			expect(normalized).toBeLessThanOrEqual(1)
-		}
 	})
 })
 
