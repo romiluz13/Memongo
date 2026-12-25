@@ -681,7 +681,11 @@ export async function planForget(params: {
 					{
 						agentId,
 						collectionName: "structured_mem",
+						// A match by text stays in the caller's scope, or a count
+						// would say what another scope holds.
 						$or: AUDIT_SIDES.map((side) => ({
+							[`${side}.scope`]: partition.scope,
+							[`${side}.scopeRef`]: partition.scopeRef,
 							[`${side}.provenance.derivedFrom`]: { $in: [...found] },
 						})),
 					},

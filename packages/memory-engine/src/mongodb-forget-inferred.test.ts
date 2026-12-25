@@ -229,6 +229,45 @@ describe("a row that stays and quotes forgotten text", () => {
 	})
 })
 
+describe("another scope's inference", () => {
+	const theirs = {
+		agentId: AGENT,
+		scope: "user" as const,
+		scopeRef: "user:b",
+	}
+
+	it("does not tell whether a guessed text is one of its premises", async () => {
+		const fake = await two()
+		await writeStructuredMemory({
+			db: fake.db,
+			prefix: PREFIX,
+			embeddingMode: "automated",
+			entry: { type: "fact", key: "x", value: "Bob earns 90000", ...theirs },
+		})
+		await writeStructuredMemory({
+			db: fake.db,
+			prefix: PREFIX,
+			embeddingMode: "automated",
+			entry: buildInferredMemoryEntry({
+				reasoned: {
+					value: "Bob is well paid",
+					rationale: "a high salary",
+					sourceValues: ["Bob earns 90000"],
+					kind: "deduction",
+				},
+				...theirs,
+			}),
+		})
+		await write(fake, "right", "Bob earns 90000", "m1")
+		await write(fake, "wrong", "Bob earns 80000", "m2")
+
+		const right = (await call(fake, ["structured:fact:right"])) as ForgetPreview
+		const wrong = (await call(fake, ["structured:fact:wrong"])) as ForgetPreview
+
+		expect(right.unverified).toEqual(wrong.unverified)
+	})
+})
+
 describe("what an inference rests on is what was stored", () => {
 	const INPUTS = ["Takes methadone every morning ", "Lives in Haifa"]
 	const reason = async (from: string[]) => {

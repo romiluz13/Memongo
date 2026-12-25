@@ -110,7 +110,13 @@ export async function planQuotes(params: {
 			{
 				agentId,
 				collectionName: "structured_mem",
-				$or: AUDIT_SIDES.flatMap((side) => quoting(`${side}.`)),
+				$or: AUDIT_SIDES.flatMap((side) =>
+					quoting(`${side}.`).map((quote) => ({
+						[`${side}.scope`]: partition.scope,
+						[`${side}.scopeRef`]: partition.scopeRef,
+						...quote,
+					})),
+				),
 			},
 			{ session },
 		)
