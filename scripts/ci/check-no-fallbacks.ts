@@ -82,12 +82,6 @@ export const ALLOWLIST: AllowlistEntry[] = [
 			"validates content for prompt-injection shapes with an in-memory pattern table; no pattern reaches a database filter",
 	},
 	{
-		file: "packages/memory-engine/src/query-diagnostics.ts",
-		rules: ["regexp-in-query", "regexp-construction"],
-		reason:
-			"splits and classifies query text for diagnostics in memory; no pattern reaches a database filter",
-	},
-	{
 		file: "packages/memory-engine/src/mongodb-derived-memory.ts",
 		rules: ["regexp-in-query", "regexp-construction"],
 		reason:

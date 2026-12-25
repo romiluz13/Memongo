@@ -350,18 +350,6 @@ export class MongoDBManagerJobsOps {
 		)
 	}
 
-	enqueueDerivationScheduling(task: () => Promise<void>): void {
-		const run = async () => {
-			await bestEffort("derived-memory-scheduling", task)
-		}
-		const current = this.host.derivationSchedulingQueue ?? Promise.resolve()
-		const next = current.then(run, run)
-		this.host.derivationSchedulingQueue = next.then(
-			() => undefined,
-			() => undefined,
-		)
-	}
-
 	shouldRunPostWriteDerivedWork(): boolean {
 		return true
 	}

@@ -1,7 +1,4 @@
-import type {
-	MemoryMongoDBEmbeddingMode,
-	MemoryMongoDBFusionMethod,
-} from "@memongo/lib"
+import type { MemoryMongoDBEmbeddingMode } from "@memongo/lib"
 import type { DetectedCapabilities } from "./mongodb-schema.js"
 import { isTextSearchTierAvailable } from "./mongodb-search.js"
 import type { SearchWorkCost } from "./mongodb-search-budget.js"

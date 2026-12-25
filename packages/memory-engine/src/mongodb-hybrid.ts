@@ -74,27 +74,6 @@ export function normalizeBM25Score(score: number, k: number = 5): number {
 	return score / (score + k)
 }
 
-/**
- * Normalize an RRF score to [0, 1] range.
- *
- * Raw RRF scores are in [0, 1/k] where k is the RRF constant (default 60).
- * The maximum possible RRF score is 1/k (for rank=0, which is rare) or
- * more typically 1/(k+1) for rank=1.
- *
- * We normalize by dividing by the theoretical maximum (1/k) so that
- * the top-ranked result approaches 1.0.
- */
-export function normalizeRRFScore(
-	score: number,
-	k: number = DEFAULT_RRF_K,
-): number {
-	if (!Number.isFinite(score) || score <= 0) {
-		return 0
-	}
-	const maxScore = 1 / k
-	return Math.min(1, score / maxScore)
-}
-
 // ---------------------------------------------------------------------------
 // Cross-source score normalization
 // ---------------------------------------------------------------------------

@@ -1,5 +1,5 @@
 // Atlas Search / Vector Search index definitions, readiness, and drift (P4.3 split from mongodb-schema.ts).
-import type { Collection, Db, Document } from "mongodb"
+import type { Db, Document } from "mongodb"
 import type { MemoryMongoDBDeploymentProfile } from "@memongo/lib"
 import { createSubsystemLogger } from "@memongo/lib"
 

@@ -1,10 +1,8 @@
 import crypto from "node:crypto"
 import type { Stats } from "node:fs"
-import fsSync from "node:fs"
 import fs from "node:fs/promises"
 import path from "node:path"
-import { detectMime, runTasksWithConcurrency } from "@memongo/lib"
-import { estimateStructuredEmbeddingInputBytes } from "./embedding-input-limits.js"
+import { detectMime } from "@memongo/lib"
 import {
 	buildTextEmbeddingInput,
 	type EmbeddingInput,
@@ -43,11 +41,6 @@ export type MemoryChunk = {
 	text: string
 	hash: string
 	embeddingInput?: EmbeddingInput
-}
-
-export type MultimodalMemoryChunk = {
-	chunk: MemoryChunk
-	structuredInputBytes: number
 }
 
 /**
@@ -122,18 +115,6 @@ export async function runUnorderedBulkWriteCounted(
 	}
 }
 
-export function ensureDir(dir: string): string {
-	try {
-		fsSync.mkdirSync(dir, { recursive: true })
-	} catch {}
-	return dir
-}
-
-export function normalizeRelPath(value: string): string {
-	const trimmed = value.trim().replace(/^[./]+/, "")
-	return trimmed.replace(/\\/g, "/")
-}
-
 export function normalizeExtraMemoryPaths(
 	workspaceDir: string,
 	extraPaths?: string[],
@@ -150,18 +131,6 @@ export function normalizeExtraMemoryPaths(
 				: path.resolve(workspaceDir, value),
 		)
 	return Array.from(new Set(resolved))
-}
-
-export function isMemoryPath(relPath: string): boolean {
-	const normalized = normalizeRelPath(relPath)
-	if (!normalized) {
-		return false
-	}
-	return normalized.startsWith("memory/")
-}
-
-export function isLegacyMarkdownMemoryPath(relPath: string): boolean {
-	return isMemoryPath(relPath)
 }
 
 function isAllowedMemoryFilePath(
@@ -267,64 +236,6 @@ export async function listMemoryFiles(
 	return deduped
 }
 
-export async function listLegacyMarkdownMemoryFiles(
-	workspaceDir: string,
-	extraPaths?: string[],
-): Promise<string[]> {
-	const result: string[] = []
-	const memoryDir = path.join(workspaceDir, "memory")
-
-	// Only initial default-root absence is optional; recursive failures reject.
-	let dirStat: Stats | undefined
-	try {
-		dirStat = await fs.lstat(memoryDir)
-	} catch (err) {
-		if (!isFileMissingError(err)) {
-			throw err
-		}
-	}
-	if (dirStat && !dirStat.isSymbolicLink() && dirStat.isDirectory()) {
-		await walkDir(memoryDir, result)
-	}
-
-	const normalizedExtraPaths = normalizeExtraMemoryPaths(
-		workspaceDir,
-		extraPaths,
-	)
-	if (normalizedExtraPaths.length > 0) {
-		for (const inputPath of normalizedExtraPaths) {
-			const stat = await fs.lstat(inputPath)
-			if (stat.isSymbolicLink()) {
-				continue
-			}
-			if (stat.isDirectory()) {
-				await walkDir(inputPath, result)
-				continue
-			}
-			if (stat.isFile() && inputPath.endsWith(".md")) {
-				result.push(inputPath)
-			}
-		}
-	}
-	if (result.length <= 1) {
-		return result
-	}
-	const seen = new Set<string>()
-	const deduped: string[] = []
-	for (const entry of result) {
-		let key = entry
-		try {
-			key = await fs.realpath(entry)
-		} catch {}
-		if (seen.has(key)) {
-			continue
-		}
-		seen.add(key)
-		deduped.push(entry)
-	}
-	return deduped
-}
-
 export function hashText(value: string): string {
 	return crypto.createHash("sha256").update(value).digest("hex")
 }
@@ -408,83 +319,6 @@ export async function buildFileEntry(
 		size: stat.size,
 		hash,
 		kind: "markdown",
-	}
-}
-
-async function loadMultimodalEmbeddingInput(
-	entry: Pick<
-		MemoryFileEntry,
-		"absPath" | "contentText" | "mimeType" | "kind" | "size" | "dataHash"
-	>,
-): Promise<EmbeddingInput | null> {
-	if (entry.kind !== "multimodal" || !entry.contentText || !entry.mimeType) {
-		return null
-	}
-	let stat: Stats
-	try {
-		stat = await fs.stat(entry.absPath)
-	} catch (err) {
-		if (isFileMissingError(err)) {
-			return null
-		}
-		throw err
-	}
-	if (stat.size !== entry.size) {
-		return null
-	}
-	let buffer: Buffer
-	try {
-		buffer = await fs.readFile(entry.absPath)
-	} catch (err) {
-		if (isFileMissingError(err)) {
-			return null
-		}
-		throw err
-	}
-	const dataHash = crypto.createHash("sha256").update(buffer).digest("hex")
-	if (entry.dataHash && entry.dataHash !== dataHash) {
-		return null
-	}
-	return {
-		text: entry.contentText,
-		parts: [
-			{ type: "text", text: entry.contentText },
-			{
-				type: "inline-data",
-				mimeType: entry.mimeType,
-				data: buffer.toString("base64"),
-			},
-		],
-	}
-}
-
-export async function buildMultimodalChunkForIndexing(
-	entry: Pick<
-		MemoryFileEntry,
-		| "absPath"
-		| "contentText"
-		| "mimeType"
-		| "kind"
-		| "hash"
-		| "size"
-		| "dataHash"
-	>,
-): Promise<MultimodalMemoryChunk | null> {
-	const embeddingInput = await loadMultimodalEmbeddingInput(entry)
-	if (!embeddingInput) {
-		return null
-	}
-	return {
-		chunk: {
-			startLine: 1,
-			endLine: 1,
-			// W07: single chunk per multimodal file — emission index 0.
-			ordinal: 0,
-			text: entry.contentText ?? embeddingInput.text,
-			hash: entry.hash,
-			embeddingInput,
-		},
-		structuredInputBytes: estimateStructuredEmbeddingInputBytes(embeddingInput),
 	}
 }
 
@@ -612,52 +446,4 @@ export function chunkMarkdown(
 	}
 	flush()
 	return chunks
-}
-
-/**
- * Remap chunk startLine/endLine from content-relative positions to original
- * source file positions using a lineMap.  Each entry in lineMap gives the
- * 1-indexed source line for the corresponding 0-indexed content line.
- *
- * This is used for session JSONL files where buildSessionEntry() flattens
- * messages into a plain-text string before chunking.  Without remapping the
- * stored line numbers would reference positions in the flattened text rather
- * than the original JSONL file.
- */
-export function remapChunkLines(
-	chunks: MemoryChunk[],
-	lineMap: number[] | undefined,
-): void {
-	if (!lineMap || lineMap.length === 0) {
-		return
-	}
-	for (const chunk of chunks) {
-		// startLine/endLine are 1-indexed; lineMap is 0-indexed by content line
-		chunk.startLine = lineMap[chunk.startLine - 1] ?? chunk.startLine
-		chunk.endLine = lineMap[chunk.endLine - 1] ?? chunk.endLine
-	}
-}
-
-export function parseEmbedding(raw: string): number[] {
-	try {
-		const parsed = JSON.parse(raw) as number[]
-		return Array.isArray(parsed) ? parsed : []
-	} catch {
-		return []
-	}
-}
-
-export async function runWithConcurrency<T>(
-	tasks: Array<() => Promise<T>>,
-	limit: number,
-): Promise<T[]> {
-	const { results, firstError, hasError } = await runTasksWithConcurrency({
-		tasks,
-		limit,
-		errorMode: "stop",
-	})
-	if (hasError) {
-		throw firstError
-	}
-	return results
 }

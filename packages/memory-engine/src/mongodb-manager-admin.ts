@@ -48,7 +48,6 @@ import {
 	checkRelationEntityOrphans,
 } from "./mongodb-schema-integrity.js"
 import { getActiveSourcesForStatus } from "./mongodb-search-ranking.js"
-import { vectorSearch } from "./mongodb-search.js"
 import type {
 	AccessEventCollection,
 	MemoryEmbeddingProbeResult,
