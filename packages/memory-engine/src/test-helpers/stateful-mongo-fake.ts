@@ -321,6 +321,10 @@ export function matchesFilter(doc: Document, filter: Document): boolean {
 			}
 			continue
 		}
+		if (key === "$expr") {
+			if (!evalPipelineExpression(condition, doc)) return false
+			continue
+		}
 		if (!matchesCondition(doc, key, condition)) {
 			return false
 		}
@@ -421,6 +425,37 @@ function evalPipelineExpression(expr: unknown, doc: Document): unknown {
 						: maximum,
 				null,
 			)
+		}
+		if (keys.length === 1 && keys[0] === "$literal") {
+			return record.$literal
+		}
+		if (keys.length === 1 && keys[0] === "$type") {
+			const value = evalPipelineExpression(record.$type, doc)
+			return typeof value === "string" ? "string" : "other"
+		}
+		if (keys.length === 1 && keys[0] === "$toLower") {
+			return String(evalPipelineExpression(record.$toLower, doc) ?? "").replace(
+				/[A-Z]+/g,
+				(run) => run.toLowerCase(),
+			)
+		}
+		if (keys.length === 1 && keys[0] === "$cond") {
+			const [test, then, otherwise] = record.$cond as unknown[]
+			return evalPipelineExpression(
+				evalPipelineExpression(test, doc) ? then : otherwise,
+				doc,
+			)
+		}
+		if (
+			keys.length === 1 &&
+			(keys[0] === "$eq" || keys[0] === "$gte" || keys[0] === "$indexOfCP")
+		) {
+			const [left, right] = (record[keys[0]] as unknown[]).map((entry) =>
+				evalPipelineExpression(entry, doc),
+			)
+			if (keys[0] === "$eq") return deepEqual(left, right)
+			if (keys[0] === "$gte") return compareValues(left, right) >= 0
+			return String(left).indexOf(String(right))
 		}
 		if (keys.length === 1 && keys[0] === "$ifNull") {
 			const [candidate, fallback] = (record.$ifNull as unknown[]).map((entry) =>
@@ -1300,6 +1335,8 @@ export type StatefulMongoFake = {
  */
 export function createStatefulMongoFake(params?: {
 	prefix?: string
+	/** Restore every collection when a transaction body throws, as an abort does. */
+	rollback?: boolean
 }): StatefulMongoFake {
 	const prefix = params?.prefix ?? "test_"
 	const failures: InjectedFailure[] = []
@@ -1348,12 +1385,27 @@ export function createStatefulMongoFake(params?: {
 	// single-threaded, so the fence's meta-gate checks are what matter.
 	const fenceSession = {
 		inTransaction: () => false,
-		withTransaction: async (fn: () => Promise<unknown>) => fn(),
+		withTransaction: async (fn: () => Promise<unknown>) => {
+			if (!params?.rollback) return fn()
+			const before = [...collections.values()].map(
+				(collection) =>
+					[collection, deepClone(collection.docs) as Document[]] as const,
+			)
+			try {
+				return await fn()
+			} catch (err) {
+				for (const [collection, docs] of before) {
+					collection.docs.splice(0, collection.docs.length, ...docs)
+				}
+				throw err
+			}
+		},
 		endSession: async () => {},
 	}
 	const db = {
 		collection: (name: string) => obtain(name),
 		client: { startSession: () => fenceSession },
+		listCollections: () => ({ toArray: async () => [] }),
 	} as unknown as Db
 
 	return {

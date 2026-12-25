@@ -25,6 +25,7 @@ import {
 	relationsCollection,
 	structuredMemCollection,
 } from "./mongodb-schema.js"
+import { factKey, readFactKeys } from "./mongodb-source-events.js"
 import {
 	type AdmissionToken,
 	captureAdmissionToken,
@@ -537,9 +538,22 @@ export class AccessTracker {
 			Array<AnyBulkWriteOperation<Document>>
 		>()
 		const skipped: AccessRecordTarget[] = []
+		// A fact's key can be its text, so no history is written for a fact
+		// forgotten while its count was buffered.
+		const factIdentity = (target: AccessRecordTarget) =>
+			target.collection === "structured_mem"
+				? buildCanonicalFilter(this.agentId, target)
+				: null
+		const present = await readFactKeys({
+			facts: structuredMemCollection(this.db, this.prefix),
+			identities: snapshot.flatMap(({ target }) => factIdentity(target) ?? []),
+			session,
+		})
 
 		for (const entry of snapshot) {
 			const { target } = entry
+			const identity = factIdentity(target)
+			if (identity && !present.has(factKey(identity))) continue
 			eventDocs.push({
 				ts: now,
 				meta: {

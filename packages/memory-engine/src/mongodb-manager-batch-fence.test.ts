@@ -21,6 +21,22 @@ const mocks = vi.hoisted(() => ({
 	updateLaneCoverage: vi.fn(),
 }))
 
+// No forget receipt exists here; refusal is tested in
+// mongodb-manager-write-state.test.ts.
+vi.mock("./mongodb-forgotten-keys.js", async (importOriginal) => ({
+	...(await importOriginal<typeof import("./mongodb-forgotten-keys.js")>()),
+	forgottenKeys: vi.fn(async () => new Set<string>()),
+}))
+
+// These tests mock the data layer: every source row is still there. The recheck
+// itself is tested in mongodb-forget-late-writers.test.ts.
+vi.mock("./mongodb-source-events.js", () => ({
+	readSourceEvents: vi.fn(
+		async ({ eventIds }: { eventIds: string[] }) =>
+			new Map(eventIds.map((id) => [id, {}])),
+	),
+}))
+
 vi.mock("./mongodb-write-fence.js", async (importOriginal) => ({
 	...(await importOriginal<typeof import("./mongodb-write-fence.js")>()),
 	captureAdmissionToken: mocks.captureAdmissionToken,
