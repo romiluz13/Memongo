@@ -1,16 +1,18 @@
 import type { Collection, Document, FindCursor } from "mongodb"
 
-/** Which call to a batch writer stored an event, and at which place in it. */
+/**
+ * Which call to a batch writer stored an event, and at which place among the
+ * turns that call was given for its session.
+ */
 export type EventBatchPlace = { id: string; at: number }
 
 /**
- * Turns in conversation order: by time, then by the place in one batch, then by
- * the order stored. `_id` ascends in the order one writer inserts.
+ * Turns in conversation order: by time, then by the order stored. `_id` ascends
+ * in the order one writer inserts, and in the caller's order inside a batch.
  */
 export function compareTurns(a: Document, b: Document): number {
 	const time = a.timestamp.getTime() - b.timestamp.getTime()
 	if (time !== 0) return time
-	if (a.batch && a.batch.id === b.batch?.id) return a.batch.at - b.batch.at
 	const first = String(a._id)
 	const second = String(b._id)
 	return first < second ? -1 : first > second ? 1 : 0

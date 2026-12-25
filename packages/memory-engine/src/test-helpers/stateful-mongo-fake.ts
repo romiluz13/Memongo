@@ -34,6 +34,7 @@
 // NOT implemented (callers degrade or the paths are out of scope): sessions/
 // transactions, change streams, real text/vector indexes, TTL sweeps,
 // ordered bulk semantics.
+import { ObjectId } from "mongodb"
 import type { BSONSerializeOptions, Db, Document } from "mongodb"
 
 // ---------------------------------------------------------------------------
@@ -138,6 +139,10 @@ function deepClone<T>(value: T): T {
 	if (value instanceof Date) {
 		return new Date(value.getTime()) as T
 	}
+	// Immutable, and a copy would lose its class.
+	if (value instanceof ObjectId) {
+		return value
+	}
 	if (Array.isArray(value)) {
 		return value.map((entry) => deepClone(entry)) as T
 	}
@@ -216,6 +221,10 @@ function compareValues(a: unknown, b: unknown): number {
 	}
 	if (typeof a === "boolean" && typeof b === "boolean") {
 		return Number(a) - Number(b)
+	}
+	// ObjectIds, which the batch writers assign, sort by their bytes.
+	if (a instanceof ObjectId && b instanceof ObjectId) {
+		return compareValues(a.toHexString(), b.toHexString())
 	}
 	return 0
 }

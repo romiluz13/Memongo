@@ -338,10 +338,20 @@ export function registerWriteRoutes(v1: Hono<V1RouterEnv>): void {
 				scopeRef?: string
 				idempotencyKey?: string
 				expiresAt?: string
+				batchAt?: number
 			}
 		}
 		const validItems: ValidItem[] = []
+		// The engine orders a session's turns by their place as sent, so a
+		// refused item keeps its place.
+		const sent = new Map<string | undefined, number>()
 		for (const [index, raw] of events.entries()) {
+			const session =
+				(isRecord(raw) && typeof raw.sessionId === "string"
+					? raw.sessionId.trim()
+					: "") || authorizedSessionId
+			const batchAt = sent.get(session) ?? 0
+			sent.set(session, batchAt + 1)
 			const fail = (message: string) => {
 				receipts[index] = { ok: false, code: "VALIDATION_ERROR", message }
 			}
@@ -456,6 +466,7 @@ export function registerWriteRoutes(v1: Hono<V1RouterEnv>): void {
 							? raw.customId.trim()
 							: undefined,
 					expiresAt: expiresAt?.toISOString(),
+					batchAt,
 				},
 			})
 		}

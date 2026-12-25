@@ -6,6 +6,7 @@ import { recordEmbeddingSpendInSession } from "./mongodb-cost-ledger.js"
 import { extractStructuredCandidatesFromEvent } from "./mongodb-derived-memory.js"
 import {
 	buildCanonicalEventDocument,
+	sessionPlaces,
 	classifyBulkInsertError,
 	EVENT_IDEMPOTENCY_REPLAY_PROJECTION,
 	eventReplayMatches,
@@ -65,6 +66,7 @@ import {
 	withFencedWrite,
 } from "./mongodb-write-fence.js"
 import type { MemoryScope } from "@memongo/lib"
+import { ObjectId } from "mongodb"
 import type { ClientSession, Document } from "mongodb"
 import { createSubsystemLogger } from "@memongo/lib"
 
@@ -491,6 +493,11 @@ export type WriteConversationEventInput = {
 	 * payload is rejected with IdempotencyConflictError (422 upstream).
 	 */
 	idempotencyKey?: string
+	/**
+	 * Place among the session's turns as the caller sent them, set when the
+	 * caller refused some of them before this call. Read by the batch write.
+	 */
+	batchAt?: number
 }
 
 /**
@@ -1338,7 +1345,9 @@ export class MongoDBManagerWriteOps {
 			const writeDefaultScope = this.resolveWriteDefaultScope()
 			const prepared: PreparedBatchItem[] = []
 			const batchId = randomUUID()
+			const placeInSession = sessionPlaces()
 			for (const [index, input] of events.entries()) {
+				const at = placeInSession(input.sessionId)
 				try {
 					const { scope, scopeRef } = resolveScopeIdentity({
 						scope: input.scope,
@@ -1378,9 +1387,14 @@ export class MongoDBManagerWriteOps {
 							: {}),
 						projectedAt: new Date(),
 						...(expiresAt ? { expiresAt } : {}),
-						batch: { id: batchId, at: index },
+						batch: { id: batchId, at: input.batchAt ?? at },
 					}
-					const event = buildCanonicalEventDocument(eventInput)
+					// Assigned here, not by the driver: a later round may insert
+					// an earlier turn, and `_id` has to ascend as sent.
+					const event = {
+						...buildCanonicalEventDocument(eventInput),
+						_id: new ObjectId(),
+					}
 					prepared.push({
 						index,
 						input: eventInput,

@@ -20,6 +20,7 @@ import {
 	factDate,
 	mergeQueryClauses,
 } from "./mongodb-temporal.js"
+import { compareTurns, readNearest } from "./mongodb-turn-order.js"
 import {
 	entitiesCollection,
 	episodesCollection,
@@ -995,20 +996,22 @@ async function buildWhatChanged(params: {
 						sort: { timestamp: -1 },
 						limit: laneQueryLimit,
 					})
-				: eventsCollection(db, prefix)
-						.find({
+				: readNearest(
+						eventsCollection(db, prefix),
+						{
 							...scopeFilter,
 							timestamp: dateFilter,
 							// RET-10: the same lifecycle guard the events search lanes apply.
 							...buildEventLifecycleClause(),
-						})
-						.sort({ timestamp: -1 })
-						.limit(laneQueryLimit)
-						.toArray(),
+						},
+						-1,
+						laneQueryLimit,
+					),
 		{ lane: "raw-window", label: "what-changed.events" },
 	)
 	collector.throwIfAllFailed()
-	const eventDocs = events.value ?? []
+	// Neither read breaks a tie between turns that share a time.
+	const eventDocs = (events.value ?? []).toSorted((a, b) => compareTurns(b, a))
 
 	const sections: MemoryDiscoveryProjectionSection[] = []
 	if (revisionDocs.length > 0) {
