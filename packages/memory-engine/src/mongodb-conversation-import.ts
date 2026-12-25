@@ -45,6 +45,8 @@ export type ConversationReplayTurn = {
  */
 export type ConversationReplayBatchTurn = ConversationReplayTurn & {
 	idempotencyKey: string
+	/** Place in the session; a rejected turn or a new conversation is a gap. */
+	batchAt: number
 }
 
 /**
@@ -224,6 +226,7 @@ async function replayConversationDataset(params: {
 		}
 	}
 
+	const nextPlace = new Map<string, number>()
 	for (const [index, conversation] of params.conversations.entries()) {
 		if (conversationsImported >= conversationLimit) {
 			break
@@ -238,7 +241,10 @@ async function replayConversationDataset(params: {
 			conversation.conversationId ??
 			`conversation-${index + 1}`
 		const scope = conversation.scope ?? params.scope
-		for (const turn of turns) {
+		const firstPlace = nextPlace.get(sessionId) ?? 0
+		for (const [position, turn] of turns.entries()) {
+			const batchAt = firstPlace + (turn.turnIndex ?? position)
+			nextPlace.set(sessionId, batchAt + 2)
 			const payload: ConversationReplayTurn = {
 				role: turn.role,
 				body: turn.body,
@@ -270,6 +276,7 @@ async function replayConversationDataset(params: {
 							body: turn.body,
 							timestamp: payload.timestamp,
 						}),
+						batchAt,
 					},
 					sessionId,
 					role: turn.role,

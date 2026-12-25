@@ -335,12 +335,13 @@ function upToGap(
 	from: EventBatchPlace | undefined,
 	direction: 1 | -1,
 ): Document[] {
+	// A batch may be sent newest first, so a neighbor's place may be either side.
 	const gap = walk.findIndex((turn, index) => {
 		const before: EventBatchPlace | undefined = index
 			? walk[index - 1].batch
 			: from
 		if (before && turn.batch?.id === before.id)
-			return turn.batch.at !== before.at + direction
+			return Math.abs(turn.batch.at - before.at) !== 1
 		const open = direction === -1 ? before : turn.batch
 		return (open?.at ?? 0) > 0
 	})

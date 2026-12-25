@@ -661,11 +661,17 @@ async function randomSearch(seed: number) {
 	return { maxEvidenceItems: 1 + pick(30) }
 }
 
+// A short turn that only filled the room of a truncated bundle is whole too, so
+// what a larger budget must keep is told by length.
 const shownInFull = (result: MemoryContextBundle) =>
 	result.sections
 		.filter((section) => section.kind === "query-evidence")
 		.flatMap((section) => section.items)
-		.filter((item) => !item.metadata?.cut)
+		.filter(
+			(item) =>
+				!item.metadata?.cut &&
+				(!result.metadata.truncated || item.summary.length > 400),
+		)
 		.map((item) => item.path as string)
 
 describe("a larger budget", () => {
@@ -824,6 +830,15 @@ describe("turns sent in one batch at one time", () => {
 		hits("a-a2")
 		expect(evidencePaths(await bundle())).toEqual(paths("b-q2", "a-a2"))
 		hits("c-a1")
+		expect(evidencePaths(await bundle())).toEqual(paths("d-q1", "c-a1"))
+	})
+
+	it("keep their pairs when they are sent newest first with their own times", async () => {
+		await send("s1", talk.map((turn, n) => ({ ...turn, at: n })).toReversed())
+
+		hits("a-a2")
+		expect(evidencePaths(await bundle())).toEqual(paths("b-q2", "a-a2"))
+		hits("d-q1")
 		expect(evidencePaths(await bundle())).toEqual(paths("d-q1", "c-a1"))
 	})
 
@@ -1125,7 +1140,11 @@ describe("room the order leaves", () => {
 		const result = await bundle({ tokenBudget: 430 })
 
 		expect(evidencePaths(result)).toContain("events/u7")
-		expect(shownInFull(result)).not.toContain("events/u7")
+		expect(
+			result.sections
+				.flatMap((section) => section.items)
+				.find((item) => item.path === "events/u7")?.metadata,
+		).not.toHaveProperty("cut")
 		expect(
 			result.rendered
 				.split("\n")

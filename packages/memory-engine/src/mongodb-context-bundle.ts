@@ -316,10 +316,7 @@ function renderItem(item: MemoryContextBundleSectionItem): string {
 			`- ${authorshipMarker(item)}`,
 			time && `[${time}]`,
 			summary,
-			// A short turn added cut is whole, so its line must not say it is cut.
-			item.metadata?.cut === true &&
-				item.summary.length >= CUT_QUESTION_CHARS &&
-				"{cut}",
+			item.metadata?.cut === true && "{cut}",
 			trustLabel && trustLabel !== "high" && `{trust:${trustLabel}}`,
 			`(${frameUntrusted(turn)})`,
 		]
@@ -333,6 +330,9 @@ function renderItem(item: MemoryContextBundleSectionItem): string {
 	}
 	if (summary) {
 		line += `: ${summary}`
+	}
+	if (item.metadata?.cut === true) {
+		line += " {cut}"
 	}
 	if (trustLabel) {
 		line += ` {trust:${trustLabel}}`
@@ -570,18 +570,16 @@ function toEvidenceEntry(
 	cut = false,
 ): EvidenceEntry {
 	const full = toEvidenceItem(result)
-	const item = cut
-		? {
-				...full,
-				summary: full.summary.slice(0, CUT_QUESTION_CHARS),
-				metadata: { ...full.metadata, cut },
-			}
-		: full
-	// A short turn added cut is whole, so its line must not say it is cut.
-	const line = renderItem(
-		full.summary.length > CUT_QUESTION_CHARS ? item : full,
-	)
-	return { result, item, line }
+	// A short turn is whole however it was added, so nothing says it is cut.
+	const item =
+		cut && full.summary.length > CUT_QUESTION_CHARS
+			? {
+					...full,
+					summary: full.summary.slice(0, CUT_QUESTION_CHARS),
+					metadata: { ...full.metadata, cut },
+				}
+			: full
+	return { result, item, line: renderItem(item) }
 }
 
 /**
@@ -756,8 +754,8 @@ function packingSteps(
 /**
  * An assistant turn comes only with the question it answers. A question over
  * CUT_QUESTION_CHARS is cut while the room does not hold it in full. After the
- * first step that does not fit, the hits not yet shown fill the room left, all
- * marked cut: unlike the other turns, a larger budget may not show them.
+ * first step that does not fit, the hits not yet shown fill the room left, cut
+ * too: unlike the other turns, a larger budget may not show them.
  */
 function admitEvidence(params: {
 	results: MemorySearchResult[]

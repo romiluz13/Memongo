@@ -122,6 +122,40 @@ describe("B01 malformed import rejections", () => {
 		expect(JSON.stringify(receipt.rejections)).not.toContain(path.dirname(file))
 	})
 
+	it("leaves a gap where a turn was rejected, and between two conversations of one session", async () => {
+		const turn = (role: string, body: string) => ({ role, body })
+		const file = await datasetFile(
+			"gaps.json",
+			JSON.stringify({
+				conversations: [
+					{
+						sessionId: "s1",
+						turns: [
+							turn("user", "q1"),
+							turn("assistant", "a1"),
+							turn("user", ""),
+							turn("assistant", "a2"),
+						],
+					},
+					{ sessionId: "s2", turns: [turn("user", "other")] },
+					{ sessionId: "s1", turns: [turn("assistant", "later")] },
+				],
+			}),
+		)
+		const sink = capture()
+		await importConversationDataset({
+			datasetPath: file,
+			writeTurns: sink.writeTurns,
+		})
+		expect(sink.written.map((each) => [each.body, each.batchAt])).toEqual([
+			["q1", 0],
+			["a1", 1],
+			["a2", 3],
+			["other", 0],
+			["later", 5],
+		])
+	})
+
 	it("JSONL: same rejections with physical line numbers; parse failures stay failedLines", async () => {
 		const lines = [
 			"# comment",
@@ -499,7 +533,9 @@ describe("typed normalizer results", () => {
 			},
 			at,
 		)
-		expect(result.value?.turns).toEqual([{ role: "user", body: "kept" }])
+		expect(result.value?.turns).toEqual([
+			{ role: "user", body: "kept", turnIndex: 0 },
+		])
 		expect(result.rejections).toEqual([
 			{ line: 3, conversationIndex: 1, turnIndex: 1, reason: "empty-body" },
 		])
