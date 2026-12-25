@@ -100,12 +100,6 @@ export const ALLOWLIST: AllowlistEntry[] = [
 			"the deterministic fact-extraction pattern table parses event text in memory; no pattern reaches a database filter",
 	},
 	{
-		file: "packages/memory-engine/src/mongodb-userfact-evidence.ts",
-		rules: ["regexp-in-query"],
-		reason:
-			"user-fact extraction pattern table parses message text in memory; no pattern reaches a database filter",
-	},
-	{
 		file: "packages/memory-engine/src/backend-config.ts",
 		rules: ["removed-config"],
 		reason:

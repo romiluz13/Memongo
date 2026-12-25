@@ -100,13 +100,12 @@ describe("searchV2: query embeddings per search", () => {
 
 	it("gives each configured turn lane its own embed", async () => {
 		vi.stubEnv("MEMONGO_SESSION_EVIDENCE_MODE", "B")
-		vi.stubEnv("MEMONGO_EVIDENCE_MIRROR_MODE", "enabled")
 
 		const { embeds, result } = await search("how many trips did we discuss", {
 			chunks: [turn],
 		})
 
-		expect(embeds).toHaveLength(DEFAULT_SEARCH_BUDGET.maxEmbeds + 2)
+		expect(embeds).toHaveLength(DEFAULT_SEARCH_BUDGET.maxEmbeds + 1)
 		expect(result.metadata.outcomeStatus).toBe("complete")
 	})
 })

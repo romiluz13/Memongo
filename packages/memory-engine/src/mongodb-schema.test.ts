@@ -407,25 +407,6 @@ describe("ensureCollections", () => {
 		)
 	})
 
-	it("creates memory_evidence only when the evidence mirror is enabled", async () => {
-		const previous = process.env.MEMONGO_EVIDENCE_MIRROR_MODE
-		process.env.MEMONGO_EVIDENCE_MIRROR_MODE = "enabled"
-		try {
-			const db = mockDb([])
-			await ensureCollections(db, "test_")
-			expect(db.createCollection).toHaveBeenCalledWith(
-				"test_memory_evidence",
-				expect.objectContaining({ validationAction: "error" }),
-			)
-		} finally {
-			if (previous === undefined) {
-				delete process.env.MEMONGO_EVIDENCE_MIRROR_MODE
-			} else {
-				process.env.MEMONGO_EVIDENCE_MIRROR_MODE = previous
-			}
-		}
-	})
-
 	it("does not refresh memory_evidence validation when the evidence mirror is disabled", async () => {
 		const previous = process.env.MEMONGO_EVIDENCE_MIRROR_MODE
 		delete process.env.MEMONGO_EVIDENCE_MIRROR_MODE
@@ -708,42 +689,6 @@ describe("ensureStandardIndexes", () => {
 			{ name: "idx_memory_jobs_claim_v2" },
 		)
 		expect(memoryJobs.dropIndex).toHaveBeenCalledWith("idx_memory_jobs_claim")
-	})
-
-	it("creates memory_evidence indexes only when the evidence mirror is enabled", async () => {
-		const previous = process.env.MEMONGO_EVIDENCE_MIRROR_MODE
-		process.env.MEMONGO_EVIDENCE_MIRROR_MODE = "enabled"
-		try {
-			const db = mockDb()
-			const count = await ensureStandardIndexes(db, "test_")
-			const memoryEvidence = db.collection(
-				"test_memory_evidence",
-			) as unknown as {
-				createIndex: ReturnType<typeof vi.fn>
-			}
-			// 101 base (incl. 2 consolidation_runs + events idempotency key,
-			// 2 P4.4.1 partial TTL indexes, the 2 C-005 chunks/session_chunks
-			// TTL indexes, the 3 C-004 memory_quarantine indexes, the
-			// 2 C-017 cost-ledger indexes, and the W11 access_events batchId
-			// read-reconcile index), less the 2 #101 R7 $text indexes and the
-			// 4 M2 T1 $text creations, + 4 evidence mirror indexes
-			expect(count).toBe(99)
-			expect(memoryEvidence.createIndex).toHaveBeenCalledTimes(4)
-			expect(memoryEvidence.createIndex).toHaveBeenCalledWith(
-				{ canonicalId: 1 },
-				{ name: "uq_memory_evidence_canonical", unique: true },
-			)
-			expect(memoryEvidence.createIndex).toHaveBeenCalledWith(
-				{ agentId: 1, scope: 1, scopeRef: 1, unit: 1, status: 1 },
-				{ name: "idx_memory_evidence_scope_unit_status" },
-			)
-		} finally {
-			if (previous === undefined) {
-				delete process.env.MEMONGO_EVIDENCE_MIRROR_MODE
-			} else {
-				process.env.MEMONGO_EVIDENCE_MIRROR_MODE = previous
-			}
-		}
 	})
 
 	it("creates bi-temporal compound index on events ()", async () => {

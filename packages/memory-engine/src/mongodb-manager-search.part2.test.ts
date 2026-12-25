@@ -119,7 +119,6 @@ const {
 	chunksCollection,
 	structuredMemCollection,
 	sessionChunksCollection,
-	memoryEvidenceCollection,
 } = await import("./mongodb-schema.js")
 const { getLaneCoverage } = await import("./mongodb-lane-coverage.js")
 // M2 T6: raw-window candidates come from its $search aggregate.
@@ -1123,9 +1122,7 @@ describe("searchV2 lane latency instrumentation", () => {
 
 	it("records a latency sample for each enabled hybrid sub-lane, with the bridge folded into the chunks lane", async () => {
 		const previousSessionMode = process.env.MEMONGO_SESSION_EVIDENCE_MODE
-		const previousMirrorMode = process.env.MEMONGO_EVIDENCE_MIRROR_MODE
 		process.env.MEMONGO_SESSION_EVIDENCE_MODE = "B"
-		process.env.MEMONGO_EVIDENCE_MIRROR_MODE = "enabled"
 		try {
 			mocked(planRetrieval).mockReturnValue({
 				paths: ["hybrid"],
@@ -1140,7 +1137,6 @@ describe("searchV2 lane latency instrumentation", () => {
 				}) as never
 			mocked(chunksCollection).mockReturnValue(emptyAggregate())
 			mocked(sessionChunksCollection).mockReturnValue(emptyAggregate())
-			mocked(memoryEvidenceCollection).mockReturnValue(emptyAggregate())
 
 			const result = await searchV2(fakeDb, fakePrefix, "espresso", "agent-1", {
 				availablePaths: new Set(["hybrid"]),
@@ -1165,17 +1161,11 @@ describe("searchV2 lane latency instrumentation", () => {
 			expect(laneKeys).toContain("hybrid:chunks")
 			expect(laneKeys).not.toContain("hybrid:bridge")
 			expect(laneKeys).toContain("hybrid:session_chunks")
-			expect(laneKeys).toContain("hybrid:memory_evidence")
 		} finally {
 			if (previousSessionMode === undefined) {
 				delete process.env.MEMONGO_SESSION_EVIDENCE_MODE
 			} else {
 				process.env.MEMONGO_SESSION_EVIDENCE_MODE = previousSessionMode
-			}
-			if (previousMirrorMode === undefined) {
-				delete process.env.MEMONGO_EVIDENCE_MIRROR_MODE
-			} else {
-				process.env.MEMONGO_EVIDENCE_MIRROR_MODE = previousMirrorMode
 			}
 		}
 	})
@@ -2267,71 +2257,6 @@ describe("searchV2 resolved time range and chunk identity guards (RET-02/RET-06)
 				delete process.env.MEMONGO_SESSION_EVIDENCE_MODE
 			} else {
 				process.env.MEMONGO_SESSION_EVIDENCE_MODE = previousMode
-			}
-		}
-	})
-
-	it("arms the memory-evidence lane timestamp guard (RET-02)", async () => {
-		const previousSessionMode = process.env.MEMONGO_SESSION_EVIDENCE_MODE
-		const previousMirrorMode = process.env.MEMONGO_EVIDENCE_MIRROR_MODE
-		delete process.env.MEMONGO_SESSION_EVIDENCE_MODE
-		process.env.MEMONGO_EVIDENCE_MIRROR_MODE = "enabled"
-		try {
-			mocked(planRetrieval).mockReturnValue({
-				paths: ["hybrid"],
-				confidence: "high",
-				reasoning: "mirror lane probe",
-			})
-			mocked(chunksCollection).mockReturnValue({
-				aggregate: vi.fn().mockReturnValue({
-					toArray: vi.fn().mockResolvedValue([]),
-				}),
-			} as never)
-			const mirrorAggregate = vi.fn().mockReturnValue({
-				toArray: vi.fn().mockResolvedValue([]),
-			})
-			mocked(memoryEvidenceCollection).mockReturnValue({
-				aggregate: mirrorAggregate,
-			} as never)
-
-			await searchWithRange({
-				timeRange: { start: RANGE_START, end: RANGE_END },
-				capabilities: {
-					vectorSearch: true,
-					textSearch: false,
-					scoreFusion: false,
-					rankFusion: false,
-					storedSource: false,
-					vectorIndexMethod: false,
-				},
-				searchConfig: { hybridMode: "vector-only" },
-			})
-
-			expect(mirrorAggregate).toHaveBeenCalled()
-			const pipelines = mirrorAggregate.mock.calls.map(
-				(call) => call[0] as Document[],
-			)
-			const vectorPipeline = pipelines.find(
-				(candidate) => candidate[0]?.$vectorSearch,
-			)
-			expect(vectorPipeline).toBeDefined()
-			const filter = vectorPipeline?.[0]?.$vectorSearch?.filter
-			expect(filter.agentId).toBe("agent-1")
-			expect(filter.status).toBe("active")
-			expect(filter.timestamp).toEqual({
-				$gte: RANGE_START,
-				$lte: RANGE_END,
-			})
-		} finally {
-			if (previousSessionMode === undefined) {
-				delete process.env.MEMONGO_SESSION_EVIDENCE_MODE
-			} else {
-				process.env.MEMONGO_SESSION_EVIDENCE_MODE = previousSessionMode
-			}
-			if (previousMirrorMode === undefined) {
-				delete process.env.MEMONGO_EVIDENCE_MIRROR_MODE
-			} else {
-				process.env.MEMONGO_EVIDENCE_MIRROR_MODE = previousMirrorMode
 			}
 		}
 	})

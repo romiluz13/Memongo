@@ -12,7 +12,6 @@
 // under the improved strategies. Fields used by compound `equals`/`in`
 // filters stay `token`, because Search filter clauses require token fields.
 import type { Document } from "mongodb"
-import { isEvidenceMirrorEnabled } from "./mongodb-evidence-mirror.js"
 import {
 	autoEmbedVectorField,
 	buildAutoEmbedVectorDefinition,
@@ -52,7 +51,6 @@ type Surface =
 	| "procedures"
 	| "events"
 	| "session"
-	| "evidence"
 	| "entities"
 	| "episodes"
 
@@ -433,49 +431,6 @@ const REQUIRED_INDEX_ROWS: RequiredIndexRow[] = [
 			),
 	},
 	{
-		surface: "evidence",
-		collection: "memory_evidence",
-		name: "{prefix}memory_evidence_text",
-		type: "search",
-		label: "memory_evidence text",
-		definition: (ctx) => ({
-			mappings: {
-				dynamic: false,
-				fields: {
-					text: { type: "string", analyzer: ctx.textAnalyzer },
-					agentId: { type: "token" },
-					scope: { type: "token" },
-					scopeRef: { type: "token" },
-					sessionId: { type: "token" },
-					unit: { type: "token" },
-					status: { type: "token" },
-					timestamp: { type: "date" },
-				},
-			},
-		}),
-	},
-	{
-		surface: "evidence",
-		collection: "memory_evidence",
-		name: "{prefix}memory_evidence_vector",
-		type: "vectorSearch",
-		label: "memory_evidence vector",
-		definition: (ctx) => ({
-			fields: [
-				autoEmbedVectorField("text", ctx.quantization),
-				...filterFields([
-					"agentId",
-					"scope",
-					"scopeRef",
-					"sessionId",
-					"unit",
-					"status",
-					"timestamp",
-				]),
-			],
-		}),
-	},
-	{
 		surface: "entities",
 		collection: "entities",
 		name: "entity_autocomplete",
@@ -533,15 +488,8 @@ const REQUIRED_INDEX_ROWS: RequiredIndexRow[] = [
 ]
 
 function enabledSurfaces(env: NodeJS.ProcessEnv): Set<Surface> {
-	const evidence: Surface[] = isEvidenceMirrorEnabled(env) ? ["evidence"] : []
 	if (isLongMemEvalSearchIndexProfile(env)) {
-		return new Set<Surface>([
-			"chunks",
-			"structured",
-			"procedures",
-			"events",
-			...evidence,
-		])
+		return new Set<Surface>(["chunks", "structured", "procedures", "events"])
 	}
 	return new Set<Surface>([
 		"chunks",
@@ -551,7 +499,6 @@ function enabledSurfaces(env: NodeJS.ProcessEnv): Set<Surface> {
 		"procedures",
 		"events",
 		"session",
-		...evidence,
 		"entities",
 		"episodes",
 	])

@@ -831,35 +831,19 @@ describe("discoverSources vs the real schema initializer", () => {
 		return { db: db as unknown as Db, created }
 	}
 
-	const recordInitializerBases = async (
-		evidenceMirror: boolean,
-	): Promise<string[]> => {
-		const previous = process.env.MEMONGO_EVIDENCE_MIRROR_MODE
-		if (evidenceMirror) {
-			process.env.MEMONGO_EVIDENCE_MIRROR_MODE = "enabled"
-		} else {
-			delete process.env.MEMONGO_EVIDENCE_MIRROR_MODE
-		}
-		try {
-			const { db, created } = makeRecordingDb()
-			await ensureCollections(db, "probe_")
-			return created.map((c) => c.name.slice("probe_".length))
-		} finally {
-			if (previous === undefined) {
-				delete process.env.MEMONGO_EVIDENCE_MIRROR_MODE
-			} else {
-				process.env.MEMONGO_EVIDENCE_MIRROR_MODE = previous
-			}
-		}
+	const recordInitializerBases = async (): Promise<string[]> => {
+		const { db, created } = makeRecordingDb()
+		await ensureCollections(db, "probe_")
+		return created.map((c) => c.name.slice("probe_".length))
 	}
 
 	it("the real initializer persists the cost ledger (defect pin, derived not restated)", async () => {
-		const bases = await recordInitializerBases(false)
+		const bases = await recordInitializerBases()
 		expect(bases).toContain("memory_cost_ledger")
 	})
 
 	it("discovers every collection the real initializer creates, for every agent", async () => {
-		const bases = await recordInitializerBases(false)
+		const bases = await recordInitializerBases()
 		// Drift tripwire (see the describe header): today's initializer
 		// creates 28 plain collections + 2 ordinary diagnostics (W13
 		// routes fresh diagnostic sinks to ordinary collections).
@@ -914,16 +898,10 @@ describe("discoverSources vs the real schema initializer", () => {
 		])
 	})
 
-	it("handles the feature-gated memory_evidence explicitly, gate off and gate on", async () => {
-		const gateOff = await recordInitializerBases(false)
-		expect(gateOff).not.toContain("memory_evidence")
-		const gateOn = await recordInitializerBases(true)
-		expect(gateOn).toContain("memory_evidence")
-		// Drift tripwire: 30 default + memory_evidence.
-		expect(gateOn).toHaveLength(31)
-		// Deliberate discover-if-present: a mirror-enabled deployment's
-		// per-agent evidence collections are discovered even though a
-		// default deployment's initializer never creates the shared one.
+	it("still moves memory_evidence rows an older release wrote", async () => {
+		// Deliberate discover-if-present: an older deployment's per-agent
+		// evidence collections are discovered even though the initializer
+		// no longer creates the shared one.
 		const discovered = discoverSources(
 			["probe_alice_memory_evidence", "probe_memory_evidence"],
 			"probe_",

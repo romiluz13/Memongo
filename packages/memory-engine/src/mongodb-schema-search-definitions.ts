@@ -150,7 +150,6 @@ export function autoEmbedVectorField(
  *   $exists:false branches would pass every document and bi-temporal
  *   enforcement would silently die. Events also carry the largest corpus,
  *   so mirroring bodies into mongot is the most expensive place to start.
- * - memory_evidence: no latency-critical consumer.
  * Consolidator and novelty pipelines never pass returnStoredSource, so they
  * keep reading full documents regardless of what the index stores.
  *

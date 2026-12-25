@@ -4,7 +4,6 @@ import type { Db } from "mongodb"
 import { createSubsystemLogger } from "@memongo/lib"
 
 const log = createSubsystemLogger("memory:mongodb:schema")
-import { isEvidenceMirrorEnabled } from "./mongodb-evidence-mirror.js"
 import {
 	kbChunksCollection,
 	structuredMemCollection,
@@ -25,7 +24,6 @@ import {
 	recallTracesCollection,
 	memoryJobsCollection,
 	sessionChunksCollection,
-	memoryEvidenceCollection,
 	costLedgerCollection,
 } from "./mongodb-schema-collections.js"
 
@@ -520,42 +518,6 @@ export async function ensureOperationalStandardIndexes(
 		{ name: "idx_cost_ledger_ttl", expireAfterSeconds: 90 * 86_400 },
 	)
 	applied++
-
-	if (isEvidenceMirrorEnabled()) {
-		const memoryEvidence = memoryEvidenceCollection(db, prefix)
-		try {
-			await memoryEvidence.createIndex(
-				{ canonicalId: 1 },
-				{ name: "uq_memory_evidence_canonical", unique: true },
-			)
-			applied++
-		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err)
-			if (msg.includes("duplicate") || msg.includes("already exists")) {
-				log.warn(
-					"unique index uq_memory_evidence_canonical: index exists or duplicates detected; skipping",
-				)
-				applied++
-			} else {
-				throw err
-			}
-		}
-		await memoryEvidence.createIndex(
-			{ agentId: 1, scope: 1, scopeRef: 1, unit: 1, status: 1 },
-			{ name: "idx_memory_evidence_scope_unit_status" },
-		)
-		applied++
-		await memoryEvidence.createIndex(
-			{ agentId: 1, sessionId: 1, unit: 1 },
-			{ name: "idx_memory_evidence_session_unit" },
-		)
-		applied++
-		await memoryEvidence.createIndex(
-			{ agentId: 1, timestamp: -1 },
-			{ name: "idx_memory_evidence_agent_time" },
-		)
-		applied++
-	}
 
 	log.info(`ensured ${applied} standard indexes`)
 	return applied

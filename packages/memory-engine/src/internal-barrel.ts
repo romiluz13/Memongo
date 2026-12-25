@@ -80,15 +80,6 @@ export {
 	type EventBatchItemResult,
 } from "./mongodb-events.js"
 export {
-	buildMemoryEvidenceDocuments,
-	isEvidenceMirrorEnabled,
-	resolveEvidenceMirrorMode,
-	writeMemoryEvidenceDocuments,
-	type EvidenceMirrorMode,
-	type MemoryEvidenceDocument,
-	type MemoryEvidenceUnit,
-} from "./mongodb-evidence-mirror.js"
-export {
 	upsertEntity,
 	upsertRelation,
 	findEntitiesByName,
@@ -229,31 +220,14 @@ export {
 	type SessionEvidenceDocument,
 } from "./mongodb-session-evidence.js"
 export {
-	resolveUserfactEvidenceMode,
-	extractUserfactFacts,
-	buildUserfactEvidenceDocuments,
-	writeUserfactEvidence,
-	extractSessionIdFromUserfactCanonicalId,
-	type UserfactEvidenceMode,
-	type UserfactEvidenceDocument,
-} from "./mongodb-userfact-evidence.js"
-export {
-	resolveEnrichmentMode,
 	resolveEnrichmentProvider,
 	createHttpProvider,
 	extractSessionEnrichment,
-	buildEnrichedUserfactDocument,
-	buildQaEvidenceDocument,
-	enrichSessionsWithLLM,
 	EnrichmentHttpError,
 	ENRICHMENT_SYSTEM_PROMPT,
-	type EnrichmentMode,
 	type EnrichmentProvider,
 	type EnrichmentProviderConfig,
 	type EnrichmentResult,
-	type UserfactEvidenceEnrichedDocument,
-	type QaEvidenceDocument,
-	type EnrichSessionsResult,
 } from "./mongodb-llm-enrichment.js"
 export {
 	updateLaneCoverage,

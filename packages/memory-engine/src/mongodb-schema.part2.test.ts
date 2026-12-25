@@ -1127,28 +1127,6 @@ describe("search index readiness helpers", () => {
 		])
 	})
 
-	it("includes memory_evidence search targets when the evidence mirror is enabled", () => {
-		const previous = process.env.MEMONGO_EVIDENCE_MIRROR_MODE
-		process.env.MEMONGO_EVIDENCE_MIRROR_MODE = "enabled"
-		try {
-			expect(
-				getExpectedSearchIndexTargets("test_", "atlas-local-preview"),
-			).toContainEqual({
-				collectionName: "test_memory_evidence",
-				indexNames: [
-					"test_memory_evidence_text",
-					"test_memory_evidence_vector",
-				],
-			})
-		} finally {
-			if (previous === undefined) {
-				delete process.env.MEMONGO_EVIDENCE_MIRROR_MODE
-			} else {
-				process.env.MEMONGO_EVIDENCE_MIRROR_MODE = previous
-			}
-		}
-	})
-
 	it("uses a smaller LongMemEval search-index target list when requested", () => {
 		const previous = process.env.MEMONGO_BENCHMARK_SEARCH_INDEX_PROFILE
 		process.env.MEMONGO_BENCHMARK_SEARCH_INDEX_PROFILE = "longmemeval"

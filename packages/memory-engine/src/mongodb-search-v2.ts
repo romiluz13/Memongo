@@ -36,10 +36,7 @@ import {
 	searchProcedures,
 } from "./mongodb-procedures.js"
 import { resolveSessionEvidenceMode } from "./mongodb-session-evidence.js"
-import { isEvidenceMirrorEnabled } from "./mongodb-evidence-mirror.js"
-import { resolveUserfactEvidenceMode } from "./mongodb-userfact-evidence.js"
 import { INDEX_AUTOEMBED_MODEL } from "./mongodb-schema-search-definitions.js"
-import { resolveEnrichmentMode } from "./mongodb-llm-enrichment.js"
 import {
 	planRetrieval,
 	type RetrievalPath,
@@ -50,7 +47,6 @@ import type { DetectedCapabilities } from "./mongodb-schema.js"
 import {
 	kbCollection,
 	chunksCollection,
-	memoryEvidenceCollection,
 	kbChunksCollection,
 	proceduresCollection,
 	structuredMemCollection,
@@ -571,26 +567,6 @@ async function searchV2WithBudget(
 		const chunkSources = ["conversation", "sessions"]
 		if (sessionMode === "A") {
 			chunkSources.push("session-evidence")
-		}
-		const userfactMode = resolveUserfactEvidenceMode(
-			process.env.MEMONGO_USERFACT_EVIDENCE_MODE,
-			process.env.MEMONGO_PREFERENCE_EVIDENCE_MODE,
-		)
-		if (userfactMode === "enabled") {
-			chunkSources.push("userfact-evidence", "preference-evidence")
-		}
-		const enrichmentMode = resolveEnrichmentMode(
-			process.env.MEMONGO_LLM_ENRICHMENT_MODE,
-		)
-		if (enrichmentMode === "enabled") {
-			if (!chunkSources.includes("userfact-evidence")) {
-				chunkSources.push("userfact-evidence")
-			}
-			chunkSources.push("qa-evidence")
-		} else if (enrichmentMode === "facts-only") {
-			if (!chunkSources.includes("userfact-evidence")) {
-				chunkSources.push("userfact-evidence")
-			}
 		}
 		// B14: one reference clock per request. Benchmarks stamp
 		// searchOptions.questionDate so fixed-clock ranking is deterministic;
@@ -1538,87 +1514,6 @@ async function searchV2WithBudget(
 							sessionMode === "B" ? "capability-absent" : "mode-disabled",
 						)
 					}
-					if (
-						isEvidenceMirrorEnabled() &&
-						(capabilities.vectorSearch || capabilities.textSearch)
-					) {
-						const requestedMaxResults = context.maxResults ?? 10
-						const evidenceMaxResults = Math.max(requestedMaxResults * 6, 30)
-						const evidenceFilter: Document = {
-							agentId,
-							scope,
-							scopeRef: agentScopeRef,
-							status: "active",
-							// RET-02 (wave 3b): occurrence-time guard for
-							// the memory-evidence lane — `timestamp` is
-							// already declared as a filter path on
-							// memory_evidence_vector.
-							...(explicitTimeRange
-								? {
-										timestamp: {
-											$gte: explicitTimeRange.start,
-											$lte: explicitTimeRange.end,
-										},
-									}
-								: {}),
-						}
-						searches.push(
-							timeLane("hybrid:memory_evidence", () =>
-								runLane("hybrid:memory_evidence", (onTierOutcome) =>
-									(hybridMode === "vector-only"
-										? vectorSearch(memoryEvidenceCollection(db, prefix), null, {
-												maxResults: evidenceMaxResults,
-												minScore,
-												numCandidates,
-												sessionKey: context.searchOptions?.sessionKey,
-												filter: evidenceFilter,
-												indexName: `${prefix}memory_evidence_vector`,
-												queryText: query,
-												embeddingMode,
-												queryEmbeddingModel,
-												onTierOutcome,
-											})
-										: mongoSearch(
-												memoryEvidenceCollection(db, prefix),
-												query,
-												null,
-												{
-													maxResults: evidenceMaxResults,
-													minScore,
-													numCandidates,
-													sessionKey: context.searchOptions?.sessionKey,
-													filter: evidenceFilter,
-													fusionMethod,
-													vectorIndexName: `${prefix}memory_evidence_vector`,
-													textIndexName: `${prefix}memory_evidence_text`,
-													vectorWeight: 0.65,
-													textWeight: 0.35,
-													embeddingMode,
-													queryEmbeddingModel,
-													onTierOutcome,
-												},
-											)
-									).then((hits) =>
-										hits.map((hit) => ({
-											...hit,
-											source: "conversation" as MemorySource,
-											sourceType: "conversation" as MemorySource,
-											provenance: {
-												...(hit.provenance ?? {}),
-												lane: "memory-evidence",
-											},
-										})),
-									),
-								),
-							),
-						)
-					} else {
-						notApplicable(
-							"hybrid:memory_evidence",
-							"lane",
-							isEvidenceMirrorEnabled() ? "capability-absent" : "mode-disabled",
-						)
-					}
 					if (searches.length === 0) {
 						notApplicable("hybrid", "lane", "source-disabled")
 						break
@@ -1730,7 +1625,6 @@ async function searchV2WithBudget(
 		const hybridSubLaneInputs = [
 			chunkVectorInputs,
 			...(sessionMode === "B" && vectorOrText ? [1] : []),
-			...(isEvidenceMirrorEnabled() && vectorOrText ? [1] : []),
 		]
 		const laneCost = (lane: SearchLane): SearchWorkCost => {
 			switch (lane) {
@@ -1772,7 +1666,6 @@ async function searchV2WithBudget(
 		const hybridTurnLanes = pathsToExecute.includes("hybrid") && vectorOrText
 		for (const [lane, turnedOn] of [
 			["hybrid:session_chunks", hybridTurnLanes && sessionMode === "B"],
-			["hybrid:memory_evidence", hybridTurnLanes && isEvidenceMirrorEnabled()],
 		] as const) {
 			if (turnedOn) grantOptInSearchEmbed(lane)
 		}
@@ -1824,7 +1717,6 @@ async function searchV2WithBudget(
 						hybridMode,
 						chunkSources,
 						sessionMode,
-						evidenceMirror: isEvidenceMirrorEnabled(),
 					},
 				},
 				clockRelative: {

@@ -93,7 +93,6 @@ describe("explicit autoEmbed quantization at the real index ensure seam", () => 
 		"procedures",
 		"events",
 		"session_chunks",
-		"memory_evidence",
 	])("propagates rejection from the %s lane", async (lane) => {
 		vi.stubEnv("MEMONGO_BENCHMARK_SEARCH_INDEX_PROFILE", "")
 		vi.stubEnv("MEMONGO_SKIP_OPTIONAL_SEARCH_INDEXES", "0")

@@ -5,7 +5,6 @@ import { createSubsystemLogger } from "@memongo/lib"
 
 const log = createSubsystemLogger("memory:mongodb:schema")
 
-import { isEvidenceMirrorEnabled } from "./mongodb-evidence-mirror.js"
 import { ensureOrdinaryDiagnosticCollection } from "./mongodb-schema-collections.js"
 
 // ---------------------------------------------------------------------------
@@ -48,7 +47,6 @@ import {
 	RECALL_TRACES_SCHEMA,
 	MEMORY_JOBS_SCHEMA,
 	MEMORY_QUARANTINE_SCHEMA,
-	MEMORY_EVIDENCE_SCHEMA,
 } from "./mongodb-schema-validator-operations.js"
 
 const VALIDATED_COLLECTIONS: Record<string, Document> = {
@@ -74,7 +72,6 @@ const VALIDATED_COLLECTIONS: Record<string, Document> = {
 	recall_traces: RECALL_TRACES_SCHEMA,
 	memory_jobs: MEMORY_JOBS_SCHEMA,
 	memory_quarantine: MEMORY_QUARANTINE_SCHEMA,
-	memory_evidence: MEMORY_EVIDENCE_SCHEMA,
 	// L2: files uses a TTL index on updatedAt. If updatedAt is missing or not a
 	// date, the TTL index silently no-ops (the document never expires). This
 	// validator ensures updatedAt is a BSON date so the TTL index actually
@@ -131,7 +128,6 @@ export async function ensureCollections(db: Db, prefix: string): Promise<void> {
 		// C-017: per-tenant per-day spend ledger (LLM tokens + embedding
 		// units). Plain collection — see mongodb-cost-ledger.ts.
 		"memory_cost_ledger",
-		...(isEvidenceMirrorEnabled() ? ["memory_evidence"] : []),
 	].map((n) => `${prefix}${n}`)
 	for (const name of needed) {
 		if (!existing.has(name)) {
@@ -178,9 +174,6 @@ export async function ensureSchemaValidation(
 	)
 	const failures: string[] = []
 	for (const [baseName, validator] of Object.entries(VALIDATED_COLLECTIONS)) {
-		if (baseName === "memory_evidence" && !isEvidenceMirrorEnabled()) {
-			continue
-		}
 		const collName = `${prefix}${baseName}`
 		// collMod is refused while another starting process builds an index on
 		// the collection, so send it only when something would change.

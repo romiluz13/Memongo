@@ -25,8 +25,6 @@ import { kbLaneCost } from "./search-lane-cost.js"
 import { tryConsumeSearchAdmission } from "./mongodb-search-admission.js"
 import { recordRecallTrace } from "./mongodb-recall-traces.js"
 import { resolveSessionEvidenceMode } from "./mongodb-session-evidence.js"
-import { resolveUserfactEvidenceMode } from "./mongodb-userfact-evidence.js"
-import { resolveEnrichmentMode } from "./mongodb-llm-enrichment.js"
 import { recordEmbeddingSpend } from "./mongodb-cost-ledger.js"
 import type { RetrievalPath } from "./mongodb-retrieval-planner.js"
 import { kbCollection, kbChunksCollection } from "./mongodb-schema.js"
@@ -161,26 +159,6 @@ export class MongoDBManagerSearchOps {
 		)
 		if (sessionMode === "A") {
 			sources.push("session-evidence")
-		}
-		const userfactMode = resolveUserfactEvidenceMode(
-			process.env.MEMONGO_USERFACT_EVIDENCE_MODE,
-			process.env.MEMONGO_PREFERENCE_EVIDENCE_MODE,
-		)
-		if (userfactMode === "enabled") {
-			sources.push("userfact-evidence", "preference-evidence")
-		}
-		const enrichmentMode = resolveEnrichmentMode(
-			process.env.MEMONGO_LLM_ENRICHMENT_MODE,
-		)
-		if (enrichmentMode === "enabled") {
-			if (!sources.includes("userfact-evidence")) {
-				sources.push("userfact-evidence")
-			}
-			sources.push("qa-evidence")
-		} else if (enrichmentMode === "facts-only") {
-			if (!sources.includes("userfact-evidence")) {
-				sources.push("userfact-evidence")
-			}
 		}
 		// C-005: hide expired chunks immediately. The chunks TTL index
 		// (idx_chunks_ttl_expires_at) only sweeps about every 60s, so an

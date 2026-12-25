@@ -47,10 +47,6 @@ import {
 } from "./benchmark-scenario-cleanup.js"
 import { mongodbDeploymentIdentity } from "../../packages/memory-engine/src/mongodb-capability-registry.js"
 import { renderEventChunkText } from "../../packages/memory-engine/src/mongodb-events.js"
-import {
-	isEvidenceMirrorEnabled,
-	writeMemoryEvidenceDocuments,
-} from "../../packages/memory-engine/src/mongodb-evidence-mirror.js"
 import { updateLaneCoverage } from "../../packages/memory-engine/src/mongodb-lane-coverage.js"
 import {
 	READER_BUDGET_ESTIMATED_TOKENS,
@@ -76,7 +72,6 @@ import { recordProjectionRun } from "../../packages/memory-engine/src/mongodb-op
 import {
 	chunksCollection,
 	eventsCollection,
-	memoryEvidenceCollection,
 	memoryJobsCollection,
 	sessionChunksCollection,
 } from "../../packages/memory-engine/src/mongodb-schema.js"
@@ -539,22 +534,6 @@ export class MongoDBManagerBenchmarkScenarioOps {
 			chunksCollection(this.host.db, this.host.prefix),
 			chunkDocs,
 		)
-		let memoryEvidenceCount = 0
-		if (isEvidenceMirrorEnabled()) {
-			const evidenceScope = params.scope ?? ("agent" as MemoryScope)
-			const evidenceScopeRef = resolveScopeRef({
-				scope: evidenceScope,
-				agentId: this.host.agentId,
-			})
-			memoryEvidenceCount = await writeMemoryEvidenceDocuments({
-				collection: memoryEvidenceCollection(this.host.db, this.host.prefix),
-				conversations: params.conversations,
-				agentId: this.host.agentId,
-				scope: evidenceScope,
-				scopeRef: evidenceScopeRef,
-				eventIds: eventIdsBySession,
-			})
-		}
 		if (turnsIngested > 0) {
 			await updateLaneCoverage({
 				db: this.host.db,
@@ -563,9 +542,6 @@ export class MongoDBManagerBenchmarkScenarioOps {
 				increments: {
 					"raw-window": turnsIngested,
 					hybrid: chunkDocs.length,
-					...(memoryEvidenceCount > 0
-						? { "memory-evidence": memoryEvidenceCount }
-						: {}),
 				},
 			})
 		}
@@ -691,19 +667,6 @@ export class MongoDBManagerBenchmarkScenarioOps {
 			indexName: `${this.host.prefix}session_chunks_vector`,
 			textPath: "text",
 		})
-		if (isEvidenceMirrorEnabled()) {
-			await this.waitForBenchmarkSearchCollectionConvergence({
-				agentId: params.agentId,
-				scope: params.scope,
-				scopeRef: params.scopeRef,
-				sessionId: params.sessionId,
-				label: "memory_evidence",
-				collection: memoryEvidenceCollection(this.host.db, this.host.prefix),
-				collectionName: `${this.host.prefix}memory_evidence`,
-				indexName: `${this.host.prefix}memory_evidence_text`,
-				textPath: "text",
-			})
-		}
 	}
 
 	async waitForBenchmarkSearchReadiness(params?: {
@@ -789,7 +752,7 @@ export class MongoDBManagerBenchmarkScenarioOps {
 			// (events, chunks, raw-session session_chunks), zero searchable
 			// documents means ingest failed — throw in every mode, not only
 			// strict. Lanes that can legitimately be empty (default-lane
-			// session_chunks, unmirrored memory_evidence) record the skip.
+			// session_chunks) record the skip.
 			if (requireSearchableDocuments) {
 				throw new Error(message)
 			}
@@ -1038,8 +1001,7 @@ export class MongoDBManagerBenchmarkScenarioOps {
 		if (expectedCount === 0) {
 			// B4: same empty-policy contract as the vector lane — throw when
 			// the caller's lane must have documents (events, chunks), record
-			// the skip when empty is legitimate (session_chunks, unmirrored
-			// memory_evidence).
+			// the skip when empty is legitimate (session_chunks).
 			if (requireSearchableDocuments) {
 				throw new Error(
 					`benchmark ${label} text convergence has no searchable documents: collection=${collectionName} agentId=${agentId} textPath=${textPath}`,

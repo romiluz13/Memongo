@@ -151,7 +151,6 @@ describe("searchV2 round partner option", () => {
 			[
 			  "conversation-evidence:plan",
 			  "hybrid:session_chunks:lane",
-			  "hybrid:memory_evidence:lane",
 			  "hybrid:chunks:lane",
 			  "hybrid:lane",
 			  "temporal-coverage:plan",

@@ -379,23 +379,6 @@ describe("searchV2: a failed lane", () => {
 })
 
 describe("searchV2: every score on the similarity scale", () => {
-	it("keeps turn scores when two turn sub-lanes are merged", async () => {
-		vi.stubEnv("MEMONGO_EVIDENCE_MIRROR_MODE", "enabled")
-		store({ facts: [fact("alice-employer", 0.6)] })
-		vi.mocked(mongoSearch)
-			.mockResolvedValueOnce([turn("t1", 0.81), turn("t2", 0.55)])
-			.mockResolvedValueOnce([turn("mirrored", 0.77), turn("t1", 0.79)])
-
-		const result = await search("billing")
-
-		expect(result.results.map((entry) => [entry.path, entry.score])).toEqual([
-			["events/t1", 0.81],
-			["events/mirrored", 0.77],
-			["structured:fact:alice-employer", 0.6],
-			["events/t2", 0.55],
-		])
-	})
-
 	it.each([
 		["facts", searchStructuredMemory],
 		["procedures", searchProcedures],

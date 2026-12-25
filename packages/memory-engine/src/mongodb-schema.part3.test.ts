@@ -758,46 +758,6 @@ describe("planned search index set", () => {
 		}
 		expect(sc.createSearchIndex).toHaveBeenCalledTimes(2)
 	})
-
-	it("creates memory_evidence Search and Vector Search indexes when enabled", async () => {
-		const previous = process.env.MEMONGO_EVIDENCE_MIRROR_MODE
-		process.env.MEMONGO_EVIDENCE_MIRROR_MODE = "enabled"
-		try {
-			const db = mockDb()
-			await ensureSearchIndexes(db, "test_", "atlas-local-preview", "automated")
-			const memoryEvidence = db.collection(
-				"test_memory_evidence",
-			) as unknown as {
-				createSearchIndex: ReturnType<typeof vi.fn>
-			}
-			expect(memoryEvidence.createSearchIndex).toHaveBeenCalledTimes(2)
-			const vectorCall = memoryEvidence.createSearchIndex.mock.calls.find(
-				(call) =>
-					(call[0] as { name?: string }).name === "test_memory_evidence_vector",
-			)
-			const fields = (vectorCall?.[0] as Document).definition.fields
-			const filterPaths = fields
-				.filter((field: Document) => field.type === "filter")
-				.map((field: Document) => field.path)
-			expect(filterPaths).toEqual(
-				expect.arrayContaining([
-					"agentId",
-					"scope",
-					"scopeRef",
-					"sessionId",
-					"unit",
-					"status",
-					"timestamp",
-				]),
-			)
-		} finally {
-			if (previous === undefined) {
-				delete process.env.MEMONGO_EVIDENCE_MIRROR_MODE
-			} else {
-				process.env.MEMONGO_EVIDENCE_MIRROR_MODE = previous
-			}
-		}
-	})
 })
 
 describe("ordinary diagnostic collections", () => {

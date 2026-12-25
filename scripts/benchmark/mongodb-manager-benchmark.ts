@@ -114,13 +114,6 @@ import {
 	summarizeOfficialBenchmarkQaRun,
 } from "./longmemeval-official-scoring.js"
 import type { OfficialQaContext } from "./longmemeval-official-scoring.js"
-import {
-	isExtractionLlmDisabled,
-	resolveEnrichmentMode,
-	resolveEnrichmentStrictMode,
-	resolveEnrichmentProvider,
-	enrichSessionsWithLLM,
-} from "../../packages/memory-engine/src/mongodb-llm-enrichment.js"
 import { MongoDBManagerBenchmarkScenarioOps } from "./mongodb-manager-benchmark-scenario.js"
 import type { BenchmarkReadinessSkip } from "./mongodb-manager-benchmark-scenario.js"
 import type { MongoDBManagerHost } from "../../packages/memory-engine/src/mongodb-manager-host.js"
@@ -148,10 +141,6 @@ import {
 	writeSessionEvidenceOptionA,
 	writeSessionEvidenceOptionB,
 } from "../../packages/memory-engine/src/mongodb-session-evidence.js"
-import {
-	resolveUserfactEvidenceMode,
-	writeUserfactEvidence,
-} from "../../packages/memory-engine/src/mongodb-userfact-evidence.js"
 import type {
 	BenchmarkE2eQaEnvelope,
 	BenchmarkQualityThresholds,
@@ -1401,24 +1390,9 @@ export class MongoDBManagerBenchmarkOps {
 							: rawSessionLane
 								? "B"
 								: sessionEvidenceMode
-					const userfactEvidenceMode =
-						params.executionProfile === "shipped"
-							? "none"
-							: resolveUserfactEvidenceMode(
-									process.env.MEMONGO_USERFACT_EVIDENCE_MODE,
-									process.env.MEMONGO_PREFERENCE_EVIDENCE_MODE,
-								)
-					const enrichmentMode =
-						params.executionProfile === "shipped"
-							? "none"
-							: resolveEnrichmentMode(process.env.MEMONGO_LLM_ENRICHMENT_MODE)
 					let sessionEvidenceDocsWritten = 0
 					let sessionEventCount = 0
-					if (
-						effectiveSessionEvidenceMode !== "none" ||
-						(!rawSessionLane &&
-							(userfactEvidenceMode === "enabled" || enrichmentMode !== "none"))
-					) {
+					if (effectiveSessionEvidenceMode !== "none") {
 						try {
 							// Invert eventId->sessionId to sessionId->[eventIds]
 							const sessionEventMap = new Map<string, string[]>()
@@ -1476,175 +1450,9 @@ export class MongoDBManagerBenchmarkOps {
 									sessionExpiresAt,
 								})
 							}
-
-							// LLM enrichment: replaces regex userfact when available.
-							// B1: MEMONGO_EXTRACTION_LLM=off skips ingest-time LLM
-							// extraction entirely (the B20 ablation) without
-							// unsetting the enrichment env the answerer may share.
-							const enrichmentProvider =
-								!rawSessionLane &&
-								enrichmentMode !== "none" &&
-								!isExtractionLlmDisabled(process.env)
-									? resolveEnrichmentProvider(process.env)
-									: null
-							const enrichmentStrict =
-								!rawSessionLane &&
-								resolveEnrichmentStrictMode(
-									process.env.MEMONGO_LLM_ENRICHMENT_STRICT,
-								)
-
-							if (
-								!rawSessionLane &&
-								enrichmentMode !== "none" &&
-								enrichmentStrict &&
-								!enrichmentProvider
-							) {
-								if (isExtractionLlmDisabled(process.env)) {
-									throw new Error(
-										"MEMONGO_LLM_ENRICHMENT_STRICT cannot be combined with MEMONGO_EXTRACTION_LLM=off: strict mode requires the extraction LLM",
-									)
-								}
-								throw new Error(
-									"MEMONGO_LLM_ENRICHMENT_STRICT requires a configured LLM enrichment provider",
-								)
-							}
-
-							if (enrichmentProvider && enrichmentMode !== "none") {
-								try {
-									const enrichmentModel =
-										process.env.MEMONGO_ENRICHMENT_MODEL?.trim() ?? ""
-									const enrichmentConcurrencyValue = Number(
-										process.env.MEMONGO_ENRICHMENT_CONCURRENCY,
-									)
-									const enrichmentConcurrency =
-										Number.isFinite(enrichmentConcurrencyValue) &&
-										enrichmentConcurrencyValue > 0
-											? Math.min(10, Math.floor(enrichmentConcurrencyValue))
-											: undefined
-									const enrichResult = await enrichSessionsWithLLM({
-										provider: enrichmentProvider,
-										model: enrichmentModel,
-										mode: enrichmentMode,
-										conversations: scenario.conversations,
-										agentId: scenarioManager.agentId,
-										scope: "agent",
-										scopeRef,
-										eventIds: sessionEventMap,
-										concurrency: enrichmentConcurrency,
-										onProviderCall: (outcome) => {
-											const accounting = params.runContext.accounting
-											const metadata = {
-												provider: enrichmentProvider.name,
-												model: enrichmentModel,
-											}
-											if (outcome === "attempted") {
-												accounting.recordAttempt("enrichment", metadata)
-											} else if (outcome === "succeeded") {
-												accounting.recordSuccess("enrichment", metadata)
-											} else {
-												accounting.recordFailure("enrichment", metadata)
-											}
-										},
-									})
-									// Write LLM-produced userfact docs (replace regex)
-									if (enrichResult.userfactDocs.length > 0) {
-										await chunksCollection(
-											this.host.db,
-											this.host.prefix,
-										).insertMany(enrichResult.userfactDocs)
-									}
-									// Write QA evidence docs
-									if (enrichResult.qaDocs.length > 0) {
-										await chunksCollection(
-											this.host.db,
-											this.host.prefix,
-										).insertMany(enrichResult.qaDocs)
-									}
-									// Fall back to regex for sessions where LLM failed
-									if (
-										enrichResult.failedSessionIds.length > 0 &&
-										enrichmentStrict
-									) {
-										throw new Error(
-											`LLM enrichment failed for ${enrichResult.sessionsFailed} sessions: ${JSON.stringify(enrichResult.failureSamples)}`,
-										)
-									}
-									if (
-										enrichResult.failedSessionIds.length > 0 &&
-										userfactEvidenceMode === "enabled"
-									) {
-										log.warn(
-											"LLM enrichment partial failure, falling back to regex for failed sessions",
-											{
-												scenarioId: scenario.scenarioId,
-												sessionsEnriched: enrichResult.sessionsEnriched,
-												sessionsFailed: enrichResult.sessionsFailed,
-												failedSessionIds: enrichResult.failedSessionIds,
-												failureSamples: enrichResult.failureSamples,
-											},
-										)
-										const failedSet = new Set(enrichResult.failedSessionIds)
-										const failedConversations = scenario.conversations.filter(
-											(c) => c.sessionId && failedSet.has(c.sessionId),
-										)
-										if (failedConversations.length > 0) {
-											await writeUserfactEvidence({
-												chunksCollection: chunksCollection(
-													this.host.db,
-													this.host.prefix,
-												),
-												conversations: failedConversations,
-												agentId: scenarioManager.agentId,
-												scope: "agent",
-												scopeRef,
-												eventIds: sessionEventMap,
-											})
-										}
-									}
-								} catch (err) {
-									if (enrichmentStrict) {
-										throw err
-									}
-									log.warn("LLM enrichment failed, falling back to regex", {
-										scenarioId: scenario.scenarioId,
-										error: err instanceof Error ? err.message : String(err),
-									})
-									// Full fallback to regex userfact extraction
-									if (userfactEvidenceMode === "enabled") {
-										await writeUserfactEvidence({
-											chunksCollection: chunksCollection(
-												this.host.db,
-												this.host.prefix,
-											),
-											conversations: scenario.conversations,
-											agentId: scenarioManager.agentId,
-											scope: "agent",
-											scopeRef,
-											eventIds: sessionEventMap,
-										})
-									}
-								}
-							} else if (
-								!rawSessionLane &&
-								userfactEvidenceMode === "enabled"
-							) {
-								// No LLM provider: use regex extraction
-								await writeUserfactEvidence({
-									chunksCollection: chunksCollection(
-										this.host.db,
-										this.host.prefix,
-									),
-									conversations: normalizedConversations[index],
-									agentId: scenarioManager.agentId,
-									scope: "agent",
-									scopeRef,
-									eventIds: sessionEventMap,
-								})
-							}
 						} catch (err) {
 							log.warn("benchmark evidence creation failed", {
 								sessionMode: effectiveSessionEvidenceMode,
-								userfactMode: userfactEvidenceMode,
 								scenarioId: scenario.scenarioId,
 								error: err instanceof Error ? err.message : String(err),
 							})
@@ -1665,13 +1473,7 @@ export class MongoDBManagerBenchmarkOps {
 								chunksCollection(this.host.db, this.host.prefix).countDocuments(
 									{
 										agentId: scenarioManager.agentId,
-										source: {
-											$in: [
-												"session-evidence",
-												"userfact-evidence",
-												"qa-evidence",
-											],
-										},
+										source: "session-evidence",
 									},
 								),
 								sessionChunksCollection(

@@ -309,12 +309,6 @@ describe("searchV2 outcome rows (#101 section 1b)", () => {
 			outcome: "not-applicable",
 			reason: "mode-disabled",
 		})
-		expect(rows).toContainEqual({
-			lane: "hybrid:memory_evidence",
-			stage: "lane",
-			outcome: "not-applicable",
-			reason: "mode-disabled",
-		})
 		expect(rowsFor(rows, "hybrid")).toEqual([
 			{
 				lane: "hybrid",

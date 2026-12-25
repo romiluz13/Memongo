@@ -1104,7 +1104,7 @@ export class MongoDBManagerJobsOps {
 		// rounds/workers can never claim the same job; lease fencing inside
 		// the job runner is per-job and unchanged (P2.5). Within a round, LLM
 		// fact extraction is batched per session (one provider call for every
-		// claimed event sharing a session, mirroring enrichSessionsWithLLM).
+		// claimed event sharing a session).
 		//
 		// WS-11 change 3: K is backlog-aware. One depth read per drain call
 		// feeds the alert gauge (telemetry when depth crosses the threshold)
