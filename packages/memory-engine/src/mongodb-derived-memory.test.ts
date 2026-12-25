@@ -138,6 +138,15 @@ describe("mongodb-derived-memory", () => {
 		["assistant", "I prefer tabs over spaces."],
 		["assistant", "We decided to use Bun."],
 		["assistant", "We are building a search index."],
+		["user", "Decision-making is hard for her."],
+		["user", "It is a decision for themselves to make."],
+		["user", "Can you help me with my project?"],
+		["user", "The project needs a new logo."],
+		["user", "I prefer tea."],
+		["user", "We decided yes."],
+		["user", "Decision: 42 17"],
+		["user", "Project: Memongo"],
+		["user", "Remember this: 4821."],
 	] as const)("stores nothing from a %s message %j", (role, body) => {
 		expect(extract(role, body)).toEqual([])
 	})
@@ -162,6 +171,24 @@ describe("mongodb-derived-memory", () => {
 				promotionReason: "explicit-remember-instruction",
 			}),
 		])
+	})
+
+	it.each([
+		["decision", "Decision: use Bun for builds.", "use Bun for builds."],
+		["decision", "Key decisions so far: ship on Friday.", "ship on Friday."],
+		["decision", "We decided to use Bun.", "to use Bun."],
+		["project", "I'm building a search index.", "a search index."],
+		["project", "My project is a billing rewrite.", "a billing rewrite."],
+		[
+			"project",
+			"The project called Project Atlas ships soon.",
+			"Project Atlas ships soon.",
+		],
+		["project", "Project: the billing rewrite.", "the billing rewrite."],
+	])("captures a %s from %j", (type, body, value) => {
+		expect(extract("user", body)).toContainEqual(
+			expect.objectContaining({ type, value }),
+		)
 	})
 
 	it.each([

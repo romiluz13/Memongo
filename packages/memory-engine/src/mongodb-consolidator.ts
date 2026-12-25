@@ -36,7 +36,11 @@ import {
 	runWithSearchBudget,
 } from "./mongodb-search-budget.js"
 import { toTypedSearchError } from "./search-outcomes.js"
-import { clipStatement, splitStatements } from "./statement-text.js"
+import {
+	clipStatement,
+	saysSomething,
+	splitStatements,
+} from "./statement-text.js"
 import {
 	attachCommitReport,
 	type CommitState,
@@ -269,7 +273,7 @@ export function matchUserStatement(body: string): PatternMatch | null {
 	if (!first || first.endsWith("?")) return null
 	const sentence = clipStatement(first)
 	const match = matchPatterns(sentence)
-	if (!match) return null
+	if (!match || !saysSomething(match.key)) return null
 	const lead = /^(?:please,?\s+)?(?:(?:I|we)(?:['’]ve|\s+have)?\s+)?/i.exec(
 		sentence,
 	)?.[0].length
@@ -1075,6 +1079,7 @@ async function runConsolidation(
 						status: "pending-review",
 						createdAt: new Date(),
 						sourceEventIds: [candidate.eventId],
+						validFrom: candidate.timestamp,
 					}
 					await withConsolidationWrite((session) =>
 						memoryQuarantineCollection(db, prefix).insertOne(quarantine, {
@@ -1238,6 +1243,8 @@ async function runConsolidation(
 							confidence: CONFIDENCE_BY_SOURCE.agent_extracted,
 							sourceAgent: { id: agentId, name: "dreamer", runId },
 							sourceEventIds: [candidate.eventId],
+							validFrom: candidate.timestamp,
+							provenance: { validTimeSource: "event" },
 							...(candidateScope
 								? {
 										scope: candidateScope as

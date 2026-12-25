@@ -36,7 +36,11 @@ import {
 	searchFailureLogFields,
 	toTypedSearchError,
 } from "./search-outcomes.js"
-import { clipStatement, splitStatements } from "./statement-text.js"
+import {
+	clipStatement,
+	saysSomething,
+	splitStatements,
+} from "./statement-text.js"
 
 const log = createSubsystemLogger("memory:mongodb:derived")
 
@@ -265,7 +269,7 @@ export function extractStructuredCandidatesFromEvent(
 	const captureSentence = (matcher: RegExp): string | undefined => {
 		for (const sentence of sentences) {
 			const captured = matcher.exec(sentence)?.[1]
-			if (captured) return clipStatement(captured)
+			if (captured && saysSomething(captured)) return clipStatement(captured)
 		}
 		return undefined
 	}
@@ -301,7 +305,7 @@ export function extractStructuredCandidatesFromEvent(
 	const remembered = instruction
 		? splitStatements(event.body.slice(instruction[0].length))[0]
 		: undefined
-	if (remembered) {
+	if (remembered && saysSomething(remembered)) {
 		const value = clipStatement(remembered)
 		addCandidate({
 			...base,
@@ -338,7 +342,7 @@ export function extractStructuredCandidatesFromEvent(
 	}
 
 	const project = captureSentence(
-		/\b(?:i am building|i'm building|we are building|we're building|project(?: is| called)?|repo is at)\b[:\s-]*(.+)$/i,
+		/\b(?:(?:i am|i'm|we are|we're) building\b|project (?:is|called)\b|project\s*:)[:\s-]*(.+)$/i,
 	)
 	if (project) {
 		addCandidate({
@@ -356,7 +360,7 @@ export function extractStructuredCandidatesFromEvent(
 	}
 
 	const decision = captureSentence(
-		/\b(?:we decided|decision(?:s)?(?: so far)?|key decision(?:s)? so far)\b[:\s-]*(.+)$/i,
+		/\b(?:we decided\b|decisions?(?: so far)?\s*:)[:,\s-]*(.+)$/i,
 	)
 	if (decision) {
 		addCandidate({

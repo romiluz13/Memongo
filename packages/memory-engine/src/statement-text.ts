@@ -10,6 +10,12 @@ export function clipStatement(text: string): string {
 				.replace(/(?:\s+\S*|[\uD800-\uDBFF])$/, "")
 }
 
+/** A captured value worth storing: two words or more, not only digits. */
+export function saysSomething(value: string): boolean {
+	const words = value.split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word))
+	return words.length >= 2 && /\p{L}/u.test(value)
+}
+
 // A common abbreviation or a list number does not end a sentence.
 const SENTENCE_BREAK =
 	/(?<!\b(?:e\.g|i\.e|vs|mr|mrs|ms|dr|prof)\.)(?<!(?:^|\n)[ \t]*\d{1,3}\.)(?<=[.!?])\s+|\n+/i
