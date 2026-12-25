@@ -377,6 +377,7 @@ describe("duplicate retirement on the owned real database", () => {
 			spy = vector(agentId, seeded.docs[0], 0.8),
 			original = Collection.prototype.updateOne
 		let failures = 0
+		const fault = new Error("owned second mutation failure")
 		const fail = vi
 			.spyOn(Collection.prototype, "updateOne")
 			.mockImplementation(function (
@@ -390,21 +391,23 @@ describe("duplicate retirement on the owned real database", () => {
 					args[1]?.$set?.state === "invalidated"
 				) {
 					failures++
-					return Promise.reject(new Error("owned second mutation failure"))
+					return Promise.reject(fault)
 				}
 				return original.apply(this, args)
 			})
 		try {
-			const result = await consolidateMemory({
+			// A failed merge write fails the run and rethrows (#118).
+			await expect(
+				consolidateMemory({
 					db,
 					prefix,
 					agentId,
 					options: { ...options, llmDedup: true },
 				}),
-				actual = await facts(agentId),
+			).rejects.toBe(fault)
+			const actual = await facts(agentId),
 				gate = await readErasureGate({ db, prefix, agentId })
 			evidence("dedup-rollback", {
-				result,
 				before,
 				actual,
 				gate,
@@ -414,16 +417,22 @@ describe("duplicate retirement on the owned real database", () => {
 			})
 			expect(failures).toBe(1)
 			expect(transport.unexpected).toEqual([])
-			expect(result.factsMerged).toBe(0)
-			expect(actual).toEqual(before)
-			expect(gate).toMatchObject({ epoch: 0, state: "open", serial: 5 })
 			expect(
-				(
-					await db
-						.collection(`${prefix}events`)
-						.findOne({ eventId: seeded.eventId })
-				)?.dreamerProcessedAt,
-			).toBeInstanceOf(Date)
+				await db.collection(`${prefix}consolidation_runs`).findOne({ agentId }),
+			).toMatchObject({
+				status: "failed",
+				error: fault.message,
+				factsMerged: 0,
+			})
+			expect(actual).toEqual(before)
+			// One write fewer than a successful run: no event acknowledgement.
+			expect(gate).toMatchObject({ epoch: 0, state: "open", serial: 4 })
+			// The event stays unacknowledged so a retry processes it.
+			expect(
+				await db
+					.collection(`${prefix}events`)
+					.findOne({ eventId: seeded.eventId }),
+			).not.toHaveProperty("dreamerProcessedAt")
 		} finally {
 			fail.mockRestore()
 			spy.mockRestore()

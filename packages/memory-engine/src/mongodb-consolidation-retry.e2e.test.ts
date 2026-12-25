@@ -150,6 +150,7 @@ function hostStub(
 		workspaceScopeRef: "ws",
 		extraMemoryPaths: [],
 		memoryJobWorkerId: WORKER,
+		runIndexHealthRequest: <T>(fn: () => Promise<T>) => fn(),
 		isDuplicateKeyError: (err: unknown) =>
 			typeof err === "object" &&
 			err !== null &&

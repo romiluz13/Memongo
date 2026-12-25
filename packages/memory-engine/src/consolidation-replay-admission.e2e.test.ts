@@ -111,6 +111,7 @@ describe("consolidation replay original admission on the owned database", () => 
 			prefix,
 			agentId,
 			workspaceDir: "/owned/e39",
+			runIndexHealthRequest: <T>(fn: () => Promise<T>) => fn(),
 		} as unknown as MongoDBManagerHost) as unknown as {
 			runClaimedConsolidationJob(
 				job: ClaimedMemoryJob,
@@ -162,6 +163,7 @@ describe("consolidation replay original admission on the owned database", () => 
 			agentId,
 			workspaceDir: "/owned/e39",
 			memoryJobWorkerId: "owned-worker",
+			runIndexHealthRequest: <T>(fn: () => Promise<T>) => fn(),
 		} as unknown as MongoDBManagerHost
 		const ops = new MongoDBManagerJobsOps(host) as unknown as {
 			runClaimedConsolidationJob(

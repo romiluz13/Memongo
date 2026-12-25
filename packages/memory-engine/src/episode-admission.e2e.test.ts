@@ -552,7 +552,12 @@ it.each([
 	})))
 		await writeEvent({ db: otherDb, prefix, event })
 	expect(original.epoch).toBe(0)
-	for (const task of tasks) await task()
+	// The stale trigger surfaces the erasure conflict (#118); the manager's
+	// derived-work queue is what logs and drops it.
+	for (const task of tasks)
+		await expect(task()).rejects.toMatchObject({
+			code: "ERASURE_GATE_CONFLICT",
+		})
 	expect(await counts(agentId)).toEqual({ episodes: 0, runs: 0 })
 	expect(await readErasureGate({ db, prefix, agentId })).toEqual(erased)
 })

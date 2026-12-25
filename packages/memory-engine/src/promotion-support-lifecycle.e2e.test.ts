@@ -6,8 +6,11 @@ import {
 	prepareDerivedMemoryPromotion,
 	persistPreparedDerivedMemoryPromotion,
 } from "./mongodb-derived-memory.js"
+import { reconcileRequiredIndex } from "./mongodb-boot-contract.js"
+import { buildRequiredIndexManifest } from "./mongodb-required-index-manifest.js"
 import { ensureCollections } from "./mongodb-schema.js"
 import { captureAdmissionToken } from "./mongodb-write-fence.js"
+import { waitForSearchIndexesQueryable } from "./test-helpers/search-index-wait.js"
 
 vi.mock("./mongodb-novelty.js", () => ({
 	scanNovelty: vi.fn(async () => ({ events: [], scannedCount: 0 })),
@@ -55,7 +58,18 @@ beforeAll(async () => {
 	vi.stubEnv("MEMONGO_TELEMETRY_ENABLED", "false")
 	await client.connect()
 	await ensureCollections(db, prefix)
-})
+	// Supporting events are found with $search (#116).
+	const textIndex = buildRequiredIndexManifest({ prefix }).find(
+		(entry) => entry.name === `${prefix}events_text`,
+	)
+	if (!textIndex) throw new Error("events text index not in the manifest")
+	await reconcileRequiredIndex(db.collection(`${prefix}events`), textIndex)
+	const ready = await waitForSearchIndexesQueryable(
+		db.collection(`${prefix}events`),
+		{ indexNames: [textIndex.name], timeoutMs: 120_000 },
+	)
+	expect(ready.ready).toBe(true)
+}, 150_000)
 afterEach(() => vi.restoreAllMocks())
 afterAll(async () => {
 	try {
@@ -114,18 +128,37 @@ it.each(
 	if (kind === "expired") support.expiresAt = new Date(now.getTime() - 1000)
 	const events = db.collection(`${prefix}events`)
 	await events.insertMany([{ ...event }, support])
+	// mongot indexes asynchronously: wait until both events are searchable.
+	await vi.waitFor(
+		async () => {
+			const indexed = await events
+				.aggregate([
+					{
+						$search: {
+							index: `${prefix}events_text`,
+							compound: {
+								filter: [{ equals: { path: "agentId", value: agentId } }],
+							},
+						},
+					},
+				])
+				.toArray()
+			expect(indexed).toHaveLength(2)
+		},
+		{ timeout: 30_000, interval: 100 },
+	)
+	let changed = false
 	if (kind.endsWith("during preparation")) {
-		const find = Collection.prototype.find
-		let changed = false
-		vi.spyOn(Collection.prototype, "find").mockImplementation(function (
+		const aggregate = Collection.prototype.aggregate
+		vi.spyOn(Collection.prototype, "aggregate").mockImplementation(function (
 			this: Collection<Document>,
-			...args: Parameters<typeof find>
+			...args: Parameters<typeof aggregate>
 		) {
-			const cursor = find.apply(this, args)
+			const cursor = aggregate.apply(this, args)
 			if (
 				!changed &&
 				this.collectionName === events.collectionName &&
-				args[0]?.eventId?.$ne === event.eventId
+				args[0]?.[0]?.$search
 			) {
 				const original = cursor.toArray.bind(cursor)
 				vi.spyOn(cursor, "toArray").mockImplementation(async () => {
@@ -146,6 +179,7 @@ it.each(
 		})
 	}
 	const prepared = await prepareDerivedMemoryPromotion({ db, prefix, event })
+	expect(changed).toBe(kind.endsWith("during preparation"))
 	const rejectedInitially =
 		["invalidated", "future valid", "expired"].includes(kind) ||
 		kind.endsWith("during preparation")

@@ -326,24 +326,31 @@ describe("inferred consolidation writes on the owned real database", () => {
 			collectionName: "structured_mem",
 			agentId,
 		})
-		expect(actual.memory_cost_ledger).toHaveLength(1)
-		expect(actual.memory_cost_ledger[0]).toMatchObject({
-			kind: "indexing",
-			embedUnits: 1,
-		})
+		// The prune phase probes all three live facts: the two seeded ones and
+		// the new inference (C-017; mongot answers a missing index with []).
+		expect(
+			actual.memory_cost_ledger.toSorted((a, b) =>
+				a.kind.localeCompare(b.kind),
+			),
+		).toMatchObject([
+			{ kind: "consolidation", embedUnits: 3 },
+			{ kind: "indexing", embedUnits: 1 },
+		])
 		expect(actual.query_cache).toEqual([])
 		expect(actual.structured_mem_revisions).toEqual([])
 		expect(
 			actual.events.find((event) => event.eventId === eventId)
 				?.dreamerProcessedAt,
 		).toBeInstanceOf(Date)
-		expect(gate).toMatchObject({ epoch: 0, state: "open", serial: 5 })
+		// Gate serial: +1 over the candidate writes for that probe spend.
+		expect(gate).toMatchObject({ epoch: 0, state: "open", serial: 6 })
 	})
-	it("rolls back a failed inline side effect and preserves ordinary-error best effort", async () => {
+	it("rolls back a failed inline side effect and leaves the event for retry", async () => {
 		const agentId = `agent-${randomUUID()}`
 		const eventId = await seed(agentId)
 		const original = Collection.prototype.deleteMany
 		let failures = 0
+		const failure = new Error("owned inferred cache failure")
 		const spy = vi
 			.spyOn(Collection.prototype, "deleteMany")
 			.mockImplementation(function (
@@ -355,16 +362,18 @@ describe("inferred consolidation writes on the owned real database", () => {
 					args[0]?.agentId === agentId
 				) {
 					failures++
-					return Promise.reject(new Error("owned inferred cache failure"))
+					return Promise.reject(failure)
 				}
 				return original.apply(this, args)
 			})
 		try {
-			const result = await consolidateMemory({ db, prefix, agentId, options })
+			// A failed reasoning write fails the run and rethrows (#118).
+			await expect(
+				consolidateMemory({ db, prefix, agentId, options }),
+			).rejects.toBe(failure)
 			const actual = await rows(agentId)
 			const gate = await readErasureGate({ db, prefix, agentId })
 			evidence("rollback", {
-				result,
 				actual,
 				gate,
 				failures,
@@ -373,11 +382,15 @@ describe("inferred consolidation writes on the owned real database", () => {
 			})
 			expectCalls()
 			expect(failures).toBe(1)
-			expect(result).toMatchObject({
-				factsInferred: 0,
-				factsPromoted: 0,
-				eventsProcessed: 1,
-			})
+			expect(actual.consolidation_runs).toMatchObject([
+				{
+					status: "failed",
+					error: failure.message,
+					factsInferred: 0,
+					factsPromoted: 0,
+					eventsProcessed: 0,
+				},
+			])
 			expect(actual.structured_mem).toHaveLength(2)
 			expect(
 				actual.structured_mem.every(
@@ -385,12 +398,16 @@ describe("inferred consolidation writes on the owned real database", () => {
 				),
 			).toBe(true)
 			expect(actual.memory_mutations).toEqual([])
-			expect(actual.memory_cost_ledger).toEqual([])
+			// No indexing spend survives the rollback; the two prune probes over
+			// the seeded facts ran and stay billed (one more gate write).
+			expect(actual.memory_cost_ledger).toMatchObject([
+				{ kind: "consolidation", embedUnits: 2 },
+			])
 			expect(actual.structured_mem_revisions).toEqual([])
 			expect(
-				actual.events.find((event) => event.eventId === eventId)
-					?.dreamerProcessedAt,
-			).toBeInstanceOf(Date)
+				actual.events.find((event) => event.eventId === eventId),
+			).not.toHaveProperty("dreamerProcessedAt")
+			// No event acknowledgement (one write fewer), plus the probe spend.
 			expect(gate).toMatchObject({ epoch: 0, state: "open", serial: 4 })
 		} finally {
 			spy.mockRestore()
