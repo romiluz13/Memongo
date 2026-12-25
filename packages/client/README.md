@@ -34,6 +34,27 @@ const results = await client.search({
 })
 ```
 
+## One memory per user
+
+Pass `userId` on a call, and it means scope `user`, ref `user:<userId>`. A `sessionId` stays a label. The client sends the resolved `scope` and `scopeRef`, so this also holds against an older server.
+
+```ts
+await client.add({ content: "Allergic to peanuts.", userId: "dana" })
+
+const dana = new MemongoClient({ baseUrl, apiKey, userId: "dana" })
+await dana.search({ query: "allergies" })
+```
+
+A client built with `userId` (or `client.withUser(id)`) is pinned. It refuses, before sending, a call naming another user, any `agentId`, a shared scope or another ref, calls no scope can limit (self edit, erasure, sync, jobs, traces, access analytics, quarantine promotion and rejection), and conversation import, which reads a shared workspace file. Status, stats and probes still work. `readFile` needs a tenant locator ending `?scope=user&scopeRef=user:<userId>`. A lifecycle handle must carry the user's scope and ref. Refusals throw `UserIdentityError`, also with `silent`.
+
+A blank, `null` or inexact numeric id is refused, and so is a `userId` key set to `undefined` in the constructor. With an explicit shared scope on an unpinned client, `userId` is only a label. `containerTag` is read as `scopeRef`, so use `sessionId` for a session label beside `userId`.
+
+A lifecycle call with a `userId`, pinned or not, sends it, and the server refuses a handle from another agent than its default one. An application with its own `agentId` leaves `userId` out of those calls on an unpinned client. A 3.x server does not check this. A 3.x client drops `userId` before sending, so no server can refuse it: upgrade the client.
+
+This addresses memory; it authenticates nobody. Give a user's own process an API key limited to `user:<userId>`.
+
+**Upgrading:** rows written while `userId` was ignored are in the agent's shared memory or in `session:<id>`. A call with `userId`, and a pinned client, no longer see them. The agent's documents stay readable with the admin key. A scoped key reads them only if it allows `agent:<agentId>` (the ref in `scopeRefs`, and `agent` in `scopes` when it lists scopes). A call that names no `agentId`, such as a pinned client's, means the server's default agent; a key with `agentIds` refuses such a call. Read the other rows without `userId`, using the scope and ref they were written under.
+
 ## Memory intelligence methods
 
 - `client.traceChain()` -- reasoning chain traversal (`POST /v1/chain-trace`)

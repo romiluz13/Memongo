@@ -15,6 +15,7 @@ import {
 	getBestEffortFailureCounts,
 	resetBestEffortFailureCounts,
 } from "./best-effort.js"
+import { forgetMemories, type ForgetPreview } from "./mongodb-forget.js"
 import { MongoDBMemoryManager } from "./mongodb-manager.js"
 import { isIdempotencyConflictError } from "./mongodb-events.js"
 import {
@@ -617,5 +618,54 @@ describe("writeConversationEvent — TTL expiry propagation onto chunks (C-005)"
 		expect(expiringChunk?.expiresAt).toEqual(expiring)
 		expect("expiresAt" in (permanentEvent ?? {})).toBe(false)
 		expect("expiresAt" in (permanentChunk ?? {})).toBe(false)
+	})
+})
+
+describe("a retry with the idempotency key of a forgotten message", () => {
+	async function writeThenForget() {
+		const fake = createStatefulMongoFake({ prefix: PREFIX })
+		const manager = buildStatefulManager(fake)
+		const input = {
+			role: "user" as const,
+			body: "My locker code is 4411.",
+			idempotencyKey: "key-forgotten",
+		}
+		const { eventId } = await manager.writeConversationEvent(input)
+		const params = {
+			db: fake.db,
+			prefix: PREFIX,
+			agentId: AGENT,
+			scope: "agent" as const,
+			ids: [`events/${eventId}`],
+			admission: { kind: "admission" as const, agentId: AGENT, epoch: 0 },
+		}
+		const { token } = (await forgetMemories(params)) as ForgetPreview
+		await forgetMemories({ ...params, token })
+		return { fake, manager, input }
+	}
+
+	it("does not store it again", async () => {
+		const { fake, manager, input } = await writeThenForget()
+
+		await expect(manager.writeConversationEvent(input)).rejects.toSatisfy(
+			isIdempotencyConflictError,
+		)
+
+		expect(fake.all("events")).toEqual([])
+		expect(fake.all("chunks")).toEqual([])
+	})
+
+	it("does not store it again from a batch", async () => {
+		const { fake, manager, input } = await writeThenForget()
+
+		const receipts = await manager.writeConversationEventsBatch([input])
+
+		expect(receipts).toEqual([
+			expect.objectContaining({
+				ok: false,
+				message: expect.stringContaining("forgotten"),
+			}),
+		])
+		expect(fake.all("events")).toEqual([])
 	})
 })

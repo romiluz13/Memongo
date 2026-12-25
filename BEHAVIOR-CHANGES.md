@@ -795,7 +795,6 @@ A bundle with a query changes. A wake-up bundle is unchanged, at 250 tokens. A b
 - The date shown for a fact or procedure is `validFrom` when it has one, else the write date as before: `timestamp` in search results, and the dates in the context bundle, the Active Slate and discovery projections.
 - Profile items also return `validFrom`. Their `updatedAt` is unchanged.
 - Ordering, ranking, trust and time-range filtering still use the write date. A time-range search can therefore return a fact whose shown date is outside the range.
-
 ## Conversation evidence is packed hits first, on compact lines
 
 A query bundle changes how it fills the budget with conversation turns, and every bundle changes how it writes a turn. The default budget and the share of the other sections are unchanged.
@@ -828,3 +827,31 @@ A query bundle changes how it fills the budget with conversation turns, and ever
 - **Unused search code is gone.** The engine no longer exports `rerankResults` or `RerankWeights`, and the lane names `backstop:hybrid` and `backstop:procedural` left the `SearchLane` type. `buildMemorySearchRequestSignature`, left over from request coalescing, and its helper `sortObject` are gone from the internal entry point.
 - **Cost.** A search makes four reads and four query embeddings, five with the conversation-evidence lane, against a limit of five per request (`memory.mongodb.searchBudget.maxEmbeds`). Each opt-in embedding lane that is on (session chunks, the evidence mirror, session turn recall, benchmark turn precision) raises the limit by one for that request.
 
+## A `userId` means that user's memory
+
+A `userId` without an explicit scope or ref now means scope `user`, ref `user:<userId>`, through the HTTP API, `@memongo/client`, MCP, the tools and the middleware. A session id stays a label. Nothing is moved or merged.
+
+- **HTTP API.** `userId` is read on every route that reads a scope, in batch items and in structured or procedure entries, and a key is checked against the address it means. It answers 400 when the id is blank, `null` or not an exact integer, when it contradicts the scope or ref (`containerTag` counts as a ref), when two ids differ, when a lifecycle handle belongs to another agent than the request's (or the server's default), or when the route has no scope (status, erasure, self edit, `read-file`, jobs and the other admin routes). One batch item that contradicts it, by its own `userId`, scope, ref or `containerTag`, rejects the whole batch and nothing is written.
+- **A shared scope stays shared.** With an explicit `scope` of `session`, `agent`, `workspace`, `tenant` or `global`, the `userId` is only a label.
+- **Client.** Scoped calls take `userId`. `new MemongoClient({ userId })` pins one user: a call naming another user, any agent, a shared scope or another ref is refused before it is sent, as are calls no scope can limit (self edit, erasure, sync, jobs, traces, quarantine promotion) and conversation import, which reads a shared workspace file. A `userId` key set to `undefined` throws. Lifecycle calls with a `userId` send it, so their handle must be of the server's default agent; an application with its own `agentId` leaves `userId` out of them. A refusal throws `UserIdentityError`, also with `silent`. `@memongo/lib` is now a runtime dependency. `scope` and `scopeRef` are optional in the recall, chain trace and quarantine list types.
+- **MCP and tools.** `MEMONGO_USER_ID` and `createMemongoTools(client, { userId })` pin the user. A pinned model is offered no `agentId`, `scope` or `scopeRef`. A blank value fails at startup. An unpinned MCP server or tool set refuses a `userId` argument. The JSON schema a model is sent for the unpinned tools is unchanged, but their `inputSchema` is now a zod preprocess around the object or union, no longer a `ZodObject`: code that reads `.shape` or calls `.extend` or `.omit` on it breaks. Nothing else in this repository does (the Pi extension imports only `@memongo/tools/memory-context`, MCP declares its own schemas, and no guide or example reads it). Pinned tools keep `ZodObject`.
+- **Middleware.** A `userId` without an `agentId` keeps its address (the user id is the agent id) and warns once. The user id `main` is refused there. A blank, `null` or unusable `userId` sends nothing, and so does a `userId` key set to `undefined`, in the options or in `providerOptions.memongo`; before, it meant no user. This is the usual `userId: session.user?.id` for a visitor who is not logged in: leave the key out (`...(id ? { userId: id } : {})`), which means no user and so the memory the other options name, or give the visitor an id of their own. Beside a `userId`, user scope takes only `user:<userId>`, and `user:<someone else>` is refused under any scope; before, an explicit ref won. Other refs under other scopes are kept. A refusal warns once per reason when there is no `onError`.
+- **Mixed versions.** A 3.x client drops `userId` before sending, so a 4.0 server cannot refuse it: upgrade the client. A 3.x server does not check a handle's agent.
+
+**Who loses sight of which rows**
+
+- **A caller that sent `userId` over HTTP** had it ignored: the rows are in the agent's shared memory, or in `session:<id>`. Reads that keep sending `userId` no longer see them. Read them with the scope and ref they were written under and no `userId`. They were shared by every user, so decide yourself which belong to whom.
+- **A structured or procedure entry with `userId` and no scope** was stored in agent scope. Writing the same key again creates a row in the user's scope and leaves the old one.
+- **Shared rows other than documents.** A `userId` request does not see them. The agent's documents it can read when its key allows it (next section).
+- **A pinned client, tool set or MCP server** changes only the memory of `user:<userId>`. It reads that memory, plus the agent's documents if its key allows them (next section). It reads no other memory outside `user:<userId>`, even what the same application wrote before it pinned.
+
+
+## User and session searches find the agent's documents
+
+- A search, detailed search, context bundle with a query, and document search (`/v1/search-kb`) in `user` or `session` scope read documents of the caller's ref and of the same agent's `agent:<agentId>` ref. Store a handbook once for the agent, not once per user.
+- Over HTTP, the admin key and the explicitly unauthenticated server get this. A scoped key gets it only if its policy would let it ask for `agent:<agentId>` itself: the ref is in `scopeRefs`, and `agent` is in `scopes` when the policy lists scopes. A request that names no `agentId` means the server's default agent (`MEMONGO_AGENT_ID`, else `main`). A key limited to `user:dana` does not get it, and a key with `agentIds` must still name one.
+- A direct engine or bridge caller passes `kbAgentRefAllowed: true`. Without it, only the caller's ref is read.
+- A result from the agent's documents has `provenance.scope` and `provenance.scopeRef`; its context bundle item has `scope` and `scopeRef`. The agent's documents compete with the caller's own for the same `maxResults`.
+- A text stored under both refs appears once, as the caller's own. Different texts at one path both appear.
+- A detailed search with `conversationScope` returns no documents, in any scope.
+- Turns, facts, procedures, episodes and graph are unchanged, as are the other scopes, a document search that names no `scope`, relevance explain, and writing, listing, updating and deleting documents.

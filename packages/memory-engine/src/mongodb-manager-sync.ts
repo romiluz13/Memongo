@@ -7,6 +7,7 @@ import {
 	projectEventChunk,
 	projectEventChunksBatch,
 } from "./mongodb-events.js"
+import { readSourceEvents } from "./mongodb-source-events.js"
 import { extractAndUpsertEntities } from "./mongodb-graph.js"
 import {
 	createMemoryJob,
@@ -393,6 +394,22 @@ export class MongoDBManagerSyncOps {
 						let released = 0
 						let chunkCreated = false
 						let diagnostics: RepairDiagnostics | undefined
+						// Read before this transaction: a forgotten message gets no
+						// job, chunk or graph rows back.
+						const source = await readSourceEvents({
+							db: this.host.db,
+							prefix: this.host.prefix,
+							agentId: this.host.agentId,
+							eventIds: [event.eventId],
+							session,
+						})
+						if (source.size === 0)
+							return {
+								jobsCreated: 0,
+								jobsReleased: 0,
+								chunkCreated,
+								diagnostics,
+							}
 						let existing = await getMemoryJob({
 							db: this.host.db,
 							prefix: this.host.prefix,

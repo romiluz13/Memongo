@@ -99,8 +99,51 @@ function withContractConformance<T>(document: T): T {
 				: fragment
 		}
 		operation.responses = responses
+		if (route.optionalFields.includes("userId")) {
+			documentUserId(operation, route.method)
+		}
 	}
 	return document
+}
+
+const USER_ID_DESCRIPTION =
+	"Your application's id for the user. Without a shared scope it means scope user, scopeRef user:<userId>; a scope or scopeRef naming someone else is a 400. Batch items and entries may carry their own."
+
+function documentUserId(
+	operation: Record<string, unknown>,
+	method: string,
+): void {
+	const userId = {
+		oneOf: [{ type: "string" }, { type: "integer" }],
+		description: USER_ID_DESCRIPTION,
+	}
+	if (method === "get") {
+		operation.parameters = [
+			...((operation.parameters as unknown[] | undefined) ?? []),
+			{
+				name: "userId",
+				in: "query",
+				description: USER_ID_DESCRIPTION,
+				schema: { type: "string" },
+			},
+		]
+		return
+	}
+	type Schema = { properties?: Record<string, unknown>; oneOf?: Schema[] }
+	const body = operation.requestBody as
+		| { content: { "application/json": { schema: Schema } } }
+		| undefined
+	const media = body?.content["application/json"]
+	if (!media) {
+		return
+	}
+	const withUserId = (schema: Schema): Schema => ({
+		...schema,
+		properties: { ...schema.properties, userId },
+	})
+	media.schema = media.schema.oneOf
+		? { ...media.schema, oneOf: media.schema.oneOf.map(withUserId) }
+		: withUserId(media.schema)
 }
 
 export const openApiSpec = withContractConformance(openApiSpecDocument)

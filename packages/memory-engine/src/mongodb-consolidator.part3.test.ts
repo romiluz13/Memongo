@@ -65,6 +65,16 @@ function mockDb(collectionMap: Record<string, Collection> = {}): Db {
 // Module-level mocks for dependencies
 // ---------------------------------------------------------------------------
 
+// These tests mock the data layer: every source row is still there. The recheck
+// itself is tested in mongodb-forget-late-writers.test.ts.
+vi.mock("./mongodb-source-events.js", () => ({
+	factsStillPresent: vi.fn(async () => true),
+	readSourceEvents: vi.fn(
+		async ({ eventIds }: { eventIds: string[] }) =>
+			new Map(eventIds.map((id) => [id, {}])),
+	),
+}))
+
 vi.mock("@memongo/lib", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@memongo/lib")>()),
 	createSubsystemLogger: () => ({

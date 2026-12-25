@@ -2,6 +2,20 @@ import type { ClientSession, Collection, Db } from "mongodb"
 import fc from "fast-check"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+// These tests mock the data layer: every fact is still there. The recheck
+// itself is tested in mongodb-forget-late-writers.test.ts.
+vi.mock("./mongodb-source-events.js", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("./mongodb-source-events.js")>()
+	return {
+		...actual,
+		readFactKeys: vi.fn(
+			async ({ identities }: { identities: Array<Record<string, unknown>> }) =>
+				new Set(identities.map(actual.factKey)),
+		),
+	}
+})
+
 vi.mock("@memongo/lib", () => ({
 	createSubsystemLogger: () => ({
 		info: vi.fn(),

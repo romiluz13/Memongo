@@ -14,6 +14,7 @@ import {
 import { recordProjectionRun } from "./mongodb-ops.js"
 import { eventsCollection, chunksCollection } from "./mongodb-schema.js"
 import { resolveScopeIdentity } from "./mongodb-scope.js"
+import { readSourceEvents } from "./mongodb-source-events.js"
 import { requireTenantIdentity } from "./mongodb-tenant-identity.js"
 import { buildUnexpiredClause } from "./mongodb-temporal.js"
 import {
@@ -1350,7 +1351,27 @@ export async function projectEventChunksBatch(params: {
 		)
 	}
 	const chunks = chunksCollection(db, prefix)
-	const ops = events.map((event) => {
+	const current = params.session
+		? await readSourceEvents({
+				db,
+				prefix,
+				agentId: events[0].agentId,
+				eventIds: events.map((event) => event.eventId),
+				session: params.session,
+			})
+		: undefined
+	const sources = current
+		? events
+				.filter((event) => current.has(event.eventId))
+				.map((event) => ({
+					...event,
+					invalidAt: current.get(event.eventId)?.invalidAt,
+				}))
+		: events
+	if (sources.length === 0) {
+		return events.map(() => ({ chunkCreated: false }))
+	}
+	const ops = sources.map((event) => {
 		const path = `events/${event.eventId}`
 		const text = renderEventChunkText(event)
 		const hash = createHash("sha256").update(text).digest("hex")
@@ -1407,11 +1428,16 @@ export async function projectEventChunksBatch(params: {
 		await markEventsProjected({
 			db,
 			prefix,
-			eventIds: events.map((event) => event.eventId),
+			eventIds: sources.map((event) => event.eventId),
 			session: params.session,
 		})
-		return events.map((_, index) => ({
-			chunkCreated: sessionUpsertedIndexes.has(index),
+		const created = new Set(
+			sources
+				.filter((_, index) => sessionUpsertedIndexes.has(index))
+				.map((event) => event.eventId),
+		)
+		return events.map((event) => ({
+			chunkCreated: created.has(event.eventId),
 		}))
 	}
 
@@ -1497,11 +1523,24 @@ export async function projectEventChunk(params: {
 	/** #101: barrier witness, set (not set-on-insert) so re-projection re-stamps. */
 	searchWriteToken?: string
 }): Promise<{ chunkCreated: boolean }> {
-	const { db, prefix, event } = params
+	const { db, prefix } = params
 	if (params.session && params.recordRun !== false) {
 		throw new TypeError(
 			"projectEventChunk requires recordRun:false when a session is provided",
 		)
+	}
+	let event = params.event
+	if (params.session) {
+		const current = await readSourceEvents({
+			db,
+			prefix,
+			agentId: event.agentId,
+			eventIds: [event.eventId],
+			session: params.session,
+		})
+		const row = current.get(event.eventId)
+		if (!row) return { chunkCreated: false }
+		event = { ...event, invalidAt: row.invalidAt }
 	}
 	const startMs = Date.now()
 	const chunks = chunksCollection(db, prefix)
@@ -1538,8 +1577,7 @@ export async function projectEventChunk(params: {
 				// sweeps. validAt/invalidAt are the bitemporal bounds that
 				// searchV2's chunk lane filter enforces. All carried in $set
 				// (not $setOnInsert) so re-projection also HEALS a chunk that
-				// an older projection path wrote without them — events are
-				// immutable, so re-setting the values is idempotent. Legacy
+				// an older projection path wrote without them. Legacy
 				// chunks keep missing fields and match the filter's null arms
 				// until this heal rewrites them.
 				$set: {

@@ -1,3 +1,5 @@
+import type { ForgetPreview, ForgetReceipt } from "./mongodb-forget.js"
+import type { RetractReceipt } from "./mongodb-retract.js"
 import { settledFailureMeta } from "./query-diagnostics.js"
 import { randomUUID } from "node:crypto"
 import { hydrateActiveSlate } from "./mongodb-active-slate.js"
@@ -336,6 +338,48 @@ export class MongoDBManagerLifecycleOps {
 		})
 	}
 
+	/** Without a token a preview; with its token, deletion. */
+	async forget(params: {
+		scope: MemoryScope
+		scopeRef?: string
+		ids: string[]
+		token?: string
+	}): Promise<ForgetPreview | ForgetReceipt> {
+		const admission = await captureAdmissionToken({
+			db: this.host.db,
+			prefix: this.host.prefix,
+			agentId: this.host.agentId,
+		})
+		const { forgetMemories } = await import("./mongodb-forget.js")
+		return forgetMemories({
+			...params,
+			db: this.host.db,
+			prefix: this.host.prefix,
+			agentId: this.host.agentId,
+			admission,
+		})
+	}
+
+	async retract(params: {
+		scope: MemoryScope
+		scopeRef?: string
+		ids: string[]
+	}): Promise<RetractReceipt> {
+		const admission = await captureAdmissionToken({
+			db: this.host.db,
+			prefix: this.host.prefix,
+			agentId: this.host.agentId,
+		})
+		const { retractMemories } = await import("./mongodb-retract.js")
+		return retractMemories({
+			...params,
+			db: this.host.db,
+			prefix: this.host.prefix,
+			agentId: this.host.agentId,
+			admission,
+		})
+	}
+
 	async getLifecycleHistory(params: {
 		handle: MemoryStableHandle
 		limit?: number
@@ -632,6 +676,7 @@ export class MongoDBManagerLifecycleOps {
 							),
 							scope: params.scope,
 							scopeRef: params.scopeRef,
+							kbAgentRefAllowed: request.kbAgentRefAllowed,
 							conversationScope:
 								params.scope === "session" && params.sessionId
 									? { sessionKey: params.sessionId }

@@ -128,6 +128,10 @@ export const maintenancePaths = {
 									type: "string",
 									description: "Scope filter.",
 								},
+								scopeRef: {
+									type: "string",
+									description: "Scope reference filter.",
+								},
 							},
 						},
 					},

@@ -43,6 +43,13 @@ export {
 } from "./contract.js"
 
 export {
+	normalizeUserId,
+	resolveUserIdentity,
+	routeAcceptsUserId,
+	UserIdentityError,
+	userScopeRef,
+} from "./user-identity.js"
+export {
 	isTruthyEnvValue,
 	isFalsyEnvValue,
 	resolveEnv,

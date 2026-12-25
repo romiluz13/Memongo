@@ -5,7 +5,7 @@ import {
 	resolveTimeRangePreset,
 } from "./mongodb-retrieval-planner.js"
 import { isExactCapableDerivation } from "./memory-derivation.js"
-import { resolveScopeRef } from "./mongodb-scope.js"
+import { sharedDocumentOrigin, resolveScopeRef } from "./mongodb-scope.js"
 import { SearchLaneError } from "./search-outcomes.js"
 import {
 	keepRequestedPlaces,
@@ -627,7 +627,8 @@ export function resultHasExactEvidence(result: MemorySearchResult): boolean {
 
 function searchResultIdentity(result: MemorySearchResult): string {
 	return (
-		result.canonicalId ?? `${result.path}:${result.startLine}:${result.endLine}`
+		result.canonicalId ??
+		`${result.path}:${result.startLine}:${result.endLine}:${sharedDocumentOrigin(result)?.scopeRef ?? ""}`
 	)
 }
 

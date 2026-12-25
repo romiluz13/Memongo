@@ -189,6 +189,7 @@ export function registerContextRoutes(v1: Hono<V1RouterEnv>): void {
 				timeRange: timeRange.value,
 				mode: mode.value,
 				kbRestricted: c.get("kbRestricted"),
+				kbAgentRefAllowed: c.get("kbAgentRefAllowed"),
 			})
 			return c.json(bundle)
 		} catch (err) {

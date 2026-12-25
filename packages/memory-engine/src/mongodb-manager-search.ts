@@ -31,7 +31,7 @@ import { resolveEnrichmentMode } from "./mongodb-llm-enrichment.js"
 import { recordEmbeddingSpend } from "./mongodb-cost-ledger.js"
 import type { RetrievalPath } from "./mongodb-retrieval-planner.js"
 import { kbCollection, kbChunksCollection } from "./mongodb-schema.js"
-import { resolveScopeIdentity } from "./mongodb-scope.js"
+import { sharedKBScopeRef, resolveScopeIdentity } from "./mongodb-scope.js"
 import {
 	buildUnexpiredClause,
 	dateByValidFrom,
@@ -420,6 +420,8 @@ export class MongoDBManagerSearchOps {
 			scope?: MemoryScope
 			scopeRef?: string
 			kbRestricted?: boolean
+			/** Trusted boundary decision: this request may read the agent's documents. */
+			kbAgentRefAllowed?: boolean
 			questionDate?: Date
 			/** C-2: attach each conversation turn's round partner (opt-in). */
 			includeRoundPartner?: boolean
@@ -605,6 +607,7 @@ export class MongoDBManagerSearchOps {
 						bridgeMaxResults: this.host.getBridgeChunkBudget(maxResults),
 						scope: searchScope,
 						scopeRef: searchScopeRef,
+						kbAgentRefAllowed: opts?.kbAgentRefAllowed,
 						rerankConfig: mongoCfg.reranking,
 						queryRewriteConfig: mongoCfg.queryRewriting,
 						questionDate: opts?.questionDate,
@@ -985,6 +988,7 @@ export class MongoDBManagerSearchOps {
 								),
 								scope: searchScope,
 								scopeRef: searchScopeRef,
+								kbAgentRefAllowed: normalized.kbAgentRefAllowed,
 								allowHybridBackstop: resolvedSearchConfig.allowHybridBackstop,
 								sourcePreference: namedSourcePreference(request),
 								needExactEvidence: normalized.needExactEvidence,
@@ -1159,6 +1163,8 @@ export class MongoDBManagerSearchOps {
 			scope?: MemoryScope
 			sessionKey?: string
 			scopeRef?: string
+			/** Trusted boundary decision: this request may read the agent's documents. */
+			kbAgentRefAllowed?: boolean
 			filter?: { tags?: string[]; category?: string; source?: string }
 			/** Per-call override; defaults to the resolved config fusionMethod. */
 			fusionMethod?: MemoryMongoDBFusionMethod
@@ -1240,6 +1246,11 @@ export class MongoDBManagerSearchOps {
 						maxResults,
 						minScore,
 						scopeRef,
+						sharedScopeRef: sharedKBScopeRef({
+							allowed: opts?.kbAgentRefAllowed,
+							scope: opts?.scope,
+							agentId: this.host.agentId,
+						}),
 						filter: opts?.filter,
 						numCandidates: mongoCfg.numCandidates,
 						vectorIndexName: `${this.host.prefix}kb_chunks_vector`,

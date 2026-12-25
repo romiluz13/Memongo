@@ -21,6 +21,7 @@ import {
 	MAX_RESULT_TEXT_CHARS,
 	MONGODB_MAX_NUM_CANDIDATES,
 } from "./mongodb-search.js"
+import { sharedDocumentOrigin } from "./mongodb-scope.js"
 import type {
 	StructuredMemorySalience,
 	StructuredMemoryState,
@@ -254,6 +255,10 @@ export function searchResultIdentityKey(result: MemorySearchResult): string {
 		result.startLine ?? "",
 		result.endLine ?? "",
 		result.sessionId ?? "",
+		// Two refs can hold different documents at one path.
+		...(sharedDocumentOrigin(result)
+			? [sharedDocumentOrigin(result)?.scopeRef]
+			: []),
 	]
 		.map(String)
 		.join(":")

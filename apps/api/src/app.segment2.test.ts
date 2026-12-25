@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const bridgeMocks = vi.hoisted(() => ({
+	memongoBridgeResolveAgentId: (explicit?: string) => explicit ?? "main",
 	memongoBridgeAdd: vi.fn(),
 	memongoBridgeAccessSummaries: vi.fn(),
 	memongoBridgeAccessTrends: vi.fn(),

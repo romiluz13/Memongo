@@ -69,6 +69,7 @@ export function registerSearchRoutes(v1: Hono<V1RouterEnv>): void {
 					scope: await readScope(c),
 					scopeRef: await readScopeRef(c),
 					kbRestricted: c.get("kbRestricted"),
+					kbAgentRefAllowed: c.get("kbAgentRefAllowed"),
 				})
 			// #101 R3: a failed call is a non-2xx, never an empty answer.
 			const mapping = mapSearchOutcomes(outcomes)
@@ -147,6 +148,7 @@ export function registerSearchRoutes(v1: Hono<V1RouterEnv>): void {
 				minScore: typeof body.minScore === "number" ? body.minScore : undefined,
 				filter,
 				fusionMethod,
+				kbAgentRefAllowed: c.get("kbAgentRefAllowed"),
 			})
 			const mapping = mapSearchOutcomes(outcomes)
 			if (outcomes && mapping.status !== 200) {
@@ -387,6 +389,7 @@ export function registerSearchRoutes(v1: Hono<V1RouterEnv>): void {
 				proceduralScope: proceduralScope.value,
 				searchConfig: searchConfig.value,
 				kbRestricted: c.get("kbRestricted"),
+				kbAgentRefAllowed: c.get("kbAgentRefAllowed"),
 			})
 			const { laneOutcomes, outcomeStatus } = result.metadata
 			const outcomes = outcomeStatus

@@ -1,5 +1,6 @@
 import { Hono } from "hono"
 import { jsonError } from "../lib/errors.js"
+import { userIdError } from "../scope-identity.js"
 import {
 	InvalidJsonError,
 	UnsupportedMediaTypeError,
@@ -54,6 +55,14 @@ export function createV1Router(): Hono<V1RouterEnv> {
 			!SEARCH_BARRIER_ROUTE_PATHS.has(c.req.path)
 		) {
 			return searchBarrierUnsupported(c, "write-family-unsupported")
+		}
+		await next()
+	})
+
+	v1.use("*", async (c, next) => {
+		const error = await userIdError(c)
+		if (error) {
+			return jsonError(c, 400, "VALIDATION_ERROR", error)
 		}
 		await next()
 	})

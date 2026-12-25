@@ -10,6 +10,7 @@ import {
 } from "./mongodb-events.js"
 import { recordProjectionRun } from "./mongodb-ops.js"
 import { episodesCollection } from "./mongodb-schema.js"
+import { readSourceEvents } from "./mongodb-source-events.js"
 import {
 	type AdmissionToken,
 	ErasureGateConflictError,
@@ -450,6 +451,17 @@ export async function materializeEpisode(params: {
 		// the loser fail with E11000. Re-running once matches the winner's
 		// document and applies this write as a plain update.
 		const persistEpisode = async (session?: ClientSession) => {
+			// The events were read, and summarized, before this transaction.
+			if (session) {
+				const present = await readSourceEvents({
+					db,
+					prefix,
+					agentId,
+					eventIds: sourceEventIds,
+					session,
+				})
+				if (present.size < new Set(sourceEventIds).size) return null
+			}
 			const runEpisodeUpsert = () =>
 				col.updateOne(
 					identityFilter,
@@ -484,7 +496,7 @@ export async function materializeEpisode(params: {
 			}
 			return { updateResult, persistedEpisodeId }
 		}
-		const { updateResult, persistedEpisodeId } = params.admission
+		const persisted = params.admission
 			? await withFencedWrite({
 					db,
 					prefix,
@@ -492,6 +504,13 @@ export async function materializeEpisode(params: {
 					fn: (session) => persistEpisode(session),
 				})
 			: await persistEpisode()
+		if (!persisted) {
+			log.info(
+				`skipping episode materialization: a source message was forgotten for agent=${agentId}`,
+			)
+			return null
+		}
+		const { updateResult, persistedEpisodeId } = persisted
 
 		// The cap only needs attention when this call INSERTED an episode — a
 		// re-materialization of an existing window leaves the count unchanged.

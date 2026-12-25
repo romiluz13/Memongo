@@ -25,6 +25,10 @@ import {
 	IDEMPOTENCY_FINGERPRINT_PRUNE_INTERVAL_MS,
 } from "./mongodb-events.js"
 import {
+	ForgottenMessageError,
+	forgottenKeys,
+} from "./mongodb-forgotten-keys.js"
+import {
 	EVENT_IDENTITY_READ_OPTIONS,
 	type EventMetadataWriteOptions,
 	eventMetadataMatchesPersistedForm,
@@ -754,6 +758,15 @@ export class MongoDBManagerWriteOps {
 					readConcern: { level: "majority" },
 				}))) as CanonicalEvent | null
 		if (!existing) {
+			const forgotten = await forgottenKeys({
+				db: this.host.db,
+				prefix: this.host.prefix,
+				agentId: this.host.agentId,
+				keys: [params.idempotencyKey],
+				session: params.session,
+			})
+			if (forgotten.size > 0)
+				throw new ForgottenMessageError(params.idempotencyKey)
 			return null
 		}
 		if (
@@ -1541,7 +1554,35 @@ export class MongoDBManagerWriteOps {
 								}
 							}
 
+							let forgotten: Set<string>
+							try {
+								forgotten = await forgottenKeys({
+									db: this.host.db,
+									prefix: this.host.prefix,
+									agentId: this.host.agentId,
+									keys: keys.filter((key) => !storedByKey.has(key)),
+									session,
+								})
+							} catch (err) {
+								if (hasMongoErrorLabel(err, "TransientTransactionError")) {
+									throw err
+								}
+								throw new BatchBodyAbort(err)
+							}
+							const refuseForgotten = (group: PreparedBatchGroup) => {
+								const key = group.idempotencyKey
+								if (!key || !forgotten.has(key)) return false
+								for (const member of group.members) {
+									roundReceipts.set(
+										member.index,
+										batchWriteError(new ForgottenMessageError(key).message),
+									)
+								}
+								return true
+							}
+
 							for (const group of insertSnapshot) {
+								if (refuseForgotten(group)) continue
 								const stored = group.idempotencyKey
 									? storedByKey.get(group.idempotencyKey)
 									: undefined
@@ -1558,6 +1599,7 @@ export class MongoDBManagerWriteOps {
 								}
 							}
 							for (const group of resolveSnapshot) {
+								if (refuseForgotten(group)) continue
 								const stored = group.idempotencyKey
 									? storedByKey.get(group.idempotencyKey)
 									: undefined
