@@ -625,7 +625,6 @@ describe("runScenarioBenchmarkDataset", () => {
 		expect(search).toHaveBeenCalledWith(
 			"Second question",
 			expect.any(Object),
-			runContext,
 		)
 		expect(result.result.cases).toBe(2)
 		expect(result.result.scoredCases).toBe(2)
