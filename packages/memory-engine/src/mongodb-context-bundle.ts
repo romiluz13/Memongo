@@ -40,6 +40,7 @@ import type {
 	MemorySearchTimeRange,
 	MemorySearchTrustSummary,
 } from "./types.js"
+import { readNearest } from "./mongodb-turn-order.js"
 
 const log = createSubsystemLogger("memory:mongodb:context-bundle")
 function emitReadTelemetry(
@@ -78,6 +79,8 @@ type SearchBundleResult = {
 	results: MemorySearchResult[]
 	/** The other turn of a hit's exchange, keyed by the hit's path. */
 	partners?: ReadonlyMap<string, MemorySearchResult>
+	/** Paths of conversation turns in conversation order. */
+	turnOrder?: string[]
 	pathsExecuted: string[]
 	trustSummary?: MemorySearchTrustSummary
 	/** X-09: the search's lane rows, status and throttle marker, kept verbatim. */
@@ -580,7 +583,10 @@ function toEvidenceEntry(
  * where derived insights crowd out explicit facts in a single result set.
  * (Phase 3.2 — Multi-Level Prefetching, from Honcho two-pass pattern)
  */
-function buildEvidenceSections(entries: EvidenceEntry[]) {
+function buildEvidenceSections(
+	entries: EvidenceEntry[],
+	turnOrder: string[] = [],
+) {
 	const turns: EvidenceEntry[] = []
 	const explicit: EvidenceEntry[] = []
 	const derived: EvidenceEntry[] = []
@@ -608,12 +614,13 @@ function buildEvidenceSections(entries: EvidenceEntry[]) {
 		})
 	}
 
+	const place = new Map(turnOrder.map((path, index) => [path, index]))
 	turns.sort(
 		(a, b) =>
 			(a.result.timestamp?.getTime() ?? 0) -
 				(b.result.timestamp?.getTime() ?? 0) ||
 			(a.result.sessionId ?? "").localeCompare(b.result.sessionId ?? "") ||
-			a.result.path.localeCompare(b.result.path),
+			(place.get(a.result.path) ?? 0) - (place.get(b.result.path) ?? 0),
 	)
 	add(
 		"Conversation Evidence",
@@ -738,6 +745,7 @@ function packingSteps(
 function admitEvidence(params: {
 	results: MemorySearchResult[]
 	partners?: ReadonlyMap<string, MemorySearchResult>
+	turnOrder?: string[]
 	maxHits: number
 	committed: string[]
 	tokenBudget: number
@@ -791,7 +799,10 @@ function admitEvidence(params: {
 
 	const sections: AdmittedSections["sections"] = new Map()
 	const parts: string[] = []
-	for (const { candidate, lines } of buildEvidenceSections(admitted)) {
+	for (const { candidate, lines } of buildEvidenceSections(
+		admitted,
+		params.turnOrder,
+	)) {
 		const text = renderSectionText(candidate, lines)
 		sections.set(candidate, {
 			...candidate,
@@ -1063,8 +1074,9 @@ export async function buildContextBundle(params: {
 				"recent-events",
 				"lane",
 				() =>
-					eventsCollection(db, prefix)
-						.find({
+					readNearest(
+						eventsCollection(db, prefix),
+						{
 							agentId,
 							scope: recentEventScope,
 							scopeRef: recentEventScopeRef,
@@ -1072,18 +1084,19 @@ export async function buildContextBundle(params: {
 							// apply — an expired, invalidated, or not-yet-valid
 							// event must not re-enter context through hydration.
 							...buildEventLifecycleClause(),
-						})
-						.sort({ timestamp: -1 })
-						.limit(maxRecentEvents)
-						.project({
+						},
+						-1,
+						maxRecentEvents,
+						{
 							eventId: 1,
 							role: 1,
 							body: 1,
 							timestamp: 1,
 							scope: 1,
 							scopeRef: 1,
-						})
-						.toArray(),
+							batch: 1,
+						},
+					),
 				{ queryless: true },
 			),
 		])
@@ -1255,6 +1268,7 @@ export async function buildContextBundle(params: {
 	const evidence = admitEvidence({
 		results: evidenceResults,
 		partners: searchResult?.value?.partners,
+		turnOrder: searchResult?.value?.turnOrder,
 		maxHits: maxEvidenceItems,
 		committed: reserved,
 		tokenBudget,

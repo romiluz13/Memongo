@@ -40,7 +40,8 @@ function createMockDb(
 	const fake = createStatefulMongoFake()
 	const collection = fake.collection("events")
 	collection.docs.push(
-		...events.map((event) => ({
+		...events.map((event, stored) => ({
+			_id: String(stored).padStart(4, "0"),
 			scope: "session",
 			scopeRef: "agent:agent1:session:s1",
 			...event,
@@ -158,14 +159,16 @@ describe("expandSearchContext", () => {
 				}),
 			],
 		})
-		expect(findFn).toHaveBeenCalledTimes(2)
-		for (const [filter] of findFn.mock.calls) {
-			expect(filter).toMatchObject({
-				agentId: "agent1",
-				scope: "user",
-				scopeRef: "agent:agent1:user:alice",
-				sessionId: "s1",
-			})
+		expect(findFn).toHaveBeenCalledTimes(3)
+		const tenant = {
+			agentId: "agent1",
+			scope: "user",
+			scopeRef: "agent:agent1:user:alice",
+		}
+		const [[hitRows], ...sides] = findFn.mock.calls
+		expect(hitRows).toMatchObject(tenant)
+		for (const [filter] of sides) {
+			expect(filter).toMatchObject({ ...tenant, sessionId: "s1" })
 		}
 	})
 
@@ -270,7 +273,7 @@ describe("expandSearchContext", () => {
 		// explicit-null branch for upsert-written open windows — plus TTL
 		// expiresAt) so an expired or invalidated turn cannot re-enter
 		// context as an expanded neighbor.
-		const filter = findFn.mock.calls[0]?.[0] as Document | undefined
+		const filter = findFn.mock.calls[1]?.[0] as Document | undefined
 		expect(filter).toMatchObject({
 			agentId: "agent1",
 			scope: "session",
@@ -422,6 +425,7 @@ describe("expandSearchContext", () => {
 			.mockImplementation((filter: { sessionId?: string }) => {
 				const sessionId = filter.sessionId ?? "unknown"
 				return {
+					project: () => ({ toArray: async () => [] }),
 					sort: vi.fn().mockReturnValue({
 						limit: vi.fn().mockReturnValue({
 							toArray: vi.fn().mockImplementation(
@@ -462,7 +466,7 @@ describe("expandSearchContext", () => {
 
 		// A full cap of fetches was in flight simultaneously.
 		expect(maxConcurrentFetches).toBe(sessionCount)
-		expect(findFn).toHaveBeenCalledTimes(sessionCount * 2)
+		expect(findFn).toHaveBeenCalledTimes(sessionCount * 2 + 1)
 	}, 10_000)
 
 	it("caps concurrent fetches at CONTEXT_EXPANSION_MAX_CONCURRENCY", async () => {
@@ -473,6 +477,12 @@ describe("expandSearchContext", () => {
 			inFlight += 1
 			peakInFlight = Math.max(peakInFlight, inFlight)
 			return {
+				project: () => ({
+					toArray: async () => {
+						inFlight -= 1
+						return []
+					},
+				}),
 				sort: vi.fn().mockReturnValue({
 					limit: vi.fn().mockReturnValue({
 						toArray: vi.fn().mockImplementation(async () => {
@@ -506,7 +516,7 @@ describe("expandSearchContext", () => {
 			results,
 		})
 
-		expect(findFn).toHaveBeenCalledTimes(sessionCount * 2)
+		expect(findFn).toHaveBeenCalledTimes(sessionCount * 2 + 1)
 		expect(peakInFlight).toBeLessThanOrEqual(CONTEXT_EXPANSION_MAX_CONCURRENCY)
 	}, 10_000)
 
@@ -550,6 +560,7 @@ describe("expandSearchContext", () => {
 			const sessionId = filter.sessionId as string
 			const delay = (sessions.length - sessions.indexOf(sessionId)) * 20
 			return {
+				project: () => ({ toArray: async () => [] }),
 				sort: vi.fn().mockReturnValue({
 					limit: vi.fn().mockReturnValue({
 						toArray: vi
@@ -658,7 +669,7 @@ describe("same-time context neighbors", () => {
 		])
 	})
 
-	it("orders Unicode IDs by code units instead of locale", async () => {
+	it("keeps both tied neighbors whatever their ids", async () => {
 		const { db } = createMockDb([event("😀"), event("é"), event("Z")])
 		const rows = await expandSearchContext({
 			...options,
@@ -701,23 +712,18 @@ describe("same-time context neighbors", () => {
 		expect(rows.map((row) => row.path).sort()).toEqual(["events/a", "events/b"])
 	})
 
-	it("chooses the same bounded tied peers from different query tie orders", async () => {
-		for (const ids of [
-			["d", "b", "a", "c"],
-			["c", "a", "b", "d"],
-		]) {
-			const { db } = createMockDb(ids.map((id) => event(id)))
-			const rows = await expandSearchContext({
-				...options,
-				db,
-				results: [parent("c")],
-			})
-			expect(rows.map((row) => row.path).sort()).toEqual([
-				"events/b",
-				"events/c",
-				"events/d",
-			])
-		}
+	it("chooses the tied peers stored next to the parent, not by id", async () => {
+		const { db } = createMockDb(["d", "c", "a", "b"].map((id) => event(id)))
+		const rows = await expandSearchContext({
+			...options,
+			db,
+			results: [parent("c")],
+		})
+		expect(rows.map((row) => row.path).sort()).toEqual([
+			"events/a",
+			"events/c",
+			"events/d",
+		])
 	})
 })
 
@@ -739,6 +745,7 @@ describe("expansion failures are typed rows, not silent empties", () => {
 
 	function failingDb(error: unknown) {
 		const find = vi.fn().mockReturnValue({
+			project: () => ({ toArray: () => Promise.reject(error) }),
 			sort: vi.fn().mockReturnValue({
 				limit: vi.fn().mockReturnValue({
 					toArray: vi.fn().mockRejectedValue(error),

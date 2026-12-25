@@ -71,9 +71,10 @@ describe("context neighbors in long sessions", () => {
 		expect(await expand([10, 70, 130])).toEqual(paths(9, 11, 69, 71, 129, 131))
 	})
 
-	it("orders turns that share one timestamp by event id", async () => {
+	// Stored newest-first, so the order stored is not the order of the ids.
+	it("orders turns that share one timestamp as they were stored", async () => {
 		const expand = await session({ length: 150, at: () => new Date(START) })
-		expect(await expand([130], 2)).toEqual(paths(128, 129, 131, 132))
+		expect(await expand([130], 2)).toEqual(paths(132, 131, 129, 128))
 	})
 
 	it("fills a side from a timestamp shared by more turns than the window", async () => {
@@ -81,8 +82,8 @@ describe("context neighbors in long sessions", () => {
 			length: 150,
 			at: (n) => everyMinute(n < 120 ? n : n <= 140 ? 120 : n),
 		})
-		expect(await expand([119], 3)).toEqual(paths(116, 117, 118, 120, 121, 122))
-		expect(await expand([141], 3)).toEqual(paths(138, 139, 140, 142, 143, 144))
+		expect(await expand([119], 3)).toEqual(paths(116, 117, 118, 140, 139, 138))
+		expect(await expand([141], 3)).toEqual(paths(122, 121, 120, 142, 143, 144))
 	})
 
 	it("finds neighbors however long the gap between turns", async () => {

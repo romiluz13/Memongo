@@ -196,7 +196,7 @@ export async function traceReasoningChain(params: {
 						...tenant,
 						...buildEventLifecycleClause({ asOf }),
 					})
-					.sort({ timestamp: 1 })
+					.sort({ timestamp: 1, _id: 1 })
 					.toArray()
 			: []
 

@@ -8,6 +8,11 @@ import {
 	mergeQueryClauses,
 } from "./mongodb-temporal.js"
 import {
+	compareTurns,
+	type EventBatchPlace,
+	readNearest,
+} from "./mongodb-turn-order.js"
+import {
 	SectionFailureCollector,
 	type SectionFailure,
 } from "./section-failures.js"
@@ -20,40 +25,6 @@ const log = createSubsystemLogger("memory:mongodb:context-expansion")
  * sequential N+1 on the search hot path, while bounding events-collection load.
  */
 export const CONTEXT_EXPANSION_MAX_CONCURRENCY = 8
-
-// Code point order, which is how the server sorts strings.
-function compareTurns(a: Document, b: Document): number {
-	return (
-		a.timestamp.getTime() - b.timestamp.getTime() ||
-		Buffer.compare(Buffer.from(a.eventId), Buffer.from(b.eventId))
-	)
-}
-
-/** The `take` turns matching `filter` nearest to the hit, nearest first. */
-async function readNearest(
-	collection: Collection,
-	filter: Document,
-	direction: 1 | -1,
-	take: number,
-): Promise<Document[]> {
-	// No eventId in this sort: no events index covers it, so the server would
-	// read the whole side of the session to sort it.
-	let rows: Document[] = await collection
-		.find(filter)
-		.sort({ timestamp: direction })
-		.limit(take + 1)
-		.toArray()
-	const edge: number | undefined = rows[take - 1]?.timestamp.getTime()
-	if (edge !== undefined && rows[take]?.timestamp.getTime() === edge) {
-		const tied = await collection
-			.find({ ...filter, timestamp: new Date(edge) })
-			.sort({ eventId: direction })
-			.limit(take)
-			.toArray()
-		rows = [...rows.filter((row) => row.timestamp.getTime() !== edge), ...tied]
-	}
-	return rows.sort((a, b) => direction * compareTurns(a, b)).slice(0, take)
-}
 
 type SessionTurn = {
 	result: MemorySearchResult
@@ -68,6 +39,29 @@ function sessionTurns(results: MemorySearchResult[]): SessionTurn[] {
 			? [{ result, sessionId: result.sessionId, timestamp: result.timestamp }]
 			: [],
 	)
+}
+
+/**
+ * The stored time, place and insertion order of each result that is an event,
+ * keyed by path: a search result carries none of the last two. One read, by
+ * the unique event id.
+ */
+async function readTurnRows(
+	collection: Collection,
+	namespace: Document,
+	results: MemorySearchResult[],
+): Promise<Map<string, Document>> {
+	const eventIds = results.flatMap((result) =>
+		result.path.startsWith("events/")
+			? [result.path.slice("events/".length)]
+			: [],
+	)
+	if (eventIds.length === 0) return new Map()
+	const rows: Document[] = await collection
+		.find({ ...namespace, eventId: { $in: eventIds } })
+		.project({ eventId: 1, timestamp: 1, batch: 1 })
+		.toArray()
+	return new Map(rows.map((row) => [`events/${row.eventId}`, row]))
 }
 
 /**
@@ -86,48 +80,46 @@ async function readNeighbours(params: {
 }): Promise<{ found: Document[][]; failures: SectionFailure[] }> {
 	const { agentId, scope, scopeRef, lookups, windowSize } = params
 	if (lookups.length === 0) return { found: [], failures: [] }
-	const collection = eventsCollection(params.db, params.prefix)
 	const lifecycle = buildEventLifecycleClause()
+	const collection = eventsCollection(params.db, params.prefix)
+	// Awaited by every lookup, so a failed read is reported once with theirs.
+	const rows = readTurnRows(
+		collection,
+		{ agentId, scope, scopeRef },
+		lookups.map(({ hit }) => hit.result),
+	)
 
 	const fetchSide = async (
 		{ result, sessionId, timestamp }: SessionTurn,
 		direction: 1 | -1,
 	): Promise<Document[]> => {
-		const eventId = result.path.slice("events/".length)
-		const [from, past] = direction === 1 ? ["$gte", "$gt"] : ["$lte", "$lt"]
+		const past = direction === 1 ? "$gt" : "$lt"
 		const namespace = { agentId, scope, scopeRef, sessionId }
 		// RET-10: neighbor candidates are events — apply the same lifecycle
 		// guard the events search lanes apply so an expired, invalidated, or
 		// not-yet-valid turn cannot re-enter context as an expanded neighbor.
-		const fromHit = await readNearest(
-			collection,
-			{
-				...namespace,
-				timestamp: { [from]: timestamp },
-				...mergeQueryClauses(lifecycle, {
-					$or: [
-						{ timestamp: { [past]: timestamp } },
-						{ eventId: { [from]: eventId } },
-					],
-				}),
-			},
-			direction,
-			windowSize + 1,
-		)
-		if (fromHit[0]?.eventId === eventId) return fromHit.slice(1)
-		if (
-			!fromHit.some((row) => row.timestamp.getTime() === timestamp.getTime())
-		) {
-			return fromHit.slice(0, windowSize)
-		}
-		// The hit itself is not visible, so its place among same-time turns is
-		// unknown: take only strictly earlier or later ones.
-		return readNearest(
+		const key = (await rows).get(result.path)
+		// A hit whose row is gone has no place among same-time turns: take only
+		// strictly earlier or later ones.
+		const sameTime: Document[] = key
+			? await collection
+					.find({
+						...namespace,
+						timestamp,
+						_id: { [past]: key._id },
+						...lifecycle,
+					})
+					.sort({ _id: direction })
+					.limit(windowSize)
+					.toArray()
+			: []
+		const beyond = await readNearest(
 			collection,
 			{ ...namespace, timestamp: { [past]: timestamp }, ...lifecycle },
 			direction,
 			windowSize,
 		)
+		return [...sameTime, ...beyond].slice(0, windowSize)
 	}
 
 	return runLookups(
@@ -312,58 +304,80 @@ const ROUND_LOOKUP_TURNS = 8
 
 /**
  * The other turn of a hit's exchange, or nothing when that is not certain. A
- * reply answers the nearest user turn before it. A hidden turn or a shared
- * timestamp still counts, so no reply moves to another question.
+ * reply answers the nearest user turn before it. A hidden turn still counts,
+ * and so does a user turn that shares a time without sharing a batch, so no
+ * reply moves to another question.
  */
 async function readPartner(
 	collection: Collection,
 	namespace: Document,
 	{ result, timestamp }: SessionTurn,
+	batch: EventBatchPlace | undefined,
 ): Promise<Document | undefined> {
 	const eventId = result.path.slice("events/".length)
 	const seeksReply = result.role === "user"
 	const direction = seeksReply ? 1 : -1
-	// No lifecycle filter: a hidden question must end the walk, not be skipped.
-	const turns: Document[] = await collection
-		.find({
-			...namespace,
-			eventId: { $ne: eventId },
-			timestamp: { [seeksReply ? "$gte" : "$lte"]: timestamp },
-		})
-		.sort({ timestamp: direction })
-		.limit(ROUND_LOOKUP_TURNS + 1)
-		.project({ eventId: 1, role: 1, timestamp: 1 })
-		.toArray()
-	turns.sort((a, b) => direction * compareTurns(a, b))
+	const past = seeksReply ? "$gt" : "$lt"
+	// A user turn at this time whose place against the turn is not known.
+	const unordered = (turn: { timestamp: Date; batch?: EventBatchPlace }) => ({
+		timestamp: turn.timestamp,
+		...(turn.batch ? { "batch.id": { $ne: turn.batch.id } } : {}),
+	})
 
-	const near = turns.slice(0, ROUND_LOOKUP_TURNS)
+	// No lifecycle filter: a hidden question must end the walk, not be skipped.
+	// Among turns of the hit's time only its own batch has a known side.
+	const sameBatch: Document[] = batch
+		? await collection
+				.find({
+					...namespace,
+					timestamp,
+					"batch.id": batch.id,
+					"batch.at": { [past]: batch.at },
+				})
+				.sort({ "batch.at": direction })
+				.limit(ROUND_LOOKUP_TURNS)
+				.project({ eventId: 1, role: 1, timestamp: 1, batch: 1 })
+				.toArray()
+		: []
+	const beyond = await readNearest(
+		collection,
+		{ ...namespace, timestamp: { [past]: timestamp } },
+		direction,
+		ROUND_LOOKUP_TURNS,
+		{ eventId: 1, role: 1, timestamp: 1, batch: 1 },
+	)
+
+	const near = [...sameBatch, ...beyond].slice(0, ROUND_LOOKUP_TURNS)
 	const userAt = near.findIndex((turn) => turn.role === "user")
 	// A reply comes before the next question; a question is that user turn.
 	let candidates = userAt < 0 ? near : near.slice(0, userAt)
 	if (!seeksReply) candidates = userAt < 0 ? [] : [near[userAt]]
-	const certain = candidates.filter((candidate) => {
-		const at = candidate.timestamp.getTime()
-		return (
-			at !== timestamp.getTime() &&
-			!turns.some(
-				(turn) =>
-					turn !== candidate &&
-					turn.role === "user" &&
-					turn.timestamp.getTime() === at,
-			)
-		)
-	})
-	if (certain.length === 0) return undefined
+	if (candidates.length === 0) return undefined
 
 	const visible: Document[] = await collection
 		.find({
 			...namespace,
-			eventId: { $in: certain.map((turn) => turn.eventId) },
+			eventId: { $in: candidates.map((turn) => turn.eventId) },
 			...buildEventLifecycleClause(),
 		})
 		.toArray()
 	const byId = new Map(visible.map((event) => [event.eventId, event]))
-	return certain.map((turn) => byId.get(turn.eventId)).find(Boolean)
+	const partner = candidates.map((turn) => byId.get(turn.eventId)).find(Boolean)
+	if (!partner) return undefined
+
+	const between = await collection.findOne(
+		{
+			...namespace,
+			role: "user",
+			eventId: { $nin: [eventId, partner.eventId] },
+			$or: [
+				unordered({ timestamp, batch }),
+				unordered({ timestamp: partner.timestamp, batch: partner.batch }),
+			],
+		},
+		{ projection: { _id: 1 } },
+	)
+	return between ? undefined : partner
 }
 
 /**
@@ -380,14 +394,25 @@ export async function findRoundPartners(params: {
 	results: MemorySearchResult[]
 }): Promise<{
 	partners: Map<string, MemorySearchResult>
+	/** The paths of the hits and partners, in conversation order. */
+	order: string[]
 	failures: SectionFailure[]
 }> {
 	const { agentId, scope, scopeRef } = params
 	const hits = sessionTurns(params.results).filter(
 		({ result }) => result.role === "user" || result.role === "assistant",
 	)
-	if (hits.length === 0) return { partners: new Map(), failures: [] }
+	if (!params.results.some((result) => result.path.startsWith("events/")))
+		return { partners: new Map(), order: [], failures: [] }
 	const collection = eventsCollection(params.db, params.prefix)
+	const keys = await runLookups(
+		[params.results],
+		(results) =>
+			readTurnRows(collection, { agentId, scope, scopeRef }, results),
+		new Map<string, Document>(),
+		"findRoundPartners",
+	)
+	const rows = keys.found[0]
 	const { found, failures } = await runLookups(
 		hits,
 		(hit) =>
@@ -395,6 +420,7 @@ export async function findRoundPartners(params: {
 				collection,
 				{ agentId, scope, scopeRef, sessionId: hit.sessionId },
 				hit,
+				rows.get(hit.result.path)?.batch,
 			),
 		undefined,
 		"findRoundPartners",
@@ -406,11 +432,15 @@ export async function findRoundPartners(params: {
 		const event = found[index]
 		const counterpart = result.role === "user" ? "assistant" : "user"
 		if (event?.role !== counterpart) continue
+		rows.set(`events/${event.eventId}`, event)
 		partners.set(
 			result.path,
 			hitsByPath.get(`events/${event.eventId}`) ??
 				neighbourResult(event, result.score),
 		)
 	}
-	return { partners, failures }
+	const order = [...rows]
+		.sort(([, a], [, b]) => compareTurns(a, b))
+		.map(([path]) => path)
+	return { partners, order, failures: [...keys.failures, ...failures] }
 }

@@ -100,6 +100,7 @@ import type {
 	ConsolidationResult,
 	DreamerOrientStats,
 } from "./types.js"
+import { compareTurns } from "./mongodb-turn-order.js"
 
 const log = createSubsystemLogger("memory:mongodb:consolidator")
 
@@ -651,6 +652,8 @@ async function runConsolidation(
 					.sort({ timestamp: -1 })
 					.limit(maxEvents)
 					.toArray()
+		// Turns of one time come back shuffled; the prompt reads them in order.
+		events.sort((a, b) => compareTurns(b, a))
 
 		if (events.length === 0) {
 			const durationMs = Date.now() - startMs

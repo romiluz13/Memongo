@@ -762,6 +762,7 @@ export class MongoDBManagerLifecycleOps {
 				return {
 					results: trustedResults,
 					partners,
+					turnOrder: pairs.order,
 					pathsExecuted: result.metadata.pathsExecuted,
 					trustSummary: summarizeTrust(trustedResults),
 					// X-09: the search's lane rows, status and throttle marker

@@ -29,6 +29,8 @@ vi.mock("./mongodb-search-v2.js", () => ({
 	}),
 }))
 
+import { findRoundPartners } from "./mongodb-context-expansion.js"
+import { writeEventsBatch } from "./mongodb-events.js"
 import { MongoDBManagerLifecycleOps } from "./mongodb-manager-lifecycle.js"
 import type { MongoDBManagerHost } from "./mongodb-manager-host.js"
 import { mapEventSearchDocToResult } from "./mongodb-search-ranking.js"
@@ -742,6 +744,188 @@ describe("a larger budget", () => {
 		expect(shownInFull(await bundle({ tokenBudget: 3000 }))).toContain(
 			"events/a1",
 		)
+	})
+})
+
+type Sent = {
+	id: string
+	role: "user" | "assistant"
+	body?: string
+	/** Minutes after the start; left out, the writer sends no time. */
+	at?: number
+}
+
+/** One call to the batch writer, in the order given. */
+async function send(sessionId: string, turns: Sent[]) {
+	await writeEventsBatch({
+		db: model.db,
+		prefix: "test_",
+		events: turns.map((turn) => ({
+			eventId: turn.id,
+			agentId: AGENT,
+			role: turn.role,
+			body: turn.body ?? `turn ${turn.id}`,
+			scope: "agent",
+			sessionId,
+			...(turn.at === undefined
+				? {}
+				: { timestamp: new Date(START + turn.at * 60_000) }),
+		})),
+	})
+	events = model.fake.collection("events").docs
+}
+
+describe("turns sent in one batch at one time", () => {
+	// Ids that sort against the order sent, as random ids do half the time.
+	const talk: Sent[] = [
+		{ id: "d-q1", role: "user" },
+		{ id: "c-a1", role: "assistant" },
+		{ id: "b-q2", role: "user" },
+		{ id: "a-a2", role: "assistant" },
+	]
+	const sent = paths("d-q1", "c-a1", "b-q2", "a-a2")
+
+	it.each([
+		["one shared time", talk.map((turn) => ({ ...turn, at: 0 }))],
+		["no times", talk],
+	])("are shown as sent, each reply under its question: %s", async (_, turns) => {
+		vi.useFakeTimers({ toFake: ["Date"], now: START })
+		await send("s1", turns)
+		vi.useRealTimers()
+
+		hits("b-q2", "d-q1")
+		expect(evidencePaths(await bundle())).toEqual(sent)
+		hits("a-a2")
+		expect(evidencePaths(await bundle())).toEqual(paths("b-q2", "a-a2"))
+		hits("c-a1")
+		expect(evidencePaths(await bundle())).toEqual(paths("d-q1", "c-a1"))
+	})
+
+	it("are listed newest first where the newest are listed", async () => {
+		await send(
+			"s1",
+			talk.map((turn) => ({ ...turn, at: 0 })),
+		)
+
+		const result = await ops().buildContextBundle({ maxRecentEvents: 3 })
+		const recent = result.sections.find((s) => s.kind === "recent-events")
+		const slate = result.sections.find((s) => s.kind === "active-slate")
+
+		expect(recent?.items.map((item) => item.path)).toEqual(
+			paths("a-a2", "b-q2", "c-a1"),
+		)
+		expect(slate?.items.map((item) => item.path)).toEqual(
+			paths("a-a2", "b-q2", "c-a1", "d-q1").slice(0, slate?.items.length),
+		)
+	})
+
+	it("keeps a reply alone when another write shares its time", async () => {
+		await send("s1", [{ id: "u0", role: "user", at: 0 }])
+		await send("s1", [{ id: "u1", role: "user", at: 0 }])
+		await send("s1", [{ id: "a1", role: "assistant", at: 0 }])
+		await send("s2", [
+			{ id: "u2", role: "user", at: 0 },
+			{ id: "a2", role: "assistant", at: 0 },
+		])
+		await send("s2", [{ id: "u3", role: "user", at: 0 }])
+
+		hits("a1")
+		expect(evidencePaths(await bundle())).toEqual(paths("a1"))
+		hits("a2")
+		expect(evidencePaths(await bundle())).toEqual(paths("a2"))
+		hits("u2")
+		expect(evidencePaths(await bundle())).toEqual(paths("u2"))
+	})
+
+	it("pairs a long batch at one time past the turns a lookup reads", async () => {
+		await send(
+			"s1",
+			Array.from({ length: 60 }, (_, n) => ({
+				id: `t${String(99 - n)}`,
+				role: n % 2 ? ("assistant" as const) : ("user" as const),
+				at: 0,
+			})),
+		)
+
+		hits("t60")
+		expect(evidencePaths(await bundle())).toEqual(paths("t61", "t60"))
+		hits("t59")
+		expect(evidencePaths(await bundle())).toEqual(paths("t59", "t58"))
+	})
+
+	it("never puts a reply under a question that may not be its own", async () => {
+		let paired = 0
+		for (let seed = 1; seed <= 300; seed++) {
+			const next = random(seed)
+			const pick = (below: number) => Math.floor(next(below))
+			model = createSearchModelDb()
+			events = []
+			const written = new Map<
+				string,
+				{ write: number; at: number; time: number; role: string }
+			>()
+			for (let write = 0; write < 1 + pick(5); write++) {
+				const turns: Sent[] = Array.from(
+					{ length: 1 + pick(next(1) < 0.2 ? 30 : 5) },
+					(_, at) => ({
+						id: `${Math.floor(next(1e6))}-${write}-${at}`,
+						role: next(1) < 0.5 ? ("user" as const) : ("assistant" as const),
+						at: pick(3),
+					}),
+				)
+				await send("s1", turns)
+				for (const [at, turn] of turns.entries()) {
+					written.set(turn.id, {
+						write,
+						at,
+						time: turn.at ?? 0,
+						role: turn.role,
+					})
+				}
+			}
+			// Order is known from the caller's times, and within one write.
+			const before = (a: string, b: string) => {
+				const x = written.get(a) as { write: number; at: number; time: number }
+				const y = written.get(b) as typeof x
+				return (
+					x.time < y.time ||
+					(x.time === y.time && x.write === y.write && x.at < y.at)
+				)
+			}
+
+			hits(...written.keys())
+			const results = state.hits as Parameters<
+				typeof findRoundPartners
+			>[0]["results"]
+			const { partners } = await findRoundPartners({
+				db: model.db,
+				prefix: "test_",
+				agentId: AGENT,
+				scope: "agent",
+				scopeRef: `agent:${AGENT}`,
+				results,
+			})
+
+			for (const [path, partner] of partners) {
+				const pair = [path, partner.path].map((each) => each.slice(7))
+				const [question, reply] =
+					written.get(pair[0])?.role === "user" ? pair : pair.reverse()
+				const between = [...written].filter(
+					([id, turn]) =>
+						turn.role === "user" &&
+						id !== question &&
+						!before(id, question) &&
+						!before(reply, id),
+				)
+				expect({
+					seed,
+					ordered: before(question, reply),
+					between: between.map(([id]) => id),
+				}).toEqual({ seed, ordered: true, between: [] })
+				paired++
+			}
+		}
+		expect(paired).toBeGreaterThan(300)
 	})
 })
 

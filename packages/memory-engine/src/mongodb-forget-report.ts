@@ -98,18 +98,22 @@ export async function reportForget(params: {
 
 	for (const { kind, doc } of entries) {
 		if (kind !== "message" || doc.role !== "user" || !doc.sessionId) continue
-		const [reply] = await events
-			.find({
-				...partition,
-				sessionId: doc.sessionId,
-				$or: [
-					{ timestamp: { $gt: doc.timestamp } },
-					{ timestamp: doc.timestamp, eventId: { $gt: doc.eventId } },
-				],
-			})
-			.sort({ timestamp: 1, eventId: 1 })
-			.limit(1)
+		const session = { ...partition, sessionId: doc.sessionId }
+		// The plan's documents carry no _id, so the turn is found by its place.
+		const sameTime = await events
+			.find({ ...session, timestamp: doc.timestamp })
+			.sort({ _id: 1 })
 			.toArray()
+		const self = sameTime.findIndex((turn) => turn.eventId === doc.eventId)
+		const reply =
+			sameTime[self + 1] ??
+			(
+				await events
+					.find({ ...session, timestamp: { $gt: doc.timestamp } })
+					.sort({ timestamp: 1, _id: 1 })
+					.limit(1)
+					.toArray()
+			)[0]
 		if (reply?.role === "assistant")
 			relate(
 				{
