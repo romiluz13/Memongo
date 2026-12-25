@@ -98,9 +98,7 @@ import type {
 	StructuredMemoryState,
 } from "./mongodb-structured-memory.js"
 import { searchStructuredMemory } from "./mongodb-structured-memory.js"
-import {
-	resolveExecutorTimeRangeAt,
-} from "./mongodb-search-executor.js"
+import { resolveExecutorTimeRangeAt } from "./mongodb-search-executor.js"
 import { buildUnexpiredClause, mergeQueryClauses } from "./mongodb-temporal.js"
 import type {
 	MemorySearchRequest,
