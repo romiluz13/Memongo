@@ -93,13 +93,13 @@ const client = new MemongoClient({
 
 await client.add({
   content: "The user prefers dark mode and TypeScript.",
-  sessionId: "user-123",
+  userId: "dana",
 });
 
 const results = await client.search({
   query: "What are the user's preferences?",
-  sessionKey: "user-123",
-  maxResults: 5,
+  userId: "dana",
+  limit: 5,
 });
 
 console.log(results);
@@ -110,15 +110,18 @@ console.log(results);
 curl -s http://127.0.0.1:3847/v1/add \
   -H "content-type: application/json" \
   -H "authorization: Bearer local-dev-secret" \
-  -d '{"content":"The user prefers dark mode and TypeScript.","sessionId":"user-123"}'
+  -d '{"content":"The user prefers dark mode and TypeScript.","userId":"dana"}'
 
 curl -s http://127.0.0.1:3847/v1/search \
   -H "content-type: application/json" \
   -H "authorization: Bearer local-dev-secret" \
-  -d '{"query":"What are the user preferences?","sessionKey":"user-123","maxResults":5}'
+  -d '{"query":"What are the user preferences?","userId":"dana","limit":5}'
 ```
 </Tab>
 </Tabs>
+
+A `userId` keeps each user's memory apart. To delete or retract what you added,
+see [forget and retract in the API overview](/api/overview).
 
 ## Optional surfaces
 
@@ -156,6 +159,8 @@ bun run start
 | POST | `/v1/search-kb` | Search knowledge base |
 | POST | `/v1/profile` | Synthesize a profile |
 | POST | `/v1/context-bundle` | Build an answer-ready context bundle |
+| POST | `/v1/retract` | Mark memories as no longer true |
+| POST | `/v1/forget` | Delete memories for good |
 
 ## Next steps
 

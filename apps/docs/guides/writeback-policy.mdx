@@ -59,9 +59,15 @@ Use Memongo as a read-first Company Brain.
 | "What do we know about this?" | `search` or `buildContextBundle` |
 | "Remember this meeting decision." | `writeStructured` or `writeEvent` |
 | "Save this workflow." | `writeProcedure` |
-| "That old value is wrong." | Lifecycle update or memory feedback |
-| "Forget this." | Lifecycle delete or invalidation |
+| "That old value is wrong." | Lifecycle update, `retract`, or memory feedback |
+| "Forget this." | `forget`: preview, then delete with the token |
 | "Why did you use that fact?" | Detailed search or trace tools |
+
+`retract` keeps the history of a memory. `forget` deletes it for good, with
+what was built from it. Show the preview to the user before you send the token.
+An agent can make both calls itself, so the MCP server and the AI SDK tools offer
+`forget` only when you turn it on. See
+[forget and retract in the API overview](/api/overview).
 
 ## Scope discipline
 
