@@ -32,11 +32,9 @@ import {
 	assertBenchmarkRunConfiguration,
 	collectBenchmarkTenantStorage,
 	resolveDatasetSha256,
-	resolveBenchmarkExecutionProfile,
 	percentile50And95,
 } from "./benchmark-parity-envelope.js"
 import type {
-	BenchmarkExecutionProfile,
 	BenchmarkRunContext,
 	BenchmarkRunConfiguration,
 } from "./benchmark-parity-envelope.js"
@@ -367,13 +365,6 @@ export class MongoDBManagerBenchmarkOps {
 			status: "passed" | "failed"
 			evidence: string
 		}
-		/**
-		 * Defaults to "shipped". Pass "diagnostic" to opt into the augmented
-		 * corpus (evidence documents + LLM enrichment) that the shipped pipeline
-		 * never writes — a diagnostic number must never be published as a
-		 * product number.
-		 */
-		executionProfile?: BenchmarkExecutionProfile
 		checkpointPath?: string
 		resume?: boolean
 	}): Promise<RelevanceBenchmarkResult> {
@@ -416,12 +407,7 @@ export class MongoDBManagerBenchmarkOps {
 				"publication quality contracts cannot run paired arms: unset MEMONGO_BENCHMARK_ARMS",
 			)
 		}
-		const executionProfile = resolveBenchmarkExecutionProfile({
-			requested: params?.executionProfile,
-			hasQualityContract: Boolean(qualityThresholds),
-		})
 		const runConfiguration = this.snapshotBenchmarkRunConfiguration({
-			executionProfile,
 			maxResults,
 			minScore,
 			qualityContractId: qualityThresholds?.contractId,
@@ -547,7 +533,6 @@ export class MongoDBManagerBenchmarkOps {
 			datasetVersion,
 			maxResults,
 			minScore,
-			executionProfile,
 			publicationRun: Boolean(qualityThresholds),
 			checkpointPath,
 			resumeCheckpoint,
@@ -620,7 +605,6 @@ export class MongoDBManagerBenchmarkOps {
 		assertBenchmarkRunConfiguration(
 			params.runContext,
 			this.snapshotBenchmarkRunConfiguration({
-				executionProfile: params.runContext.configuration.executionProfile,
 				maxResults: params.runContext.configuration.maxResults,
 				minScore: params.runContext.configuration.minScore,
 				qualityContractId,
@@ -779,7 +763,6 @@ export class MongoDBManagerBenchmarkOps {
 		datasetVersion: string
 		maxResults: number
 		minScore: number
-		executionProfile?: "shipped" | "diagnostic"
 		publicationRun?: boolean
 		checkpointPath?: string
 		resumeCheckpoint?: BenchmarkCheckpoint
@@ -877,7 +860,6 @@ export class MongoDBManagerBenchmarkOps {
 		if (armRuns) {
 			assertArmsRunnable({
 				datasetKind: params.dataset.datasetKind,
-				scenarios,
 			})
 			const setup = resolveJudgedAnswerSetup(process.env)
 			if ("reason" in setup) {
@@ -1282,38 +1264,22 @@ export class MongoDBManagerBenchmarkOps {
 					scenarioManager = createdManager as unknown as MongoDBManagerHost
 					closeScenarioManager = () => createdManager.close()
 					scenarioOps = new MongoDBManagerBenchmarkOps(scenarioManager)
-					const scenarioIngest =
-						params.executionProfile !== "shipped" &&
-						scenarioOps.shouldUseBenchmarkFastIngest()
-							? await scenarioOps.fastIngestBenchmarkConversations({
-									datasetPath: params.datasetPath,
-									datasetName: params.dataset.name,
-									datasetKind: params.dataset.datasetKind,
-									conversations: scenario.conversations,
-									scope: "agent",
-									metadata: {
-										benchmarkDatasetKind:
-											params.dataset.datasetKind ?? "generic",
-										benchmarkScenarioId: scenario.scenarioId,
-									},
-								})
-							: await ingestBenchmarkConversations({
-									datasetPath: params.datasetPath,
-									datasetName: params.dataset.name,
-									datasetKind: params.dataset.datasetKind,
-									conversations: scenario.conversations,
-									scope: "agent",
-									metadata: {
-										benchmarkDatasetKind:
-											params.dataset.datasetKind ?? "generic",
-										benchmarkScenarioId: scenario.scenarioId,
-									},
-									writeTurns: async (turns) =>
-										scenarioManager.writeConversationEventsBatch(
-											turns,
-											params.runContext,
-										),
-								})
+					const scenarioIngest = await ingestBenchmarkConversations({
+						datasetPath: params.datasetPath,
+						datasetName: params.dataset.name,
+						datasetKind: params.dataset.datasetKind,
+						conversations: scenario.conversations,
+						scope: "agent",
+						metadata: {
+							benchmarkDatasetKind: params.dataset.datasetKind ?? "generic",
+							benchmarkScenarioId: scenario.scenarioId,
+						},
+						writeTurns: async (turns) =>
+							scenarioManager.writeConversationEventsBatch(
+								turns,
+								params.runContext,
+							),
+					})
 					ingest.conversationsIngested += scenarioIngest.conversationsIngested
 					ingest.turnsIngested += scenarioIngest.turnsIngested
 					ingest.skippedConversations += scenarioIngest.skippedConversations
@@ -1385,44 +1351,22 @@ export class MongoDBManagerBenchmarkOps {
 								let latencyByLane: Record<string, number> | undefined
 								let roundPartnerRequested = false
 
-								const relevanceScope =
-									evaluation.sourceScope &&
-									scenarioManager.relevance &&
-									evaluation.sourceScope !== "all"
-										? evaluation.sourceScope
-										: undefined
-								roundPartnerRequested =
-									!relevanceScope && isReaderBudgetProtocol(qaProtocol)
-								results = relevanceScope
-									? (
-											await runForegroundRead(
-												`relevance search for ${evaluation.caseId}`,
-												() =>
-													scenarioManager.relevanceExplain({
-														query: evaluation.query,
-														sourceScope: relevanceScope,
-														maxResults: params.maxResults,
-														minScore: params.minScore,
-														deep: false,
-														questionDate: searchableQuestionDate,
-													}),
-											)
-										).results
-									: await runForegroundRead(
-											`search for ${evaluation.caseId}`,
-											() =>
-												scenarioManager.search(evaluation.query, {
-													maxResults: params.maxResults,
-													minScore: params.minScore,
-													questionDate: searchableQuestionDate,
-													onLaneLatency: (lanes) => {
-														latencyByLane = lanes
-													},
-													...(roundPartnerRequested
-														? { includeRoundPartner: true }
-														: {}),
-												}),
-										)
+								roundPartnerRequested = isReaderBudgetProtocol(qaProtocol)
+								results = await runForegroundRead(
+									`search for ${evaluation.caseId}`,
+									() =>
+										scenarioManager.search(evaluation.query, {
+											maxResults: params.maxResults,
+											minScore: params.minScore,
+											questionDate: searchableQuestionDate,
+											onLaneLatency: (lanes) => {
+												latencyByLane = lanes
+											},
+											...(roundPartnerRequested
+												? { includeRoundPartner: true }
+												: {}),
+										}),
+								)
 								passExecutions.push(
 									evaluateRankingCase({
 										caseId: evaluation.caseId,
@@ -2050,7 +1994,6 @@ export class MongoDBManagerBenchmarkOps {
 	// ---- Scenario-lifecycle delegations (P4.3 split) ----
 
 	snapshotBenchmarkRunConfiguration(params: {
-		executionProfile: "shipped" | "diagnostic"
 		maxResults: number
 		minScore: number
 		qualityContractId?: string
@@ -2063,30 +2006,6 @@ export class MongoDBManagerBenchmarkOps {
 		manager: MongoDBManagerHost,
 	): Promise<void> {
 		return this.scenario.settleBenchmarkScenarioManager(manager)
-	}
-
-	shouldUseBenchmarkFastIngest(): boolean {
-		return this.scenario.shouldUseBenchmarkFastIngest()
-	}
-
-	async insertBenchmarkDocumentsInBatches(
-		collection: Collection<Document>,
-		docs: Document[],
-	): Promise<void> {
-		return this.scenario.insertBenchmarkDocumentsInBatches(collection, docs)
-	}
-
-	async fastIngestBenchmarkConversations(params: {
-		datasetPath: string
-		datasetName?: string
-		datasetKind?: MemoryBenchmarkDatasetKind
-		conversations: MemoryBenchmarkConversation[]
-		failedLines?: number
-		rejections?: MemoryConversationImportRejection[]
-		scope?: MemoryScope
-		metadata?: Record<string, unknown>
-	}): Promise<MemoryBenchmarkIngestResult> {
-		return this.scenario.fastIngestBenchmarkConversations(params)
 	}
 
 	async waitForBenchmarkSearchConvergence(params: {

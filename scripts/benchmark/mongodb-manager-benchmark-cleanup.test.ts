@@ -294,7 +294,6 @@ async function harness(params: {
 			datasetVersion: "dataset-v1",
 			maxResults: 50,
 			minScore: 0.01,
-			executionProfile: "shipped",
 			runContext: testOperationRunContext(RUN_ID),
 			checkpointPath,
 			datasetSha256: "a".repeat(64),

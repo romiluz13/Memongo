@@ -83,7 +83,6 @@ export function applyOperationAccountingEffects(
 }
 
 export type OperationRunConfiguration = {
-	executionProfile: "shipped" | "diagnostic"
 	maxResults: number
 	minScore: number
 	settings: Record<string, string | number | boolean | null>
@@ -371,7 +370,6 @@ export function hashOperationRunConfiguration(
 	return createHash("sha256")
 		.update(
 			JSON.stringify({
-				executionProfile: configuration.executionProfile,
 				maxResults: configuration.maxResults,
 				minScore: configuration.minScore,
 				settings: Object.fromEntries(

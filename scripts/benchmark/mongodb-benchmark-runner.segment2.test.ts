@@ -47,7 +47,6 @@ function benchmarkRunContext() {
 	return createBenchmarkRunContext({
 		runId: "run-native",
 		configuration: {
-			executionProfile: "diagnostic",
 			maxResults: 50,
 			minScore: 0.01,
 			settings: { numCandidates: 500, fusionMethod: "rankFusion" },
@@ -137,7 +136,6 @@ describe("mongodb benchmark runner", () => {
 				datasetSha256: "a".repeat(64),
 				retrievalUnit: "turn",
 				configurationHash: "b".repeat(64),
-				executionProfile: "diagnostic",
 				maxResults: 50,
 				minScore: 0.01,
 				settings: {},
@@ -233,7 +231,6 @@ describe("mongodb benchmark runner", () => {
 				datasetSha256: "b".repeat(64),
 				retrievalUnit: "turn",
 				configurationHash: "d".repeat(64),
-				executionProfile: "diagnostic",
 				maxResults: 50,
 				minScore: 0.01,
 				settings: {},
@@ -283,7 +280,6 @@ describe("mongodb benchmark runner", () => {
 				datasetSha256: "c".repeat(64),
 				retrievalUnit: "turn",
 				configurationHash: "d".repeat(64),
-				executionProfile: "diagnostic",
 				maxResults: 50,
 				minScore: 0.01,
 				settings: {},

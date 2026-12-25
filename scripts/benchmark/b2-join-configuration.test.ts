@@ -111,7 +111,6 @@ async function produceRun(
 	const runContext = createOperationRunContext({
 		runId: `run-${label}`,
 		configuration: ops.snapshotBenchmarkRunConfiguration({
-			executionProfile: "shipped",
 			maxResults: 10,
 			minScore: 0.01,
 		}),

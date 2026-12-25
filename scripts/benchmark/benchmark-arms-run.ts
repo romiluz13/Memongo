@@ -120,26 +120,13 @@ export function createArmRuns(
 	}))
 }
 
-/** Refuses, before any work, a run whose searches would not take the arm's mode. */
+/** Refuses, before any work, a dataset without judged answers. */
 export function assertArmsRunnable(params: {
 	datasetKind: string | undefined
-	scenarios: readonly MemoryBenchmarkScenario[]
 }): void {
 	if (params.datasetKind !== "longmemeval") {
 		throw new Error(
 			`paired arms require a LongMemEval dataset: judged answers exist only there, got datasetKind=${params.datasetKind ?? "unknown"}`,
-		)
-	}
-	const scoped = params.scenarios
-		.flatMap((scenario) => scenario.evaluations)
-		.find(
-			(evaluation) =>
-				evaluation.sourceScope !== undefined &&
-				evaluation.sourceScope !== "all",
-		)
-	if (scoped) {
-		throw new Error(
-			`paired arms cannot run scoped relevance searches (case ${scoped.caseId}): they do not take an arm's turn recall mode`,
 		)
 	}
 }

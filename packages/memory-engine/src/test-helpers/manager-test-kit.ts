@@ -24,7 +24,6 @@ export function testOperationRunContext(runId: string) {
 	return createOperationRunContext({
 		runId,
 		configuration: {
-			executionProfile: "diagnostic",
 			maxResults: 50,
 			minScore: 0.01,
 			settings: {},
@@ -33,7 +32,6 @@ export function testOperationRunContext(runId: string) {
 }
 
 export function testBenchmarkRunConfiguration(params: {
-	executionProfile: "shipped" | "diagnostic"
 	maxResults: number
 	minScore: number
 }) {

@@ -165,7 +165,6 @@ export async function runArmsFixture(options: {
 		datasetSha256: "a".repeat(64),
 		maxResults: 10,
 		minScore: 0.01,
-		executionProfile: "shipped",
 		runContext: options.runContext,
 		arms: options.arms,
 		...(options.checkpointPath

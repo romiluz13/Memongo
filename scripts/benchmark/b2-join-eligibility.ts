@@ -108,7 +108,6 @@ function configurationDifferences(
 ): string[] {
 	const flat = (configuration: OperationRunConfiguration) =>
 		new Map<string, unknown>([
-			["executionProfile", configuration.executionProfile],
 			["maxResults", configuration.maxResults],
 			["minScore", configuration.minScore],
 			...Object.entries(configuration.settings).map(

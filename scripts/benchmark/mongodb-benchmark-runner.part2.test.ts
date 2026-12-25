@@ -52,7 +52,6 @@ function _benchmarkRunContext() {
 	return createBenchmarkRunContext({
 		runId: "run-native",
 		configuration: {
-			executionProfile: "diagnostic",
 			maxResults: 50,
 			minScore: 0.01,
 			settings: { numCandidates: 500, fusionMethod: "rankFusion" },

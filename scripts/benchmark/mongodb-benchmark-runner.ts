@@ -1058,7 +1058,6 @@ export async function projectBenchmarkParityFields(params: {
 			datasetSha256,
 			retrievalUnit,
 			configurationHash: params.runContext.configurationHash,
-			executionProfile: params.runContext.configuration.executionProfile,
 			maxResults: params.runContext.configuration.maxResults,
 			minScore: params.runContext.configuration.minScore,
 			settings: { ...params.runContext.configuration.settings },

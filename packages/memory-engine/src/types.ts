@@ -1723,7 +1723,6 @@ export type BenchmarkRunIdentity = {
 	datasetSha256: string
 	retrievalUnit: BenchmarkRetrievalUnit
 	configurationHash: string
-	executionProfile: "shipped" | "diagnostic"
 	maxResults: number
 	minScore: number
 	settings: Record<string, string | number | boolean | null>

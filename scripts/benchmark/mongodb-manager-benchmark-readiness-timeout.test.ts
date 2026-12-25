@@ -233,7 +233,6 @@ function snapshot() {
 	return new MongoDBManagerBenchmarkScenarioOps(
 		host,
 	).snapshotBenchmarkRunConfiguration({
-		executionProfile: "shipped",
 		maxResults: 50,
 		minScore: 0.01,
 	})

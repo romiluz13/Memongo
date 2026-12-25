@@ -460,7 +460,6 @@ describe("relevanceBenchmark", () => {
 				expect.objectContaining({
 					datasetPath: resolvedDatasetPath,
 					maxResults: 50,
-					executionProfile: "shipped",
 					datasetVersion: createHash("sha256")
 						.update('{"name":"placeholder"}')
 						.digest("hex"),

@@ -287,7 +287,6 @@ async function runLoCoMo() {
 			datasetVersion: "locomo-fixture",
 			maxResults: 10,
 			minScore: 0.01,
-			executionProfile: "shipped",
 			runContext: testOperationRunContext("run-locomo"),
 			checkpointPath,
 			datasetSha256: "a".repeat(64),

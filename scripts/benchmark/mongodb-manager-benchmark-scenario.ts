@@ -189,7 +189,6 @@ export class MongoDBManagerBenchmarkScenarioOps {
 	}
 
 	snapshotBenchmarkRunConfiguration(params: {
-		executionProfile: "shipped" | "diagnostic"
 		maxResults: number
 		minScore: number
 		qualityContractId?: string
@@ -291,7 +290,6 @@ export class MongoDBManagerBenchmarkScenarioOps {
 		// an enrichment-fallback run is never mistaken for a dedicated one.
 		settings.answerProviderSource = benchmarkAnswerProviderSource(process.env)
 		return {
-			executionProfile: params.executionProfile,
 			maxResults: params.maxResults,
 			minScore: params.minScore,
 			settings,
@@ -378,190 +376,6 @@ export class MongoDBManagerBenchmarkScenarioOps {
 		throw new Error(
 			`benchmark scenario manager did not fully settle after 8 attempts: agentId=${manager.agentId}`,
 		)
-	}
-
-	shouldUseBenchmarkFastIngest(): boolean {
-		const mode = process.env.MEMONGO_BENCHMARK_FAST_INGEST?.trim().toLowerCase()
-		if (mode === "0" || mode === "false" || mode === "off" || mode === "none") {
-			return false
-		}
-		if (
-			mode === "1" ||
-			mode === "true" ||
-			mode === "on" ||
-			mode === "enabled"
-		) {
-			return true
-		}
-		return !this.host.shouldRunPostWriteDerivedWork()
-	}
-
-	async insertBenchmarkDocumentsInBatches(
-		collection: Collection<Document>,
-		docs: Document[],
-	): Promise<void> {
-		if (docs.length === 0) return
-		const configuredBatchSize = Number(
-			process.env.MEMONGO_BENCHMARK_FAST_INGEST_BATCH_SIZE,
-		)
-		const batchSize =
-			Number.isFinite(configuredBatchSize) && configuredBatchSize > 0
-				? Math.min(1000, Math.floor(configuredBatchSize))
-				: 200
-		for (let offset = 0; offset < docs.length; offset += batchSize) {
-			await collection.insertMany(docs.slice(offset, offset + batchSize), {
-				ordered: false,
-			})
-		}
-	}
-
-	async fastIngestBenchmarkConversations(params: {
-		datasetPath: string
-		datasetName?: string
-		datasetKind?: MemoryBenchmarkDatasetKind
-		conversations: MemoryBenchmarkConversation[]
-		failedLines?: number
-		rejections?: MemoryConversationImportRejection[]
-		scope?: MemoryScope
-		metadata?: Record<string, unknown>
-	}): Promise<MemoryBenchmarkIngestResult> {
-		const conversations = normalizeBenchmarkConversationTimestamps(
-			params.conversations,
-			params.datasetKind,
-		)
-		const startedAt = new Date()
-		const eventDocs: Document[] = []
-		const chunkDocs: Document[] = []
-		const eventIdsBySession = new Map<string, string[]>()
-		let conversationsIngested = 0
-		let turnsIngested = 0
-		let skippedConversations = 0
-		let failedTurns = 0
-
-		for (const [index, conversation] of conversations.entries()) {
-			const turns = conversation.turns
-			if (turns.length === 0) {
-				skippedConversations++
-				continue
-			}
-			const sessionId =
-				conversation.sessionId ??
-				conversation.conversationId ??
-				`conversation-${index + 1}`
-			const scope =
-				conversation.scope ?? params.scope ?? ("agent" as MemoryScope)
-			const scopeRef = resolveScopeRef({
-				scope,
-				agentId: this.host.agentId,
-				sessionId,
-			})
-			const conversationId = conversation.conversationId ?? sessionId
-
-			for (const turn of turns) {
-				try {
-					const eventId = randomUUID()
-					const timestamp =
-						parseBenchmarkTurnTimestamp(turn.timestamp, params.datasetKind) ??
-						new Date()
-					const metadata = buildBenchmarkReplayMetadata({
-						baseMetadata: params.metadata,
-						turnMetadata: turn.metadata,
-						datasetName: params.datasetName,
-						datasetKind: params.datasetKind,
-						conversationId,
-					})
-					const eventDoc = {
-						eventId,
-						agentId: this.host.agentId,
-						sessionId,
-						role: turn.role,
-						body: turn.body,
-						scope,
-						scopeRef,
-						timestamp,
-						projectedAt: startedAt,
-						metadata,
-					}
-					const sessionEventIds = eventIdsBySession.get(sessionId) ?? []
-					sessionEventIds.push(eventId)
-					eventIdsBySession.set(sessionId, sessionEventIds)
-					const text = renderEventChunkText({
-						role: turn.role,
-						body: turn.body,
-					})
-					const path = `events/${eventId}`
-					chunkDocs.push({
-						path,
-						text,
-						hash: createHash("sha256").update(text).digest("hex"),
-						source: "conversation",
-						agentId: this.host.agentId,
-						scope,
-						scopeRef,
-						sessionId,
-						updatedAt: startedAt,
-					})
-					eventDocs.push(eventDoc)
-					turnsIngested++
-				} catch (err) {
-					failedTurns++
-					log.warn("benchmark fast ingest turn failed", {
-						datasetPath: params.datasetPath,
-						datasetName: params.datasetName,
-						sessionId,
-						role: (turn as MemoryBenchmarkTurn).role,
-						error: err instanceof Error ? err.message : String(err),
-					})
-				}
-			}
-			conversationsIngested++
-		}
-
-		await this.insertBenchmarkDocumentsInBatches(
-			eventsCollection(this.host.db, this.host.prefix),
-			eventDocs,
-		)
-		await this.insertBenchmarkDocumentsInBatches(
-			chunksCollection(this.host.db, this.host.prefix),
-			chunkDocs,
-		)
-		if (turnsIngested > 0) {
-			await updateLaneCoverage({
-				db: this.host.db,
-				prefix: this.host.prefix,
-				agentId: this.host.agentId,
-				increments: {
-					"raw-window": turnsIngested,
-					hybrid: chunkDocs.length,
-				},
-			})
-		}
-		await recordProjectionRun({
-			db: this.host.db,
-			prefix: this.host.prefix,
-			run: {
-				agentId: this.host.agentId,
-				projectionType: "chunks",
-				status: "ok",
-				itemsProjected: chunkDocs.length,
-				durationMs: Date.now() - startedAt.getTime(),
-			},
-		}).catch(() => {})
-		this.host.chunkCount += chunkDocs.length
-		this.host.dirty = false
-
-		return {
-			datasetPath: params.datasetPath,
-			datasetName: params.datasetName,
-			conversationsIngested,
-			turnsIngested,
-			skippedConversations,
-			failedLines: params.failedLines ?? 0,
-			failedTurns,
-			...countBenchmarkRejections(params.rejections),
-			startedAt,
-			completedAt: new Date(),
-		}
 	}
 
 	async waitForBenchmarkSearchConvergence(params: {

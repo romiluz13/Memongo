@@ -68,7 +68,6 @@ export function producedRunConfiguration(env: Record<string, string> = {}): {
 		const configuration = new MongoDBManagerBenchmarkScenarioOps(
 			SYNTHETIC_BENCHMARK_HOST as never,
 		).snapshotBenchmarkRunConfiguration({
-			executionProfile: "shipped",
 			maxResults: 10,
 			minScore: 0.01,
 		})

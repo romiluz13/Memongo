@@ -186,7 +186,6 @@ describe("benchmark artifacts and errors under synthetic credentials", () => {
 		const runContext = createOperationRunContext({
 			runId: `run-${label}`,
 			configuration: ops.snapshotBenchmarkRunConfiguration({
-				executionProfile: "shipped",
 				maxResults: 10,
 				minScore: 0.01,
 			}),
@@ -285,7 +284,6 @@ describe("benchmark artifacts and errors under synthetic credentials", () => {
 				datasetSha256: "d".repeat(64),
 				retrievalUnit: "session",
 				configurationHash: runContext.configurationHash,
-				executionProfile: runContext.configuration.executionProfile,
 				maxResults: runContext.configuration.maxResults,
 				minScore: runContext.configuration.minScore,
 				settings: { ...runContext.configuration.settings },

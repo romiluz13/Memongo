@@ -96,40 +96,12 @@ export async function collectBenchmarkTenantStorage(params: {
 	}
 }
 
-export type BenchmarkExecutionProfile = "shipped" | "diagnostic"
-
 /**
  * Engine-wide retrieval unit. Memongo retrieves over the `events` collection
  * (turn-level documents), so the unit is `turn`. Exported as a constant so
  * we never hardcode the literal in two places.
  */
 export const BENCHMARK_RETRIEVAL_UNIT: BenchmarkRetrievalUnit = "turn"
-
-/**
- * Decides which execution profile a benchmark run uses.
- *
- * A `diagnostic` run writes session/userfact/preference evidence documents and
- * runs LLM enrichment that the shipped pipeline never performs — and the
- * shipped scorer then boosts exactly those documents
- * (mongodb-search-executor.ts lane multipliers). A number produced that way is
- * not a number about the shipped product.
- *
- * So `shipped` is the default and `diagnostic` costs an explicit, recorded
- * opt-in. This used to be inverted: the profile was derived solely from whether
- * a publication contract was supplied, so every run that simply forgot the flag
- * silently measured the augmented corpus.
- */
-export function resolveBenchmarkExecutionProfile(params: {
-	requested?: BenchmarkExecutionProfile
-	hasQualityContract?: boolean
-}): BenchmarkExecutionProfile {
-	if (params.requested === "diagnostic" && params.hasQualityContract) {
-		throw new Error(
-			"a publication quality contract cannot run in the diagnostic execution profile",
-		)
-	}
-	return params.requested ?? "shipped"
-}
 
 // ---------------------------------------------------------------------------
 // Dataset SHA-256 resolution

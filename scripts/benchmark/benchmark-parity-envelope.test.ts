@@ -21,7 +21,6 @@ import {
 	instrumentBenchmarkProvider,
 	percentile50And95,
 	resolveBenchmarkEmbeddingConfig,
-	resolveBenchmarkExecutionProfile,
 	resolveBenchmarkRerankerConfig,
 	resolveDatasetSha256,
 } from "./benchmark-parity-envelope.js"
@@ -359,7 +358,6 @@ describe("percentile50And95", () => {
 describe("createBenchmarkRunContext", () => {
 	it("hashes an immutable configuration snapshot and rejects drift", () => {
 		const configuration = {
-			executionProfile: "shipped" as const,
 			maxResults: 50,
 			minScore: 0.01,
 			settings: {
@@ -393,7 +391,6 @@ describe("createBenchmarkRunContext", () => {
 
 	it("keeps overlapping run accounting isolated and reports unobservable embeddings as unknown", () => {
 		const configuration = {
-			executionProfile: "diagnostic" as const,
 			maxResults: 10,
 			minScore: 0.01,
 			settings: {},
@@ -504,7 +501,6 @@ describe("createBenchmarkRunContext", () => {
 		const context = createBenchmarkRunContext({
 			runId: "variant-run",
 			configuration: {
-				executionProfile: "diagnostic",
 				maxResults: 10,
 				minScore: 0.01,
 				settings: {},
@@ -540,7 +536,6 @@ describe("instrumentBenchmarkProvider", () => {
 		const context = createBenchmarkRunContext({
 			runId: "derived-run",
 			configuration: {
-				executionProfile: "shipped",
 				maxResults: 50,
 				minScore: 0.01,
 				settings: {},
@@ -575,44 +570,5 @@ describe("instrumentBenchmarkProvider", () => {
 			callsMissingUsage: 1,
 			usageComplete: false,
 		})
-	})
-})
-
-describe("benchmark execution profile default", () => {
-	// A diagnostic run writes session/userfact/preference evidence documents and
-	// runs LLM enrichment that the shipped pipeline never performs, then the
-	// shipped scorer boosts exactly those documents. A number produced that way
-	// is not a number about the shipped product. So the honest profile has to be
-	// what you get by DEFAULT — diagnostic must cost you an explicit, recorded
-	// opt-in, never a forgotten flag.
-	it("defaults to the shipped profile", () => {
-		expect(resolveBenchmarkExecutionProfile({})).toBe("shipped")
-	})
-
-	it("honors an explicit diagnostic opt-in", () => {
-		expect(resolveBenchmarkExecutionProfile({ requested: "diagnostic" })).toBe(
-			"diagnostic",
-		)
-	})
-
-	it("refuses a publication contract on a diagnostic run", () => {
-		expect(() =>
-			resolveBenchmarkExecutionProfile({
-				requested: "diagnostic",
-				hasQualityContract: true,
-			}),
-		).toThrow(/publication quality contract/i)
-	})
-
-	it("keeps a publication contract on the shipped profile", () => {
-		expect(resolveBenchmarkExecutionProfile({ hasQualityContract: true })).toBe(
-			"shipped",
-		)
-		expect(
-			resolveBenchmarkExecutionProfile({
-				requested: "shipped",
-				hasQualityContract: true,
-			}),
-		).toBe("shipped")
 	})
 })

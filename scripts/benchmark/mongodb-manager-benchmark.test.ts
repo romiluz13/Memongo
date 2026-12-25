@@ -545,7 +545,6 @@ describe("scenario benchmark ingestion", () => {
 				datasetVersion: "dataset-version",
 				maxResults: 5,
 				minScore: 0,
-				executionProfile: "shipped",
 				runContext,
 			}),
 		).rejects.toThrow("stop after ingestion")
@@ -625,7 +624,6 @@ describe("scenario benchmark ingestion", () => {
 				datasetVersion: "dataset-version",
 				maxResults: 50,
 				minScore: 0.01,
-				executionProfile: "shipped",
 				publicationRun: true,
 				runContext: { accounting: {} } as never,
 			}),
@@ -699,7 +697,6 @@ describe("scenario benchmark ingestion", () => {
 				datasetVersion: "dataset-version",
 				maxResults: 50,
 				minScore: 0.01,
-				executionProfile: "shipped",
 				publicationRun: true,
 				runContext: { accounting: {} } as never,
 			}),

@@ -50,7 +50,6 @@ function setup() {
 async function project() {
 	const { ops } = setup()
 	const configuration = ops.snapshotBenchmarkRunConfiguration({
-		executionProfile: "shipped",
 		maxResults: 50,
 		minScore: 0.01,
 	})

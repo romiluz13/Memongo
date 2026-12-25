@@ -41,7 +41,6 @@ function produce(overrides: MongoOverrides = {}) {
 		const configuration = new MongoDBManagerBenchmarkScenarioOps(
 			host as never,
 		).snapshotBenchmarkRunConfiguration({
-			executionProfile: "shipped",
 			maxResults: 10,
 			minScore: 0.01,
 		})
