@@ -56,7 +56,7 @@ raw-window lane.
 
 An exact inferred-fact replay ignores only its run IDs and leaves the stored fact unchanged: no revision, reinforcement, re-embedding accounting, cache invalidation or mutation audit. This no-op reflects the writer's read snapshot; a concurrent invalidation may already have committed when it returns. Changed rationale, source order, other compared fields or explicit lifecycle intents retain the existing write path. Invalidated or expired rows are not skipped, and a stale expected revision still fails.
 
-Before writing quarantine entries, graph entities, projection diagnostics, inferred facts, deduplication merges, pruning updates or event acknowledgements, consolidation checks and renews its current run lease in the same MongoDB transaction as the write. An expired or replaced lease aborts the run with `ConsolidationLeaseLostError` before that write. Effects committed while the lease was valid remain durable.
+Before writing quarantine entries, inferred facts, deduplication merges, pruning updates or event acknowledgements, consolidation checks and renews its current run lease in the same MongoDB transaction as the write. An expired or replaced lease aborts the run with `ConsolidationLeaseLostError` before that write. Effects committed while the lease was valid remain durable.
 
 The check advances the expiry to the later of server time plus the configured lease duration or the previous expiry plus one millisecond. This makes the lease check a modifying write, including when two checks occur within the same millisecond or the previous expiry is ahead of server time.
 

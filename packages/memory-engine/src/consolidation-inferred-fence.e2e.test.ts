@@ -24,19 +24,6 @@ const inferred = "Cycling between home and office occurs within London."
 vi.mock("./mongodb-novelty.js", () => ({
 	scanNovelty: vi.fn(async () => ({ events: [], scannedCount: 0 })),
 }))
-vi.mock("./mongodb-graph.js", async (importOriginal) => ({
-	...(await importOriginal<typeof import("./mongodb-graph.js")>()),
-	extractAndUpsertEntities: vi.fn(async () => ({
-		entities: [],
-		relationsCreated: 0,
-		diagnostics: {
-			durationMs: 0,
-			extractionMethod: "regex",
-			entitiesExtracted: 0,
-			relationsCreated: 0,
-		},
-	})),
-}))
 vi.mock("./mongodb-llm-enrichment.js", async (importOriginal) => ({
 	...(await importOriginal<typeof import("./mongodb-llm-enrichment.js")>()),
 	isExtractionLlmDisabled: () => false,
@@ -342,7 +329,7 @@ describe("inferred consolidation writes on the owned real database", () => {
 				?.dreamerProcessedAt,
 		).toBeInstanceOf(Date)
 		// Gate serial: +1 over the candidate writes for that probe spend.
-		expect(gate).toMatchObject({ epoch: 0, state: "open", serial: 6 })
+		expect(gate).toMatchObject({ epoch: 0, state: "open", serial: 4 })
 	})
 	it("rolls back a failed inline side effect and leaves the event for retry", async () => {
 		const agentId = `agent-${randomUUID()}`
@@ -407,7 +394,7 @@ describe("inferred consolidation writes on the owned real database", () => {
 				actual.events.find((event) => event.eventId === eventId),
 			).not.toHaveProperty("dreamerProcessedAt")
 			// No event acknowledgement (one write fewer), plus the probe spend.
-			expect(gate).toMatchObject({ epoch: 0, state: "open", serial: 4 })
+			expect(gate).toMatchObject({ epoch: 0, state: "open", serial: 2 })
 		} finally {
 			spy.mockRestore()
 		}

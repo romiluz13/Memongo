@@ -246,7 +246,7 @@ export const adminTools: readonly McpToolDefinition[] = [
 	{
 		name: "memongo_consolidate",
 		description:
-			"Run consolidation over new events: injection screening, entities, inference from stored facts, deduplication and pruning",
+			"Run consolidation over new events: injection screening, inference from stored facts, deduplication and pruning",
 		inputSchema: {
 			type: "object",
 			properties: {

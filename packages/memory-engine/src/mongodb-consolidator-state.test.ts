@@ -8,8 +8,6 @@
 //   - resolveEnrichmentProvider → a deterministic in-test LLM (no network);
 //     contradiction detection, merge adjudication, and deduction/induction
 //     all route through it.
-//   - extractAndUpsertEntities (Phase 2.5 side effect; graph subsystem has
-//     its own suites).
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { consolidateMemory } from "./mongodb-consolidator.js"
 import { runWithIndexHealth } from "./mongodb-index-health.js"
@@ -64,14 +62,6 @@ vi.mock("./mongodb-llm-enrichment.js", async (importOriginal) => {
 				return { content: JSON.stringify({ facts: [] }) }
 			},
 		}),
-	}
-})
-
-vi.mock("./mongodb-graph.js", async (importOriginal) => {
-	const actual = await importOriginal<Record<string, unknown>>()
-	return {
-		...actual,
-		extractAndUpsertEntities: vi.fn(async () => ({ entities: [] })),
 	}
 })
 

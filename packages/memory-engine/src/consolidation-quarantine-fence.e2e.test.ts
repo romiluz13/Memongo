@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto"
 import { writeFileSync } from "node:fs"
 import { Collection, type Document, MongoClient } from "mongodb"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
-import { extractAndUpsertEntities } from "./mongodb-graph.js"
 import { consolidateMemory } from "./mongodb-consolidator.js"
 import { deleteAllForAgent } from "./mongodb-erasure.js"
 import { ensureCollections } from "./mongodb-schema.js"
@@ -13,19 +12,6 @@ import {
 
 vi.mock("./mongodb-novelty.js", () => ({
 	scanNovelty: vi.fn(async () => ({ events: [], scannedCount: 0 })),
-}))
-vi.mock("./mongodb-graph.js", async (importOriginal) => ({
-	...(await importOriginal<typeof import("./mongodb-graph.js")>()),
-	extractAndUpsertEntities: vi.fn(async () => ({
-		entities: [],
-		relationsCreated: 0,
-		diagnostics: {
-			durationMs: 0,
-			extractionMethod: "regex",
-			entitiesExtracted: 0,
-			relationsCreated: 0,
-		},
-	})),
 }))
 vi.mock("./mongodb-llm-enrichment.js", async (importOriginal) => ({
 	...(await importOriginal<typeof import("./mongodb-llm-enrichment.js")>()),
@@ -190,7 +176,6 @@ describe("direct consolidation quarantine fence on the owned real database", () 
 					dreamerProcessedAt: { $exists: true },
 				}),
 			).toBe(0)
-			expect(extractAndUpsertEntities).not.toHaveBeenCalled()
 			spy.mockRestore()
 			await seed(ownedAgent)
 			await consolidateMemory({ db, prefix, agentId: ownedAgent, options })
@@ -201,7 +186,7 @@ describe("direct consolidation quarantine fence on the owned real database", () 
 			).toBe(1)
 			expect(
 				(await readErasureGate({ db, prefix, agentId: ownedAgent }))?.serial,
-			).toBe((afterErase?.serial ?? 0) + 5)
+			).toBe((afterErase?.serial ?? 0) + 3)
 		} finally {
 			release()
 			await stale

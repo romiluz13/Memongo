@@ -3,6 +3,7 @@
 // Runs consolidateMemory against the stateful Mongo fake.
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { consolidateMemory } from "./mongodb-consolidator.js"
+import { extractAndUpsertEntities } from "./mongodb-graph.js"
 import type { EnrichmentProvider } from "./mongodb-llm-enrichment.js"
 import { quietModel } from "./test-helpers/quiet-model.js"
 import { createStatefulMongoFake } from "./test-helpers/stateful-mongo-fake.js"
@@ -94,6 +95,21 @@ describe("consolidation with a model", () => {
 			eventsProcessed: 2,
 		})
 		expect(await fake.collection("structured_mem").find({}).toArray()).toEqual(
+			[],
+		)
+	})
+})
+
+describe("consolidation and the graph", () => {
+	it("leaves entities to the extraction job and acknowledges a screened event", async () => {
+		const fake = createStatefulMongoFake({ prefix: PREFIX })
+		await seedEvents(fake, "user", ["Talked to @mongodb about Atlas"])
+
+		const result = await run(fake)
+
+		expect(result.eventsProcessed).toBe(1)
+		expect(extractAndUpsertEntities).not.toHaveBeenCalled()
+		expect(await fake.collection("projection_runs").find({}).toArray()).toEqual(
 			[],
 		)
 	})

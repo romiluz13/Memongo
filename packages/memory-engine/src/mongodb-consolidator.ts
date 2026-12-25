@@ -5,7 +5,7 @@
  *   Phase 1 — Orient: $facet parallel stats (unprocessed count, roles, top scopes)
  *   Phase 2 — Screen: injection-shaped events go to quarantine review. No
  *             fact is taken from a message: the extraction job behind each
- *             saved message does that.
+ *             saved message does that, and writes its entities and relations.
  *   Phase 3 — Deduction: stub for future LLM agent
  *   Phase 4 — Induction: stub for future LLM agent
  *   Phase 5 — Prune + Profile: near-duplicate merge via $vectorSearch (> 0.92)
@@ -29,7 +29,7 @@ import {
 	isMemoryScopeValue,
 	type MemoryScope,
 } from "@memongo/lib"
-import { bestEffort, recordBestEffortFailure } from "./best-effort.js"
+import { bestEffort } from "./best-effort.js"
 import { isDuplicateKeyError } from "./internal.js"
 import {
 	consumeSearchWorkOrThrow,
@@ -46,7 +46,6 @@ import { assertCollectionIndexesHealthy } from "./mongodb-index-health.js"
 import {
 	buildEventLifecycleClause,
 	buildUnexpiredClause,
-	buildCurrentValidityClause,
 } from "./mongodb-temporal.js"
 import { DURABLE_JOB_WRITE_CONCERN } from "./mongodb-memory-jobs.js"
 import { scanNovelty } from "./mongodb-novelty.js"
@@ -66,12 +65,6 @@ import {
 	isMalformedGateError,
 	withFencedWrite,
 } from "./mongodb-write-fence.js"
-import {
-	extractAndUpsertEntities,
-	type EntityExtractionDiagnostics,
-} from "./mongodb-graph.js"
-import { recordProjectionRun } from "./mongodb-ops.js"
-import { emitTelemetry } from "./mongodb-telemetry.js"
 import {
 	isExtractionLlmDisabled,
 	resolveEnrichmentProvider,
@@ -100,11 +93,11 @@ import {
 	structuredEntryFromDoc,
 	structuredEntryInjectionText,
 } from "./mongodb-structured-memory.js"
-import {
-	type ConsolidationCandidate,
-	type ConsolidationOptions,
-	type ConsolidationResult,
-	type DreamerOrientStats,
+import type {
+	ConsolidationCandidate,
+	ConsolidationOptions,
+	ConsolidationResult,
+	DreamerOrientStats,
 } from "./types.js"
 
 const log = createSubsystemLogger("memory:mongodb:consolidator")
@@ -936,168 +929,10 @@ async function runConsolidation(
 					log.warn(
 						`quarantined candidate event=${candidate.eventId}: injection patterns=${injectionVerdict.matchedPatterns.join(",")}`,
 					)
-					continue
 				}
 			} catch (err) {
 				failCandidate(candidate.eventId, err)
 			}
-		}
-
-		// ===================================================================
-		// Phase 2.5 — Entity extraction for all processed events
-		// The graph projection is a required durable effect of consolidation: a
-		// failed extraction fails its event through the same
-		// failedEventIds/firstCandidateError path as candidate failures, so the
-		// event stays unacknowledged, the run records failed, and the caller/job
-		// retries. Successful peers remain acknowledged; a failed event rolls back.
-		// ===================================================================
-
-		const recordGraphDiagnostics = async (
-			status: "ok" | "failed",
-			diagnostics: {
-				durationMs: number
-				extractionMethod: string
-				entitiesExtracted: number
-				relationsCreated: number
-			},
-		) => {
-			try {
-				await withConsolidationWrite(async (session) => {
-					await recordProjectionRun({
-						db,
-						prefix,
-						session,
-						run: {
-							agentId,
-							projectionType: "entities",
-							status,
-							itemsProjected: diagnostics.entitiesExtracted,
-							durationMs: diagnostics.durationMs,
-						},
-					})
-					await recordProjectionRun({
-						db,
-						prefix,
-						session,
-						run: {
-							agentId,
-							projectionType: "relations",
-							status,
-							itemsProjected: diagnostics.relationsCreated,
-							durationMs: diagnostics.durationMs,
-						},
-					})
-					if (status === "failed" || diagnostics.entitiesExtracted > 0) {
-						await emitTelemetry(
-							db,
-							prefix,
-							{
-								meta: { agentId, operation: "entity-extraction" },
-								durationMs: diagnostics.durationMs,
-								ok: status === "ok",
-								extractionMethod: diagnostics.extractionMethod,
-								entitiesExtracted: diagnostics.entitiesExtracted,
-							},
-							{ session },
-						)
-					}
-				})
-			} catch (err) {
-				if (
-					isErasureGateConflictError(err) ||
-					isMalformedGateError(err) ||
-					err instanceof ConsolidationLeaseLostError
-				)
-					throw err
-				// Diagnostics rows and telemetry describe the extraction; they do not
-				// decide it. Declared best-effort: logged and counted.
-				recordBestEffortFailure("consolidator-entity-diagnostics", err)
-			}
-		}
-		try {
-			let extractionFailures = 0
-			for (const event of events) {
-				const extractionStartMs = Date.now()
-				let diagnostics: EntityExtractionDiagnostics
-				try {
-					const extracted = await withConsolidationWrite((session) =>
-						extractAndUpsertEntities({
-							db,
-							prefix,
-							agentId,
-							eventContent: typeof event.body === "string" ? event.body : "",
-							scope:
-								(options?.scope as
-									| "session"
-									| "user"
-									| "agent"
-									| "workspace"
-									| "tenant"
-									| "global") ??
-								(typeof event.scope === "string"
-									? (event.scope as
-											| "session"
-											| "user"
-											| "agent"
-											| "workspace"
-											| "tenant"
-											| "global")
-									: "agent"),
-							scopeRef:
-								options?.scopeRef ??
-								(typeof event.scopeRef === "string"
-									? event.scopeRef
-									: undefined),
-							sourceEventId: event.eventId as string,
-							role:
-								typeof event.role === "string"
-									? (event.role as "user" | "assistant" | "system" | "tool")
-									: undefined,
-							session,
-							recordRun: false,
-						}),
-					)
-					diagnostics = extracted.diagnostics as EntityExtractionDiagnostics
-				} catch (err) {
-					if (
-						isErasureGateConflictError(err) ||
-						isMalformedGateError(err) ||
-						err instanceof ConsolidationLeaseLostError
-					)
-						throw err
-					await recordGraphDiagnostics("failed", {
-						durationMs: Date.now() - extractionStartMs,
-						extractionMethod: "regex",
-						entitiesExtracted: 0,
-						relationsCreated: 0,
-					})
-					extractionFailures++
-					failedEventIds.add(event.eventId as string)
-					firstCandidateError ??= err
-					continue
-				}
-				await recordGraphDiagnostics("ok", diagnostics)
-			}
-			if (extractionFailures > 0) {
-				log.warn(
-					`entity extraction failed for ${extractionFailures} of ${events.length} events in dreamer run=${runId}; failed events stay unacknowledged`,
-				)
-			}
-			log.info(
-				`entity extraction completed for ${events.length - extractionFailures} of ${events.length} events in dreamer run=${runId}`,
-			)
-		} catch (err) {
-			if (
-				isErasureGateConflictError(err) ||
-				isMalformedGateError(err) ||
-				err instanceof ConsolidationLeaseLostError
-			)
-				throw err
-			for (const event of events) failedEventIds.add(event.eventId as string)
-			firstCandidateError ??= err
-			log.warn(
-				`entity extraction phase failed; events left unacknowledged: ${err instanceof Error ? err.message : String(err)}`,
-			)
 		}
 
 		// ===================================================================
@@ -1223,7 +1058,7 @@ async function runConsolidation(
 					throw err
 				// Deduction and induction failed (provider, parse or store). The
 				// run records failed and every event stays unacknowledged, the same
-				// path as an entity-extraction phase failure, so the caller retries.
+				// path as a candidate failure, so the caller retries.
 				for (const event of events) failedEventIds.add(event.eventId as string)
 				firstCandidateError ??= err
 				log.error(

@@ -18,19 +18,6 @@ vi.mock("./mongodb-llm-enrichment.js", async (importOriginal) => ({
 	resolveEnrichmentProvider: () => null,
 }))
 
-vi.mock("./mongodb-graph.js", async (importOriginal) => ({
-	...(await importOriginal<Record<string, unknown>>()),
-	extractAndUpsertEntities: vi.fn(async () => ({
-		entities: [],
-		diagnostics: {
-			durationMs: 1,
-			extractionMethod: "regex",
-			entitiesExtracted: 0,
-			relationsCreated: 0,
-		},
-	})),
-}))
-
 const novelty = vi.hoisted(() => ({ failure: undefined as Error | undefined }))
 vi.mock("./mongodb-novelty.js", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("./mongodb-novelty.js")>()

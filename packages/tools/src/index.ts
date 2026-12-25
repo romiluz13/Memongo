@@ -549,7 +549,7 @@ function memoryTools(client: MemongoClient): MemongoToolSet {
 		}),
 		memongo_consolidate: tool({
 			description:
-				"Run consolidation over new events: injection screening, entities, inference from stored facts, deduplication and pruning.",
+				"Run consolidation over new events: injection screening, inference from stored facts, deduplication and pruning.",
 			inputSchema: z.object({
 				agentId: z.string().optional(),
 				maxEvents: z.number().optional(),

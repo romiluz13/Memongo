@@ -9,19 +9,6 @@ import { captureAdmissionToken } from "./mongodb-write-fence.js"
 vi.mock("./mongodb-novelty.js", () => ({
 	scanNovelty: vi.fn(async () => ({ events: [], scannedCount: 0 })),
 }))
-vi.mock("./mongodb-graph.js", async (importOriginal) => ({
-	...(await importOriginal<typeof import("./mongodb-graph.js")>()),
-	extractAndUpsertEntities: vi.fn(async () => ({
-		entities: [],
-		relationsCreated: 0,
-		diagnostics: {
-			durationMs: 0,
-			extractionMethod: "regex",
-			entitiesExtracted: 0,
-			relationsCreated: 0,
-		},
-	})),
-}))
 vi.mock("./mongodb-llm-enrichment.js", async (importOriginal) => ({
 	...(await importOriginal<typeof import("./mongodb-llm-enrichment.js")>()),
 	isExtractionLlmDisabled: () => true,

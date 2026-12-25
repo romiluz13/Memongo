@@ -91,13 +91,6 @@ vi.mock("./mongodb-structured-memory.js", async (importOriginal) => ({
 	})),
 }))
 
-vi.mock("./mongodb-graph.js", () => ({
-	extractAndUpsertEntities: vi.fn(async () => ({
-		entities: [],
-		relationsCreated: 0,
-	})),
-}))
-
 const { resolveEnrichmentProviderMock } = vi.hoisted(() => ({
 	resolveEnrichmentProviderMock: vi.fn<() => unknown>(),
 }))
@@ -728,95 +721,5 @@ describe("consolidateMemory", () => {
 
 		expect(result.eventsProcessed).toBe(1)
 		expect(result.durationMs).toBeGreaterThanOrEqual(0)
-	})
-
-	it("leaves a graph-failed event unacknowledged, acknowledges its peer, fails the run, and rejects", async () => {
-		// B1: a required graph write failure must not become a successful
-		// durable-learning completion. The failed event must stay off the
-		// dreamerProcessedAt ack list, the successful peer must still be
-		// acknowledged, the run record must flip to failed, and the caller
-		// must see the rejection so the job retry path engages.
-		const { consolidateMemory } = await import("./mongodb-consolidator.js")
-		const { extractAndUpsertEntities } = await import("./mongodb-graph.js")
-		const graphMock = extractAndUpsertEntities as ReturnType<typeof vi.fn>
-		graphMock.mockImplementation(async (args: { sourceEventId?: string }) => {
-			if (args?.sourceEventId === "e-graph-fails") {
-				throw new Error("bulkWrite entity upserts failed")
-			}
-			return { entities: [], relationsCreated: 0 }
-		})
-		try {
-			const consolidationRunsCol = mockCollection({
-				findOne: vi.fn(async () => null),
-			})
-			const eventsUpdateMany = vi.fn(
-				async (_filter: Document) => ({ modifiedCount: 1 }) as UpdateResult,
-			)
-			const eventsCol = mockCollection({
-				find: vi.fn(() => ({
-					sort: vi.fn(() => ({
-						limit: vi.fn(() => ({
-							toArray: vi.fn(async () => [
-								{
-									eventId: "e-graph-ok",
-									agentId: "agent-1",
-									body: "ordinary event body",
-									timestamp: new Date(),
-									role: "user",
-								},
-								{
-									eventId: "e-graph-fails",
-									agentId: "agent-1",
-									body: "another ordinary body",
-									timestamp: new Date(),
-									role: "user",
-								},
-							]),
-						})),
-					})),
-				})),
-				updateMany: eventsUpdateMany,
-			})
-			const db = mockDb({
-				test_consolidation_runs: consolidationRunsCol,
-				test_events: eventsCol,
-			})
-
-			await expect(
-				consolidateMemory({
-					db,
-					prefix: "test_",
-					agentId: "agent-1",
-					options: { minIntervalMs: 0 },
-				}),
-			).rejects.toThrow("bulkWrite entity upserts failed")
-
-			// Ack carries only the successful peer.
-			expect(eventsUpdateMany).toHaveBeenCalledTimes(1)
-			expect(eventsUpdateMany.mock.calls[0][0]).toEqual({
-				agentId: "agent-1",
-				eventId: { $in: ["e-graph-ok"] },
-			})
-
-			// Run record flips to failed with the graph error surfaced.
-			const runsUpdateOne = consolidationRunsCol.updateOne as ReturnType<
-				typeof vi.fn
-			>
-			const finishCall = runsUpdateOne.mock.calls.find(
-				(call) =>
-					(call[1] as Document)?.$set &&
-					"status" in ((call[1] as Document).$set as Document),
-			)
-			expect(finishCall).toBeDefined()
-			const finishSet = (finishCall?.[1] as Document).$set as Document
-			expect(finishSet.status).toBe("failed")
-			expect(finishSet.error).toBe("bulkWrite entity upserts failed")
-			expect(finishSet.eventsProcessed).toBe(1)
-		} finally {
-			graphMock.mockImplementation(async () => ({
-				entities: [],
-				relationsCreated: 0,
-			}))
-		}
 	})
 })

@@ -88,13 +88,6 @@ vi.mock("./mongodb-structured-memory.js", () => ({
 	})),
 }))
 
-vi.mock("./mongodb-graph.js", () => ({
-	extractAndUpsertEntities: vi.fn(async () => ({
-		entities: [],
-		relationsCreated: 0,
-	})),
-}))
-
 const { resolveEnrichmentProviderMock } = vi.hoisted(() => ({
 	resolveEnrichmentProviderMock: vi.fn<() => unknown>(),
 }))
