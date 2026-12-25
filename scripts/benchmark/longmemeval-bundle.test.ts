@@ -239,6 +239,7 @@ describe("LongMemEval bundle mode", () => {
 		expect(engine.bundleCalls[0]).toEqual({
 			agentId: "agent-q1",
 			query: "What about q1?",
+			kbAgentRefAllowed: true,
 		})
 		const user = readerRequests()[0]!.body.messages[1].content as string
 		const context = user.slice(
@@ -261,6 +262,7 @@ describe("LongMemEval bundle mode", () => {
 		expect(engine.bundleCalls[0]).toEqual({
 			agentId: "agent-q1",
 			query: "What about q1?",
+			kbAgentRefAllowed: true,
 			tokenBudget: 3000,
 		})
 	})

@@ -370,6 +370,8 @@ export async function runBundleBenchmark(params: {
 				const bundle = await memongoBridgeBuildContextBundle({
 					agentId,
 					query: evaluation.query,
+					// What the HTTP API passes for the admin key.
+					kbAgentRefAllowed: true,
 					...(params.tokenBudget === undefined
 						? {}
 						: { tokenBudget: params.tokenBudget }),
