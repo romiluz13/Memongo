@@ -60,8 +60,13 @@ function scopedKey(policy: {
 	)
 }
 
+type BridgeMock = {
+	mock: { calls: Array<[Record<string, unknown>]> }
+}
+
 async function decision(
-	[path, mock]: (typeof ROUTES)[number],
+	path: string,
+	mock: BridgeMock,
 	body: Record<string, unknown>,
 	token?: string,
 ) {
@@ -77,18 +82,19 @@ async function decision(
 	return mock.mock.calls.at(-1)?.[0].kbAgentRefAllowed
 }
 
-describe.each(
-	ROUTES,
-)("who may read the agent's documents on %s", (...route) => {
+describe.each(ROUTES)("who may read the agent's documents on %s", (...[
+	path,
+	mock,
+]) => {
 	it("lets the admin key", async () => {
-		expect(await decision(route, DANA, "fixture-admin")).toBe(true)
+		expect(await decision(path, mock, DANA, "fixture-admin")).toBe(true)
 	})
 
 	it("lets the explicitly unauthenticated development server", async () => {
 		vi.stubEnv("MEMONGO_API_KEY", "")
 		vi.stubEnv("MEMONGO_ALLOW_INSECURE_NO_AUTH", "true")
 
-		expect(await decision(route, DANA)).toBe(true)
+		expect(await decision(path, mock, DANA)).toBe(true)
 	})
 
 	it("refuses a key limited to user:dana, whatever the body claims", async () => {
@@ -96,7 +102,8 @@ describe.each(
 
 		expect(
 			await decision(
-				route,
+				path,
+				mock,
 				{ ...DANA, kbAgentRefAllowed: true },
 				"fixture-scoped",
 			),
@@ -109,25 +116,25 @@ describe.each(
 			scopeRefs: ["user:dana", "agent:owner"],
 		})
 
-		expect(await decision(route, DANA, "fixture-scoped")).toBe(true)
+		expect(await decision(path, mock, DANA, "fixture-scoped")).toBe(true)
 	})
 
 	it("refuses a key that lists only another agent's ref", async () => {
 		scopedKey({ scopeRefs: ["user:dana", "agent:other"] })
 
-		expect(await decision(route, DANA, "fixture-scoped")).toBe(false)
+		expect(await decision(path, mock, DANA, "fixture-scoped")).toBe(false)
 	})
 
 	it("refuses a key that may not use agent scope", async () => {
 		scopedKey({ scopes: ["user"], scopeRefs: ["user:dana", "agent:owner"] })
 
-		expect(await decision(route, DANA, "fixture-scoped")).toBe(false)
+		expect(await decision(path, mock, DANA, "fixture-scoped")).toBe(false)
 	})
 
 	it("refuses a ref-limited key on a request that names no agent", async () => {
 		scopedKey({ scopeRefs: ["user:dana", "agent:main"] })
 		const { agentId: _agentId, ...anonymous } = DANA
 
-		expect(await decision(route, anonymous, "fixture-scoped")).toBe(false)
+		expect(await decision(path, mock, anonymous, "fixture-scoped")).toBe(false)
 	})
 })

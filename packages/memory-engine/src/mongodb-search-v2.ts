@@ -24,7 +24,7 @@ import {
 	textOnlyScore,
 	UNKNOWN_VECTOR_SCORE,
 } from "./mongodb-hybrid.js"
-import { searchKB, sharedKBScopeRef } from "./mongodb-kb-search.js"
+import { searchKB } from "./mongodb-kb-search.js"
 import {
 	assertLaneIndexesHealthy,
 	laneHasNoManifestIndex,
@@ -64,7 +64,7 @@ import {
 	structuredMemCollection,
 	sessionChunksCollection,
 } from "./mongodb-schema.js"
-import { resolveScopeIdentity } from "./mongodb-scope.js"
+import { sharedKBScopeRef, resolveScopeIdentity } from "./mongodb-scope.js"
 import { mongoSearch, vectorSearch } from "./mongodb-search.js"
 import {
 	findCompletedSearchRetrieval,

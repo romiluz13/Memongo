@@ -15,7 +15,7 @@ import { resolveDefaultScope } from "./backend-config.js"
 import type { ResolvedMongoDBConfig } from "./backend-config.js"
 import type { OperationRunContext } from "./mongodb-operation-accounting.js"
 import { assertLaneIndexesHealthy } from "./mongodb-index-health.js"
-import { searchKB, sharedKBScopeRef } from "./mongodb-kb-search.js"
+import { searchKB } from "./mongodb-kb-search.js"
 import {
 	openSearchBudget,
 	resolveSearchBudgetLimits,
@@ -31,7 +31,7 @@ import { resolveEnrichmentMode } from "./mongodb-llm-enrichment.js"
 import { recordEmbeddingSpend } from "./mongodb-cost-ledger.js"
 import type { RetrievalPath } from "./mongodb-retrieval-planner.js"
 import { kbCollection, kbChunksCollection } from "./mongodb-schema.js"
-import { resolveScopeIdentity } from "./mongodb-scope.js"
+import { sharedKBScopeRef, resolveScopeIdentity } from "./mongodb-scope.js"
 import {
 	buildUnexpiredClause,
 	dateByValidFrom,

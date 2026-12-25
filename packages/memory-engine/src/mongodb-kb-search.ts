@@ -3,11 +3,9 @@ import type {
 	MemoryMongoDBEmbeddingMode,
 	MemoryMongoDBFusionMethod,
 	MemoryMongoDBQueryEmbeddingModel,
-	MemoryScope,
 } from "@memongo/lib"
 import { similarityWithTextBonusExpression } from "./mongodb-hybrid.js"
 import { summarizeExplain } from "./mongodb-relevance.js"
-import { resolveScopeRef } from "./mongodb-scope.js"
 import { buildUnexpiredClause, mergeQueryClauses } from "./mongodb-temporal.js"
 import {
 	buildVectorSearchStage,
@@ -88,18 +86,6 @@ function normalizeKBFilter(raw?: {
 	}
 }
 
-/** The agent ref a `user` or `session` search may also read, if authorized. */
-export function sharedKBScopeRef(params: {
-	allowed: boolean | undefined
-	scope: MemoryScope | undefined
-	agentId: string
-}): string | undefined {
-	return params.allowed === true &&
-		(params.scope === "user" || params.scope === "session")
-		? resolveScopeRef({ scope: "agent", agentId: params.agentId })
-		: undefined
-}
-
 async function resolveKBChunkFilter(params: {
 	scopeRef: string
 	sharedScopeRef?: string
@@ -167,7 +153,7 @@ export async function searchKB(
 		maxResults: number
 		minScore: number
 		scopeRef: string
-		/** A second ref the caller was authorized to read (see sharedKBScopeRef). */
+		/** A second ref the caller was authorized to read (see sharedKBScopeRef in mongodb-scope.ts). */
 		sharedScopeRef?: string
 		filter?: { tags?: string[]; category?: string; source?: string }
 		/** Resolves `filter` to document ids; required whenever `filter` is set. */
