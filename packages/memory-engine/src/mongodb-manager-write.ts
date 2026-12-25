@@ -1261,14 +1261,14 @@ export class MongoDBManagerWriteOps {
 							},
 						})
 					} catch (replayErr) {
-						throw searchBarrier ? annotateUncertainCommit(replayErr) : replayErr
+						throw annotateUncertainCommit(replayErr)
 					}
 					if (replay) {
 						await healReplayChunk()
 						return replay
 					}
 				}
-				throw searchBarrier ? annotateUncertainCommit(err) : err
+				throw annotateUncertainCommit(err)
 			}
 			await this.afterEventsWritten({
 				events: [written],

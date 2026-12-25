@@ -6,6 +6,8 @@ import type { ClientSession } from "mongodb"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { recordEmbeddingSpend } from "./mongodb-cost-ledger.js"
 import { MongoDBMemoryManager } from "./mongodb-manager.js"
+import type { MongoDBManagerHost } from "./mongodb-manager-host.js"
+import { MongoDBManagerSyncOps } from "./mongodb-manager-sync.js"
 import type { OperationRunContext } from "./mongodb-operation-accounting.js"
 import { beginErasure } from "./mongodb-write-fence.js"
 import {
@@ -309,5 +311,183 @@ describe("writeConversationEventsBatch", () => {
 		await rejected
 		expect(stored(fake)).toEqual([])
 		expect(contexts.size).toBe(0)
+	})
+})
+
+/** A commit whose outcome the driver could not learn, after it applied. */
+const unknownCommit = () =>
+	Object.assign(new Error("commit outcome unknown"), {
+		hasErrorLabel: (label: string) =>
+			label === "UnknownTransactionCommitResult",
+	})
+
+describe("a single write whose commit outcome is unknown", () => {
+	it.each([
+		["without a key", MESSAGE],
+		["with a key", { ...MESSAGE, idempotencyKey: "key-1" }],
+	])("says so %s", async (_label, input) => {
+		const { manager, transaction, run } = setup()
+		transaction.mockImplementationOnce(async (body, options) => {
+			await run(body, options)
+			throw unknownCommit()
+		})
+
+		await expect(manager.writeConversationEvent(input)).rejects.toMatchObject({
+			message: "commit outcome unknown",
+			commitState: "unknown",
+		})
+	})
+})
+
+describe("a batch body the driver runs again", () => {
+	const BATCH = [MESSAGE, { ...MESSAGE, body: "and hotfixes on Fridays" }]
+
+	it.each([
+		false,
+		true,
+	])("counts once, or stores nothing after an erasure: erased=%s", async (erased) => {
+		const { fake, manager, transaction, run, wake, contexts, chunkCount } =
+			setup()
+		transaction.mockImplementationOnce(async (body, options) => {
+			await run(async (session) => {
+				await body(session)
+				throw new Error("transient abort")
+			}, options).catch(() => {})
+			if (erased) {
+				await beginErasure({ db: fake.db, prefix: PREFIX, agentId: "agent-1" })
+			}
+			return run(body, options)
+		})
+
+		const write = manager.writeConversationEventsBatch(BATCH, RUN_CONTEXT)
+
+		if (erased) {
+			await expect(write).rejects.toMatchObject({
+				name: "ErasureGateConflictError",
+			})
+			expect(stored(fake)).toEqual([])
+			expect(contexts.size).toBe(0)
+			expect(chunkCount()).toBe(0)
+			expect(wake).not.toHaveBeenCalled()
+			return
+		}
+		await expect(write).resolves.toMatchObject([{ ok: true }, { ok: true }])
+		expect(fake.all("events")).toHaveLength(2)
+		expect(fake.all("projection_runs")).toHaveLength(1)
+		expect(fake.all("ingest_runs")).toHaveLength(1)
+		expect(fake.all("lane_coverage")).toMatchObject([
+			{ lanes: { "raw-window": { count: 2 } } },
+		])
+		expect(contexts.size).toBe(2)
+		expect(chunkCount()).toBe(2)
+		expect(wake).toHaveBeenCalledTimes(1)
+	})
+})
+
+/** A stored message as 3.0.2 could leave it: a job, but no chunk. */
+async function withoutChunk() {
+	const state = setup()
+	const input = { ...MESSAGE, idempotencyKey: "key-1" }
+	const { eventId } = await state.manager.writeConversationEvent(input)
+	state.fake.collection("chunks").docs.splice(0)
+	state.fake.collection("projection_runs").docs.splice(0)
+	const [event] = state.fake.collection("events").docs
+	delete event.projectedAt
+	const host = {
+		db: state.fake.db,
+		prefix: PREFIX,
+		agentId: "agent-1",
+		chunkCount: 0,
+	} as unknown as MongoDBManagerHost
+	return {
+		...state,
+		input,
+		eventId,
+		event,
+		host,
+		repair: new MongoDBManagerSyncOps(host),
+	}
+}
+
+describe("a message without its chunk", () => {
+	it("is replayed by its key and left to the repair", async () => {
+		const { fake, manager, input, eventId } = await withoutChunk()
+
+		const replay = await manager.writeConversationEvent(input)
+
+		expect(replay).toEqual({ eventId, chunkCreated: false })
+		expect(fake.all("events")).toHaveLength(1)
+		expect(fake.all("chunks")).toEqual([])
+	})
+
+	it("is healed by the repair when its job is live and no marker is left", async () => {
+		const { fake, host, repair, eventId } = await withoutChunk()
+		const jobs = fake.all("memory_jobs")
+
+		await expect(repair.repairEventProjections()).resolves.toEqual({
+			eventsProcessed: 1,
+			chunksCreated: 1,
+		})
+
+		expect(fake.all("chunks")).toMatchObject([{ path: `events/${eventId}` }])
+		expect(fake.all("events")[0].projectedAt).toBeInstanceOf(Date)
+		expect(fake.all("memory_jobs")).toEqual(jobs)
+		expect(host.chunkCount).toBe(1)
+	})
+
+	it("is repaired when another worker releases its job first", async () => {
+		const { fake, repair, event } = await withoutChunk()
+		event.extractionJobPendingAt = new Date()
+		const jobs = fake.collection("memory_jobs")
+		jobs.docs[0].stagedAt = new Date()
+		const update = jobs.updateOne.bind(jobs)
+		let released = 0
+		jobs.updateOne = ((...args: Parameters<typeof update>) => {
+			released++
+			delete jobs.docs[0].stagedAt
+			return update(...args)
+		}) as typeof jobs.updateOne
+
+		await expect(repair.repairExtractionOutbox()).resolves.toMatchObject({
+			eventsProcessed: 1,
+			jobsReleased: 0,
+			eventsFailed: 0,
+		})
+
+		expect(released).toBe(1)
+		expect(event.extractionJobPendingAt).toBeUndefined()
+		expect(fake.all("chunks")).toHaveLength(1)
+	})
+
+	it.each([
+		"succeeds",
+		"fails",
+	])("gets no run row when an erasure starts after its repair %s", async (outcome) => {
+		const { fake, repair, transaction, run } = await withoutChunk()
+		if (outcome === "fails") {
+			fake.injectFailure({
+				collection: "chunks",
+				method: "bulkWrite",
+				error: new Error("injected failure"),
+			})
+		}
+		let erasures = 0
+		transaction
+			.mockImplementationOnce((body, options) => run(body, options))
+			.mockImplementationOnce(async (body, options) => {
+				erasures++
+				await beginErasure({ db: fake.db, prefix: PREFIX, agentId: "agent-1" })
+				return run(body, options)
+			})
+
+		const repaired = repair.repairEventProjections()
+
+		if (outcome === "fails") {
+			await expect(repaired).rejects.toThrow("injected failure")
+		} else {
+			await expect(repaired).resolves.toMatchObject({ chunksCreated: 1 })
+		}
+		expect(erasures).toBe(1)
+		expect(fake.all("projection_runs")).toEqual([])
 	})
 })
