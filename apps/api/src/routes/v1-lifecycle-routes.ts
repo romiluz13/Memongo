@@ -2,11 +2,14 @@ import type { Hono } from "hono"
 import {
 	memongoBridgeApplyMemoryFeedback,
 	memongoBridgeDeleteLifecycleItem,
+	memongoBridgeForget,
 	memongoBridgeGetLifecycleHistory,
 	memongoBridgeGetLifecycleItem,
 	memongoBridgeUpdateLifecycleItem,
 	memongoBridgeReportProcedureOutcome,
+	memongoBridgeRetract,
 } from "@memongo/memory-bridge"
+import type { Context } from "hono"
 import { internalError, jsonError } from "../lib/errors.js"
 
 import {
@@ -19,8 +22,58 @@ import {
 	readLifecycleHandle,
 	readStructuredLifecyclePatch,
 	readProcedureLifecyclePatch,
+	isErasureGateConflictError,
+	readAgentId,
+	readScope,
+	readScopeInputError,
+	readScopeRef,
 	type V1RouterEnv,
 } from "./v1-helpers.js"
+
+const MAX_MEMORY_IDS = 100
+
+/** The ids and owner a forget or retract call names, or why it is refused. */
+async function readMemoryIdsRequest(c: Context, ids: unknown) {
+	if (
+		!Array.isArray(ids) ||
+		ids.length === 0 ||
+		ids.length > MAX_MEMORY_IDS ||
+		!ids.every((id): id is string => typeof id === "string" && !!id.trim())
+	) {
+		return { error: `ids must hold between 1 and ${MAX_MEMORY_IDS} ids` }
+	}
+	const scopeError = await readScopeInputError(c)
+	if (scopeError) {
+		return { error: scopeError }
+	}
+	const scope = await readScope(c)
+	const scopeRef = await readScopeRef(c)
+	// These refs cannot be derived here, and a guessed one would match nothing.
+	if ((scope === "session" || scope === "workspace") && !scopeRef) {
+		return { error: `${scope} scope requires scopeRef` }
+	}
+	return { request: { agentId: await readAgentId(c), scope, scopeRef, ids } }
+}
+
+function memoryIdsError(c: Context, err: unknown, fallbackCode: string) {
+	const name = err instanceof Error ? err.name : undefined
+	const message = err instanceof Error ? err.message : String(err)
+	if (name === "ForgetStaleError") {
+		return jsonError(c, 409, "FORGET_PREVIEW_STALE", message)
+	}
+	if (name === "UnsupportedMemoryIdError") {
+		return jsonError(c, 400, "VALIDATION_ERROR", message)
+	}
+	if (isErasureGateConflictError(err)) {
+		return jsonError(
+			c,
+			409,
+			"ERASURE_GATE_CONFLICT",
+			"write conflicts with active erasure",
+		)
+	}
+	return internalError(c, err, fallbackCode)
+}
 
 export function registerLifecycleRoutes(v1: Hono<V1RouterEnv>): void {
 	v1.post("/lifecycle/get", async (c) => {
@@ -174,6 +227,41 @@ export function registerLifecycleRoutes(v1: Hono<V1RouterEnv>): void {
 				)
 			}
 			return internalError(c, err, "LIFECYCLE_DELETE_FAILED")
+		}
+	})
+
+	v1.post("/forget", async (c) => {
+		const body = (await readJsonBody(c)) as Record<string, unknown>
+		const { request, error } = await readMemoryIdsRequest(c, body.ids)
+		if (!request) {
+			return jsonError(c, 400, "VALIDATION_ERROR", error)
+		}
+		const { token } = body
+		if (token !== undefined && (typeof token !== "string" || !token)) {
+			return jsonError(
+				c,
+				400,
+				"VALIDATION_ERROR",
+				"token must be the token of a preview",
+			)
+		}
+		try {
+			return c.json(await memongoBridgeForget({ ...request, token }))
+		} catch (err) {
+			return memoryIdsError(c, err, "FORGET_FAILED")
+		}
+	})
+
+	v1.post("/retract", async (c) => {
+		const body = (await readJsonBody(c)) as Record<string, unknown>
+		const { request, error } = await readMemoryIdsRequest(c, body.ids)
+		if (!request) {
+			return jsonError(c, 400, "VALIDATION_ERROR", error)
+		}
+		try {
+			return c.json(await memongoBridgeRetract(request))
+		} catch (err) {
+			return memoryIdsError(c, err, "RETRACT_FAILED")
 		}
 	})
 

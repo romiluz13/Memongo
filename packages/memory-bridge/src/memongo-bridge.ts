@@ -641,6 +641,45 @@ export async function memongoBridgeRecallConversation(params: {
 	})
 }
 
+/** The scope a write that names none is stored under. */
+function scopeOfUnnamedWrite(scope?: MemoryScope): MemoryScope {
+	return (
+		scope ??
+		((process.env.MEMONGO_DEFAULT_SCOPE?.trim() || "agent") as MemoryScope)
+	)
+}
+
+export async function memongoBridgeForget(params: {
+	agentId?: string
+	scope?: MemoryScope
+	scopeRef?: string
+	ids: string[]
+	/** The preview's token. Without it nothing is deleted. */
+	token?: string
+}) {
+	const m = await memongoBridgeGetManager(params.agentId)
+	return m.forget({
+		scope: scopeOfUnnamedWrite(params.scope),
+		scopeRef: params.scopeRef,
+		ids: params.ids,
+		token: params.token,
+	})
+}
+
+export async function memongoBridgeRetract(params: {
+	agentId?: string
+	scope?: MemoryScope
+	scopeRef?: string
+	ids: string[]
+}) {
+	const m = await memongoBridgeGetManager(params.agentId)
+	return m.retract({
+		scope: scopeOfUnnamedWrite(params.scope),
+		scopeRef: params.scopeRef,
+		ids: params.ids,
+	})
+}
+
 export async function memongoBridgeGetLifecycleItem(params: {
 	handle: MemoryStableHandle
 }): Promise<MemoryLifecycleItem | null> {
