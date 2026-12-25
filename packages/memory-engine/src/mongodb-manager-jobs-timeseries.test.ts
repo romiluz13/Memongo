@@ -4,6 +4,7 @@
 import type { Document } from "mongodb"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { MongoDBMemoryManager } from "./mongodb-manager.js"
+import { MongoDBManagerSyncOps } from "./mongodb-manager-sync.js"
 import {
 	buildMockManager,
 	captureManagerPrototype,
@@ -100,6 +101,37 @@ describe("extraction with a time-series telemetry collection", () => {
 				.map((run) => run.projectionType)
 				.filter((type) => type === "entities" || type === "relations"),
 		).toHaveLength(2 * count)
+	})
+
+	it("records the runs of a repaired 3.0.2 message", async () => {
+		const { fake, refused } = setup()
+		await fake.collection("events").insertOne({
+			eventId: "m1",
+			agentId: "agent-1",
+			scope: "agent",
+			scopeRef: "agent:agent-1",
+			role: "user",
+			body: "remember: @dana holds locker 7 in #atlas",
+			timestamp: new Date("2026-01-01T09:00:00Z"),
+			extractionJobPendingAt: new Date("2026-01-01T09:00:00Z"),
+		})
+
+		await new MongoDBManagerSyncOps({
+			db: fake.db,
+			prefix: PREFIX,
+			agentId: "agent-1",
+		} as never).repairExtractionOutbox()
+
+		expect(refused).not.toHaveBeenCalled()
+		expect(
+			fake
+				.all("projection_runs")
+				.map((run) => [run.projectionType, run.status]),
+		).toEqual([
+			["chunks", "ok"],
+			["entities", "ok"],
+			["relations", "ok"],
+		])
 	})
 
 	it("declares a job dead on its third failure", async () => {

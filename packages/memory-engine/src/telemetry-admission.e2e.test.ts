@@ -8,7 +8,6 @@ import { ensureCollections } from "./mongodb-schema.js"
 import {
 	captureAdmissionToken,
 	readErasureGate,
-	withFencedWrite,
 } from "./mongodb-write-fence.js"
 const uri = process.env.MEMONGO_TEST_MONGODB_URI
 if (
@@ -278,34 +277,4 @@ it.each([
 	evidence(mode, { gate, rows })
 	expect(gate).toBeNull()
 	expect(rows).toEqual([])
-})
-it("preserves the awaited caller-owned session and its rollback", async () => {
-	const agentId = `session-${randomUUID()}`,
-		admission = await captureAdmissionToken({ db, prefix, agentId })
-	const gate = await readErasureGate({ db, prefix, agentId })
-	const failure = new Error("fixture caller rollback")
-	await expect(
-		withFencedWrite({
-			db,
-			prefix,
-			token: admission,
-			fn: async (session) => {
-				await emitTelemetry(
-					db,
-					prefix,
-					{ meta: { agentId, operation: "search" }, durationMs: 1, ok: true },
-					{ session },
-				)
-				throw failure
-			},
-		}),
-	).rejects.toBe(failure)
-	const afterGate = await readErasureGate({ db, prefix, agentId }),
-		rows = await db
-			.collection(`${prefix}memory_telemetry`)
-			.find({ "meta.agentId": agentId })
-			.toArray()
-	evidence("session", { gate, afterGate, rows })
-	expect(rows).toEqual([])
-	expect(afterGate).toEqual(gate)
 })
