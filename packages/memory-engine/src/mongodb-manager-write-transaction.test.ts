@@ -42,8 +42,9 @@ function setup() {
 		wakeMemoryJobWorker: wake,
 		schedulePostWriteDerivations: vi.fn(async () => {}),
 		scheduleQueryCacheInvalidation: vi.fn(),
-	}) as MongoDBMemoryManager & { chunkCount: number }
-	return { fake, manager, transaction, run, wake, contexts }
+	}) as MongoDBMemoryManager
+	const chunkCount = () => Reflect.get(manager, "chunkCount") as number
+	return { fake, manager, transaction, run, wake, contexts, chunkCount }
 }
 
 const MESSAGE = {
@@ -114,7 +115,7 @@ describe("a write that fails leaves nothing behind", () => {
 		{ collection: "lane_coverage", method: "updateOne" },
 		{ collection: "ingest_runs", method: "insertOne" },
 	])("when the $collection write fails", async ({ collection, method }) => {
-		const { fake, manager, wake, contexts } = setup()
+		const { fake, manager, wake, contexts, chunkCount } = setup()
 		fake.injectFailure({
 			collection,
 			method,
@@ -129,7 +130,7 @@ describe("a write that fails leaves nothing behind", () => {
 		expect(wake).not.toHaveBeenCalled()
 		expect(recordEmbeddingSpend).not.toHaveBeenCalled()
 		expect(contexts.size).toBe(0)
-		expect(manager.chunkCount).toBe(0)
+		expect(chunkCount()).toBe(0)
 	})
 })
 
@@ -157,7 +158,7 @@ describe("a retry after a failed write", () => {
 
 describe("what follows the commit", () => {
 	it("happens once when the driver runs the transaction body again", async () => {
-		const { fake, manager, transaction, run, wake } = setup()
+		const { fake, manager, transaction, run, wake, chunkCount } = setup()
 		transaction.mockImplementationOnce(async (body, options) => {
 			await run(async (session) => {
 				await body(session)
@@ -168,7 +169,7 @@ describe("what follows the commit", () => {
 
 		await manager.writeConversationEvent(MESSAGE)
 
-		expect(manager.chunkCount).toBe(1)
+		expect(chunkCount()).toBe(1)
 		expect(wake).toHaveBeenCalledTimes(1)
 		expect(recordEmbeddingSpend).toHaveBeenCalledTimes(1)
 		expect(fake.all("events")).toHaveLength(1)
@@ -237,7 +238,7 @@ describe("writeConversationEventsBatch", () => {
 	const BATCH = [MESSAGE, { ...MESSAGE, body: "and hotfixes on Fridays" }]
 
 	it("commits every event, chunk and job in one transaction", async () => {
-		const { fake, manager, transaction, contexts } = setup()
+		const { fake, manager, transaction, contexts, chunkCount } = setup()
 
 		const receipts = await manager.writeConversationEventsBatch(
 			BATCH,
@@ -262,7 +263,7 @@ describe("writeConversationEventsBatch", () => {
 			{ status: "ok", itemsProjected: 2 },
 		])
 		expect(contexts.size).toBe(2)
-		expect(manager.chunkCount).toBe(2)
+		expect(chunkCount()).toBe(2)
 	})
 
 	it("stores nothing but the failed ingest run when a chunk write fails", async () => {
