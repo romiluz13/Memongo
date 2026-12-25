@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import type { OperationRunContext } from "./mongodb-operation-accounting.js"
 import { isDuplicateKeyError } from "./internal.js"
 import { settledFailureMeta } from "./query-diagnostics.js"
-import { recordEmbeddingSpend } from "./mongodb-cost-ledger.js"
+import { recordEmbeddingSpendInSession } from "./mongodb-cost-ledger.js"
 import { extractStructuredCandidatesFromEvent } from "./mongodb-derived-memory.js"
 import {
 	buildCanonicalEventDocument,
@@ -838,8 +838,8 @@ export class MongoDBManagerWriteOps {
 	}
 
 	/**
-	 * The chunks projection run and the lane counts of newly inserted events,
-	 * in the transaction that inserts them.
+	 * The chunks projection run, lane counts and indexing cost of newly
+	 * inserted events, in the transaction that inserts them.
 	 */
 	private async recordWrittenEvents(params: {
 		session: ClientSession
@@ -895,6 +895,18 @@ export class MongoDBManagerWriteOps {
 				...(structured > 0 ? { structured } : {}),
 			},
 		})
+		// C-017: each new chunk is embedded server-side (autoEmbed) in
+		// automated mode, one indexing unit each; replays create none.
+		if (this.host.config.mongodb?.embeddingMode === "automated") {
+			await recordEmbeddingSpendInSession({
+				db,
+				prefix,
+				agentId,
+				kind: "indexing",
+				units: chunksCreated,
+				session,
+			})
+		}
 	}
 
 	/**
@@ -912,23 +924,6 @@ export class MongoDBManagerWriteOps {
 		const { events, chunksCreated, admission, generation } = params
 		if (events.length === 0) return
 		this.host.chunkCount += chunksCreated
-		// C-017: each new chunk is embedded server-side (autoEmbed) in
-		// automated mode, one indexing unit each; replays create none.
-		if (
-			chunksCreated > 0 &&
-			this.host.config.mongodb?.embeddingMode === "automated"
-		) {
-			void recordEmbeddingSpend(
-				this.host.db,
-				this.host.prefix,
-				this.host.agentId,
-				"indexing",
-				chunksCreated,
-				{ admission },
-			).catch(() => {
-				log.warn("indexing cost ledger recording failed")
-			})
-		}
 		if (params.jobsEnabled) {
 			// W8: the wake reuses the write's admission token, so the drain does
 			// not capture a second one against the same erasure gate.

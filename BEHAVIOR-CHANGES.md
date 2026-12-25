@@ -872,7 +872,7 @@ Two new operations, in the bridge, over HTTP (`POST /v1/forget`, `POST /v1/retra
 `writeConversationEvent` commits the message, its search chunk, its extraction job and its run rows together. The batch write does the same for its events.
 
 - **A write that fails leaves nothing behind.** Before, a failed chunk write left the message stored without its chunk, answered `chunkCreated: false`, and the repair pass added the chunk later. Now the write fails and nothing is stored. Retry it; with an idempotency key the retry stores it once.
-- **A failed run row or lane count fails the write too.** Before, the message stayed and the row was lost.
+- **A failed run row, lane count or indexing cost row fails the write too.** Before, the message stayed and the row was lost.
 - **A batch with a failing chunk, job or run row** reports every event of that attempt as `WRITE_ERROR` and stores none of them. The ingest run is still recorded after the commit, and its failure does not fail the batch.
 - **A new extraction job is claimable as soon as it is committed.** New writes set no `stagedAt` on the job and no `extractionJobPendingAt` on the event. The repair pass still releases what an older version staged.
 - **`projection_runs`.** A write records an `ok` chunks run only. `failed` chunks runs come from the repair pass.
