@@ -92,7 +92,6 @@ const EXPECTED_COLLECTION_SUFFIXES = [
 	"episodes",
 	"ingest_runs",
 	"projection_runs",
-	"query_cache",
 	"memory_telemetry",
 	"memory_mutations",
 	"lane_coverage",
@@ -104,7 +103,6 @@ const EXPECTED_COLLECTION_SUFFIXES = [
 	"memory_jobs",
 	"memory_quarantine",
 	"recall_traces",
-	"session_chunks",
 	// WS-10 (C-017): per-tenant per-day spend ledger.
 	"memory_cost_ledger",
 ] as const
@@ -121,9 +119,9 @@ const EXPECTED_COLLECTION_SUFFIXES = [
 // serving the raw-layer read-reconcile): 102 + 1 = 103.
 // The query-cache removal dropped two of the three query_cache standard
 // indexes (uq_query_cache_hash_agent_scope_scoperef and
-// idx_query_cache_agent_hitcount); idx_query_cache_ttl stays so legacy rows
-// age out: 103 − 2 = 101.
-const EXPECTED_STANDARD_INDEX_COUNT = 95
+// idx_query_cache_agent_hitcount): 103 − 2 = 101.
+// session_chunks (4) and the query_cache TTL index (1) are no longer created.
+const EXPECTED_STANDARD_INDEX_COUNT = 90
 
 let client: MongoClient
 let db: Db

@@ -16,7 +16,6 @@ import {
 	EnrichmentParseError,
 	EnrichmentResponseError,
 	ENRICHMENT_SYSTEM_PROMPT,
-	type EnrichmentMode,
 	type EnrichmentProvider,
 	type EnrichmentResult,
 } from "./mongodb-llm-enrichment.js"

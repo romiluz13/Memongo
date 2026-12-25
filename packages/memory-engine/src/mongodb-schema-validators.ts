@@ -42,7 +42,6 @@ import {
 import {
 	INGEST_RUNS_SCHEMA,
 	PROJECTION_RUNS_SCHEMA,
-	QUERY_CACHE_SCHEMA,
 	MEMORY_MUTATIONS_SCHEMA,
 	RECALL_TRACES_SCHEMA,
 	MEMORY_JOBS_SCHEMA,
@@ -67,7 +66,6 @@ const VALIDATED_COLLECTIONS: Record<string, Document> = {
 	episodes: EPISODES_SCHEMA,
 	ingest_runs: INGEST_RUNS_SCHEMA,
 	projection_runs: PROJECTION_RUNS_SCHEMA,
-	query_cache: QUERY_CACHE_SCHEMA,
 	memory_mutations: MEMORY_MUTATIONS_SCHEMA,
 	recall_traces: RECALL_TRACES_SCHEMA,
 	memory_jobs: MEMORY_JOBS_SCHEMA,
@@ -117,7 +115,6 @@ export async function ensureCollections(db: Db, prefix: string): Promise<void> {
 		"episodes",
 		"ingest_runs",
 		"projection_runs",
-		"query_cache",
 		"memory_mutations",
 		"lane_coverage",
 		"consolidation_runs",

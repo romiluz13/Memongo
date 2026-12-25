@@ -14,7 +14,6 @@ import {
 	episodesCollection,
 	ingestRunsCollection,
 	projectionRunsCollection,
-	queryCacheCollection,
 	telemetryCollection,
 	accessEventsCollection,
 	mutationsCollection,
@@ -135,15 +134,6 @@ export async function ensureOperationalStandardIndexes(
 	await procedureRevisions.createIndex(
 		{ procedureId: 1, agentId: 1, scope: 1, scopeRef: 1, revision: -1 },
 		{ name: "idx_procedure_revisions_identity_revision" },
-	)
-	applied++
-
-	// Legacy result-cache rows are never served, but retain the TTL index so
-	// rows from older deployments age out without a migration.
-	const queryCache = queryCacheCollection(db, prefix)
-	await queryCache.createIndex(
-		{ expiresAt: 1 },
-		{ name: "idx_query_cache_ttl", expireAfterSeconds: 0 },
 	)
 	applied++
 

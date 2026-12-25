@@ -648,102 +648,6 @@ describe("memoryEvidenceCollection", () => {
 	})
 })
 
-describe("query_cache schema", () => {
-	it("QUERY_CACHE_SCHEMA validates all required fields via ensureCollections", async () => {
-		const db = mockDb([])
-		await ensureCollections(db, "test_")
-		const createCalls = (db.createCollection as ReturnType<typeof vi.fn>).mock
-			.calls
-		const cacheCall = createCalls.find(
-			(c: unknown[]) => c[0] === "test_query_cache",
-		)
-		expect(cacheCall).toBeDefined()
-		const schema = cacheCall?.[1]?.validator.$jsonSchema
-		expect(schema).toBeDefined()
-		expect(schema.required).toEqual(
-			expect.arrayContaining([
-				"queryHash",
-				"queryNorm",
-				"agentId",
-				"scope",
-				"scopeRef",
-				"results",
-				"pathUsed",
-				"sourceScope",
-				"createdAt",
-				"expiresAt",
-				"hitCount",
-				"lastHitAt",
-			]),
-		)
-	})
-
-	it("query_cache scope field uses SCOPE_ENUM", async () => {
-		const db = mockDb([])
-		await ensureCollections(db, "test_")
-		const createCalls = (db.createCollection as ReturnType<typeof vi.fn>).mock
-			.calls
-		const cacheCall = createCalls.find(
-			(c: unknown[]) => c[0] === "test_query_cache",
-		)
-		expect(cacheCall).toBeDefined()
-		const schema = cacheCall?.[1]?.validator.$jsonSchema
-		expect(schema.properties.scope.enum).toEqual([
-			"session",
-			"user",
-			"agent",
-			"workspace",
-			"tenant",
-			"global",
-		])
-	})
-
-	it("query_cache hitCount has minimum 0", async () => {
-		const db = mockDb([])
-		await ensureCollections(db, "test_")
-		const createCalls = (db.createCollection as ReturnType<typeof vi.fn>).mock
-			.calls
-		const cacheCall = createCalls.find(
-			(c: unknown[]) => c[0] === "test_query_cache",
-		)
-		expect(cacheCall).toBeDefined()
-		const schema = cacheCall?.[1]?.validator.$jsonSchema
-		expect(schema.properties.hitCount.minimum).toBe(0)
-	})
-})
-
-describe("query_cache standard indexes", () => {
-	it("creates TTL index on expiresAt with expireAfterSeconds: 0", async () => {
-		const db = mockDb()
-		await ensureStandardIndexes(db, "test_")
-		const qc = db.collection("test_query_cache") as unknown as {
-			createIndex: ReturnType<typeof vi.fn>
-		}
-		const calls = qc.createIndex.mock.calls
-		const ttlCall = calls.find(
-			(c: unknown[]) =>
-				c[1] &&
-				typeof c[1] === "object" &&
-				(c[1] as Record<string, unknown>).name === "idx_query_cache_ttl",
-		)
-		expect(ttlCall).toBeDefined()
-		expect(ttlCall?.[0]).toEqual({ expiresAt: 1 })
-		expect((ttlCall?.[1] as Record<string, unknown>).expireAfterSeconds).toBe(0)
-	})
-
-	it("keeps only the TTL index for legacy query-cache rows", async () => {
-		const db = mockDb()
-		await ensureStandardIndexes(db, "test_")
-		const qc = db.collection("test_query_cache") as unknown as {
-			createIndex: ReturnType<typeof vi.fn>
-		}
-		const names = qc.createIndex.mock.calls.map(
-			(call: unknown[]) => (call[1] as Record<string, unknown>)?.name,
-		)
-		expect(names).toEqual(["idx_query_cache_ttl"])
-	})
-})
-
 describe("planned search index set", () => {
 	it("creates the full planned search index set on atlas-local-preview", async () => {
 		const db = mockDb()
@@ -1010,20 +914,20 @@ describe("ensureCollections total count with ordinary diagnostic sinks", () => {
 	it("creates all regular collections plus both ordinary diagnostic collections", async () => {
 		const db = mockDb([])
 		await ensureCollections(db, "test_")
-		// 29 = 27 baseline + 1 memory_quarantine (embedding_cache removed, #13)
+		// 28 = 26 baseline + 1 memory_quarantine (embedding_cache removed, #13)
 		// + 1 memory_cost_ledger (C-017)
-		expect(db.createCollection).toHaveBeenCalledTimes(29)
+		expect(db.createCollection).toHaveBeenCalledTimes(28)
 	})
 })
 
-describe("ensureStandardIndexes total count with legacy query_cache TTL", () => {
-	it("returns updated total index count including query_cache, telemetry, and access event indexes", async () => {
+describe("ensureStandardIndexes total count", () => {
+	it("returns updated total index count including telemetry, and access event indexes", async () => {
 		const db = mockDb()
 		const count = await ensureStandardIndexes(db, "test_")
 		// 25 (v1 base, embedding_cache removed #13) + 9 events (6 + 1 dreamerProcessedAt + 1 bi-temporal SE-1 + 1 idempotency) + 3 entities + 4 relations +
 		// 2 entity links + 5 episodes (4 + 1 promotion) + 1 ingest_runs + 1 projection_runs +
 		// 1 structured scope + 1 structured revisions + 4 procedures + 1 procedure_revisions +
-		// 1 query_cache TTL + 2 telemetry + 3 access_events (2 + 1 W11 batchId) + 3 memory_mutations
+		// 2 telemetry + 3 access_events (2 + 1 W11 batchId) + 3 memory_mutations
 		// + 1 lane_coverage + 2 consolidation_runs
 		// + 1 bi-temporal valid-time (#32) + 2 durable job claim/TTL indexes
 		// + 1 extraction outbox partial index + 1 unique relation identity
@@ -1034,7 +938,7 @@ describe("ensureStandardIndexes total count with legacy query_cache TTL", () => 
 		// C-017 (WS-10): +2 cost ledger (unique agent/day/kind + TTL)
 		// #101 R7: −2 structured/procedure $text indexes
 		// M2 T1: −4 $text creations (chunks, kb_chunks, entities, episodes)
-		// = 91
-		expect(count).toBe(91)
+		// = 90
+		expect(count).toBe(90)
 	})
 })
