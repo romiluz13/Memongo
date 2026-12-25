@@ -107,6 +107,7 @@ import {
 	MemoryLifecycleConflictError,
 	MemoryQuarantinedWriteError,
 	structuredEntryFromDoc,
+	structuredEntryInjectionText,
 	type StructuredMemoryType,
 } from "./mongodb-structured-memory.js"
 import {
@@ -1230,6 +1231,7 @@ async function runConsolidation(
 				// structured fact, the fact inherits the source's scope. If the
 				// caller's options disagreed with the candidate, we already threw
 				// above.
+				let heldForReview = false
 				await withConsolidationWrite(async (session) => {
 					const written = await writeStructuredMemory({
 						db,
@@ -1262,12 +1264,10 @@ async function runConsolidation(
 						session,
 						transactionalSideEffects: "inline",
 					})
-					if (preparedContradictions.length === 0) return
-					if (written.quarantined)
-						throw new MemoryQuarantinedWriteError(
-							written.id,
-							written.matchedPatterns ?? [],
-						)
+					// The statement lives only in the event, so the review row must
+					// commit; nothing is retired for a fact that was not stored.
+					heldForReview = written.quarantined === true
+					if (heldForReview || preparedContradictions.length === 0) return
 					const scope = (candidateScope ?? "agent") as MemoryScope
 					const scopeRef = candidateScopeRef ?? `agent:${agentId}`
 					const source = await structuredCol.findOne(
@@ -1311,7 +1311,7 @@ async function runConsolidation(
 						)
 				})
 
-				factsPromoted++
+				if (!heldForReview) factsPromoted++
 			} catch (err) {
 				if (
 					isErasureGateConflictError(err) ||
@@ -1785,6 +1785,28 @@ async function runConsolidation(
 								revision: doc.revision,
 								state: "active",
 							}))
+							const merged = {
+								...structuredEntryFromDoc(keptDoc, {
+									value: verdict.mergedValue,
+									sourceEventIds: foldSourceEventIds(
+										keptDoc.sourceEventIds,
+										mergedAwayDoc.sourceEventIds,
+									),
+								}),
+								state: "active" as const,
+							}
+							// A merge is housekeeping and both facts are still stored, so
+							// flagged merged text skips it. Checked before the write: inside
+							// the transaction the review row would be rolled back.
+							const guard = classifyInjection({
+								content: structuredEntryInjectionText(merged),
+							})
+							if (guard.classification === "injection-likely") {
+								log.warn(
+									`llm-dedup merge skipped for fact=${factId}: merged text matched injection patterns [${guard.matchedPatterns.join(", ")}]`,
+								)
+								continue
+							}
 							try {
 								await withConsolidationWrite(async (session) => {
 									for (const filter of pair) {
@@ -1798,16 +1820,7 @@ async function runConsolidation(
 									const updated = await writeStructuredMemory({
 										db,
 										prefix,
-										entry: {
-											...structuredEntryFromDoc(keptDoc, {
-												value: verdict.mergedValue,
-												sourceEventIds: foldSourceEventIds(
-													keptDoc.sourceEventIds,
-													mergedAwayDoc.sourceEventIds,
-												),
-											}),
-											state: "active",
-										},
+										entry: merged,
 										embeddingMode: "automated",
 										session,
 										transactionalSideEffects: "inline",

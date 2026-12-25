@@ -8,7 +8,14 @@
 // database; teardown failure surfaces and absence is asserted.
 
 import { randomUUID } from "node:crypto"
-import { type Collection, type Db, MongoClient, ObjectId } from "mongodb"
+import {
+	type ClientSession,
+	type Collection,
+	type Db,
+	MongoClient,
+	MongoError,
+	ObjectId,
+} from "mongodb"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { consolidateMemory } from "./mongodb-consolidator.js"
 import { writeEvent } from "./mongodb-events.js"
@@ -401,4 +408,51 @@ describe("graph bulk-write durability (live MongoDB, disposable database)", () =
 		// No server-side error text leaks into the durable record.
 		expect(run?.error).not.toContain("immutable")
 	}, 60_000)
+
+	it("a real write conflict stays retryable while its message is bounded", async () => {
+		const agentId = `conflict-${randomUUID().slice(0, 8)}`
+		const upsert = (sourceEventId: string, session?: ClientSession) =>
+			extractAndUpsertEntities({
+				db,
+				prefix: PREFIX,
+				agentId,
+				eventContent: "Talked to @conflicted about the project",
+				scope: "agent",
+				sourceEventId,
+				recordRun: false,
+				...(session ? { session } : {}),
+			})
+		await upsert("evt-seed")
+		const holder = client.startSession()
+		const writer = client.startSession()
+		let attempts = 0
+		const errors: MongoError[] = []
+		try {
+			holder.startTransaction()
+			await entitiesCollection(db, PREFIX).updateOne(
+				{ agentId },
+				{ $set: { heldBy: "holder" } },
+				{ session: holder },
+			)
+			await writer.withTransaction(async () => {
+				attempts += 1
+				if (attempts === 2) await holder.commitTransaction()
+				try {
+					await upsert("evt-writer", writer)
+				} catch (err) {
+					errors.push(err as MongoError)
+					throw err
+				}
+			})
+		} finally {
+			await holder.endSession()
+			await writer.endSession()
+		}
+		expect(attempts).toBe(2)
+		expect(errors).toHaveLength(1)
+		expect(errors[0]).toBeInstanceOf(MongoError)
+		expect(errors[0].hasErrorLabel("TransientTransactionError")).toBe(true)
+		expect(errors[0].code).toBe(112)
+		expect(errors[0].message).toBe("bulkWrite entity upserts failed")
+	}, 30_000)
 })

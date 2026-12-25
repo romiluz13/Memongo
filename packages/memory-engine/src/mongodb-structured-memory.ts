@@ -954,7 +954,9 @@ export function structuredEntryFromDoc(
  * search results render the key back to the model, so an injection-shaped
  * key must trip the same gate the value does.
  */
-function structuredEntryInjectionText(entry: StructuredMemoryEntry): string {
+export function structuredEntryInjectionText(
+	entry: StructuredMemoryEntry,
+): string {
 	return [entry.key, entry.value, entry.context]
 		.filter((part) => typeof part === "string" && part.trim() !== "")
 		.join("\n\n")

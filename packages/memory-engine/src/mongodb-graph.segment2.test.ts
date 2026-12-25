@@ -4,6 +4,7 @@ import {
 	type Collection,
 	type Db,
 	type Document,
+	MongoError,
 	MongoServerError,
 } from "mongodb"
 import { describe, it, expect, vi, beforeEach } from "vitest"
@@ -415,7 +416,11 @@ describe("mongodb-graph", () => {
 			expect(extract).not.toHaveBeenCalled()
 		})
 
-		it("preserves labeled transaction errors without exposing their messages", async () => {
+		it.each([
+			["entities", "bulkWrite entity upserts failed"],
+			["relations", "bulkWrite relation upserts failed"],
+			["entity_links", "bulkWrite entity-link upserts failed"],
+		])("%s: keeps the transaction labels and code but bounds the message", async (name, message) => {
 			vi.clearAllMocks()
 			const session = {} as ClientSession
 			const privateMarker = "private-server-marker-9f3c"
@@ -425,34 +430,41 @@ describe("mongodb-graph", () => {
 				errmsg: `transaction entity write failed: ${privateMarker}`,
 				errorLabels: ["TransientTransactionError"],
 			})
-			const entitiesCol = createMockCollection({
+			const failing = createMockCollection({
 				bulkWrite: vi.fn().mockRejectedValue(transient),
 			})
 			const db = createMockDb({
-				[`${PREFIX}entities`]: entitiesCol,
+				[`${PREFIX}entities`]: createMockCollection(),
 				[`${PREFIX}relations`]: createMockCollection(),
 				[`${PREFIX}entity_links`]: createMockCollection(),
+				[`${PREFIX}${name}`]: failing,
 			})
 
-			await expect(
-				extractAndUpsertEntities({
-					db,
-					prefix: PREFIX,
-					agentId: "agent-1",
-					eventContent: "Talked to @alice",
-					scope: "agent",
-					sourceEventId: "evt-transaction",
-					session,
-					recordRun: false,
-				}),
-			).rejects.toBe(transient)
-			expect(transient.hasErrorLabel("TransientTransactionError")).toBe(true)
-			expect(entitiesCol.bulkWrite).toHaveBeenCalledWith(expect.any(Array), {
+			const error = await extractAndUpsertEntities({
+				db,
+				prefix: PREFIX,
+				agentId: "agent-1",
+				eventContent: "Talked to @alice and @bob",
+				scope: "agent",
+				sourceEventId: "evt-transaction",
+				session,
+				recordRun: false,
+			}).then(
+				() => undefined,
+				(err: unknown) => err as MongoServerError,
+			)
+			// withTransaction retries only a MongoError that carries the label.
+			expect(error).toBeInstanceOf(MongoError)
+			expect(error?.message).toBe(message)
+			expect(error?.hasErrorLabel("TransientTransactionError")).toBe(true)
+			expect(error?.code).toBe(251)
+			expect(error?.cause).toBe(transient)
+			expect(failing.bulkWrite).toHaveBeenCalledWith(expect.any(Array), {
 				ordered: false,
 				session,
 			})
-			expect(entitiesCol.bulkWrite).toHaveBeenCalledOnce()
-			expect(entitiesCol.updateOne).not.toHaveBeenCalled()
+			expect(failing.bulkWrite).toHaveBeenCalledOnce()
+			expect(failing.updateOne).not.toHaveBeenCalled()
 			expect(emitTelemetry).not.toHaveBeenCalled()
 			expect(recordProjectionRun).not.toHaveBeenCalled()
 			expect(loggerMocks.debug).not.toHaveBeenCalled()
