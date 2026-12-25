@@ -853,10 +853,11 @@ export type FusionSibling = {
 	maxResults: number
 }
 
-// A turn's score adds its word match to its similarity, so a turn missing from
-// either list loses that part of it. The lists are as deep for one result as
-// for the most a search may ask for, or the same turn would score differently.
-const SCORED_TURNS = 500
+// A turn's score adds its word match to its similarity, so a turn past the end
+// of the word list loses the match. The list is this long for every request:
+// at four times the results asked for, one turn scored differently in a short
+// answer and a long one. Four times the 100 results a search may ask for fits.
+const SCORE_INPUT_DEPTH = 500
 
 type FusionSearchOpts = {
 	maxResults: number
@@ -931,23 +932,22 @@ async function chunkFusionSearch(
 		})
 	}
 
-	// $rankFusion scores by rank, not by these two values: its depth is unchanged.
-	const inputDepth = (maxResults: number) =>
-		kind === "scoreFusion"
-			? Math.max(SCORED_TURNS, maxResults * 4)
-			: maxResults * 4
-
 	const vectorStages: Document[] = []
 	for (const subLane of subLanes) {
+		const numCandidates =
+			opts.numCandidates ?? Math.max(subLane.maxResults * 20, 100)
 		const vsStage = buildVectorSearchStage({
 			queryVector,
 			queryText: query,
 			embeddingMode: opts.embeddingMode ?? "automated",
 			model: opts.queryEmbeddingModel,
 			indexName: opts.vectorIndexName,
-			numCandidates:
-				opts.numCandidates ?? Math.max(subLane.maxResults * 20, 100),
-			limit: inputDepth(subLane.maxResults),
+			numCandidates,
+			// Never more than the caller lets the search examine.
+			limit: Math.max(
+				subLane.maxResults * 4,
+				kind === "scoreFusion" ? Math.min(SCORE_INPUT_DEPTH, numCandidates) : 0,
+			),
 			filter: subLane.filter,
 			// Authoritative results always hydrate the full current document from
 			// mongod (the documented default lookup); storedSource reads the
@@ -993,7 +993,10 @@ async function chunkFusionSearch(
 				},
 			},
 			...freshnessRevalidationStages(subLane.filter),
-			{ $limit: inputDepth(subLane.maxResults) },
+			{
+				$limit:
+					kind === "scoreFusion" ? SCORE_INPUT_DEPTH : subLane.maxResults * 4,
+			},
 		]
 		weights[subLane.vectorName] = opts.vectorWeight
 		weights[subLane.textName] = opts.textWeight

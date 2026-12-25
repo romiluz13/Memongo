@@ -130,7 +130,7 @@ describe("chunk search runs one native operation (#112)", () => {
 		expect(fusion.input.pipelines.text[0].$search.index).toBe("t_chunks_text")
 	})
 
-	it("scoreFusion scores the same turns however many results are asked for", async () => {
+	it("scoreFusion reads lists of one length however many results are asked for", async () => {
 		const inputs = []
 		for (const maxResults of [1, 20, 100]) {
 			const { collection, pipelines } = fakeCollection(() => [HIT])
@@ -144,6 +144,20 @@ describe("chunk search runs one native operation (#112)", () => {
 		}
 		expect(inputs[1]).toEqual(inputs[0])
 		expect(inputs[2]).toEqual(inputs[0])
+	})
+
+	it("scoreFusion examines no more candidates than the caller allows", async () => {
+		const { collection, pipelines } = fakeCollection(() => [HIT])
+		await mongoSearch(collection, "deploy", null, {
+			...baseOpts,
+			fusionMethod: "scoreFusion",
+			numCandidates: 100,
+		})
+		const inputs = pipelines()[0]?.[0]?.$scoreFusion.input.pipelines
+		expect(inputs.vector[0].$vectorSearch).toMatchObject({
+			numCandidates: 100,
+			limit: 100,
+		})
 	})
 
 	it("rankFusion emits one $rankFusion aggregate with the unchanged weights", async () => {
@@ -415,12 +429,12 @@ describe("planner chunk sub-lanes fuse natively (#112)", () => {
 			expect(JSON.stringify(bridgeFilter)).toContain('"active"')
 			expect(JSON.stringify(bridgeFilter)).not.toContain('"$ne":"deleted"')
 			expect(JSON.stringify(inputs.bridgeText)).toContain('"active"')
-			// The output cap is the sum of the sub-lanes' own caps.
 			const depth = fusionMethod === "scoreFusion" ? [500, 500] : [40, 12]
 			expect([
 				inputs.vector[0].$vectorSearch.limit,
 				inputs.bridgeVector[0].$vectorSearch.limit,
 			]).toEqual(depth)
+			// The output cap is the sum of the sub-lanes' own caps.
 			expect(chunks[0]?.find((stage) => stage.$limit != null)?.$limit).toBe(13)
 			expect(result.metadata.outcomeStatus).toBe("complete")
 			expect(
