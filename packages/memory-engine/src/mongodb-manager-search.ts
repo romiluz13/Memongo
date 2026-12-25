@@ -41,6 +41,7 @@ import { emitTelemetry } from "./mongodb-telemetry.js"
 import {
 	buildConstraintSummaries,
 	executeMongoSearchPlan,
+	namedSourcePreference,
 	normalizeMemorySearchRequest,
 	requestHasHardConstraints,
 } from "./mongodb-search-executor.js"
@@ -810,8 +811,6 @@ export class MongoDBManagerSearchOps {
 				"phase:lanes",
 				"phase:rewrite",
 				"phase:result-normalization",
-				"phase:heuristic-rerank",
-				"phase:post-retrieval-scoring",
 				"phase:conversation-evidence",
 				"phase:temporal-coverage",
 				"phase:temporal-candidate-merge",
@@ -987,7 +986,7 @@ export class MongoDBManagerSearchOps {
 								scope: searchScope,
 								scopeRef: searchScopeRef,
 								allowHybridBackstop: resolvedSearchConfig.allowHybridBackstop,
-								sourcePreference: normalized.sourcePreference,
+								sourcePreference: namedSourcePreference(request),
 								needExactEvidence: normalized.needExactEvidence,
 								timeRange: normalized.timeRange,
 								// RET-02 (wave 3b): forward the PASS-level resolved range

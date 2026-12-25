@@ -8,6 +8,7 @@ import { isExactCapableDerivation } from "./memory-derivation.js"
 import { resolveScopeRef } from "./mongodb-scope.js"
 import { SearchLaneError } from "./search-outcomes.js"
 import { sortObject } from "./search-utils.js"
+import { limitNonTurns } from "./mongodb-hybrid.js"
 import {
 	annotateResultsWithTrust,
 	rerankResultsByTrust,
@@ -274,6 +275,21 @@ export function applySearchConfig(
 			request.allowConstraintRelaxation ?? resolved.allowConstraintRelaxation,
 		searchConfig: requestSearchConfig,
 	}
+}
+
+/**
+ * The sources the caller named, directly or through a recipe: the normalized
+ * request fills in every source, so it cannot say what was asked for.
+ */
+export function namedSourcePreference(
+	request: MemorySearchRequest,
+): MemorySearchSourcePreference[] | undefined {
+	const recipe = request.searchConfig?.recipe
+	return (
+		request.sourcePreference ??
+		request.searchConfig?.sourcePreference ??
+		(recipe ? recipeDefaults(recipe).sourcePreference : undefined)
+	)
 }
 
 function sourcePreferencePaths(
@@ -1733,7 +1749,11 @@ export async function executeMongoSearchPlan(params: {
 	// abstention on the pool implies abstention on the slice); the slice is
 	// what the caller receives, so trustSummary and evidenceCoverage
 	// describe the served results, not the internal pool.
-	const servedResults = trustRankedResults.slice(0, normalized.maxResults)
+	// The trust rerank reorders across kinds, so the cap is applied again.
+	const servedResults = limitNonTurns(trustRankedResults).slice(
+		0,
+		normalized.maxResults,
+	)
 	trustSummary = summarizeTrust(servedResults)
 
 	return {

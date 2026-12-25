@@ -23,6 +23,10 @@ vi.mock("./mongodb-schema.js", async (original) => ({
 	kbChunksCollection: vi.fn(() => ({})),
 	kbCollection: vi.fn(() => ({})),
 }))
+vi.mock("./mongodb-search.js", async (original) => ({
+	...(await original<typeof import("./mongodb-search.js")>()),
+	mongoSearch: vi.fn(),
+}))
 vi.mock("./mongodb-structured-memory.js", async (original) => ({
 	...(await original<typeof import("./mongodb-structured-memory.js")>()),
 	searchStructuredMemory: vi.fn(),
@@ -60,6 +64,7 @@ import {
 } from "./mongodb-search-budget.js"
 import { searchConversationEvidenceEvents } from "./mongodb-search-lanes.js"
 import { searchV2 } from "./mongodb-search-v2.js"
+import { mongoSearch } from "./mongodb-search.js"
 import { searchStructuredMemory } from "./mongodb-structured-memory.js"
 import type { SearchLaneOutcome } from "./search-outcomes.js"
 import type { MemorySearchResult } from "./types.js"
@@ -159,6 +164,7 @@ beforeEach(() => {
 		charging("procedural", STRUCTURED_TIERS),
 	)
 	vi.mocked(searchKB).mockImplementation(charging("kb", KB_TIERS))
+	vi.mocked(mongoSearch).mockImplementation(charging("hybrid", [VECTOR]))
 	vi.mocked(searchConversationEvidenceEvents).mockImplementation(
 		async (params) => {
 			order.push("start:conversation-evidence")
@@ -185,11 +191,11 @@ describe("searchV2 request ledger (#101 decision 18)", () => {
 
 	it("reserves concurrent required paths first; optional evidence never pre-empts them", async () => {
 		plan(["kb", "structured", "procedural"])
-		// The KB lane is one fused aggregate (1 aggregation, 1 embed), so the
-		// three required paths reserve 5 aggregations and 3 embeds. A budget
-		// of exactly that leaves optional evidence nothing.
+		// The KB and turn lanes are one fused aggregate each (1 aggregation, 1
+		// embed), so the four required paths reserve 6 aggregations and 4
+		// embeds. A budget of exactly that leaves optional evidence nothing.
 		const { value: result, budget } = await runWithSearchBudget(
-			{ maxAggregations: 12, maxEmbeds: 3 },
+			{ maxAggregations: 12, maxEmbeds: 4 },
 			() =>
 				run(
 					"what did I say about the deploy runbook",
@@ -198,7 +204,7 @@ describe("searchV2 request ledger (#101 decision 18)", () => {
 				),
 		)
 		const rows = result.metadata.laneOutcomes ?? []
-		for (const lane of ["kb", "structured", "procedural"]) {
+		for (const lane of ["kb", "structured", "procedural", "hybrid"]) {
 			expect(rowsFor(rows, lane)).toContainEqual(
 				expect.objectContaining({ lane, stage: "lane", outcome: "ok-empty" }),
 			)
@@ -215,7 +221,7 @@ describe("searchV2 request ledger (#101 decision 18)", () => {
 		])
 		expect(searchConversationEvidenceEvents).not.toHaveBeenCalled()
 		expect(result.metadata.outcomeStatus).toBe("partial")
-		expect(budget).toMatchObject({ aggregations: 5, embeds: 3 })
+		expect(budget).toMatchObject({ aggregations: 6, embeds: 4 })
 	})
 
 	it("required exact evidence is reserved with the paths and runs", async () => {
@@ -232,8 +238,8 @@ describe("searchV2 request ledger (#101 decision 18)", () => {
 		)
 		expect(result.metadata.outcomeStatus).toBe("complete")
 		expect(result.metadata.budget).toMatchObject({
-			aggregations: 6,
-			embeds: 3,
+			aggregations: 7,
+			embeds: 4,
 		})
 	})
 

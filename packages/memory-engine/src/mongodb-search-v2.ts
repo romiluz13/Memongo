@@ -16,7 +16,11 @@ import type { OperationRunContext } from "./mongodb-operation-accounting.js"
 import { searchEntitiesAutocomplete, expandGraph } from "./mongodb-graph.js"
 import type { GraphExpansionResult } from "./mongodb-graph.js"
 import { derivationFromRole } from "./memory-derivation.js"
-import { normalizeSearchResults, rrfScore } from "./mongodb-hybrid.js"
+import {
+	limitNonTurns,
+	textOnlyScore,
+	UNKNOWN_VECTOR_SCORE,
+} from "./mongodb-hybrid.js"
 import { searchKB } from "./mongodb-kb-search.js"
 import {
 	assertLaneIndexesHealthy,
@@ -33,7 +37,6 @@ import {
 	rewriteQuery,
 	type QueryRewriteConfig,
 } from "./mongodb-query-rewriter.js"
-import { applyPostRetrievalScoring } from "./mongodb-post-retrieval-scoring.js"
 import {
 	extractSessionIdFromCanonicalId,
 	resolveSessionEvidenceMode,
@@ -130,12 +133,9 @@ import {
 	isBenchmarkStrictMode,
 	isBenchmarkTurnPrecisionMode,
 	isTemporalCoverageMode,
-	mergeRankedResultSets,
 	normalizeProcedureState,
 	normalizeStructuredSalience,
 	normalizeStructuredState,
-	rerankResults,
-	searchResultIdentityKey,
 	stripSessionSummaryTurnProvenance,
 } from "./mongodb-search-ranking.js"
 import {
@@ -168,6 +168,81 @@ import {
 import { extractTemporalWindow } from "./mongodb-retrieval-planner.js"
 
 const log = createSubsystemLogger("memory:mongodb")
+
+const EVERY_SEARCH_PATHS: readonly RetrievalPath[] = [
+	"hybrid",
+	"structured",
+	"procedural",
+	"kb",
+]
+
+// Graph, episode, recent-event and conversation-evidence hits have no measured
+// similarity to the query. They count as unrelated, so a hand-built score never
+// outranks a measured one.
+const NO_SIMILARITY_PATHS: ReadonlySet<RetrievalPath> = new Set([
+	"raw-window",
+	"graph",
+	"episodic",
+])
+
+// The whole lane is scaled, so it keeps its own order.
+function withoutSimilarity(
+	results: MemorySearchResult[],
+): MemorySearchResult[] {
+	const top = Math.max(
+		UNKNOWN_VECTOR_SCORE,
+		...results.map((result) => result.score),
+	)
+	return results.map((result) => ({
+		...result,
+		score: (result.score * UNKNOWN_VECTOR_SCORE) / top,
+	}))
+}
+
+/**
+ * The facts and procedures lanes return raw vector similarity, except when only
+ * their text tier found hits: those carry unbounded BM25 scores.
+ */
+async function onSharedScale(
+	search: (sink: SearchTierOutcomeSink) => Promise<MemorySearchResult[]>,
+	onTierOutcome: SearchTierOutcomeSink,
+	minScore: number,
+): Promise<MemorySearchResult[]> {
+	let fromTextTier = false
+	const hits = await search((row) => {
+		if (row.stage === "atlas-search" && row.outcome === "ok") {
+			fromTextTier = true
+		}
+		onTierOutcome(row)
+	})
+	if (!fromTextTier) return hits
+	return hits
+		.map((hit) => ({ ...hit, score: textOnlyScore(hit.score) }))
+		.filter((hit) => hit.score >= minScore)
+}
+
+function selectSearchPaths(
+	plannedPaths: RetrievalPath[],
+	availablePaths: Set<RetrievalPath>,
+	sourcePreference: MemorySearchRequest["sourcePreference"],
+): RetrievalPath[] {
+	const always = EVERY_SEARCH_PATHS.filter((path) => availablePaths.has(path))
+	if (always.length === 0) {
+		return plannedPaths.slice(0, 3)
+	}
+	const extras = plannedPaths.filter((path, rank) => {
+		if (always.includes(path)) return false
+		if (path === "graph" || path === "episodic") {
+			return sourcePreference?.includes(path) === true
+		}
+		// The critical facts are already in the structured lane's answer.
+		if (path === "active-critical" && always.includes("structured")) {
+			return false
+		}
+		return rank < 3
+	})
+	return [...always, ...extras]
+}
 
 // P4.4.4: default temporal-proximity weight for the raw-window lane when the
 // resolved reranking config does not carry one (direct searchV2 callers).
@@ -213,50 +288,6 @@ export type V2SearchMetadata = {
 	 * must report throttling as throttling, not as "no memories".
 	 */
 	throttled?: { retryAfterMs: number }
-}
-
-/**
- * Paths whose underlying search can fall back to a lexical lane ($search
- * keyword / $text) that emits raw BM25/textScore values on an unbounded
- * [0, inf) scale. raw-window/graph/episodic/procedural assign their own
- * bounded synthetic scores and must never be rescaled here.
- */
-const LEXICAL_FALLBACK_PATHS = new Set([
-	"kb",
-	"memory_evidence",
-	"structured",
-	"active-critical",
-])
-
-/**
- * C1: a single executed lane never enters the RRF normalization block (it
- * requires >1 paths), and when that lane degraded to a lexical fallback its
- * raw BM25 scores flowed straight into reranking, outranking honest [0,1]
- * vector/fusion scores downstream. Vector and server-fusion producers are
- * already ~[0,1], so gate on BOTH signals: the executed path is
- * lexical-capable AND some score exceeds 1 (only a lexical lane produces
- * those). Apply the method-aware BM25 normalizer from mongodb-hybrid in
- * that case — strictly monotonic, so rank order is preserved — and leave
- * every other single-lane or multi-lane result byte-identical (the RRF
- * block owns the multi-lane case).
- */
-export function normalizeSinglePathScores(
-	results: MemorySearchResult[],
-	executedPaths: readonly string[],
-): MemorySearchResult[] {
-	if (
-		executedPaths.length !== 1 ||
-		results.length === 0 ||
-		!LEXICAL_FALLBACK_PATHS.has(executedPaths[0] as string)
-	) {
-		return results
-	}
-	if (!results.some((result) => result.score > 1)) {
-		return results
-	}
-	return normalizeSearchResults(results, "text").toSorted(
-		(a, b) => b.score - a.score,
-	)
 }
 
 /**
@@ -318,9 +349,8 @@ export function renderGraphRelationSnippet(
 /**
  * searchV2 entry point: opens the per-request cost budget (P3.2) that every
  * lane, waterfall stage, and backstop consumes. Every entry clamps query text.
- * When a budget is already active — the recursive hybrid backstop re-entering
- * searchV2 — the call
- * shares it instead of opening a fresh one, so a backstop can never reset
+ * When a budget is already active — a later pass of the same request — the
+ * call shares it instead of opening a fresh one, so a pass can never reset
  * the storm counter.
  */
 function emitSearchTelemetry(
@@ -381,8 +411,8 @@ export async function searchV2(
 		return runInRequestLedger()
 	}
 	// WS-11 change 1+2 (09-report R5/U1): process-level admission control.
-	// Top-level entries only — the recursive backstop above shares the
-	// parent's budget AND its admission, so a re-entry never double-charges.
+	// Top-level entries only — a later pass above shares the request's
+	// budget AND its admission, so it never double-charges.
 	// Denial produces a DISTINCT throttled outcome (empty results + marker +
 	// retry hint), never an empty-success: callers can tell "overloaded"
 	// apart from "no memories", which is what WS-12 reports upstream.
@@ -664,8 +694,6 @@ async function searchV2WithBudget(
 		const bridgeMaxResults =
 			context.searchOptions?.bridgeMaxResults ??
 			Math.max(2, Math.ceil(maxResults / 3))
-		const allowHybridBackstop =
-			context.searchOptions?.allowHybridBackstop ?? true
 		// C-026: conversation chunks are bitemporal — each carries the
 		// event-valid interval [validAt, invalidAt) carved from its event by
 		// projectEventChunk. A chunk not yet valid (validAt after the request's
@@ -739,15 +767,10 @@ async function searchV2WithBudget(
 					{ hasData: boolean; count: number; lastUpdated: Date | null }
 			  >
 			| undefined
-		// P3.2: distinguishes "coverage read failed" (backstops keep the old
-		// behavior) from "coverage read succeeded and there is no data" (a
-		// cold tenant — backstops must not fire, empty ≠ error).
-		let laneCoverageLoaded = false
 		// #101 / decision 16: the per-lane outcome ledger (metadata surface).
 		const laneOutcomes: SearchLaneOutcome[] = []
 		try {
 			const coverageDoc = await getLaneCoverage({ db, prefix, agentId })
-			laneCoverageLoaded = true
 			if (coverageDoc) {
 				laneCoverage = coverageDoc.lanes
 			}
@@ -762,17 +785,6 @@ async function searchV2WithBudget(
 			})
 			laneOutcomes.push(row)
 		}
-		/**
-		 * P3.2 — "empty ≠ error" (fix-plan-2026-08-03, Appendix C): escalation
-		 * machinery (search backstops) fires only when lane coverage says data
-		 * EXISTS. #101: a coverage read failure no longer makes backstops
-		 * permissive — an unknown trigger never fires a weaker tier; a cold
-		 * tenant (no coverage document, or hasData=false) never triggers a
-		 * re-run — its empty answer stands.
-		 */
-		const laneHasData = (lane: string): boolean =>
-			laneCoverageLoaded && laneCoverage?.[lane]?.hasData === true
-
 		const plan = planRetrieval(query, {
 			availablePaths: context.availablePaths,
 			knownEntityNames:
@@ -886,9 +898,7 @@ async function searchV2WithBudget(
 				: {}),
 			...(context.searchOptions?.structuredScope?.type
 				? { type: context.searchOptions.structuredScope.type }
-				: plan.constraints?.structured?.type
-					? { type: plan.constraints.structured.type }
-					: {}),
+				: {}),
 		}
 		const activeCriticalFilter = {
 			agentId,
@@ -931,24 +941,11 @@ async function searchV2WithBudget(
 			...(context.searchOptions?.referenceScope?.tags?.length
 				? { tags: context.searchOptions.referenceScope.tags }
 				: {}),
-			...(!context.searchOptions?.referenceScope?.source &&
-			!context.searchOptions?.referenceScope?.category
-				? {
-						...(plan.constraints?.kb?.source
-							? { source: plan.constraints.kb.source }
-							: {}),
-						...(plan.constraints?.kb?.category
-							? { category: plan.constraints.kb.category }
-							: {}),
-					}
-				: {}),
 		}
 
 		const results: MemorySearchResult[] = []
 		const pathsExecuted: RetrievalPath[] = []
 		const resultsByPath: Record<string, number> = {}
-		// C3 audit fix: track per-path results for RRF score normalization
-		const perPathResults: Record<string, MemorySearchResult[]> = {}
 		// #101: the ONE failure policy used at every lane seam. Strict →
 		// rethrow typed so the search fails loudly; else record one value-free
 		// failure row at the seam that caught it, and let sibling lanes stand.
@@ -1034,27 +1031,20 @@ async function searchV2WithBudget(
 					isSearchFailureOutcome(row),
 			)
 
-		// Execute the top planned paths first, but keep hybrid as the backstop when
-		// specialized paths come back weak or empty. Intersect with availablePaths
-		// (the planner already filters; a stubbed planner in tests does not) and
-		// honor the planner contract that hybrid is the baseline lane whenever it
-		// is available — a search must never silently execute zero lanes while
-		// hybrid is on the table.
+		// Turns, facts, procedures and documents are read on every search. The
+		// planner only adds other lanes; it never displaces these four.
 		const plannedPaths = plan.paths.filter((path) =>
 			context.availablePaths.has(path),
 		)
-		const runnablePaths =
-			plannedPaths.length > 0
-				? plannedPaths
-				: context.availablePaths.has("hybrid")
-					? (["hybrid"] as RetrievalPath[])
-					: []
-		const pathsToExecute = runnablePaths.slice(0, 3)
-		// V5: a lower-ranked path dropped by the three-lane cap is visible;
-		// zero runnable lanes is a failed request, never a silent [].
-		for (const dropped of runnablePaths.slice(3)) {
+		const pathsToExecute = selectSearchPaths(
+			plannedPaths,
+			context.availablePaths,
+			context.searchOptions?.sourcePreference,
+		)
+		for (const skipped of plannedPaths) {
+			if (pathsToExecute.includes(skipped)) continue
 			laneOutcomes.push({
-				lane: dropped,
+				lane: skipped,
 				stage: "plan",
 				outcome: "not-applicable",
 				reason: "not-planned",
@@ -1083,22 +1073,30 @@ async function searchV2WithBudget(
 			switch (path) {
 				case "active-critical": {
 					const limit = context.maxResults ?? 10
-					const criticalHits = await searchStructuredMemory(
-						structuredMemCollection(db, prefix),
-						searchQuery,
-						null,
-						{
-							maxResults: Math.max(limit, Math.min(limit * 3, numCandidates)),
-							minScore,
-							filter: activeCriticalFilter,
-							numCandidates,
-							capabilities,
-							vectorIndexName: `${prefix}structured_mem_vector`,
-							textIndexName: `${prefix}structured_mem_text`,
-							embeddingMode,
-							queryEmbeddingModel,
-							onTierOutcome,
-						},
+					const criticalHits = await onSharedScale(
+						(sink) =>
+							searchStructuredMemory(
+								structuredMemCollection(db, prefix),
+								searchQuery,
+								null,
+								{
+									maxResults: Math.max(
+										limit,
+										Math.min(limit * 3, numCandidates),
+									),
+									minScore,
+									filter: activeCriticalFilter,
+									numCandidates,
+									capabilities,
+									vectorIndexName: `${prefix}structured_mem_vector`,
+									textIndexName: `${prefix}structured_mem_text`,
+									embeddingMode,
+									queryEmbeddingModel,
+									onTierOutcome: sink,
+								},
+							),
+						onTierOutcome,
+						minScore,
 					)
 					// searchStructuredMemory cannot exclude by key, so the retired
 					// critical-word rows are over-fetched past and dropped here.
@@ -1111,22 +1109,27 @@ async function searchV2WithBudget(
 					break
 				}
 				case "structured": {
-					const structuredHits = await searchStructuredMemory(
-						structuredMemCollection(db, prefix),
-						searchQuery,
-						null,
-						{
-							maxResults: context.maxResults ?? 10,
-							minScore,
-							filter: structuredFilter,
-							numCandidates,
-							capabilities,
-							vectorIndexName: `${prefix}structured_mem_vector`,
-							textIndexName: `${prefix}structured_mem_text`,
-							embeddingMode,
-							queryEmbeddingModel,
-							onTierOutcome,
-						},
+					const structuredHits = await onSharedScale(
+						(sink) =>
+							searchStructuredMemory(
+								structuredMemCollection(db, prefix),
+								searchQuery,
+								null,
+								{
+									maxResults: context.maxResults ?? 10,
+									minScore,
+									filter: structuredFilter,
+									numCandidates,
+									capabilities,
+									vectorIndexName: `${prefix}structured_mem_vector`,
+									textIndexName: `${prefix}structured_mem_text`,
+									embeddingMode,
+									queryEmbeddingModel,
+									onTierOutcome: sink,
+								},
+							),
+						onTierOutcome,
+						minScore,
 					)
 					pathResults = structuredHits
 					break
@@ -1393,22 +1396,27 @@ async function searchV2WithBudget(
 					break
 				}
 				case "procedural": {
-					const procedureHits = await searchProcedures(
-						proceduresCollection(db, prefix),
-						searchQuery,
-						null,
-						{
-							maxResults: context.maxResults ?? 10,
-							minScore,
-							filter: proceduralFilter,
-							numCandidates,
-							capabilities,
-							vectorIndexName: `${prefix}procedures_vector`,
-							textIndexName: `${prefix}procedures_text`,
-							embeddingMode,
-							queryEmbeddingModel,
-							onTierOutcome,
-						},
+					const procedureHits = await onSharedScale(
+						(sink) =>
+							searchProcedures(
+								proceduresCollection(db, prefix),
+								searchQuery,
+								null,
+								{
+									maxResults: context.maxResults ?? 10,
+									minScore,
+									filter: proceduralFilter,
+									numCandidates,
+									capabilities,
+									vectorIndexName: `${prefix}procedures_vector`,
+									textIndexName: `${prefix}procedures_text`,
+									embeddingMode,
+									queryEmbeddingModel,
+									onTierOutcome: sink,
+								},
+							),
+						onTierOutcome,
+						minScore,
 					)
 					pathResults = procedureHits
 					break
@@ -1660,7 +1668,9 @@ async function searchV2WithBudget(
 						notApplicable("hybrid", "lane", "source-disabled")
 						break
 					}
-					pathResults = mergeRankedResultSets(await Promise.all(searches))
+					pathResults = deduplicateSearchResults(
+						(await Promise.all(searches)).flat(),
+					).toSorted((a, b) => b.score - a.score)
 					break
 				}
 				case "kb": {
@@ -1669,10 +1679,7 @@ async function searchV2WithBudget(
 						searchQuery,
 						null,
 						{
-							maxResults: Math.max(
-								3,
-								Math.floor((context.maxResults ?? 10) / 3),
-							),
+							maxResults: context.maxResults ?? 10,
 							minScore,
 							scopeRef: agentScopeRef,
 							...(Object.keys(kbFilter).length > 0 ? { filter: kbFilter } : {}),
@@ -2099,19 +2106,21 @@ async function searchV2WithBudget(
 			),
 		)
 		for (const [pathIndex, path] of pathsToExecute.entries()) {
-			const pathResults = pathOutcomes[pathIndex] ?? []
+			const outcome = pathOutcomes[pathIndex] ?? []
+			const pathResults = NO_SIMILARITY_PATHS.has(path)
+				? withoutSimilarity(outcome)
+				: outcome
 			// RET-13: pathsExecuted is ATTEMPTED semantics — a path that ran
 			// empty or failed still executed (outcome ledger records which).
 			// resultsByPath keeps contributed-only semantics.
 			pathsExecuted.push(path)
 			if (pathResults.length > 0) {
 				resultsByPath[path] = pathResults.length
-				perPathResults[path] = pathResults
 				results.push(...pathResults)
 			}
 		}
 
-		// Deduplicate, rerank, and limit
+		// Deduplicate, order and limit
 		let deduped = deduplicateSearchResults(results)
 		// V17-V19: backstops trigger on successful zero hits only — never
 		// after a planned lane failed or was budget-denied.
@@ -2135,148 +2144,16 @@ async function searchV2WithBudget(
 			if (exactProcedureMatches.length > 0) {
 				pathsExecuted.push("procedural")
 				resultsByPath.procedural = exactProcedureMatches.length
-				perPathResults.procedural = exactProcedureMatches
 				deduped = deduplicateSearchResults([
 					...deduped,
 					...exactProcedureMatches,
 				])
 			}
 		}
-		const needsProceduralBackstop =
-			context.availablePaths.has("procedural") &&
-			!pathsToExecute.includes("procedural") &&
-			!pathsExecuted.includes("procedural") &&
-			deduped.length < Math.max(2, Math.ceil(maxResults / 3)) &&
-			laneHasData("procedural") &&
-			!retrievalFailed()
-		const runProceduralBackstop = (
-			proceduralKey: string,
-		): Promise<MemorySearchResult[]> =>
-			runRecorded("backstop:procedural", proceduralKey, () =>
-				runLane("backstop:procedural", (onTierOutcome) =>
-					searchProcedures(
-						proceduresCollection(db, prefix),
-						searchQuery,
-						null,
-						{
-							maxResults: context.maxResults ?? 10,
-							minScore,
-							filter: proceduralFilter,
-							numCandidates,
-							capabilities,
-							vectorIndexName: `${prefix}procedures_vector`,
-							textIndexName: `${prefix}procedures_text`,
-							embeddingMode,
-							queryEmbeddingModel,
-							onTierOutcome,
-						},
-					),
-				),
-			)
-		if (needsProceduralBackstop) {
-			// Decision 18: the backstop is the planned procedural retrieval; an
-			// equivalent one that already completed in this request is reused.
-			const proceduralKey = retrievalKey("procedural")
-			const completedProcedural =
-				findCompletedSearchRetrieval<MemorySearchResult>(proceduralKey)
-			const procedureFallback = await timeLane("backstop:procedural", () =>
-				completedProcedural
-					? Promise.resolve(
-							reuseCompleted("backstop:procedural", completedProcedural),
-						)
-					: runProceduralBackstop(proceduralKey),
-			)
-			if (procedureFallback.length > 0) {
-				// RET-13: the main loop already registers an attempted
-				// (empty) procedural pass under attempted semantics —
-				// never double-list the path.
-				if (!pathsExecuted.includes("procedural")) {
-					pathsExecuted.push("procedural")
-				}
-				resultsByPath.procedural = procedureFallback.length
-				perPathResults.procedural = procedureFallback
-				deduped = deduplicateSearchResults([...deduped, ...procedureFallback])
-			}
-		}
-
-		const needsHybridBackstop =
-			allowHybridBackstop &&
-			context.availablePaths.has("hybrid") &&
-			!pathsExecuted.includes("hybrid") &&
-			deduped.length < Math.max(2, Math.ceil(maxResults / 3)) &&
-			// P3.2: the recursive hybrid backstop re-runs the whole search — it
-			// is only justified when lane coverage says data EXISTS to find.
-			laneHasData("hybrid") &&
-			!retrievalFailed()
-		if (needsHybridBackstop) {
-			// Use searchQuery (already rewritten) for the backstop, but disable rewriting
-			// to prevent double-expansion (idempotent for synonyms but breaks future LLM/HyDE)
-			const fallbackResults = await timeLane("backstop:hybrid", () =>
-				runLane("backstop:hybrid", async () => {
-					const fallback = await searchV2(db, prefix, searchQuery, agentId, {
-						...context,
-						availablePaths: new Set(["hybrid"]),
-						maxResults,
-						searchOptions: {
-							...context.searchOptions,
-							allowHybridBackstop: false,
-							queryRewriteConfig: undefined, // already rewritten — don't rewrite again
-						},
-					})
-					// V19: the inner search's rows join this ledger.
-					laneOutcomes.push(...(fallback.metadata.laneOutcomes ?? []))
-					return fallback.results
-				}),
-			)
-			if (fallbackResults.length > 0) {
-				pathsExecuted.push("hybrid")
-				resultsByPath.hybrid = fallbackResults.length
-				perPathResults.hybrid = fallbackResults
-				deduped = deduplicateSearchResults([...deduped, ...fallbackResults])
-			}
-		}
 		latencyByPath["phase:lanes"] = Date.now() - lanesStartedAt
-		// C3 audit fix: RRF score normalization across paths before reranking.
-		// Replace raw scores (incomparable across paths: vector 0-1, BM25 0-inf, episode 0.85-synthetic)
-		// with rank-based scores summed across paths. Uses existing rrfScore() from mongodb-hybrid.ts.
-		const resultNormalizationStartedAt = Date.now()
-		if (Object.keys(perPathResults).length > 1) {
-			const rrfMap = new Map<string, number>()
-			for (const [_pathName, pathRes] of Object.entries(perPathResults)) {
-				for (let rank = 0; rank < pathRes.length; rank++) {
-					const key = searchResultIdentityKey(pathRes[rank])
-					rrfMap.set(key, (rrfMap.get(key) ?? 0) + rrfScore(rank + 1))
-				}
-			}
-			for (const r of deduped) {
-				const rrfVal = rrfMap.get(searchResultIdentityKey(r))
-				if (rrfVal !== undefined) {
-					r.score = rrfVal
-				}
-			}
-			deduped.sort((a, b) => b.score - a.score)
-		} else {
-			// C1: the RRF block skips the single-lane case; normalize an
-			// unbounded lexical lane here instead of leaking raw BM25 into
-			// reranking.
-			deduped = normalizeSinglePathScores(deduped, Object.keys(perPathResults))
-		}
-		latencyByPath["phase:result-normalization"] =
-			Date.now() - resultNormalizationStartedAt
-
-		const heuristicRerankStartedAt = Date.now()
-		const heuristicReranked = rerankResults(deduped, query)
-		latencyByPath["phase:heuristic-rerank"] =
-			Date.now() - heuristicRerankStartedAt
-
-		// Post-retrieval scoring: keyword, temporal, entity, quoted-phrase boosts
-		// Applied AFTER the heuristic rerank
-		const postRetrievalScoringStartedAt = Date.now()
-		const postScored = applyPostRetrievalScoring(query, heuristicReranked, {
-			questionDate: context.searchOptions?.questionDate,
-		})
-		latencyByPath["phase:post-retrieval-scoring"] =
-			Date.now() - postRetrievalScoringStartedAt
+		const orderStartedAt = Date.now()
+		const ordered = deduped.toSorted((a, b) => b.score - a.score)
+		latencyByPath["phase:result-normalization"] = Date.now() - orderStartedAt
 		let conversationEvidenceResults: MemorySearchResult[] = []
 		if (conversationEvidenceMode === "parallel") {
 			const outcome = await parallelConversationEvidence
@@ -2296,6 +2173,7 @@ async function searchV2WithBudget(
 			// conversation-capable lane is available — record, don't imply it ran.
 			notApplicable("conversation-evidence", "plan", "capability-absent")
 		}
+		conversationEvidenceResults = withoutSimilarity(conversationEvidenceResults)
 		const temporalCoverageResults = isTemporalCoverageMode()
 			? await timeLane("phase:temporal-coverage", () =>
 					runLane("temporal-coverage", (onTierOutcome) =>
@@ -2317,8 +2195,8 @@ async function searchV2WithBudget(
 		const temporalCandidateMergeStartedAt = Date.now()
 		const temporalCandidateBase =
 			temporalCoverageResults.length > 0
-				? deduplicateSearchResults([...temporalCoverageResults, ...postScored])
-				: postScored
+				? deduplicateSearchResults([...temporalCoverageResults, ...ordered])
+				: ordered
 		latencyByPath["phase:temporal-candidate-merge"] =
 			Date.now() - temporalCandidateMergeStartedAt
 		const turnPrecisionResults = isBenchmarkTurnPrecisionMode()
@@ -2367,7 +2245,7 @@ async function searchV2WithBudget(
 								...turnPrecisionResults,
 								...conversationEvidenceResults,
 								...temporalEventResults,
-								...stripSessionSummaryTurnProvenance(postScored),
+								...stripSessionSummaryTurnProvenance(ordered),
 								...timelineResults,
 							]).toSorted((a, b) => b.score - a.score),
 						)
@@ -2375,9 +2253,9 @@ async function searchV2WithBudget(
 				: conversationEvidenceResults.length > 0
 					? deduplicateSearchResults([
 							...conversationEvidenceResults,
-							...stripSessionSummaryTurnProvenance(postScored),
+							...stripSessionSummaryTurnProvenance(ordered),
 						]).toSorted((a, b) => b.score - a.score)
-					: postScored
+					: ordered
 		latencyByPath["phase:precision-merge"] =
 			Date.now() - precisionMergeStartedAt
 		const sessionTurnRecall =
@@ -2412,10 +2290,9 @@ async function searchV2WithBudget(
 		// Preserve their ordering and relative score gaps while enforcing the
 		// public searchV2 score contract for every lane.
 		const finalNormalizeStartedAt = Date.now()
-		const normalized = normalizeFinalSearchScores(finalResults).slice(
-			0,
-			maxResults,
-		)
+		const normalized = limitNonTurns(
+			normalizeFinalSearchScores(finalResults),
+		).slice(0, maxResults)
 		latencyByPath["phase:final-normalize"] =
 			Date.now() - finalNormalizeStartedAt
 

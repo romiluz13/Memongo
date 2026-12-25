@@ -265,10 +265,7 @@ describe("searchV2 session turn recall", () => {
 			    "canonicalId": "chunk:c",
 			    "endLine": 0,
 			    "path": "chunks/c",
-			    "provenance": {
-			      "heuristicRerankAdjustment": -0.10499999999999998,
-			    },
-			    "score": 0.595,
+			    "score": 0.7,
 			    "sessionId": "s-oak",
 			    "snippet": "fictional passage c",
 			    "source": "memory",

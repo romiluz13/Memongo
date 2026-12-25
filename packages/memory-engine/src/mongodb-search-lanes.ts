@@ -513,9 +513,8 @@ export async function searchConversationEvidenceEvents(params: {
 		onTierOutcome: params.onTierOutcome,
 	})
 	return fused
-		.map((result, index) => ({
+		.map((result) => ({
 			...result,
-			score: Math.max(result.score, 1.1 - index * 0.01),
 			sourceReliability: Math.max(result.sourceReliability ?? 0, 0.98),
 			provenance: {
 				...(result.provenance ?? {}),

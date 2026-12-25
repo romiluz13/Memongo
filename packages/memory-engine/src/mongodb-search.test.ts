@@ -17,6 +17,7 @@ import {
 	normalizeAndFilterRankFusionResults,
 	runSearchAggregateWithRetry,
 } from "./mongodb-search.js"
+import { createKbFusionDouble } from "./test-helpers/kb-fusion-double.js"
 
 // ---------------------------------------------------------------------------
 // Mock collection factory
@@ -731,51 +732,6 @@ describe("mongoSearch dispatcher", () => {
 		expect(results2).toHaveLength(0)
 	})
 
-	it("rescales sigmoid-domain $scoreFusion scores instead of discarding them", async () => {
-		// $scoreFusion sigmoid+avg output shares no scale with the [0,1]
-		// minScore callers pass: with 0.7/0.3 weights the raw ceiling is 0.7
-		// (max weight), so a raw 0.35 is a mid-strength match. Thresholding it
-		// raw against minScore 0.4 silently emptied the lane — the same S2
-		// defect class the rankFusion path documents.
-		const sigmoidDocs: Document[] = [
-			{
-				path: "memory/sf.md",
-				startLine: 1,
-				endLine: 2,
-				text: "score fusion result",
-				source: "conversation",
-				score: 0.35,
-			},
-		]
-		const col = mockCollectionWithResults(sigmoidDocs)
-
-		const results = await hybridSearchScoreFusion(col, "test query", [0.1], {
-			maxResults: 10,
-			minScore: 0.4,
-			vectorIndexName: "chunks_vector",
-			textIndexName: "chunks_text",
-			vectorWeight: 0.7,
-			textWeight: 0.3,
-			embeddingMode: "automated",
-		})
-
-		expect(results).toHaveLength(1)
-		expect(results[0]?.score).toBeCloseTo(0.5, 3)
-
-		// ...and a threshold above the rescaled score still filters.
-		const results2 = await hybridSearchScoreFusion(col, "test query", [0.1], {
-			maxResults: 10,
-			minScore: 0.6,
-			vectorIndexName: "chunks_vector",
-			textIndexName: "chunks_text",
-			vectorWeight: 0.7,
-			textWeight: 0.3,
-			embeddingMode: "automated",
-		})
-
-		expect(results2).toHaveLength(0)
-	})
-
 	it("enables and surfaces $rankFusion scoreDetails for explain traces", async () => {
 		// 0.008 is roughly half the 1/61 ceiling these weights produce, so the
 		// rescaled score lands mid-range rather than clamping at 1.
@@ -1398,5 +1354,55 @@ describe("freshness hard filter", () => {
 		// pipelines; the full filter is re-validated post-stage in both lanes.
 		expect(vectorLane[1]).toEqual({ $match: { agentId: "agent-1" } })
 		expect(textLane[1]).toEqual({ $match: { agentId: "agent-1" } })
+	})
+})
+
+describe("mongoSearch: turns are scored on the similarity scale", () => {
+	const chunk = (
+		path: string,
+		raw: { vectorScore?: number; textScore?: number },
+	): Document => ({
+		agentId: "agent-1",
+		path,
+		startLine: 1,
+		endLine: 2,
+		text: `text of ${path}`,
+		source: "conversation",
+		...raw,
+	})
+	const search = (chunks: Document[], minScore = 0.1) =>
+		mongoSearch(createKbFusionDouble(chunks).collection, "rotation", null, {
+			maxResults: 10,
+			minScore,
+			filter: { agentId: "agent-1" },
+			vectorIndexName: "chunks_vector",
+			textIndexName: "chunks_text",
+			vectorWeight: 0.7,
+			textWeight: 0.3,
+			embeddingMode: "automated",
+			fusionMethod: "scoreFusion",
+		})
+
+	// v + 0.25 * (1 - v) * t / (t + 2), where v is the raw vector similarity
+	// (0.5 when only the text input found the turn) and t the text score.
+	it.each([
+		["vector only", { vectorScore: 0.7 }, 0.7],
+		["vector and text", { vectorScore: 0.84, textScore: 2 }, 0.86],
+		["text only", { textScore: 2 }, 0.5625],
+	])("scores a %s turn", async (_name, raw, expected) => {
+		const [result] = await search([chunk("turn", raw)])
+
+		expect(result?.score).toBeCloseTo(expected, 6)
+	})
+
+	it("applies minScore to that scale", async () => {
+		const chunks = [
+			chunk("near", { vectorScore: 0.81 }),
+			chunk("far", { vectorScore: 0.55 }),
+		]
+
+		const results = await search(chunks, 0.6)
+
+		expect(results.map((result) => result.path)).toEqual(["near"])
 	})
 })

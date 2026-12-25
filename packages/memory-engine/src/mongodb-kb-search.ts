@@ -4,6 +4,7 @@ import type {
 	MemoryMongoDBFusionMethod,
 	MemoryMongoDBQueryEmbeddingModel,
 } from "@memongo/lib"
+import { similarityWithTextBonusExpression } from "./mongodb-hybrid.js"
 import { summarizeExplain } from "./mongodb-relevance.js"
 import { buildUnexpiredClause, mergeQueryClauses } from "./mongodb-temporal.js"
 import {
@@ -29,38 +30,6 @@ import type { MemorySearchResult } from "./types.js"
 // never drift apart.
 const KB_FUSION_VECTOR_WEIGHT = 0.7
 const KB_FUSION_TEXT_WEIGHT = 0.3
-
-// $scoreFusion: the raw vector score, plus a text match that closes at most
-// this share of the distance to 1. Small enough that a weak double hit stays
-// below a clearly stronger semantic-only hit.
-const KB_TEXT_BONUS_SHARE = 0.25
-// The BM25 score that earns half of the bonus.
-const KB_TEXT_BONUS_MIDPOINT = 2
-// A chunk only the text input found has no vector score (a deeper vector pool
-// than ours held better ones, or it is not embedded yet). It counts as
-// orthogonal to the query, which Atlas scores 0.5 — not 0, or minScore would
-// drop the match as the knowledge base grows.
-const KB_UNKNOWN_VECTOR_SCORE = 0.5
-
-function kbScoreExpression(): Document {
-	const vector = {
-		$cond: [{ $gt: ["$$vector", 0] }, "$$vector", KB_UNKNOWN_VECTOR_SCORE],
-	}
-	return {
-		$add: [
-			vector,
-			{
-				$multiply: [
-					KB_TEXT_BONUS_SHARE,
-					{ $subtract: [1, vector] },
-					{
-						$divide: ["$$words", { $add: ["$$words", KB_TEXT_BONUS_MIDPOINT] }],
-					},
-				],
-			},
-		],
-	}
-}
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -298,7 +267,10 @@ export async function searchKB(
 							input: { pipelines, normalization: "none" },
 							combination: {
 								method: "expression",
-								expression: kbScoreExpression(),
+								expression: similarityWithTextBonusExpression(
+									"vector",
+									"words",
+								),
 							},
 						},
 					}

@@ -99,7 +99,8 @@ it("default hybrid issues the one native fusion aggregate, never $text, whatever
 	const [pipeline, options] = aggregate.mock.calls[0]
 	expect(pipeline[0].$scoreFusion).toBeDefined()
 	expect(pipeline.some((stage) => "$text" in (stage.$match ?? {}))).toBe(false)
-	expect(JSON.stringify(pipeline)).not.toContain("$text")
+	// Quoted, so the expression variable `$$text` is not read as the operator.
+	expect(JSON.stringify(pipeline)).not.toContain('"$text"')
 	const inputs = pipeline[0].$scoreFusion.input.pipelines as Record<
 		string,
 		Document[]

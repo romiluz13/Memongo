@@ -153,9 +153,8 @@ beforeEach(() => {
 		updatedAt: new Date(),
 		lanes: { hybrid: { hasData: true, count: 1, lastUpdated: new Date() } },
 	} as never)
-	// The planner ranks the offered paths and searchV2 runs the top three:
-	// pass 1 and the corrective pass get active-critical, structured and kb;
-	// the exact-evidence follow-up gets procedural and the conversation lanes.
+	// Every pass reads facts, procedures and documents when offered them; the
+	// corrective pass is also offered the turns.
 	vi.mocked(planRetrieval).mockImplementation((_query, options) => ({
 		paths: PLANNER_ORDER.filter((path) => options.availablePaths.has(path)),
 		confidence: "high",
@@ -196,7 +195,7 @@ afterEach(() => {
 	vi.unstubAllEnvs()
 })
 
-it("1204 E: three passes on one ledger run every required lane and deny the optional backstop", async () => {
+it("1204 E: three passes on one ledger run every required lane and repeat no retrieval", async () => {
 	const { value: response, budget } = await runWithSearchBudget(
 		DEFAULT_SEARCH_BUDGET,
 		() =>
@@ -208,8 +207,8 @@ it("1204 E: three passes on one ledger run every required lane and deny the opti
 					maxPasses: 3,
 				},
 				// No hybrid path on the deployment: only the corrective
-				// hybrid-evidence-relaxed pass adds it, so its backstop is the
-				// one retrieval the request has not already completed. #122 R1:
+				// hybrid-evidence-relaxed pass adds it, so it is the one
+				// retrieval the request has not already completed. #122 R1:
 				// no graph path either. Graph now charges its real entity
 				// lookups (up to four aggregations), which this three-pass
 				// scenario cannot also fit under the 12-aggregation cap; the
@@ -239,9 +238,9 @@ it("1204 E: three passes on one ledger run every required lane and deny the opti
 	)
 	const rows = response.metadata.laneOutcomes ?? []
 	const required: Record<number, string[]> = {
-		0: ["active-critical", "structured", "kb", "conversation-evidence"],
-		1: ["procedural", "raw-window", "conversation-evidence"],
-		2: ["active-critical", "structured", "kb", "conversation-evidence"],
+		0: ["structured", "procedural", "kb", "conversation-evidence"],
+		1: ["raw-window", "conversation-evidence"],
+		2: ["structured", "procedural", "kb", "hybrid", "conversation-evidence"],
 	}
 	expect(response.metadata.passes.map((pass) => pass.reason)).toEqual([
 		"original query",
@@ -273,30 +272,19 @@ it("1204 E: three passes on one ledger run every required lane and deny the opti
 	// follow-up's evidence and the corrective's lanes were equivalent.
 	expect(calls.sort()).toEqual(
 		[
-			"active-critical",
 			"conversation-evidence",
+			"hybrid",
 			"kb",
 			"procedural",
 			"raw-window",
 			"structured",
 		].sort(),
 	)
-	// The corrective pass's optional hybrid backstop is new work, and the
-	// required lanes of the first two passes hold every embed: its retrieval is denied, typed, and
-	// never reaches the database.
-	expect(rows).toContainEqual({
-		lane: "hybrid",
-		stage: "reservation",
-		outcome: "budget-denied",
-		reason: "budget-reservation",
-		pass: 2,
-	})
-	expect(mongoSearch).not.toHaveBeenCalled()
 	expect(budget).toMatchObject({
 		accounting: "engine-query-work",
-		aggregations: 9,
+		aggregations: 10,
 		embeds: 5,
 	})
-	expect(budget.equivalentSkips).toBeGreaterThanOrEqual(6)
+	expect(budget.equivalentSkips).toBeGreaterThanOrEqual(5)
 	expect(budget.aggregations).toBeLessThanOrEqual(12)
 })

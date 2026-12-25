@@ -6,14 +6,17 @@ import {
 	searchV2 as searchV2Core,
 	rerankResults,
 } from "./mongodb-manager.js"
-import { withHealthyCapabilities } from "./test-helpers/search-capabilities.js"
+import {
+	HEALTHY_TEST_CAPABILITIES,
+	withHealthyCapabilities,
+} from "./test-helpers/search-capabilities.js"
 import {
 	DEFAULT_SEARCH_ADMISSION_BURST,
 	resetSearchAdmissionForTests,
 	tryConsumeSearchAdmission,
 } from "./mongodb-search-admission.js"
 import { SearchBudgetDeniedError } from "./search-outcomes.js"
-import type { MemorySearchResult } from "./types.js"
+import type { MemorySearchRequest, MemorySearchResult } from "./types.js"
 import { SearchLaneError } from "./search-outcomes.js"
 import {
 	mocked,
@@ -440,20 +443,19 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 		expect(result.metadata.budget?.embeds).toBe(2)
 	})
 
-	it("does not fire the recursive hybrid backstop when lane coverage says no data (P3.2)", async () => {
+	it.each([
+		["says no data", { hybrid: { count: 0, hasData: false } }],
+		["says data exists", { hybrid: { count: 3, hasData: true } }],
+		["has no document", null],
+	])("reads the turns once when lane coverage %s, though the plan omits them", async (_name, lanes) => {
 		mocked(planRetrieval).mockReturnValue({
 			paths: ["episodic"],
 			confidence: "low",
-			reasoning: "sparse query",
+			reasoning: "plan without turns",
 		})
-		mocked(searchEpisodes).mockResolvedValue([])
-		mocked(getLaneCoverage).mockResolvedValue({
-			agentId: "agent-1",
-			lanes: {
-				hybrid: { count: 0, lastUpdated: null, hasData: false },
-			},
-			updatedAt: new Date(),
-		} as never)
+		mocked(getLaneCoverage).mockResolvedValue(
+			lanes && ({ agentId: "agent-1", lanes } as never),
+		)
 		const aggregate = vi.fn().mockReturnValue({
 			toArray: vi.fn().mockResolvedValue([]),
 		})
@@ -471,84 +473,8 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 			},
 		)
 
-		// Empty ≠ error: with lane coverage reporting no hybrid data, the
-		// recursive hybrid backstop must not re-run the search.
-		expect(result.results).toEqual([])
-		expect(aggregate).not.toHaveBeenCalled()
-		expect(result.metadata.pathsExecuted).not.toContain("hybrid")
-	})
-
-	it("does not fire the recursive hybrid backstop when no coverage document exists", async () => {
-		mocked(planRetrieval).mockReturnValue({
-			paths: ["episodic"],
-			confidence: "low",
-			reasoning: "cold tenant",
-		})
-		mocked(searchEpisodes).mockResolvedValue([])
-		mocked(getLaneCoverage).mockResolvedValue(null)
-		const aggregate = vi.fn().mockReturnValue({
-			toArray: vi.fn().mockResolvedValue([]),
-		})
-		mocked(chunksCollection).mockReturnValue({ aggregate } as never)
-
-		const result = await searchV2(
-			fakeDb,
-			fakePrefix,
-			"qzx cold tenant marker",
-			"agent-1",
-			{
-				availablePaths: new Set(["episodic", "hybrid"]),
-				maxResults: 10,
-				searchOptions: {},
-			},
-		)
-
-		expect(result.results).toEqual([])
-		expect(aggregate).not.toHaveBeenCalled()
-	})
-
-	it("fires the recursive hybrid backstop when lane coverage says data exists", async () => {
-		mocked(planRetrieval).mockReturnValue({
-			paths: ["episodic"],
-			confidence: "low",
-			reasoning: "sparse but populated",
-		})
-		mocked(searchEpisodes).mockResolvedValue([])
-		mocked(getLaneCoverage).mockResolvedValue({
-			agentId: "agent-1",
-			lanes: {
-				hybrid: { count: 3, lastUpdated: new Date(), hasData: true },
-			},
-			updatedAt: new Date(),
-		} as never)
-		const chunkDoc = {
-			path: "events/evt-backstop",
-			startLine: 0,
-			endLine: 0,
-			text: "backstop hit",
-			source: "conversation",
-			score: 0.9,
-		}
-		const aggregate = vi.fn().mockReturnValue({
-			toArray: vi.fn().mockResolvedValue([chunkDoc]),
-		})
-		mocked(chunksCollection).mockReturnValue({ aggregate } as never)
-
-		const result = await searchV2(
-			fakeDb,
-			fakePrefix,
-			"qzx backstop marker",
-			"agent-1",
-			{
-				availablePaths: new Set(["episodic", "hybrid"]),
-				maxResults: 10,
-				searchOptions: {},
-			},
-		)
-
-		expect(aggregate).toHaveBeenCalled()
-		expect(result.results.length).toBeGreaterThan(0)
-		expect(result.metadata.pathsExecuted).toContain("hybrid")
+		expect(aggregate).toHaveBeenCalledOnce()
+		expect(result.metadata.pathsExecuted).toEqual(["hybrid"])
 	})
 
 	it("keeps an empty-corpus sparse query within the aggregation budget (P3.2)", async () => {
@@ -765,15 +691,19 @@ describe("no legacy re-run (a complete empty answer is final)", () => {
 			toArray: vi.fn().mockResolvedValue([]),
 		})
 		vi.mocked(chunksCollection).mockReturnValue({ aggregate } as never)
-		// The exact procedural backstop runs on this query; a healthy empty
-		// keeps the v2 answer `complete`.
-		mocked(proceduresCollection).mockReturnValue({
+		// Facts and procedures are read on every search; healthy empties keep
+		// the v2 answer `complete`.
+		const emptyCollection = {
 			aggregate: vi.fn().mockReturnValue({
 				toArray: vi.fn().mockResolvedValue([]),
 			}),
-		} as never)
+		} as never
+		mocked(structuredMemCollection).mockReturnValue(emptyCollection)
+		mocked(proceduresCollection).mockReturnValue(emptyCollection)
 
-		const response = await buildMockManager().searchDetailed({
+		const response = await buildMockManager({
+			requestCapabilities: async () => HEALTHY_TEST_CAPABILITIES,
+		}).searchDetailed({
 			query: "authorization probe",
 			kbRestricted: true,
 		})
@@ -800,13 +730,26 @@ describe("no legacy re-run (a complete empty answer is final)", () => {
 				.fn()
 				.mockReturnValue({ toArray: vi.fn().mockResolvedValue([]) }),
 		} as never)
-		mocked(proceduresCollection).mockReturnValue({
+		mocked(structuredMemCollection).mockReturnValue({
 			aggregate: vi.fn().mockReturnValue({
-				toArray: vi.fn().mockRejectedValue(new Error("procedures down")),
+				toArray: vi.fn().mockResolvedValue([]),
 			}),
 		} as never)
+		mocked(proceduresCollection).mockReturnValue({
+			aggregate: vi.fn((pipeline: Document[]) => ({
+				toArray: async () => {
+					// Only the exact-match backstop's compound `should` fails.
+					if (pipeline[0]?.$search?.compound?.should) {
+						throw new Error("procedures down")
+					}
+					return []
+				},
+			})),
+		} as never)
 
-		const response = await buildMockManager().searchDetailed({
+		const response = await buildMockManager({
+			requestCapabilities: async () => HEALTHY_TEST_CAPABILITIES,
+		}).searchDetailed({
 			query: "authorization probe",
 		})
 		// Later suites in this file rely on a healthy procedures mock.
@@ -1489,7 +1432,7 @@ describe("searchV2 lane latency instrumentation", () => {
 		})
 
 		expect(seen).toHaveLength(1)
-		expect(seen[0].episodic).toBeGreaterThanOrEqual(0)
+		expect(seen[0].hybrid).toBeGreaterThanOrEqual(0)
 	})
 })
 
@@ -2657,5 +2600,47 @@ describe("removed searchConfig.lexicalPrefilter (#112)", () => {
 			"lexicalPrefilter",
 		)
 		expect(aggregate).not.toHaveBeenCalled()
+	})
+})
+
+describe("searchDetailed reads episodes only for a caller that asks", () => {
+	beforeEach(() => {
+		vi.clearAllMocks()
+		mocked(planRetrieval).mockReturnValue({
+			paths: ["episodic"],
+			confidence: "high",
+			reasoning: "episode keywords",
+		})
+		mocked(searchEpisodes).mockResolvedValue([])
+		mocked(chunksCollection).mockReturnValue({
+			aggregate: vi.fn().mockReturnValue({
+				toArray: vi.fn().mockResolvedValue([]),
+			}),
+		} as never)
+	})
+
+	const search = (extra: Partial<MemorySearchRequest>) =>
+		buildMockManager().searchDetailed({
+			query: "summarize today",
+			searchMode: "direct",
+			...extra,
+		})
+
+	it("leaves them out of a request that names no source", async () => {
+		await search({})
+
+		expect(searchEpisodes).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		["a source preference", { sourcePreference: ["episodic" as const] }],
+		[
+			"a recipe that names them",
+			{ searchConfig: { recipe: "temporal" as const } },
+		],
+	])("reads them for %s", async (_name, extra) => {
+		await search(extra)
+
+		expect(searchEpisodes).toHaveBeenCalled()
 	})
 })

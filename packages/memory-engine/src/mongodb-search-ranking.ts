@@ -1,6 +1,6 @@
 /**
  * Search ranking helpers extracted from `mongodb-manager.ts` (P4.3 god-file
- * split): lane fusion and merge utilities, the preference-grounding boost,
+ * split): the preference-grounding boost,
  * result identity/dedupe, heuristic reranking, source resolution, and search-request
  * normalization. Internal seam module — the manager re-exports the public
  * contract; nothing here is added to the package barrels.
@@ -11,7 +11,6 @@ import type { MemoryScope } from "@memongo/lib"
 import { createSubsystemLogger } from "@memongo/lib"
 import type { ResolvedMongoDBConfig } from "./backend-config.js"
 import { derivationFromRole, parseResultRole } from "./memory-derivation.js"
-import { rrfScore } from "./mongodb-hybrid.js"
 import type { ProcedureState } from "./mongodb-procedures.js"
 import type {
 	RelevanceArtifact,
@@ -176,52 +175,6 @@ export function mapEventSearchDocToResult(
 			...(typeof doc.role === "string" ? { eventRole: doc.role } : {}),
 		},
 	}
-}
-
-export function mergeRankedResultSets(
-	resultSets: MemorySearchResult[][],
-): MemorySearchResult[] {
-	const activeSets = resultSets.filter((results) => results.length > 0)
-	if (activeSets.length <= 1) {
-		return activeSets[0]?.map((result) => ({ ...result })) ?? []
-	}
-	const byIdentity = new Map<
-		string,
-		MemorySearchResult & { originalScore: number; rrfScore: number }
-	>()
-	for (const results of resultSets) {
-		for (let index = 0; index < results.length; index++) {
-			const result = results[index]
-			const key = searchResultIdentityKey(result)
-			const score = rrfScore(index + 1)
-			const existing = byIdentity.get(key)
-			if (existing) {
-				existing.rrfScore += score
-				existing.score = existing.rrfScore
-				if (result.score > existing.originalScore) {
-					Object.assign(existing, {
-						...result,
-						originalScore: result.score,
-						rrfScore: existing.rrfScore,
-						score: existing.rrfScore,
-					})
-				}
-			} else {
-				byIdentity.set(key, {
-					...result,
-					originalScore: result.score,
-					rrfScore: score,
-					score,
-				})
-			}
-		}
-	}
-	return Array.from(byIdentity.values())
-		.toSorted((left, right) => right.rrfScore - left.rrfScore)
-		.map(
-			({ originalScore: _originalScore, rrfScore: _rrfScore, ...result }) =>
-				result,
-		)
 }
 
 export const RECOMMENDATION_MEMORY_QUERY_RE =

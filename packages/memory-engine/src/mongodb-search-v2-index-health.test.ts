@@ -178,7 +178,11 @@ function request(
 	return runWithIndexHealth(source, () =>
 		searchV2({} as Db, PREFIX, "what did we decide", "agent-1", {
 			availablePaths: new Set(paths),
-			searchOptions: { allowHybridBackstop: false },
+			searchOptions: {
+				allowHybridBackstop: false,
+				// Graph and episodes are read only for a caller that asks for them.
+				sourcePreference: ["graph", "episodic"],
+			},
 		}),
 	)
 }

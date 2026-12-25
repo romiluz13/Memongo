@@ -65,14 +65,14 @@ it.each([
 		scope: { source: "url", category: "research", tags: ["owned"] },
 		expected: { source: "url", category: "research", tags: ["owned"] },
 	},
-	{ query: "file notes", scope: {}, expected: { source: "file" } },
-	{ query: "API endpoint notes", scope: {}, expected: { category: "api" } },
+	{ query: "file notes", scope: {}, expected: undefined },
+	{ query: "API endpoint notes", scope: {}, expected: undefined },
 	{
 		query: "file notes",
 		scope: { tags: ["owned"] },
-		expected: { source: "file", tags: ["owned"] },
+		expected: { tags: ["owned"] },
 	},
-	{ query: "file notes", scope: { source: "" }, expected: { source: "file" } },
+	{ query: "file notes", scope: { source: "" }, expected: undefined },
 ])("caller KB scope $scope with '$query' resolves to $expected", async ({
 	query,
 	scope,
@@ -93,9 +93,9 @@ it.each([
 })
 it.each([
 	{ scope: { type: "fact" }, expected: "fact" },
-	{ scope: {}, expected: "preference" },
-	{ scope: { type: "" }, expected: "preference" },
-])("structured caller scope $scope wins over preference inference", async ({
+	{ scope: {}, expected: undefined },
+	{ scope: { type: "" }, expected: undefined },
+])("structured caller scope $scope is the only type restriction", async ({
 	scope,
 	expected,
 }) => {
@@ -108,10 +108,9 @@ it.each([
 		},
 	})
 	expect(searchStructuredMemory).toHaveBeenCalledOnce()
-	expect(
-		vi.mocked(searchStructuredMemory).mock.calls[0][3].filter,
-	).toMatchObject({
-		type: expected,
+	const filter = vi.mocked(searchStructuredMemory).mock.calls[0][3].filter
+	expect(filter?.type).toBe(expected)
+	expect(filter).toMatchObject({
 		agentId: "agent-1",
 		scope: "agent",
 		scopeRef: "agent:agent-1",

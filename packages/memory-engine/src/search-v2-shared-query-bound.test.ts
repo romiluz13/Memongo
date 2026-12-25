@@ -131,7 +131,7 @@ describe("shared-budget search input bounds", () => {
 				),
 		).toHaveLength(1)
 	})
-	it("bounds one actual synonym rewrite consistently across parent and recursive backstop", async () => {
+	it("bounds one actual synonym rewrite consistently across lanes", async () => {
 		const terms =
 			"auth db bug perf config deps deploy docs test refactor ts js py env var fn cb req res err msg ctx impl repo"
 		const query = `${terms} ${Array.from({ length: 340 }, (_, i) => `x${i}`).join(" ")}`
@@ -146,17 +146,11 @@ describe("shared-budget search input bounds", () => {
 			lanes,
 			updatedAt: new Date(),
 		})
-		vi.mocked(planRetrieval)
-			.mockImplementationOnce(() => ({
-				paths: ["structured"],
-				confidence: "high",
-				reasoning: "force parent",
-			}))
-			.mockImplementationOnce(() => ({
-				paths: ["hybrid"],
-				confidence: "high",
-				reasoning: "force recursive backstop",
-			}))
+		vi.mocked(planRetrieval).mockImplementationOnce(() => ({
+			paths: ["structured"],
+			confidence: "high",
+			reasoning: "plan without turns",
+		}))
 		const capture = vi.fn(async () => {
 			expect(tryConsumeSearchAggregation()).toBe(true)
 			return []
@@ -180,7 +174,6 @@ describe("shared-budget search input bounds", () => {
 		expect(result.metadata.budget?.aggregations).toBe(2)
 		expect(vi.mocked(planRetrieval).mock.calls.map((call) => call[0])).toEqual([
 			query,
-			expanded.slice(0, MAX_SEARCH_QUERY_LENGTH),
 		])
 		expect(vi.mocked(searchStructuredMemory).mock.calls[0]?.[1]).toBe(
 			expanded.slice(0, MAX_SEARCH_QUERY_LENGTH),
