@@ -508,7 +508,7 @@ describe("MongoDBMemoryManager background extraction", () => {
 				},
 				ok: true,
 			}),
-			{ session: diagnosticSession },
+			{ admission },
 		)
 	})
 
