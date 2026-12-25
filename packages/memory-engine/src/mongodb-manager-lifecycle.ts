@@ -1018,7 +1018,7 @@ export class MongoDBManagerLifecycleOps {
 						completedAt: new Date(),
 						durationMs: result.durationMs,
 						inputCount: result.eventsProcessed,
-						outputCount: result.factsPromoted,
+						outputCount: result.factsInferred,
 						metadata: {
 							...(params ? { ...params } : {}),
 							runId: result.runId,

@@ -272,6 +272,11 @@ function matchesCondition(
 				case "$exists":
 					if (Boolean(operand) !== exists) return false
 					break
+				case "$type":
+					if (operand !== "date")
+						throw new Error(`fake filter: unsupported $type ${operand}`)
+					if (!(value instanceof Date)) return false
+					break
 				case "$gt":
 					if (!(compareValues(value, operand) > 0)) return false
 					break
@@ -727,6 +732,7 @@ class FakeCollection {
 	constructor(
 		readonly name: string,
 		private readonly failures: InjectedFailure[],
+		private readonly sibling: (name: string) => FakeCollection,
 	) {}
 
 	private gate(method: string): void {
@@ -1137,6 +1143,19 @@ class FakeCollection {
 				)
 			} else if (stage.$sort) {
 				docs = sortDocuments(docs, stage.$sort as Document)
+			} else if (stage.$lookup) {
+				const { from, localField, foreignField, pipeline, as } =
+					stage.$lookup as Document
+				docs = docs.map((doc) => ({
+					...doc,
+					[as]: this.runPipeline(
+						pipeline,
+						this.sibling(from).docs.filter(
+							(other) =>
+								getPath(other, foreignField) === getPath(doc, localField),
+						),
+					),
+				}))
 			} else if (stage.$limit !== undefined) {
 				docs = docs.slice(0, Number(stage.$limit))
 			} else if (stage.$skip !== undefined) {
@@ -1353,7 +1372,7 @@ export function createStatefulMongoFake(params?: {
 	const obtain = (name: string): FakeCollection => {
 		let collection = collections.get(name)
 		if (!collection) {
-			collection = new FakeCollection(name, failures)
+			collection = new FakeCollection(name, failures, obtain)
 			collections.set(name, collection)
 		}
 		return collection

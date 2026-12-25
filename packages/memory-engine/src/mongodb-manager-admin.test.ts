@@ -107,8 +107,12 @@ vi.mock("./mongodb-telemetry.js", async () =>
 	(await import("./test-helpers/manager-test-kit.js")).telemetryModuleMock(),
 )
 
-const { getLatestIngestRun, getLatestProjectionRun, getProjectionLag } =
-	await import("./mongodb-ops.js")
+const {
+	getExtractionBacklog,
+	getLatestIngestRun,
+	getLatestProjectionRun,
+	getProjectionLag,
+} = await import("./mongodb-ops.js")
 const {
 	eventsCollection,
 	entitiesCollection,
@@ -340,11 +344,11 @@ describe("getV2Status", () => {
 
 		mocked(getProjectionLag)
 			.mockResolvedValueOnce(10) // chunks lag
-			.mockResolvedValueOnce(20) // entities lag
-			.mockResolvedValueOnce(30) // relations lag
 			.mockResolvedValueOnce(null) // episodes lag (no data)
-			.mockResolvedValueOnce(40) // structured lag
-			.mockResolvedValueOnce(50) // procedures lag
+		mocked(getExtractionBacklog).mockResolvedValueOnce({
+			lagSeconds: 20,
+			dead: false,
+		})
 
 		const status = await getV2Status(fakeDb, fakePrefix, "agent-1")
 
@@ -356,7 +360,7 @@ describe("getV2Status", () => {
 		expect(status.procedures.count).toBe(42)
 		expect(status.projectionLag.chunks).toBe(10)
 		expect(status.projectionLag.entities).toBe(20)
-		expect(status.projectionLag.relations).toBe(30)
+		expect(status.projectionLag.relations).toBe(20)
 		expect(status.projectionLag.episodes).toBeNull()
 		// W16: activity surface exists separately from backlog lag; with no
 		// recorded runs (kit default mock) every lane reports null.
@@ -472,15 +476,12 @@ describe("getV2Status", () => {
 		mocked(proceduresCollection).mockReturnValue(derivedCol)
 		mocked(relevanceRunsCollection).mockReturnValue(relevanceCol)
 
-		// Backlog outcomes per lane: chunks owed 10s, entities check rejected
+		// Backlog outcomes: chunks owed 10s, the extraction check rejected
 		// (unmeasurable), episodes owes nothing.
 		mocked(getProjectionLag)
 			.mockResolvedValueOnce(10) // chunks lag
-			.mockRejectedValueOnce(new Error("timeout")) // entities lag
-			.mockResolvedValueOnce(15) // relations lag
 			.mockResolvedValueOnce(null) // episodes lag
-			.mockResolvedValueOnce(20) // structured lag
-			.mockResolvedValueOnce(25) // procedures lag
+		mocked(getExtractionBacklog).mockRejectedValueOnce(new Error("timeout"))
 		const runTs = {
 			chunks: new Date("2026-03-15T12:05:00Z"),
 			entities: new Date("2026-03-15T12:06:00Z"),
@@ -519,10 +520,7 @@ describe("getV2Status", () => {
 		expect(status.health.failedChecks).toContain("projectionLag.entities")
 	})
 
-	it.each([
-		"structured-promotion",
-		"procedures",
-	] as const)("includes %s health when computing overall health", async (failedProjection) => {
+	it("degrades overall health for a dead extraction job", async () => {
 		const collection = {
 			countDocuments: vi.fn().mockResolvedValue(1),
 			findOne: vi.fn().mockResolvedValue({ updatedAt: new Date() }),
@@ -547,16 +545,17 @@ describe("getV2Status", () => {
 		mocked(getLatestIngestRun).mockResolvedValue({
 			status: "ok",
 		} as Awaited<ReturnType<typeof getLatestIngestRun>>)
-		mocked(getLatestProjectionRun).mockImplementation(
-			async ({ projectionType }) =>
-				({
-					status: projectionType === failedProjection ? "failed" : "ok",
-				}) as Awaited<ReturnType<typeof getLatestProjectionRun>>,
-		)
+		mocked(getExtractionBacklog).mockResolvedValueOnce({
+			lagSeconds: 10,
+			dead: true,
+		})
 
 		const status = await getV2Status(fakeDb, fakePrefix, "agent-1")
 
-		expect(status.health.derivedProducts[failedProjection]).toBe(
+		expect(status.health.derivedProducts.entities).toBe(
+			"derived-product-unavailable",
+		)
+		expect(status.health.derivedProducts.procedures).toBe(
 			"derived-product-unavailable",
 		)
 		expect(status.health.overall).toBe("degraded")
@@ -584,11 +583,8 @@ describe("getV2Status", () => {
 
 		mocked(getProjectionLag)
 			.mockResolvedValueOnce(5) // chunks lag works
-			.mockRejectedValueOnce(new Error("timeout")) // entities lag fails
-			.mockResolvedValueOnce(15) // relations lag works
 			.mockRejectedValueOnce(new Error("timeout")) // episodes lag fails
-			.mockRejectedValueOnce(new Error("timeout")) // structured lag fails
-			.mockRejectedValueOnce(new Error("timeout")) // procedures lag fails
+		mocked(getExtractionBacklog).mockRejectedValueOnce(new Error("timeout"))
 
 		const status = await getV2Status(fakeDb, fakePrefix, "agent-1")
 
@@ -598,7 +594,6 @@ describe("getV2Status", () => {
 			new Date("2026-03-15T12:00:00Z"),
 		)
 		expect(status.projectionLag.chunks).toBe(5)
-		expect(status.projectionLag.relations).toBe(15)
 
 		// Failed values default to safe fallbacks
 		expect(status.entities.count).toBe(0)
@@ -606,6 +601,7 @@ describe("getV2Status", () => {
 		expect(status.episodes.count).toBe(0)
 		expect(status.procedures.count).toBe(0)
 		expect(status.projectionLag.entities).toBeNull()
+		expect(status.projectionLag.relations).toBeNull()
 		expect(status.projectionLag.episodes).toBeNull()
 		expect(status.health.dataCompleteness).toBe("partial")
 		expect(status.health.failedChecks).toEqual(

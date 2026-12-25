@@ -257,6 +257,10 @@ export function opsModuleMock() {
 		recordIngestRun: vi.fn(),
 		recordProjectionRun: vi.fn(async () => "projection-run-id"),
 		getProjectionLag: vi.fn(),
+		getExtractionBacklog: vi.fn(async () => ({
+			lagSeconds: null,
+			dead: false,
+		})),
 		getLatestIngestRun: vi.fn(),
 		getLatestProjectionRun: vi.fn(),
 	}

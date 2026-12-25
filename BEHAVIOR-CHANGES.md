@@ -798,7 +798,7 @@ A bundle with a query changes. A wake-up bundle is unchanged, at 250 tokens. A b
 - **Removed setting.** `resolveContradictions` is gone from `POST /v1/consolidate`, `memongo_consolidate`, the client, the bridge and the engine options. The HTTP API and the MCP server ignore it if it is still sent.
 - **Kept for the contract.** `factsPromoted` and `conflictsResolved` stay in the response and are always 0. `candidates` still lists the scored events, and `minCombinedScore` now decides only which events are screened.
 - **Cost.** Consolidation makes no extraction call and no similarity probe for messages.
-- **No second entity extraction.** Consolidation writes no entity or relation, and no projection run for them: the extraction job behind each saved message does. `mentionCount` was raised twice only for an entity with more than 200 newer source events, and no longer is. The `entity-extraction` telemetry operation now comes from the sync repair pass only. If a job failed, run it again with `POST /v1/extract` and the `eventId` (`memongo_extract`); consolidation no longer fills the gap, nor the graph of events that got no job.
+- **No second entity extraction.** Consolidation writes no entity or relation, and no projection run for them: the extraction job behind each saved message does. `mentionCount` was raised twice only for an entity with more than 200 newer source events, and no longer is. The `entity-extraction` telemetry operation now comes from the sync repair pass only. If a job failed, run it again with `POST /v1/extract` and the `eventId` (`memongo_extract`); consolidation no longer fills the gap, nor the graph of events that got no job. Status shows a late or dead job (see "Status reads the extraction jobs").
 - **Not covered.** A message saved while no model was configured, or with `MEMONGO_EXTRACTION_LLM=off`, is not read by a model later. Events that `backfillEventsFromChunks` (`@memongo/memory-engine/internal`) creates get no extraction job.
 - Promoting a quarantined text that has no stored entry writes the text verbatim as a `fact`. Before, it needed a pattern match and failed without one.
 - **Existing installations.** Facts already stored stay, including those the patterns created. Remove the ones you do not want with the usual delete or invalidate calls.
@@ -912,7 +912,7 @@ Two new operations, in the bridge, over HTTP (`POST /v1/forget`, `POST /v1/retra
 - **A write that fails leaves nothing behind.** Before, a failed chunk write left the message stored without its chunk, answered `chunkCreated: false`, and the repair pass added the chunk later. Now the write fails and nothing is stored. Retry it; with an idempotency key the retry stores it once.
 - **A failed run row, lane count or indexing cost row fails the write too.** Before, the message stayed and the row was lost.
 - **A batch with a failing chunk, job or run row** reports every event of that attempt as `WRITE_ERROR` and stores none of them. The ingest run is still recorded after the commit, and its failure does not fail the batch.
-- **A new extraction job is claimable as soon as it is committed.** New writes set no `stagedAt` on the job and no `extractionJobPendingAt` on the event. The repair pass still releases what an older version staged.
+- **A new extraction job is claimable as soon as it is committed.** New writes set no `stagedAt` on the job and no `extractionJobPendingAt` on the event. The repair pass still releases what an older version staged. Status reads the jobs, not that marker.
 - **Internal entry point.** `clearEventExtractionJobPendingBatch` is gone: writes no longer set the marker it cleared.
 - **`projection_runs`.** A write records an `ok` chunks run only. `failed` chunks runs come from the repair pass.
 - **Telemetry.** A write no longer adds a `projection-run` document to `memory_telemetry`: a retained time-series sink refuses writes inside a transaction. The `projection_runs` row holds the same figures.
@@ -928,3 +928,9 @@ When no extraction model is configured (the default, or `MEMONGO_EXTRACTION_LLM=
 - **`MEMONGO_JOB_WORKER_CONCURRENCY`** (default 3) has no effect without a model. With a model configured, jobs run as before: each in its own transactions, that many side by side, because a job there reads what earlier jobs stored (duplicate facts, contradictions, typed relations).
 - **A live write of the same agent** can wait for one group's commit: under 0.2 s for 20 messages in a prototype on a laptop.
 
+## Status reads the extraction jobs
+
+- **Lag.** For `entities`, `relations`, `structured-promotion` and `procedures` it is the age of the oldest extraction job not completed, counted from when the job was created, not from the date of the message. A message an older version saved that still waits for its job counts from when the job was owed.
+- **Dead jobs.** One makes those four lanes `derived-product-unavailable` (overall `degraded`) at any age, until you run it again with `POST /v1/extract` or its message is forgotten, expired or invalidated. An installation that already holds dead jobs reads `degraded` after the upgrade.
+- **Run rows.** A `failed` row no longer decides these lanes, so one an older version left cannot hold an idle agent `degraded`.
+- A consolidation job's `outputCount` counts the facts it inferred.

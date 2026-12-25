@@ -19,6 +19,7 @@ import {
 import type { QuarantineReviewReceipt } from "./mongodb-quarantine-review.js"
 import {
 	getLatestIngestRun,
+	getExtractionBacklog,
 	getLatestProjectionRun,
 	getProjectionLag,
 } from "./mongodb-ops.js"
@@ -115,8 +116,8 @@ export type V2Status = {
 	 * Lag now measures backlog (age of the oldest unmet obligation), so
 	 * "when did this lane last do work" needs its own surface instead of
 	 * riding implicitly inside a now−lastRun lag value. `ts` is the lane's
-	 * most recent recorded run (any status — the outcome is already
-	 * reflected in projectionHealth); null means the lane never ran.
+	 * most recent recorded run (any status; only the chunks and episodes
+	 * health reads its outcome); null means the lane never ran.
 	 */
 	projectionLastRun: Record<string, Date | null>
 	projectionHealth: Record<
@@ -356,6 +357,9 @@ export async function getV2Status(
 	agentId: string,
 ): Promise<V2Status> {
 	try {
+		// One read for the four lanes that extraction jobs fill.
+		const extraction = getExtractionBacklog({ db, prefix, agentId })
+		const extractionLag = extraction.then((backlog) => backlog.lagSeconds)
 		const settled = await Promise.allSettled([
 			eventsCollection(db, prefix).countDocuments({ agentId }),
 			entitiesCollection(db, prefix).countDocuments({ agentId }),
@@ -363,16 +367,11 @@ export async function getV2Status(
 			episodesCollection(db, prefix).countDocuments({ agentId }),
 			proceduresCollection(db, prefix).countDocuments({ agentId }),
 			getProjectionLag({ db, prefix, agentId, projectionType: "chunks" }),
-			getProjectionLag({ db, prefix, agentId, projectionType: "entities" }),
-			getProjectionLag({ db, prefix, agentId, projectionType: "relations" }),
+			extractionLag,
+			extractionLag,
 			getProjectionLag({ db, prefix, agentId, projectionType: "episodes" }),
-			getProjectionLag({
-				db,
-				prefix,
-				agentId,
-				projectionType: "structured-promotion",
-			}),
-			getProjectionLag({ db, prefix, agentId, projectionType: "procedures" }),
+			extractionLag,
+			extractionLag,
 			getLatestIngestRun({ db, prefix, agentId }),
 			getLatestProjectionRun({ db, prefix, agentId, projectionType: "chunks" }),
 			getLatestProjectionRun({
@@ -548,17 +547,25 @@ export async function getV2Status(
 			settled[index].status === "fulfilled"
 				? (settled[index].value as number | null)
 				: undefined
+		// A rejected read is already health-uncertain through the lag above. The
+		// recorded runs do not decide these lanes: a failed run that no job
+		// stands behind would hold an idle agent degraded for good.
+		const deadJob = await extraction.then(
+			(backlog) => backlog.dead,
+			() => false,
+		)
+		const extractionOutcome = deadJob ? { status: "failed" as const } : null
 		const derivedProducts = {
 			chunks: classifyProjectionHealth({
 				latestRun: latestChunksProjection,
 				lagSeconds: lagForHealth(5),
 			}),
 			entities: classifyProjectionHealth({
-				latestRun: latestEntitiesProjection,
+				latestRun: extractionOutcome,
 				lagSeconds: lagForHealth(6),
 			}),
 			relations: classifyProjectionHealth({
-				latestRun: latestRelationsProjection,
+				latestRun: extractionOutcome,
 				lagSeconds: lagForHealth(7),
 			}),
 			episodes: classifyProjectionHealth({
@@ -566,11 +573,11 @@ export async function getV2Status(
 				lagSeconds: lagForHealth(8),
 			}),
 			"structured-promotion": classifyProjectionHealth({
-				latestRun: latestStructuredPromotion,
+				latestRun: extractionOutcome,
 				lagSeconds: lagForHealth(9),
 			}),
 			procedures: classifyProjectionHealth({
-				latestRun: latestProceduresProjection,
+				latestRun: extractionOutcome,
 				lagSeconds: lagForHealth(10),
 			}),
 		}
