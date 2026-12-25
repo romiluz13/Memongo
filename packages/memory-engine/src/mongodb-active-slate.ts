@@ -9,6 +9,7 @@ import {
 	buildCurrentValidityClause,
 	buildEventLifecycleClause,
 	buildUnexpiredClause,
+	factDate,
 	mergeQueryClauses,
 } from "./mongodb-temporal.js"
 import { emitTelemetry, type TelemetryDocument } from "./mongodb-telemetry.js"
@@ -135,7 +136,7 @@ function toStructuredItem(
 		title: typeof doc.key === "string" ? doc.key : String(doc.type ?? "memory"),
 		summary: typeof doc.value === "string" ? doc.value.slice(0, 700) : "",
 		path: getStructuredLocator(doc),
-		...(doc.updatedAt instanceof Date ? { timestamp: doc.updatedAt } : {}),
+		...(factDate(doc) ? { timestamp: factDate(doc) } : {}),
 		...(typeof doc.scope === "string"
 			? { scope: doc.scope as MemoryScope }
 			: {}),
@@ -162,7 +163,7 @@ function toProcedureItem(doc: Document): MemoryActiveSlateItem {
 		summary: summarizeProcedure(doc),
 		path: `procedure:${String(doc.procedureId ?? "")}`,
 		canonicalId: `procedure:${String(doc.procedureId ?? "")}`,
-		...(doc.updatedAt instanceof Date ? { timestamp: doc.updatedAt } : {}),
+		...(factDate(doc) ? { timestamp: factDate(doc) } : {}),
 		...(typeof doc.scope === "string"
 			? { scope: doc.scope as MemoryScope }
 			: {}),
@@ -292,6 +293,7 @@ export async function hydrateActiveSlate(params: {
 							salience: 1,
 							state: 1,
 							updatedAt: 1,
+							validFrom: 1,
 							scope: 1,
 							scopeRef: 1,
 							provenance: 1,
@@ -318,6 +320,7 @@ export async function hydrateActiveSlate(params: {
 							searchText: 1,
 							state: 1,
 							updatedAt: 1,
+							validFrom: 1,
 							scope: 1,
 							scopeRef: 1,
 							provenance: 1,
@@ -358,6 +361,7 @@ export async function hydrateActiveSlate(params: {
 							salience: 1,
 							state: 1,
 							updatedAt: 1,
+							validFrom: 1,
 							scope: 1,
 							scopeRef: 1,
 							provenance: 1,

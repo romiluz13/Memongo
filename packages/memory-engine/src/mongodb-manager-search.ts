@@ -32,7 +32,11 @@ import { recordEmbeddingSpend } from "./mongodb-cost-ledger.js"
 import type { RetrievalPath } from "./mongodb-retrieval-planner.js"
 import { kbCollection, kbChunksCollection } from "./mongodb-schema.js"
 import { resolveScopeIdentity } from "./mongodb-scope.js"
-import { buildUnexpiredClause, mergeQueryClauses } from "./mongodb-temporal.js"
+import {
+	buildUnexpiredClause,
+	dateByValidFrom,
+	mergeQueryClauses,
+} from "./mongodb-temporal.js"
 import { emitTelemetry } from "./mongodb-telemetry.js"
 import {
 	buildConstraintSummaries,
@@ -705,7 +709,7 @@ export class MongoDBManagerSearchOps {
 					latencyMs,
 					maxResults,
 				})
-				return v2.results
+				return v2.results.map(dateByValidFrom)
 			}
 
 			// WS-11 change 2: a throttled response is NOT a retrieval verdict.
@@ -1023,6 +1027,7 @@ export class MongoDBManagerSearchOps {
 			resolveSearchBudgetLimits(mongoCfg.searchBudget),
 		)
 		const response = await requestLedger.run(executeRequest)
+		response.results = response.results.map(dateByValidFrom)
 		response.metadata.resolvedSearchConfig = resolvedSearchConfig
 		// RET-16: the request-level snapshot (limits + consumed totals
 		// across ALL passes) rides on the response metadata.

@@ -450,3 +450,130 @@ describe("lifecycle wiring keeps the search outcomes (X-09)", () => {
 		])
 	})
 })
+
+describe("facts and procedures are dated by when they became true", () => {
+	const became = new Date("2026-08-01T00:00:00.000Z")
+	const written = new Date("2026-09-15T00:00:00.000Z")
+	const writtenEarlier = new Date("2026-09-10T00:00:00.000Z")
+	const fact = (key: string, value: string, over: Document = {}): Document => ({
+		...TENANT,
+		type: "fact",
+		key,
+		value,
+		state: "active",
+		validFrom: became,
+		updatedAt: written,
+		...over,
+	})
+
+	beforeEach(async () => {
+		await model.seed("structured_mem", [
+			fact("city", "Dana lives in Haifa", { salience: "critical" }),
+			fact("team", "Dana leads billing", {
+				salience: "critical",
+				validFrom: new Date("2026-09-01T00:00:00.000Z"),
+				updatedAt: writtenEarlier,
+			}),
+		])
+		await model.seed("procedures", [
+			{
+				...TENANT,
+				procedureId: "deploy",
+				name: "Deploy billing",
+				steps: ["build", "ship"],
+				searchText: "Deploy billing build ship",
+				state: "active",
+				validFrom: became,
+				updatedAt: written,
+			},
+		])
+		model.refreshIndexes()
+	})
+
+	const datesByPath = (result: MemoryContextBundle, kind: string) =>
+		result.sections
+			.filter((section) => section.kind === kind)
+			.flatMap((section) => section.items)
+			.map((item) => [item.title, item.timestamp?.toISOString()])
+
+	it("shows validFrom in the slate and keeps its order by write date", async () => {
+		const result = await bundle({})
+
+		expect(datesByPath(result, "active-slate")).toEqual([
+			["city", became.toISOString()],
+			["team", "2026-09-01T00:00:00.000Z"],
+			["Deploy billing", became.toISOString()],
+		])
+		expect(result.rendered).toContain(
+			'"city" [2026-08-01T00:00:00Z]: "Dana lives in Haifa"',
+		)
+		expect(result.rendered).not.toContain("2026-09-15")
+	})
+
+	it("shows validFrom in the profile", async () => {
+		const result = await bundle({ mode: "wake-up" })
+
+		expect(datesByPath(result, "profile")).toEqual(
+			expect.arrayContaining([
+				["Fact: city", became.toISOString()],
+				["Fact: team", "2026-09-01T00:00:00.000Z"],
+			]),
+		)
+	})
+
+	it("shows validFrom in the discovery projection", async () => {
+		const result = await bundle({
+			query: "billing",
+			includeDiscoveryProjection: true,
+		})
+
+		const dates = datesByPath(result, "discovery-projection")
+		expect(dates.length).toBeGreaterThan(0)
+		expect(dates.filter(([, date]) => date === written.toISOString())).toEqual(
+			[],
+		)
+		expect(dates.map(([, date]) => date)).toContain(became.toISOString())
+	})
+
+	it("shows validFrom in the query evidence", async () => {
+		state.searchV2Result = {
+			results: [
+				{
+					path: "structured:fact:city",
+					canonicalId: "structured:fact:city",
+					startLine: 0,
+					endLine: 0,
+					score: 0.9,
+					snippet: "Dana lives in Haifa",
+					source: "structured",
+					derivation: "derived",
+					timestamp: written,
+					validFrom: became,
+				},
+			],
+			metadata: { pathsExecuted: ["structured"], resultsByPath: {} },
+		}
+		const result = await new MongoDBManagerLifecycleOps({
+			db: model.db,
+			prefix: "test_",
+			agentId: TENANT.agentId,
+			config: {
+				mongodb: {
+					kb: { enabled: false },
+					episodes: { enabled: false },
+					graph: { enabled: false, maxGraphDepth: 0 },
+					relevance: { telemetry: { queryPrivacyMode: "none" } },
+				},
+			},
+			buildV2AvailablePaths: () => new Set(),
+			buildConversationChunkFilter: () => ({}),
+			buildScopeAwareBridgeChunkFilter: () => ({}),
+			getBridgeChunkBudget: () => 0,
+			requestCapabilities: async () => ({}),
+		} as unknown as MongoDBManagerHost).buildContextBundle({ query: "Dana" })
+
+		expect(datesByPath(result, "query-evidence")).toEqual([
+			["structured:fact:city", became.toISOString()],
+		])
+	})
+})
