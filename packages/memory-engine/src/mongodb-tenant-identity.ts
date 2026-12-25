@@ -23,16 +23,6 @@ export class TenantIdentityRequiredError extends Error {
 	}
 }
 
-export function isTenantIdentityRequiredError(
-	err: unknown,
-): err is TenantIdentityRequiredError {
-	return (
-		typeof err === "object" &&
-		err !== null &&
-		(err as { code?: unknown }).code === "TENANT_IDENTITY_REQUIRED"
-	)
-}
-
 function present(value: unknown): value is string {
 	return typeof value === "string" && value.trim().length > 0
 }
