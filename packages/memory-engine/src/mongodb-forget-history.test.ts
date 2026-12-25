@@ -129,7 +129,7 @@ describe("a fact that cites a forgotten message", () => {
 		expect(fake.all("events").map((row) => row.eventId)).toEqual(["m2", "m3"])
 	})
 
-	it("is named even when it had already expired", async () => {
+	it("is named without its text when it had already expired", async () => {
 		const fake = await three()
 		await write(fake, "Pin is 1111", "m1", 1)
 		await write(fake, "Pin is 2222", "m2", 2)
@@ -137,12 +137,52 @@ describe("a fact that cites a forgotten message", () => {
 
 		const shown = await forgetMessage(fake, "m2")
 
+		// No other route reads an ended fact, so the preview does not either.
 		expect(itemOf(shown, FACT)).toMatchObject({
-			text: "Pin is 2222",
+			text: "",
 			reason:
 				"built from a forgotten message and deleted with it; it had already ended, and its history goes too; 1 other message(s) also support it and stay",
 		})
 		expect(holding(fake, "Pin is")).toEqual([])
+	})
+
+	it("leaves an expired fact's text out of the receipt too", async () => {
+		const fake = await three()
+		await write(fake, "Pin is 1111", "m1", 1)
+		await fake.collection("structured_mem").deleteMany({ key: "pin" })
+		await write(fake, "Code of the shed", "m1", 1, { key: "shed" })
+		const shown = await preview(fake, ["structured:fact:shed"])
+		expect(itemOf(shown, FACT)?.text).toBe("")
+
+		// The message is not passed, so the ended fact is only listed.
+		const receipt = await confirm(fake, ["structured:fact:shed"], shown.token)
+
+		expect(receipt.related.find((row) => row.id === FACT)?.text).toBe("")
+		expect(JSON.stringify([shown, receipt])).not.toContain("1111")
+	})
+
+	it("relates an expired fact's repeat without its text", async () => {
+		const fake = await three()
+		await write(fake, "Pin of the shed is 1111, blue door", "m2", 1)
+		await fake.collection("structured_mem").deleteMany({ key: "pin" })
+		await write(fake, "Pin of the shed is 1111", "m1", 1, { key: "shed" })
+		await fake.collection("structured_mem_revisions").insertOne({
+			agentId: AGENT,
+			...PARTITION,
+			type: "fact",
+			key: "pin",
+			value: "Pin of the shed is 1111, blue door",
+			revision: 1,
+			sourceEventIds: ["m2"],
+		})
+
+		const shown = await preview(fake, ["structured:fact:shed"])
+
+		expect(shown.related.find((row) => row.id === FACT)).toMatchObject({
+			text: "",
+			reason: "an earlier value repeats a forgotten text",
+		})
+		expect(JSON.stringify(shown)).not.toContain("blue door")
 	})
 
 	it("confirms an expired fact whose id is passed along", async () => {

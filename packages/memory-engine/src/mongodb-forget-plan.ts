@@ -499,8 +499,9 @@ export async function planForget(params: {
 			)
 			const history = await versionsOf(kind, identity)
 			const audit = await auditOf(identified(identity))
-			// One that expired or was removed is shown by its last value. An
-			// update's snapshot has no revision number, so the audit says which.
+			// One that expired or was removed has no row. Its last value is still
+			// matched for repeats; an update's snapshot has no revision number, so
+			// the audit says which value that is.
 			const last =
 				current ??
 				audit.findLast((row) => row.newValue)?.newValue ??
@@ -523,7 +524,11 @@ export async function planForget(params: {
 				copy && others > 0
 					? `; ${others} other message(s) also support it and stay`
 					: ""
+			const { id } = kind.target(doc)
 			add(kind.target(doc), doc, `${why}${ended}${supported}`, cites, copy)
+			// This scope's key can read an ended item nowhere else, so not here.
+			const added = items.get(id)
+			if (added && !current) added.text = ""
 		}
 	}
 

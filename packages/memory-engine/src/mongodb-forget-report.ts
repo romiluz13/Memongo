@@ -13,6 +13,7 @@ import {
 	type ForgetItem,
 	type ForgetPlan,
 	inPartition,
+	type Kind,
 	noteElsewhere,
 	textOf,
 } from "./mongodb-forget-plan.js"
@@ -128,7 +129,7 @@ export async function reportForget(params: {
 		...new Set(
 			entries
 				.filter((entry) => entry.kind === "message" || entry.kind === "fact")
-				.map((entry) => entry.text)
+				.map((entry) => textOf(entry.kind, entry.doc))
 				.filter(Boolean),
 		),
 	]
@@ -218,6 +219,13 @@ export async function reportForget(params: {
 			)
 
 		const [facts, procedures] = derivedKinds(db, prefix)
+		// Only a row that still stands has a history this scope's key can read.
+		const textIfStanding = async (kind: Kind, doc: Document) =>
+			(await kind.current.findOne(kind.identity(doc), {
+				projection: { _id: 1 },
+			}))
+				? textOf(kind.kind, doc)
+				: ""
 		for (const [collection, why] of [
 			[facts.current, reason],
 			[facts.revisions, "an earlier value repeats a forgotten text"],
@@ -227,7 +235,7 @@ export async function reportForget(params: {
 					{
 						id: factId(String(doc.type), String(doc.key)),
 						kind: "fact",
-						text: textOf("fact", doc),
+						text: await textIfStanding(facts, doc),
 					},
 					why,
 				)
@@ -237,7 +245,7 @@ export async function reportForget(params: {
 					{
 						id: procedureId(String(doc.procedureId)),
 						kind: "procedure",
-						text: textOf("procedure", doc),
+						text: await textIfStanding(procedures, doc),
 					},
 					reason,
 				)

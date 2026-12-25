@@ -190,7 +190,7 @@ The exported `projectChunksFromEvents` repair helper accepts an optional origina
 that preview. Without a scope, forget and retract resolve it and its ref as a
 write does. A fact or procedure that cites a forgotten message anywhere in its
 history is deleted whole, even when other messages also support it: the preview
-shows it, so it can be saved again. A fact inferred from a deleted value goes the
+shows it, so it can be saved again (one that had already ended, without its text). A fact inferred from a deleted value goes the
 same way, and so on; a quote of one in a row that stays is removed. In the graph, a row with another source keeps
 only what identifies it; the preview counts those rows and the ones that are
 deleted. Text that only repeats is reported, never deleted, and only rows of the
