@@ -12,7 +12,6 @@ import {
 } from "./mongodb-benchmark-dataset.js"
 import { sameAdapterDiagnosticTotals } from "./benchmark-adapter-diagnostics.js"
 import {
-	endOfBenchmarkUtcDay,
 	normalizeBenchmarkConversationTimestamps,
 	requireBenchmarkTimestamp,
 } from "./benchmark-timestamp.js"
@@ -221,11 +220,6 @@ export function parseBenchmarkTurnTimestamp(
 				sessionIndex: null,
 				turnIndex: null,
 			})
-}
-
-/** Same-day sessions remain eligible; the cutoff uses the parser's UTC calendar. */
-export function endOfBenchmarkQuestionDay(date: Date): Date {
-	return endOfBenchmarkUtcDay(date)
 }
 
 export function buildBenchmarkReplayMetadata(params: {
@@ -790,22 +784,18 @@ export class MongoDBManagerBenchmarkOps {
 				params.dataset.datasetKind,
 			)
 		}
-		const questionDates = new WeakMap<object, Date>()
 		for (const [index, scenario] of scenarios.entries())
 			for (const evaluation of scenario.evaluations) {
 				if (evaluation.metadata?.questionDate !== undefined)
-					questionDates.set(
-						evaluation,
-						requireBenchmarkTimestamp(
-							params.dataset.datasetKind,
-							evaluation.metadata.questionDate,
-							{
-								field: "question_date",
-								conversationIndex: index,
-								sessionIndex: null,
-								turnIndex: null,
-							},
-						),
+					requireBenchmarkTimestamp(
+						params.dataset.datasetKind,
+						evaluation.metadata.questionDate,
+						{
+							field: "question_date",
+							conversationIndex: index,
+							sessionIndex: null,
+							turnIndex: null,
+						},
 					)
 			}
 		if (
@@ -1337,34 +1327,20 @@ export class MongoDBManagerBenchmarkOps {
 						const passExecutions = armExecutionsByPass[pass]!
 						for (const evaluation of scenario.evaluations) {
 							const startedAt = Date.now()
-							const validQuestionDate = questionDates.get(evaluation)
-							// B3: search with the end of the question's calendar day (see
-							// endOfBenchmarkQuestionDay) so same-day answer sessions remain
-							// eligible under the engine's validAt guard.
-							const searchableQuestionDate = validQuestionDate
-								? endOfBenchmarkQuestionDay(validQuestionDate)
-								: undefined
 							try {
 								let results: MemorySearchResult[]
 								// #66: per-lane latency of the search that produced `results`.
 								// Only the plain search() path carries a lane breakdown.
 								let latencyByLane: Record<string, number> | undefined
-								let roundPartnerRequested = false
-
-								roundPartnerRequested = isReaderBudgetProtocol(qaProtocol)
 								results = await runForegroundRead(
 									`search for ${evaluation.caseId}`,
 									() =>
 										scenarioManager.search(evaluation.query, {
 											maxResults: params.maxResults,
 											minScore: params.minScore,
-											questionDate: searchableQuestionDate,
 											onLaneLatency: (lanes) => {
 												latencyByLane = lanes
 											},
-											...(roundPartnerRequested
-												? { includeRoundPartner: true }
-												: {}),
 										}),
 								)
 								passExecutions.push(
@@ -1435,7 +1411,6 @@ export class MongoDBManagerBenchmarkOps {
 											? captureReaderUnits({
 													caseId: evaluation.caseId,
 													results,
-													roundPartnerRequested,
 													evidence: eventEvidence,
 													collectSourceEventIds: (result) =>
 														this.collectBenchmarkResultSourceEventIds(result),

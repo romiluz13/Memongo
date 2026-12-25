@@ -56,7 +56,6 @@ it("L13: an expired reservation is a typed budget denial and dispatches nothing"
 				db,
 				prefix: "test_",
 				query: "we discussed the plan",
-				questionDate: undefined,
 				agentId: "owner",
 				scope: "agent",
 				scopeRef: "agent:owner",

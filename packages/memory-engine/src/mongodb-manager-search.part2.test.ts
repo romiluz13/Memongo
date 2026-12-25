@@ -248,7 +248,6 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 		const evidenceAggregate = vi.fn().mockReturnValue({
 			toArray: vi.fn().mockResolvedValue([]),
 		})
-		const questionDate = new Date("2026-08-12T12:00:00.000Z")
 		mocked(chunksCollection).mockReturnValue({
 			aggregate: chunkAggregate,
 		} as never)
@@ -283,7 +282,6 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 					embeddingMode: "automated",
 					queryEmbeddingModel: "voyage-4-lite",
 					conversationEvidenceMode: "parallel",
-					questionDate,
 				},
 			},
 		)
@@ -302,13 +300,13 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 							{
 								$or: [
 									{ validAt: { $exists: false } },
-									{ validAt: { $lte: questionDate } },
+									{ validAt: { $lte: expect.any(Date) } },
 								],
 							},
 							{
 								$or: [
 									{ invalidAt: null },
-									{ invalidAt: { $gt: questionDate } },
+									{ invalidAt: { $gt: expect.any(Date) } },
 								],
 							},
 							{
@@ -1476,7 +1474,6 @@ describe("search query clamp (C-030)", () => {
 describe("searchV2 resolved time range and chunk identity guards (RET-02/RET-06)", () => {
 	const RANGE_START = new Date("2026-08-01T00:00:00.000Z")
 	const RANGE_END = new Date("2026-08-10T00:00:00.000Z")
-	const FIXED_CLOCK = new Date("2026-08-12T00:00:00.000Z")
 
 	/** One conversation chunk doc so the fused lane returns a result. */
 	function primeChunkAggregate(): ReturnType<typeof vi.fn> {
@@ -1679,7 +1676,6 @@ describe("searchV2 resolved time range and chunk identity guards (RET-02/RET-06)
 
 		const callStart = new Date()
 		await searchWithRange({
-			questionDate: FIXED_CLOCK,
 			capabilities: {
 				vectorSearch: true,
 				textSearch: false,
@@ -1693,9 +1689,8 @@ describe("searchV2 resolved time range and chunk identity guards (RET-02/RET-06)
 		const callEnd = new Date()
 
 		const pipeline = aggregate.mock.calls[0]?.[0] as Document[]
-		// Clock split invariant: retention (expiresAt) is pruned at wall-now;
-		// validity (validAt/invalidAt) keeps the caller's question clock. The
-		// same merged filter rides the $vectorSearch prefilter and the
+		// One request clock decides retention (expiresAt) and validity
+		// (validAt/invalidAt). The same merged filter rides the $vectorSearch prefilter and the
 		// post-stage revalidation $match — assert both copies.
 		const filters = [
 			pipeline[0]?.$vectorSearch?.filter,
@@ -1716,12 +1711,11 @@ describe("searchV2 resolved time range and chunk identity guards (RET-02/RET-06)
 			expect(expiryGt).toBeInstanceOf(Date)
 			expect(expiryGt.getTime()).toBeGreaterThanOrEqual(callStart.getTime())
 			expect(expiryGt.getTime()).toBeLessThanOrEqual(callEnd.getTime())
-			expect(expiryGt.getTime()).not.toBe(FIXED_CLOCK.getTime())
 			expect(filter.$and[2]).toEqual({
-				$or: [{ validAt: null }, { validAt: { $lte: FIXED_CLOCK } }],
+				$or: [{ validAt: null }, { validAt: { $lte: expiryGt } }],
 			})
 			expect(filter.$and[3]).toEqual({
-				$or: [{ invalidAt: null }, { invalidAt: { $gt: FIXED_CLOCK } }],
+				$or: [{ invalidAt: null }, { invalidAt: { $gt: expiryGt } }],
 			})
 		}
 	})
@@ -1736,7 +1730,6 @@ describe("searchV2 resolved time range and chunk identity guards (RET-02/RET-06)
 
 		await searchWithRange({
 			sessionKey: "sess-9",
-			questionDate: FIXED_CLOCK,
 			capabilities: {
 				vectorSearch: true,
 				textSearch: false,
@@ -1945,7 +1938,6 @@ describe("searchV2 resolved time range and chunk identity guards (RET-02/RET-06)
 					queryEmbeddingModel: "voyage-4-lite",
 					conversationEvidenceMode: "parallel",
 					// AFTER the range end — the range bounds the window.
-					questionDate: new Date("2026-08-15T00:00:00.000Z"),
 					timeRange: { start: RANGE_START, end: RANGE_END },
 				},
 			},
@@ -1960,71 +1952,6 @@ describe("searchV2 resolved time range and chunk identity guards (RET-02/RET-06)
 		expect(evidenceFilter.timestamp).toEqual({
 			$gte: RANGE_START,
 			$lte: RANGE_END,
-		})
-	})
-
-	it("caps the conversation-evidence window at questionDate when it precedes the range end (RET-02)", async () => {
-		mocked(planRetrieval).mockReturnValue({
-			paths: ["hybrid"],
-			confidence: "high",
-			reasoning: "evidence probe",
-		})
-		mocked(chunksCollection).mockReturnValue({
-			aggregate: vi.fn().mockReturnValue({
-				toArray: vi.fn().mockResolvedValue([]),
-			}),
-		} as never)
-		const evidenceAggregate = vi.fn().mockReturnValue({
-			toArray: vi.fn().mockResolvedValue([]),
-		})
-		mocked(eventsCollection).mockReturnValue({
-			aggregate: evidenceAggregate,
-		} as never)
-		const questionDate = new Date("2026-08-05T00:00:00.000Z")
-
-		await searchV2(
-			fakeDb,
-			fakePrefix,
-			"What did I say about espresso?",
-			"agent-1",
-			{
-				availablePaths: new Set(["hybrid"]),
-				searchOptions: {
-					scope: "agent",
-					scopeRef: "agent:agent-1",
-					conversationFilter: {
-						source: { $in: ["conversation"] },
-						agentId: "agent-1",
-						scope: "agent",
-						scopeRef: "agent:agent-1",
-					},
-					capabilities: {
-						vectorSearch: true,
-						textSearch: true,
-						scoreFusion: false,
-						rankFusion: true,
-						storedSource: true,
-						vectorIndexMethod: false,
-					},
-					embeddingMode: "automated",
-					queryEmbeddingModel: "voyage-4-lite",
-					conversationEvidenceMode: "parallel",
-					// BEFORE the range end — no future leakage past what the
-					// user had seen when asking.
-					questionDate,
-					timeRange: { start: RANGE_START, end: RANGE_END },
-				},
-			},
-		)
-
-		expect(evidenceAggregate).toHaveBeenCalledOnce()
-		const pipeline = evidenceAggregate.mock.calls[0]?.[0] as Document[]
-		const evidenceFilter =
-			pipeline[0]?.$rankFusion?.input?.pipelines?.vector?.[0]?.$vectorSearch
-				?.filter
-		expect(evidenceFilter.timestamp).toEqual({
-			$gte: RANGE_START,
-			$lte: questionDate,
 		})
 	})
 })

@@ -392,9 +392,6 @@ export class MongoDBManagerSearchOps {
 			kbRestricted?: boolean
 			/** Trusted boundary decision: this request may read the agent's documents. */
 			kbAgentRefAllowed?: boolean
-			questionDate?: Date
-			/** C-2: attach each conversation turn's round partner (opt-in). */
-			includeRoundPartner?: boolean
 			/**
 			 * #66: receives the per-lane latency breakdown of this call. A sink
 			 * rather than instance state so concurrent searches (#67 scenario
@@ -573,10 +570,6 @@ export class MongoDBManagerSearchOps {
 						scopeRef: searchScopeRef,
 						kbAgentRefAllowed: opts?.kbAgentRefAllowed,
 						rerankConfig: mongoCfg.reranking,
-						questionDate: opts?.questionDate,
-						...(opts?.includeRoundPartner === true
-							? { includeRoundPartner: true }
-							: {}),
 						budget: mongoCfg.searchBudget,
 					},
 				}),
@@ -773,8 +766,6 @@ export class MongoDBManagerSearchOps {
 				"phase:lanes",
 				"phase:result-normalization",
 				"phase:conversation-evidence",
-				"phase:temporal-coverage",
-				"phase:temporal-candidate-merge",
 				"phase:precision-merge",
 				"phase:final-normalize",
 				"phase:projection",

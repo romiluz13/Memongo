@@ -770,9 +770,6 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 			kbRestricted?: boolean
 			/** Trusted boundary decision: this request may read the agent's documents. */
 			kbAgentRefAllowed?: boolean
-			questionDate?: Date
-			/** C-2: attach each conversation turn's round partner (opt-in). */
-			includeRoundPartner?: boolean
 			/**
 			 * #66: receives the per-lane latency breakdown of this call. A sink
 			 * rather than instance state so concurrent searches (#67 scenario
@@ -827,7 +824,6 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 		maxResults?: number
 		minScore?: number
 		deep?: boolean
-		questionDate?: Date
 		kbRestricted?: boolean
 	}): Promise<RelevanceExplainResult> {
 		return this.runIndexHealthRequest(() =>

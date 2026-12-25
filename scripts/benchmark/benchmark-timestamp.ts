@@ -131,13 +131,6 @@ export function parseBenchmarkTimestamp(
 	return { ok: false, reason: "unrecognized-grammar" }
 }
 
-/** UTC-calendar end of day, the cutoff partner of the UTC-fields policy. */
-export function endOfBenchmarkUtcDay(instant: Date): Date {
-	const end = new Date(instant.getTime())
-	end.setUTCHours(23, 59, 59, 999)
-	return end
-}
-
 export function requireBenchmarkTimestamp(
 	datasetKind: MemoryBenchmarkDatasetKind | undefined,
 	raw: unknown,

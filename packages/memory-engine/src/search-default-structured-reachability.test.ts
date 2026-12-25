@@ -106,7 +106,6 @@ function search(overrides: Partial<SearchV2Context> = {}) {
 beforeEach(() => {
 	vi.resetAllMocks()
 	vi.stubEnv("MEMONGO_BENCHMARK_STRICT", "false")
-	vi.stubEnv("MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE", "disabled")
 	vi.stubEnv("MEMONGO_EVIDENCE_MIRROR_MODE", "false")
 	resetSearchAdmissionForTests(Date.now())
 	vi.mocked(getLaneCoverage).mockResolvedValue({

@@ -1464,3 +1464,20 @@ describe("provider failure diagnostics never carry provider or runtime payloads"
 		expectNoPayload(error)
 	})
 })
+
+describe("withRetry transient failures", () => {
+	it.each([
+		["408", new EnrichmentHttpError("Request timeout", 408)],
+		["502", new EnrichmentHttpError("Bad gateway", 502)],
+		["504", new EnrichmentHttpError("Gateway timeout", 504)],
+		["an aborted call", new DOMException("aborted", "AbortError")],
+	])("retries %s and returns the next answer", async (_, failure) => {
+		const call = vi
+			.fn<() => Promise<string>>()
+			.mockRejectedValueOnce(failure)
+			.mockResolvedValue("ok")
+
+		await expect(withRetry(call, 2, 0)).resolves.toBe("ok")
+		expect(call).toHaveBeenCalledTimes(2)
+	})
+})

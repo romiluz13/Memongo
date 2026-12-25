@@ -1,7 +1,4 @@
-/**
- * The native `$rankFusion` aggregate on events, shared by the event lanes
- * (turn-precision, conversation-evidence) and session turn recall.
- */
+/** The native `$rankFusion` aggregate of the conversation-evidence lane. */
 
 import type { Db, Document } from "mongodb"
 import type { ResolvedMongoDBConfig } from "./backend-config.js"
@@ -19,8 +16,8 @@ import {
 import type { MemorySearchResult } from "./types.js"
 
 /**
- * M2 decision 5: the turn-precision and conversation-evidence event lanes
- * are one native `$rankFusion` aggregate on events, vector and text inputs.
+ * M2 decision 5: the conversation-evidence lane is one native `$rankFusion`
+ * aggregate on events, vector and text inputs.
  * The weights are the former JavaScript RRF's equal weights, and the
  * server's fixed rank constant 60 is that RRF's k (mongodb-hybrid.ts
  * rrfScore), so the fusion policy is unchanged. One aggregate means one
@@ -49,15 +46,13 @@ export async function runEventRankFusion(params: {
 	prefix: string
 	query: string
 	maxResults: number
-	/** ANN candidates, or "exact" for ENN: then no numCandidates is sent. */
-	numCandidates: number | "exact"
+	numCandidates: number
 	capabilities: DetectedCapabilities
 	embeddingMode: ResolvedMongoDBConfig["embeddingMode"]
 	queryEmbeddingModel: ResolvedMongoDBConfig["queryEmbeddingModel"]
 	/** The canonical identity/time predicate: the vector prefilter and the post-stage revalidation of both inputs. */
 	canonicalFilter: Document
 	textFilters: Document[]
-	textShould?: Document[]
 	lifecycleMatch: Document
 	consumeWork: (cost: typeof EVENT_FUSION_COST) => boolean
 	denialReason: (cost: typeof EVENT_FUSION_COST) => SearchBudgetReason
@@ -102,9 +97,7 @@ export async function runEventRankFusion(params: {
 									query: { text: params.query },
 									model: params.queryEmbeddingModel,
 									filter: params.canonicalFilter,
-									...(params.numCandidates === "exact"
-										? { exact: true }
-										: { numCandidates: params.numCandidates }),
+									numCandidates: params.numCandidates,
 									limit: params.maxResults,
 									returnStoredSource: false,
 								},
@@ -119,9 +112,6 @@ export async function runEventRankFusion(params: {
 									compound: {
 										filter: params.textFilters,
 										must: [{ text: { query: params.query, path: "body" } }],
-										...(params.textShould && params.textShould.length > 0
-											? { should: params.textShould }
-											: {}),
 									},
 								},
 							},

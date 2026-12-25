@@ -106,13 +106,6 @@ export type RelevanceExplainResult = {
  * condition. Default 1 reproduces single-sample behavior exactly.
  */
 
-export function isTemporalCoverageMode(): boolean {
-	return (
-		process.env.MEMONGO_TEMPORAL_COVERAGE_MODE === "enabled" ||
-		process.env.MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE === "enabled"
-	)
-}
-
 export function buildSearchFilterEquals(
 	path: string,
 	value: unknown,

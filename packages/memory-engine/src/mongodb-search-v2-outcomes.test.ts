@@ -47,7 +47,6 @@ vi.mock("./mongodb-search.js", async (original) => ({
 vi.mock("./mongodb-search-lanes.js", async (original) => ({
 	...(await original<typeof import("./mongodb-search-lanes.js")>()),
 	searchConversationEvidenceEvents: vi.fn(),
-	searchTemporalCoverageEvents: vi.fn(),
 	searchRawWindowEvents: vi.fn(async () => []),
 }))
 
@@ -66,7 +65,6 @@ import { mongoSearch } from "./mongodb-search.js"
 import {
 	searchConversationEvidenceEvents,
 	searchRawWindowEvents,
-	searchTemporalCoverageEvents,
 } from "./mongodb-search-lanes.js"
 import { resetSearchAdmissionForTests } from "./mongodb-search-admission.js"
 import { searchV2 } from "./mongodb-search-v2.js"
@@ -128,8 +126,6 @@ beforeEach(() => {
 	vi.clearAllMocks()
 	vi.stubEnv("MEMONGO_BENCHMARK_STRICT", "false")
 	vi.stubEnv("MEMONGO_CONVERSATION_EVIDENCE_MODE", "disabled")
-	vi.stubEnv("MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE", "disabled")
-	vi.stubEnv("MEMONGO_TEMPORAL_COVERAGE_MODE", "disabled")
 	resetSearchAdmissionForTests(Date.now())
 	vi.spyOn(console, "warn").mockImplementation(() => {})
 	vi.spyOn(console, "error").mockImplementation(() => {})
@@ -425,30 +421,5 @@ describe("searchV2 outcome rows (#101 section 1b)", () => {
 				row.lane.startsWith("backstop:"),
 			),
 		).toBe(false)
-	})
-
-	it("V20: a failed temporal-coverage phase is a failed row; off is mode-disabled", async () => {
-		plan(["structured"])
-		const off = await run("what did we decide", ["structured"])
-		expect(rowsFor(off.metadata.laneOutcomes, "temporal-coverage")).toEqual([
-			{
-				lane: "temporal-coverage",
-				stage: "plan",
-				outcome: "not-applicable",
-				reason: "mode-disabled",
-			},
-		])
-		vi.stubEnv("MEMONGO_TEMPORAL_COVERAGE_MODE", "enabled")
-		vi.mocked(searchTemporalCoverageEvents).mockRejectedValue(new Error("down"))
-		const on = await run("what did we decide", ["structured"])
-		expect(rowsFor(on.metadata.laneOutcomes, "temporal-coverage")).toEqual([
-			{
-				lane: "temporal-coverage",
-				stage: "lane",
-				outcome: "failed",
-				reason: "internal-error",
-			},
-		])
-		expect(on.metadata.outcomeStatus).toBe("partial")
 	})
 })

@@ -73,14 +73,14 @@ describe("reader contract identity", () => {
 	// once for coverage b02-keyed-v10 (the answer temperature key, unset), and
 	// again when the Atlas outage fix raised the unset job-drain stall window
 	// (600000 to 1200000 ms), and for b02-keyed-v11 (the benchmark-only modes
-	// removed). The custom-v3 requests themselves are pinned by the request
-	// snapshots.
+	// removed), and for b02-keyed-v12 (the temporal-coverage keys removed). The
+	// custom-v3 requests themselves are pinned by the request snapshots.
 	it("leaves custom-v3 manifests and their hashes unchanged", () => {
 		const v3 = producedRunConfiguration({
 			MEMONGO_BENCHMARK_QA_PROTOCOL: "custom-v3",
 		})
 		expect(v3.configurationHash).toBe(
-			"a5ee941411923410f6c8d309f605b7abd57a5e4eb7851a75c9e73a12a33b559c",
+			"8812dcc313f8ce1598298e6350043f7fcff5439727ee654049d7bc3e2044ec71",
 		)
 		const run = producedRunConfiguration().configuration
 		const arm = (name: string) =>
@@ -89,12 +89,12 @@ describe("reader contract identity", () => {
 				protocol: "custom-v3",
 			}).configurationHash
 		expect(arm("v3")).toBe(
-			"c7b6e6bd9089603fa3fca6e9b1e0d8032ff9729afb548899163c584fa75291db",
+			"b1b53791a1d912ed89658e5a77a9223b4706ab3992d588d90d4f7f6fe33cc0fd",
 		)
 		expect(arm("v3r")).toBe(
-			"c9058829924891a306dc38c31c2abd1cf4aab244117a1157bf5f2fc7a49464f6",
+			"7c65be1e897f81f5f79eda0885ccd5fc6806b7de9b77ba9e1459e14941983ea8",
 		)
-		expect(BENCHMARK_CONFIGURATION_COVERAGE).toBe("b02-keyed-v11")
+		expect(BENCHMARK_CONFIGURATION_COVERAGE).toBe("b02-keyed-v12")
 	})
 })
 
@@ -132,13 +132,13 @@ describe("abstention render identity", () => {
 	})
 
 	// Hashes computed after custom-v5 widened the protocol value lists, then
-	// recomputed with the custom-v3 pins above for b02-keyed-v11.
+	// recomputed with the custom-v3 pins above for b02-keyed-v11 and v12.
 	it("pins the custom-v5 run and arm hashes", () => {
 		const v5 = producedRunConfiguration({
 			MEMONGO_BENCHMARK_QA_PROTOCOL: "custom-v5",
 		})
 		expect(v5.configurationHash).toBe(
-			"9943925543bf73ae32bb57007c2eafa175ea3e8c73cfc36bee58c8fb6baa7430",
+			"fecd40b5804ea447d33d2a81eeed9b30d9bc7820c795212fa1c2e9094eef1374",
 		)
 		const run = producedRunConfiguration().configuration
 		const arm = (name: string) =>
@@ -147,11 +147,11 @@ describe("abstention render identity", () => {
 				protocol: "custom-v5",
 			}).configurationHash
 		expect(arm("v5")).toBe(
-			"86ca46c79f712e3f2b4e33004bf912bac4f9574de7424a7657d5f73339a6ecb7",
+			"740f0a2aaab4d790c356e632982c73946846d039da77c95fb976b0ee6db178fa",
 		)
 		expect(arm("v5r")).toBe(
-			"a885f12af83ef80341430099a32ba05bd0ae41bb9ff0c08728a5951e075cc3dd",
+			"319636543083b646fa922b2fe144daa70347dbff7776b19d364591e930f5a507",
 		)
-		expect(BENCHMARK_CONFIGURATION_COVERAGE).toBe("b02-keyed-v11")
+		expect(BENCHMARK_CONFIGURATION_COVERAGE).toBe("b02-keyed-v12")
 	})
 })

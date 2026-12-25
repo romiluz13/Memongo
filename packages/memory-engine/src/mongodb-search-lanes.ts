@@ -1,7 +1,7 @@
 /**
  * Search lane executors extracted from `mongodb-manager.ts` (P4.3):
- * conversation/event lane queries, temporal-coverage expansion, graph query
- * candidates, and raw-window scoring used by searchV2.
+ * conversation/event lane queries, graph query candidates, and raw-window
+ * scoring used by searchV2.
  */
 
 import type { Db, Document } from "mongodb"
@@ -12,8 +12,6 @@ import type { MemorySearchExecutorTimeRange } from "./mongodb-search-executor.js
 import type { DetectedCapabilities } from "./mongodb-schema.js"
 import { eventsCollection } from "./mongodb-schema.js"
 import {
-	consumeSearchAggregationOrThrow,
-	resolveUserSearchMaxTimeMs,
 	type SearchBudgetReservation,
 	searchWorkDenialReason,
 	tryConsumeSearchWork,
@@ -23,21 +21,8 @@ import {
 	EVENT_RESULT_PROJECTION,
 	runEventRankFusion,
 } from "./mongodb-event-rank-fusion.js"
-import { selectSessionScopedTurns } from "./mongodb-session-scoped-selector.js"
-import {
-	buildSearchFilterEquals,
-	deduplicateSearchResults,
-	mapEventSearchDocToResult,
-} from "./mongodb-search-ranking.js"
-import {
-	buildTemporalCoverageTimelineResult,
-	extractTemporalCoverageAnchorTerms,
-	extractTemporalCoverageTerms,
-	isConversationEvidenceQuery,
-	isTemporalCoverageQuery,
-	orderTemporalCoverageBySession,
-	orderTemporalCoverageByTimeBucket,
-} from "./mongodb-search-temporal.js"
+import { buildSearchFilterEquals } from "./mongodb-search-ranking.js"
+import { isConversationEvidenceQuery } from "./mongodb-search-temporal.js"
 import type { CanonicalEvent } from "./mongodb-events.js"
 import {
 	freshnessRevalidationStages,
@@ -49,237 +34,10 @@ import {
 	toTypedSearchError,
 } from "./search-outcomes.js"
 
-async function expandTemporalCoverageSessionEvents(params: {
-	db: Db
-	prefix: string
-	agentId: string
-	scope: MemoryScope
-	scopeRef: string
-	sessionIds: string[]
-	terms: string[]
-	questionDate: Date
-	maxPerSession: number
-	maxEvents: number
-	onTierOutcome?: SearchTierOutcomeSink
-}): Promise<MemorySearchResult[]> {
-	const picked = await selectSessionScopedTurns({
-		db: params.db,
-		prefix: params.prefix,
-		namespace: {
-			agentId: params.agentId,
-			scope: params.scope,
-			scopeRef: params.scopeRef,
-		},
-		sessionIds: params.sessionIds,
-		perSession: params.maxPerSession,
-		policy: {
-			kind: "temporal-terms",
-			terms: params.terms,
-			questionDate: params.questionDate,
-			candidateLimit: params.maxEvents * 4,
-		},
-		onTierOutcome: params.onTierOutcome,
-	})
-	const selected = picked.map(({ result }) => ({
-		...result,
-		provenance: {
-			...(result.provenance ?? {}),
-			lane: "temporal-session-expansion",
-			temporalCoverage: true,
-			temporalSessionExpansion: true,
-		},
-	}))
-	return orderTemporalCoverageByTimeBucket(
-		orderTemporalCoverageBySession(selected),
-	).slice(0, params.maxEvents)
-}
-
-export async function searchTemporalCoverageEvents(params: {
-	db: Db
-	prefix: string
-	query: string
-	questionDate: Date | undefined
-	agentId: string
-	scope: MemoryScope
-	scopeRef: string
-	maxResults: number
-	capabilities: DetectedCapabilities
-	onTierOutcome?: SearchTierOutcomeSink
-}): Promise<MemorySearchResult[]> {
-	const notApplicable = (
-		stage: "plan" | "turn-text",
-		reason: "query-shape" | "capability-absent",
-	): MemorySearchResult[] => {
-		params.onTierOutcome?.({ stage, outcome: "not-applicable", reason })
-		return []
-	}
-	const temporalQuery = isTemporalCoverageQuery(
-		params.query,
-		params.questionDate,
-	)
-	if (!temporalQuery) {
-		return notApplicable("plan", "query-shape")
-	}
-	// R1: an optional phase this deployment cannot serve is capability-absent.
-	if (!params.capabilities.textSearch) {
-		return notApplicable("turn-text", "capability-absent")
-	}
-
-	const terms = extractTemporalCoverageTerms(params.query)
-	if (terms.length === 0 || !params.questionDate) {
-		return notApplicable("plan", "query-shape")
-	}
-	const anchorTerms = extractTemporalCoverageAnchorTerms(terms)
-
-	const filters = [
-		buildSearchFilterEquals("agentId", params.agentId),
-		buildSearchFilterEquals("scope", params.scope),
-		buildSearchFilterEquals("scopeRef", params.scopeRef),
-		{
-			range: {
-				path: "timestamp",
-				lte: params.questionDate,
-			},
-		},
-	].filter((value): value is Document => Boolean(value))
-
-	const temporalPivotMs = 180 * 24 * 60 * 60 * 1000
-	// $search candidates can be stale index admissions, so the current
-	// owner/scope, timestamp, and lifecycle window are revalidated
-	// post-stage against the hydrated document before limit/projection.
-	const canonicalFilter: Document = {
-		agentId: params.agentId,
-		scope: params.scope,
-		scopeRef: params.scopeRef,
-		timestamp: { $lte: params.questionDate },
-	}
-	const lifecycleMatch = buildEventLifecycleClause({
-		asOf: params.questionDate,
-	})
-	const pipeline: Document[] = [
-		{
-			$search: {
-				index: `${params.prefix}events_text`,
-				compound: {
-					filter: filters,
-					must: [
-						{
-							text: {
-								query: anchorTerms,
-								path: "body",
-							},
-						},
-					],
-					should: [
-						{
-							text: {
-								query: terms,
-								path: "body",
-							},
-						},
-						{
-							near: {
-								path: "timestamp",
-								origin: params.questionDate,
-								pivot: temporalPivotMs,
-								score: { boost: { value: 2 } },
-							},
-						},
-					],
-				},
-			},
-		},
-		...freshnessRevalidationStages(canonicalFilter),
-		{ $match: lifecycleMatch },
-		{ $limit: Math.max(params.maxResults * 3, 30) },
-		{
-			$project: {
-				_id: 0,
-				eventId: 1,
-				body: 1,
-				role: 1,
-				sessionId: 1,
-				timestamp: 1,
-				scope: 1,
-				scopeRef: 1,
-				accessCount: 1,
-				score: { $meta: "searchScore" },
-			},
-		},
-	]
-
-	// P3.2: this direct aggregate bypasses runSearchAggregateWithRetry, so it
-	// consumes the per-request budget here; a refusal is a typed denial (L5).
-	consumeSearchAggregationOrThrow("turn-text")
-	let docs: Document[]
-	try {
-		docs = await eventsCollection(params.db, params.prefix)
-			// P3.8: user-driven $search pipelines carry a maxTimeMS ceiling.
-			.aggregate(pipeline, { maxTimeMS: resolveUserSearchMaxTimeMs() })
-			.toArray()
-	} catch (err) {
-		throw toTypedSearchError(err, "turn-text")
-	}
-	params.onTierOutcome?.({
-		stage: "turn-text",
-		outcome: docs.length > 0 ? "ok" : "ok-empty",
-		...(docs.length > 0 ? {} : { reason: "zero-hits" as const }),
-		resultCount: docs.length,
-	})
-	const mapped = docs
-		.map((doc) => mapEventSearchDocToResult(doc, "turn-text"))
-		.filter((result): result is MemorySearchResult => Boolean(result))
-		.map((result) => ({
-			...result,
-			score: result.score + 0.02,
-			provenance: {
-				...(result.provenance ?? {}),
-				lane: "temporal-coverage",
-				temporalCoverage: true,
-			},
-		}))
-
-	const ordered = orderTemporalCoverageByTimeBucket(
-		orderTemporalCoverageBySession(mapped),
-	)
-	const sessionIds = [
-		...new Set(
-			ordered
-				.map((result) => result.sessionId)
-				.filter((sessionId): sessionId is string => Boolean(sessionId)),
-		),
-	].slice(0, 5)
-	const expandedSessionEvents = await expandTemporalCoverageSessionEvents({
-		db: params.db,
-		prefix: params.prefix,
-		agentId: params.agentId,
-		scope: params.scope,
-		scopeRef: params.scopeRef,
-		sessionIds,
-		terms,
-		questionDate: params.questionDate,
-		maxPerSession: 3,
-		maxEvents: Math.max(params.maxResults, 30),
-		onTierOutcome: params.onTierOutcome,
-	})
-	const timelineEvidence = orderTemporalCoverageByTimeBucket(
-		orderTemporalCoverageBySession(
-			deduplicateSearchResults([...expandedSessionEvents, ...ordered]),
-		),
-	)
-	const timeline = buildTemporalCoverageTimelineResult(
-		params.query,
-		timelineEvidence.slice(0, Math.max(params.maxResults, 30)),
-	)
-	const eventResults = timelineEvidence.slice(0, params.maxResults)
-	return timeline ? [timeline, ...eventResults] : eventResults
-}
-
 export async function searchConversationEvidenceEvents(params: {
 	db: Db
 	prefix: string
 	query: string
-	questionDate: Date | undefined
 	agentId: string
 	scope: MemoryScope
 	scopeRef: string
@@ -293,7 +51,7 @@ export async function searchConversationEvidenceEvents(params: {
 	/** RET-02: explicit caller-resolved occurrence-time bounds. */
 	timeRange?: MemorySearchExecutorTimeRange
 }): Promise<MemorySearchResult[]> {
-	if (!isConversationEvidenceQuery(params.query, params.questionDate)) {
+	if (!isConversationEvidenceQuery(params.query)) {
 		params.onTierOutcome?.({
 			stage: "plan",
 			outcome: "not-applicable",
@@ -301,10 +59,7 @@ export async function searchConversationEvidenceEvents(params: {
 		})
 		return []
 	}
-	const queryTime =
-		params.questionDate && !Number.isNaN(params.questionDate.getTime())
-			? params.questionDate
-			: new Date()
+	const queryTime = new Date()
 	// Post-stage, the full request filter AND the lifecycle window are
 	// re-checked against the hydrated document: the Search-stage filters run
 	// against the indexed copy, which can lag an owner/scope mutation, a
@@ -333,19 +88,8 @@ export async function searchConversationEvidenceEvents(params: {
 		scope: params.scope,
 		scopeRef: params.scopeRef,
 	}
-	// RET-02: an explicit caller range narrows the evidence window, while
-	// questionDate stays an upper bound (no future leakage past what the
-	// user had seen when asking). Without an explicit range, today's
-	// questionDate-only bound applies unchanged.
-	const questionBound =
-		params.questionDate && !Number.isNaN(params.questionDate.getTime())
-			? params.questionDate
-			: undefined
-	const rangeEnd = params.timeRange
-		? questionBound && questionBound < params.timeRange.end
-			? questionBound
-			: params.timeRange.end
-		: questionBound
+	// RET-02: an explicit caller range narrows the evidence window.
+	const rangeEnd = params.timeRange?.end
 	if (params.timeRange?.start && rangeEnd) {
 		vectorFilter.timestamp = {
 			$gte: params.timeRange.start,
@@ -378,17 +122,6 @@ export async function searchConversationEvidenceEvents(params: {
 	].filter((value): value is Document => Boolean(value))
 
 	const reservation = params.budgetReservation
-	const textShould: Document[] = []
-	if (params.questionDate && !Number.isNaN(params.questionDate.getTime())) {
-		textShould.push({
-			near: {
-				path: "timestamp",
-				origin: params.questionDate,
-				pivot: 180 * 24 * 60 * 60 * 1000,
-				score: { boost: { value: 2 } },
-			},
-		})
-	}
 	const fused = await runEventRankFusion({
 		db: params.db,
 		prefix: params.prefix,
@@ -400,7 +133,6 @@ export async function searchConversationEvidenceEvents(params: {
 		queryEmbeddingModel: params.queryEmbeddingModel,
 		canonicalFilter: vectorFilter,
 		textFilters: searchFilters,
-		textShould,
 		lifecycleMatch,
 		consumeWork: (cost) =>
 			reservation

@@ -43,10 +43,7 @@ beforeEach(() => {
 		"MEMONGO_EVIDENCE_MIRROR_MODE",
 	])
 		vi.stubEnv(key, "false")
-	for (const key of [
-		"MEMONGO_CONVERSATION_EVIDENCE_MODE",
-		"MEMONGO_BENCHMARK_TEMPORAL_COVERAGE_MODE",
-	])
+	for (const key of ["MEMONGO_CONVERSATION_EVIDENCE_MODE"])
 		vi.stubEnv(key, "disabled")
 	resetSearchAdmissionForTests(Date.now())
 	aggregate = vi.fn((_pipeline: Document[], _options?: Document) => ({

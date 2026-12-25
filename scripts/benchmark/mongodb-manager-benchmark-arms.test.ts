@@ -148,35 +148,20 @@ function run(options: {
 describe("paired benchmark arms", () => {
 	it("ingests each question once, then searches, answers and judges every arm in order before cleanup", async () => {
 		await run({})
-		const arm = (partner: boolean, scenarioId: string) => [
-			`search:question ${scenarioId}:partner=${partner}`,
+		const arm = (scenarioId: string) => [
+			`search:question ${scenarioId}`,
 			"answer",
 			"judge",
 			"judge",
 		]
 		const scenario = (scenarioId: string) => [
 			`ingest:${scenarioId}`,
-			...arm(false, scenarioId),
-			...arm(true, scenarioId),
-			...arm(false, scenarioId),
+			...arm(scenarioId),
+			...arm(scenarioId),
+			...arm(scenarioId),
 			"cleanup",
 		]
 		expect(probe.state.log).toEqual([...scenario("s1"), ...scenario("s2")])
-	})
-
-	it("asks round partners only for the arm whose reader needs them", async () => {
-		const { search } = await run({})
-		const options = search.mock.calls.map(
-			(call) => call[1] as Record<string, unknown>,
-		)
-		expect(options.map((entry) => entry.includeRoundPartner)).toEqual([
-			undefined,
-			true,
-			undefined,
-			undefined,
-			true,
-			undefined,
-		])
 	})
 
 	it("keeps each arm's metrics, ledgers and answers separate and reports the pairs", async () => {

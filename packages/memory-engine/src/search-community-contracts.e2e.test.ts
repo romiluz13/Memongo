@@ -130,7 +130,6 @@ function search(
 		searchOptions: {
 			capabilities: withoutSearch,
 			conversationEvidenceMode: "disabled",
-			questionDate: now,
 			...options,
 		},
 	})
