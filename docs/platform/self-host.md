@@ -39,6 +39,13 @@ The report is JSON on stdout. The exit code is 0 when boot would pass as is and 
 
 `GET /ready` is the readiness probe. On each call it checks MongoDB, the vector index, the embedding provider and the same manifest, and it answers 503 with a `lanes` object that names each unmet manifest index. `GET /health` is liveness only.
 
+### Upgrading from 3.0.2 to 4.0
+
+Follow [Upgrading to 4.0](../../BEHAVIOR-CHANGES.md#upgrading-to-40). Upgrade the
+server and the clients together. Stop every 3.0.2 process before the first
+forget, because 3.0.2 can store a forgotten message again. Do the same after a
+rollback and a new upgrade.
+
 ### First boot after an upgrade
 
 The first M2 boot updates changed Search index definitions in place and creates new ones: `procedures_text`, `entity_autocomplete`, `episode_autocomplete` and `structured_mem_text` change, and `structured_mem_revisions_text` is new. Each update rebuilds that index. Boot waits up to the readiness deadline and fails with `index-not-ready` while one is still building; the build continues on the server, so start the service again. The connecting user needs the privilege to update Search indexes, or boot fails with `search-privileges-denied`. The full list of behavior changes is in [BEHAVIOR-CHANGES.md](../../BEHAVIOR-CHANGES.md).

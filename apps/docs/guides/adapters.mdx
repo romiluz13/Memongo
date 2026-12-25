@@ -14,9 +14,10 @@ specific memory semantics.
 |---|---|
 | Read | Search memory, search KB, or build a context bundle before a task when durable context is useful |
 | Write | Persist only on explicit user, app, operator, test, or import intent |
-| Scope | Use existing `session`, `user`, `agent`, `workspace`, `tenant`, or `global` scopes |
+| Scope | Use existing `session`, `user`, `agent`, `workspace`, `tenant`, or `global` scopes, and pass `userId` for one person's memory |
 | Provenance | Pass source context, session IDs, and metadata when writing |
-| Correction | Prefer lifecycle update, delete, or feedback over duplicate contradictory memory |
+| Correction | Prefer lifecycle update, retract, or feedback over duplicate contradictory memory |
+| Deletion | Use `forget` when the user asks to erase, after showing its preview |
 | Secrets | Never store API keys, tokens, passwords, or private connection strings |
 
 For AI SDK apps, read-first means direct TypeScript client calls or explicit
@@ -40,7 +41,15 @@ For client config files, use an absolute `cwd` pointing at `apps/mcp`, pass
 `bun run start` as the command, and set `MEMONGO_API_URL` plus
 `MEMONGO_API_KEY` in that client's supported environment field.
 
+To limit a server to one user's memory, set `MEMONGO_USER_ID`. The model then
+gets no `agentId`, `scope`, or `scopeRef` argument. Run one server per user.
+
 ## Canonical MCP tools
+
+By default the server offers 13 core tools. `memongo_forget` also needs
+`MEMONGO_MCP_ALLOW_FORGET=1`. The other tools in this table that are not core,
+such as lifecycle, procedure, knowledge base, trace, and status tools, need
+`MEMONGO_MCP_ADMIN=1`.
 
 | Use case | MCP tools |
 |---|---|
@@ -49,7 +58,8 @@ For client config files, use an absolute `cwd` pointing at `apps/mcp`, pass
 | Read evidence | `memongo_read_file`, trace and admin trace tools |
 | Remember events | `memongo_write_event`, `memongo_add` |
 | Remember facts and playbooks | `memongo_write_structured`, `memongo_write_procedure` |
-| Correct memory | Lifecycle update/delete/history tools, `memongo_memory_feedback` |
+| Correct memory | `memongo_retract`, `memongo_memory_feedback`, lifecycle update, delete, and history tools |
+| Erase memory | `memongo_forget` |
 | Check health | `memongo_status`, `memongo_status_detailed`, probes, stats |
 
 ## Codex template

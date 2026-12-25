@@ -56,6 +56,13 @@ Read this list before planning the window:
   without Bun, and its production-filtered install does not include the
   private scripts workspace.
 
+## Collections that 4.0 no longer creates
+
+4.0 creates no shared `session_chunks`, `query_cache`, or `memory_evidence`
+collection, and does not search them. A 3.0.2 installation can have per-agent
+ones. Drop them after the [backup gate](#backup-and-rollback-gate) and before
+the dry run. Otherwise the inventory stops on a missing shared target.
+
 ## Prerequisites
 
 1. A maintenance window that stops application writes, background mutation,

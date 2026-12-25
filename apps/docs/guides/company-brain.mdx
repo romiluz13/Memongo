@@ -26,12 +26,15 @@ Choose what the Company Brain is allowed to remember before wiring clients.
 Avoid sending all activity into global memory. Most durable context belongs in
 `workspace`, `tenant`, `user`, or `session` scopes.
 
+For per-user memory, pass a `userId`. Store shared documents once for the agent:
+searches in `user` or `session` scope read them too.
+
 ## Recommended rollout
 
 1. Start with read-only recall from the API, SDK, or MCP server.
 2. Add context bundles to the app or agent prompt path.
 3. Add explicit "remember this" workflows.
-4. Add correction and forget workflows.
+4. Add correction, retract, and forget workflows.
 5. Add evaluation gates for recall quality and provenance.
 6. Consider installer tooling or background consolidation only after the first
    five steps are stable.

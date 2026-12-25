@@ -17,7 +17,7 @@ answer-ready context without requiring every client to invent a memory system.
 | Contract area | What Memongo provides |
 |---|---|
 | Memory taxonomy | Episodic events, semantic facts, procedures, profile preferences, workspace knowledge, and provenance |
-| Core operations | Recall, context bundles, remember, update, forget, feedback, and trace |
+| Core operations | Recall, context bundles, remember, update, retract, forget, feedback, and trace |
 | Integration model | HTTP API, TypeScript SDK, AI SDK helpers, and MCP tools |
 | Scope model | `session`, `user`, `agent`, `workspace`, `tenant`, and `global` |
 | Safety model | Read by default; write only on explicit user or app intent |
@@ -42,7 +42,8 @@ need long-running context.
 | Context bundle | `/v1/context-bundle`, `memongo_build_context_bundle` | Build prompt-ready context for an app or agent turn |
 | Remember | `/v1/add`, `/v1/write-event`, `/v1/write-structured`, `/v1/write-procedure` | Store explicit memory |
 | Update | Lifecycle update endpoints and MCP lifecycle tools | Revise structured or procedural memories |
-| Forget | Lifecycle delete endpoints and MCP lifecycle tools | Invalidate or remove scoped memory |
+| Retract | `/v1/retract`, `memongo_retract` | Stop reading a memory that is no longer true, and keep its history |
+| Forget | `/v1/forget`, `memongo_forget` (opt-in) | Delete memory for good, after a preview |
 | Feedback | `/v1/memory/feedback`, `memongo_memory_feedback` | Confirm, correct, or mark memory irrelevant |
 | Trace | `/v1/chain-trace`, admin trace tools | Inspect evidence and provenance |
 
@@ -58,6 +59,10 @@ Use existing scopes only:
 | `workspace` | A repository, project, department workspace, or app workspace |
 | `tenant` | Organization-wide or customer-tenant memory |
 | `global` | Deliberate defaults shared across all callers |
+
+Pass a `userId` for one person's memory: without an explicit scope or ref, it
+means scope `user`, ref `user:<userId>`. A search in `user` or `session` scope
+also reads the documents stored for the agent.
 
 Do not add `project` or `team` as new scope values in this slice. Model those
 as `workspace` or `tenant` with clear `scopeRef` values.

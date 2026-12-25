@@ -1,6 +1,26 @@
-# Behavior changes (M2)
+# Behavior changes
 
-Each M2 ticket lists the behavior it removed or changed, under its own heading. Read the upgrade section first. The tickets follow in order, T1 to T11, then T13.
+This file lists what each release removed or changed. Read the upgrade section for your version first:
+
+- From 3.0.2 to 4.0: [Upgrading to 4.0](#upgrading-to-40). The changes themselves start at [4.0 changes](#40-changes).
+- From 2.x: [Upgrading to M2](#upgrading-to-m2), then [Upgrading to 4.0](#upgrading-to-40).
+
+## Upgrading to 4.0
+
+These steps take a 3.0.2 installation to 4.0. Do them in order.
+
+1. **Remove the setting that now fails the boot.** `memory.mongodb.queryRewriting.enabled: true` is `config-removed`, so delete `memory.mongodb.queryRewriting`. Other removed settings and options do nothing and raise no warning. Do not rely on them: see [removed retrieval modes](#retrieval-modes-that-only-the-benchmark-used-are-gone), [the temporal-coverage lane](#the-question-date-round-partners-and-the-temporal-coverage-lane-are-gone), `resolveContradictions` in [consolidation](#consolidation-takes-no-fact-from-a-message) and `allowHybridBackstop` in [search](#search-reads-four-kinds-and-orders-them-on-one-score).
+2. **Check who reads with a `userId`.** 4.0 reads and writes that user's memory, so rows that 3.0.2 stored elsewhere drop out of those reads. See [who loses sight of which rows](#a-userid-means-that-users-memory). In the middleware, `userId: session.user?.id` for a visitor who is not logged in now sends nothing.
+3. **Choose what gets stored from messages.** Without an extraction model, 4.0 stores a fact from a message only for a "remember" instruction. See [the rule](#without-an-llm-only-remember-instructions-are-stored).
+4. **Upgrade the server and every client together.** A 3.x client drops `userId` before it sends, so a 4.0 server cannot refuse the call. The call then reads and writes shared memory.
+5. **Stop every 3.0.2 process before the first forget.** 3.0.2 knows nothing about forget, and it brings a forgotten text back in two ways:
+   - A client retries a write with the same idempotency key through 3.0.2, which stores the message and its fact again. 4.0 refuses that retry.
+   - A 3.0.2 consolidation or episode build that is already running writes the forgotten text back.
+6. **Retune a `minScore` that you set.** Search scores are on a new scale. See [score range and `minScore`](#search-reads-four-kinds-and-orders-them-on-one-score).
+7. **Check status.** It reads `degraded` if the database already holds dead extraction jobs. To clear it, list `GET /v1/jobs?status=failed&jobType=extraction` (`limit` raises the page size) and take the jobs that have `deadLetterAt`. Send each `payload.eventId` to `POST /v1/extract`, with `payload.scope` and `payload.scopeRef`. See [status](#status-reads-the-extraction-jobs) for a job that keeps failing.
+8. **Optional: drop the unused Search indexes** to free memory. See [indexes you can drop](#retrieval-modes-that-only-the-benchmark-used-are-gone).
+
+If you roll back to 3.0.2, forget is not there, and a retry of a forgotten write stores the message again. Before the first forget after you upgrade again, stop every 3.0.2 process.
 
 ## Upgrading to M2
 
@@ -774,6 +794,10 @@ A bundle with a query changes. A wake-up bundle is unchanged, at 250 tokens. A b
 - **Trust summary and hit totals** count hits, not their partners.
 - **Middleware.** `withMemongo` and `createOpenAIMiddleware` accept `tokenBudget`.
 
+## 4.0 changes
+
+Every section from here to the end of the file is new in 4.0. The sections from "Upgrading to M2" down to here describe 3.0.
+
 ## Without an LLM, only "remember" instructions are stored
 
 - Automatic extraction without an LLM stores one thing: the statement of a "remember", "note" or "keep in mind" instruction in a user message, as a fact. This replaces what "Fewer facts are stored from conversations" says about patterns and procedures.
@@ -853,7 +877,7 @@ No product path wrote the documents these modes read, or switched them on, unles
   ```
 
 - **`query_cache`.** Boot no longer creates the collection or its TTL index. Writes still delete rows an older release left, and an existing TTL index still expires them.
-- **Migrating to a shared prefix.** The script refuses a collection with a TTL index, on the source or the target, and exits nonzero. 3.0.2 puts one on `events`, `chunks`, `structured_mem`, `session_chunks`, `query_cache`, `memory_mutations`, `memory_jobs` and `memory_cost_ledger`, so those stay under the per-agent prefix. `memory_evidence` has none and moves.
+- **Migrating to a shared prefix.** The script refuses a collection with a TTL index, on the source or the target, and exits nonzero. 3.0.2 puts such an index on `events`, `chunks`, `structured_mem`, `memory_mutations`, `memory_jobs` and `memory_cost_ledger`. Follow the [shared-prefix migration guide](apps/docs/guides/mongodb-shared-prefix-migration.mdx): it pauses the TTL indexes, runs the script and restores them, so those collections move. 4.0 creates no shared `session_chunks`, `query_cache` or `memory_evidence` collection and does not search them. Drop the per-agent ones after your backup and before the dry run, because the guide stops on a missing target.
 - **Benchmark.** One path: ordinary ingest, then the product's search or bundle. The `diagnostic` execution profile, the `raw-session` retrieval lane, fast ingest (`MEMONGO_BENCHMARK_FAST_INGEST`, `MEMONGO_BENCHMARK_FAST_INGEST_BATCH_SIZE`, `MEMONGO_BENCHMARK_RETRIEVAL_LANE`), the `+recall` arm modifier and the scoped `relevanceExplain` search of a case with `sourceScope` are gone. Manifests are now coverage `b02-keyed-v12`, so earlier runs do not resume. `MEMONGO_BENCHMARK_SEARCH_INDEX_PROFILE=raw-session` (or `raw_session`, `session`) is now ignored, so boot on such a database creates the full set of Search indexes.
 
 ## The question date, round partners and the temporal-coverage lane are gone
@@ -907,6 +931,7 @@ Two new operations, in the bridge, over HTTP (`POST /v1/forget`, `POST /v1/retra
 - **Ids.** Pass them as search results and context lines show them: `events/…`, `event:…`, `structured:type:key`, `procedure:…` (with or without `?scope=…`), and for forget also `quarantine:…` and `episode:…`. A write returns the bare event id: put `events/` in front of it. Documents (`kb:`), `conversation:` locators, graph ids (`relation:`, `entity:`), `session_chunks/`, `temporal-coverage/` and memory files are refused with a 400, and nothing in that call changes. At most 100 ids.
 - **Owner.** A call acts in one scope and ref. Without a scope it uses `MEMONGO_DEFAULT_SCOPE`, else `agent`, and derives the ref as a write that names none does. A named session or workspace scope needs `scopeRef`, and user and tenant scope always do: without it the call answers 400. An id of another scope is listed as `missing`. A pinned client, tool set or MCP server reaches only its user's memory.
 - **MCP** offers `memongo_retract` by default and `memongo_forget` only with `MEMONGO_MCP_ALLOW_FORGET=1`: one agent can make both calls, so a preview protects nobody from it. **Tools** have forget only with `allowForget: true`. MCP tools now carry annotations (read only, destructive, idempotent).
+- **The middleware can refuse a repeated sentence.** Without a `requestId`, `withMemongo` and `createOpenAIMiddleware` build the write key from the user, session, scope and the last 200 characters of the message. The forget receipt keeps a hash of that key for 90 days. In that time the same sentence in the same session gets 422 `IDEMPOTENCY_CONFLICT` and is not stored. Only `onError`, or one warning per middleware instance, tells you. The middleware still sends the reply, under the reply key of the first turn. The reply is therefore stored only if the first turn stored none. A different reply gets 422 while the first one exists, and any reply gets 422 if you forgot the first. To avoid this, give each model call its own `requestId`.
 - **Limits of forget.** A fact can come back while the message it came from stays, so forget the message too (see `related`). Documents and memory files are not checked; remove the text at its source. Backups and files on disk are not touched. Copies that could not be settled are listed in `unverified`. An inference stored by an earlier version can carry a citation that matches no fact, and then stays: such rows are in `structured_mem` with `provenance.origin: "llm-inference"`, their citations in `provenance.derivedFrom`. A value that revision retention and the audit TTL have both removed can no longer be matched, so an inference from it stays. An entity keeps its last 200 source messages, so an alias given by an older one can stay. `relevance_runs`, `relevance_artifacts` and `relevance_regressions` carry no scope and can hold query text in raw mode: forget does not cover them.
 
 ## A saved message commits in one transaction
