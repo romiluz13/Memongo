@@ -74,10 +74,7 @@ import {
 // Scope resolution
 import { resolveScopeRef } from "./mongodb-scope.js"
 // Search executor functions for Phase 17
-import {
-	buildMemorySearchRequestSignature,
-	executeMongoSearchPlan,
-} from "./mongodb-search-executor.js"
+import { executeMongoSearchPlan } from "./mongodb-search-executor.js"
 // Structured memory
 import { writeStructuredMemory } from "./mongodb-structured-memory.js"
 // Time series telemetry
@@ -3168,11 +3165,6 @@ describeIfMongo(
 					availablePaths,
 					executePass: makeExecutePass(AGENT_ID),
 				})
-
-				// Direct and agentic should have different request signatures
-				const directSig = buildMemorySearchRequestSignature(directReq)
-				const agenticSig = buildMemorySearchRequestSignature(agenticReq)
-				expect(directSig).not.toBe(agenticSig)
 
 				// Direct1 and direct2 should have same pass structure
 				expect(direct1.metadata.passes.length).toBe(

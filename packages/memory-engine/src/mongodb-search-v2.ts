@@ -12,7 +12,6 @@ import type { ResolvedMongoDBConfig } from "./backend-config.js"
 import { resolveDefaultScope } from "./backend-config.js"
 import { resolveConversationEvidenceMode } from "./mongodb-conversation-evidence-mode.js"
 import { searchEpisodes } from "./mongodb-episodes.js"
-import type { OperationRunContext } from "./mongodb-operation-accounting.js"
 import { searchEntitiesAutocomplete, expandGraph } from "./mongodb-graph.js"
 import type { GraphExpansionResult } from "./mongodb-graph.js"
 import { derivationFromRole } from "./memory-derivation.js"
@@ -528,7 +527,6 @@ export type SearchV2Context = {
 		 * decides. Lets paired benchmark arms differ inside one process.
 		 */
 		sessionTurnRecall?: boolean
-		operationRunContext?: OperationRunContext
 		/** P3.2: per-request cost budget overrides (resolved over defaults). */
 		budget?: Partial<SearchBudgetLimits>
 	}

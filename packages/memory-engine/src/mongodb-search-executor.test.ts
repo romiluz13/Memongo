@@ -5,7 +5,6 @@ import {
 	applyHardConstraintRejections,
 	applyMMRReranking,
 	buildExecutorPasses,
-	buildMemorySearchRequestSignature,
 	classifyExecutorSearch,
 	computeEvidenceCoverage,
 	executeMongoSearchPlan,
@@ -520,32 +519,6 @@ describe("requestHasHardConstraints", () => {
 				structuredScope: { type: "decision" },
 			}),
 		).toBe(true)
-	})
-})
-
-describe("buildMemorySearchRequestSignature", () => {
-	it("is stable across object key ordering", () => {
-		const left = buildMemorySearchRequestSignature({
-			query: "hello",
-			referenceScope: { category: "docs", tags: ["a", "b"] },
-		})
-		const right = buildMemorySearchRequestSignature({
-			query: "hello",
-			referenceScope: { tags: ["a", "b"], category: "docs" },
-		})
-		expect(left).toBe(right)
-	})
-
-	it("distinguishes requests with different KB authorization", () => {
-		const unrestricted = buildMemorySearchRequestSignature({
-			query: "shared reference",
-		})
-		const restricted = buildMemorySearchRequestSignature({
-			query: "shared reference",
-			kbRestricted: true,
-		})
-
-		expect(restricted).not.toBe(unrestricted)
 	})
 })
 

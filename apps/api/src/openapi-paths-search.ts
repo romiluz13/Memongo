@@ -59,7 +59,7 @@ export const searchLaneOutcomeSchema = {
 		lane: {
 			type: "string",
 			description:
-				"Retrieval lane, tier owner or phase (e.g. structured, procedural, hybrid:chunks, kb, conversation-evidence, backstop:hybrid, search).",
+				"Retrieval lane, tier owner or phase (e.g. structured, procedural, hybrid:chunks, kb, conversation-evidence, backstop:procedural-exact, search).",
 		},
 		stage: {
 			type: "string",

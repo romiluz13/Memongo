@@ -7,7 +7,6 @@ import {
 import { isExactCapableDerivation } from "./memory-derivation.js"
 import { resolveScopeRef } from "./mongodb-scope.js"
 import { SearchLaneError } from "./search-outcomes.js"
-import { sortObject } from "./search-utils.js"
 import {
 	keepRequestedPlaces,
 	limitNonTurns,
@@ -361,32 +360,6 @@ function selectPassPaths(params: {
 	)
 	return new Set(
 		Array.from(allowed).filter((path) => preferredAllowed.has(path)),
-	)
-}
-
-export function buildMemorySearchRequestSignature(
-	request: MemorySearchRequest,
-): string {
-	return JSON.stringify(
-		sortObject({
-			query: request.query,
-			// Authorization changes lane eligibility, so any future request
-			// coalescing keyed by this signature must keep it distinct.
-			kbRestricted: request.kbRestricted,
-			maxResults: request.maxResults,
-			minScore: request.minScore,
-			searchMode: request.searchMode,
-			sourcePreference: request.sourcePreference,
-			timeRange: request.timeRange,
-			needExactEvidence: request.needExactEvidence,
-			allowConstraintRelaxation: request.allowConstraintRelaxation,
-			maxPasses: request.maxPasses,
-			conversationScope: request.conversationScope,
-			structuredScope: request.structuredScope,
-			referenceScope: request.referenceScope,
-			proceduralScope: request.proceduralScope,
-			searchConfig: request.searchConfig,
-		}),
 	)
 }
 

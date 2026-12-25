@@ -41,9 +41,7 @@ export type {
 	MemorySearchManager,
 	RejectedResultSummary,
 } from "./types.js"
-export { sortObject } from "./search-utils.js"
 export {
-	buildMemorySearchRequestSignature,
 	normalizeMemorySearchRequest,
 	applySearchConfig,
 	resolveSearchConfig,
@@ -172,10 +170,7 @@ export {
 	type ProcedureState,
 } from "./mongodb-procedures.js"
 export { backfillEventsFromChunks } from "./mongodb-migration.js"
-export {
-	rerankResults,
-	resolveMemoryJobWorkerConcurrency,
-} from "./mongodb-manager.js"
+export { resolveMemoryJobWorkerConcurrency } from "./mongodb-manager.js"
 export type { ManagerReadResult } from "./mongodb-manager-read.js"
 export {
 	AccessTracker,

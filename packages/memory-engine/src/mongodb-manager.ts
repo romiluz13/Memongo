@@ -161,15 +161,11 @@ export {
 	getActiveSourcesForStatus,
 	hasRelevanceCapability,
 	hasWriteCapability,
-	rerankResults,
 	resolveExplainSources,
 	scorePreferenceGroundingSignalBoost,
 	searchResultIdentityKey,
 } from "./mongodb-search-ranking.js"
-export type {
-	RerankWeights,
-	RelevanceExplainResult,
-} from "./mongodb-search-ranking.js"
+export type { RelevanceExplainResult } from "./mongodb-search-ranking.js"
 export { isConversationEvidenceQuery } from "./mongodb-search-temporal.js"
 export { searchV2 } from "./mongodb-search-v2.js"
 export type {
@@ -794,10 +790,9 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 			 */
 			onOutcomes?: (outcomes: SearchOutcomeSummary) => void
 		},
-		operationRunContext?: OperationRunContext,
 	): Promise<MemorySearchResult[]> {
 		return this.runIndexHealthRequest(() =>
-			searchOpsOf(this).search(query, opts, operationRunContext),
+			searchOpsOf(this).search(query, opts),
 		)
 	}
 
@@ -811,7 +806,6 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 		availablePaths: Set<RetrievalPath>
 		searchScope: MemoryScope
 		searchScopeRef: string
-		operationRunContext?: OperationRunContext
 		readAdmission?: AdmissionToken
 	}): Promise<MemorySearchResult[]> {
 		return searchOpsOf(this).executeSearchUncoalesced(params)
@@ -819,10 +813,9 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 
 	async searchDetailed(
 		request: MemorySearchRequest,
-		operationRunContext?: OperationRunContext,
 	): Promise<MemorySearchResponse> {
 		return this.runIndexHealthRequest(() =>
-			searchOpsOf(this).searchDetailed(request, operationRunContext),
+			searchOpsOf(this).searchDetailed(request),
 		)
 	}
 

@@ -25,8 +25,6 @@ export type SearchLane =
 	| "round-partner"
 	| "recall"
 	| "backstop:procedural-exact"
-	| "backstop:procedural"
-	| "backstop:hybrid"
 	| "planner"
 	| "search"
 
