@@ -13,9 +13,9 @@
 		"@memongo/client": "workspace:*",
 		"@memongo/memory-bridge": "workspace:*",
 		"js-tiktoken": "1.0.21",
-		"mongodb": "^7.7.0"
+		"mongodb": "^7.10.1"
 	},
 	"devDependencies": {
-		"vitest": "^4.1.10"
+		"vitest": "^4.1.12"
 	}
 }

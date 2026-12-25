@@ -11,7 +11,7 @@
  *   - `retrievalUnit` (engine-wide constant, no literal duplication)
  *   - dataset SHA-256 resolution (env override > computed-from-path)
  *   - embedding/reranker config projection from backend config
- *   - `collStats` → storage footprint (null-with-reason on atlas-local:preview)
+ *   - `collStats` → storage footprint (null-with-reason on atlas-local)
  *   - latency p50/p95 over per-case samples
  *   - run-scoped cost counters
  */
@@ -290,7 +290,7 @@ export async function collectStorageFootprint(params: {
 							collectionBytes: null,
 							indexBytes: null,
 							unavailableReason:
-								"collStats returned unexpected shape on atlas-local:preview",
+								"collStats returned unexpected shape on atlas-local",
 						}
 					: { collectionName, collectionBytes, indexBytes },
 			)
@@ -300,7 +300,7 @@ export async function collectStorageFootprint(params: {
 				collectionName,
 				collectionBytes: null,
 				indexBytes: null,
-				unavailableReason: `collStats unsupported on atlas-local:preview: ${message}`,
+				unavailableReason: `collStats unsupported on atlas-local: ${message}`,
 			})
 		}
 	}

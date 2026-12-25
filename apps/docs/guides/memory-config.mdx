@@ -10,7 +10,7 @@ Memongo reads configuration from environment variables and an optional JSON conf
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `MEMONGO_MONGODB_URI` | Required MongoDB connection string for managed Atlas cloud or Atlas Local Preview | (none) |
+| `MEMONGO_MONGODB_URI` | Required MongoDB connection string for managed Atlas cloud or Atlas Local | (none) |
 | `MEMONGO_AGENT_ID` | Agent identifier for memory isolation | `default` |
 | `MEMONGO_API_KEY` | Bearer token for the HTTP server; recommended outside trusted local dev | (none) |
 | `MEMONGO_API_PORT` | API listen port | `3847` |
@@ -44,9 +44,9 @@ Create `~/.memongo/memongo.json`:
 
 - `MEMONGO_MONGODB_URI` is the quickest way to point the API at MongoDB during development.
 - When `MEMONGO_API_KEY` and scoped keys are unset, `/v1` routes are unauthenticated and the API logs a startup warning.
-- Managed Atlas cloud and Atlas Local Preview both use `embeddingMode: "automated"` with MongoDB Automated Embedding.
+- Managed Atlas cloud and Atlas Local both use `embeddingMode: "automated"` with MongoDB Automated Embedding.
 - [MongoDB Automated Embedding](https://www.mongodb.com/docs/vector-search/crud-embeddings/automated-embedding/) is an upstream Preview feature that MongoDB says not to use in production. Treat this mode as evaluation or controlled-preview infrastructure until the feature is generally available or Memongo ships a production-supported client-side embedding path.
 - `$scoreFusion` is the default after the August 2026 benchmark comparison. Memongo requires MongoDB 8.3 or later, which supports both stages, and it runs the one stage you configure. A deployment that cannot run it fails boot with a typed error; there is no other stage or client-side merge behind it.
 - Run `bun run --filter @memongo/api preflight` to list every unmet boot requirement without starting the server. The full contract is in the [self-hosting guide](https://github.com/romiluz13/memongo/blob/main/docs/platform/self-host.md#deployment-contract).
-- The engine infers `deploymentProfile: "atlas-managed"` for `mongodb+srv://...mongodb.net` URIs and `deploymentProfile: "atlas-local-preview"` for local preview URIs unless you set it explicitly.
+- The engine infers `deploymentProfile: "atlas-managed"` for `mongodb+srv://...mongodb.net` URIs and `deploymentProfile: "atlas-local-preview"` for local URIs unless you set it explicitly.
 - The supported runtime backend is MongoDB.

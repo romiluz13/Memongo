@@ -1,10 +1,10 @@
 # Self-host Memongo
 
-Memongo is data-plane memory you run next to your agents. This runbook describes the supported Memongo deployment layout for managed Atlas cloud and the local Atlas Preview parity stack.
+Memongo is data-plane memory you run next to your agents. This runbook describes the supported Memongo deployment layout for managed Atlas cloud and the Atlas Local parity stack.
 
 ## Components
 
-1. MongoDB via managed Atlas cloud or `mongodb/mongodb-atlas-local:preview@sha256:ff75fd47e918952cc91094e888e8aeb7529aeb70f987b075aeef3944c9bd8014` (the digest pin in `docker/docker-compose.yml`; boot requires MongoDB 8.3 or later).
+1. MongoDB via managed Atlas cloud or `mongodb/mongodb-atlas-local:9.0.9@sha256:db2837cf73c51510939b832edd4a6a78e0fec7c2395a08e10f2b3aa0b90ebab6` (the digest pin in `docker/docker-compose.yml`; boot requires MongoDB 8.3 or later).
 2. `apps/api` - stateless HTTP service.
 3. Optional: `apps/web` and `apps/mcp`.
 
@@ -16,7 +16,7 @@ M2 is an intentional breaking change. Memongo serves retrieval only from a deplo
 |---|---|
 | The server is reachable | `server-unreachable` |
 | MongoDB 8.3 or later | `server-version-unsupported`, `server-version-unreadable` |
-| Search index management (managed Atlas, or the Atlas Local preview image with mongot) | `search-management-unavailable` |
+| Search index management (managed Atlas, or the Atlas Local image with mongot) | `search-management-unavailable` |
 | Search index management privileges for the connecting user, read through `connectionStatus` | `search-privileges-denied` |
 | Automated Embedding (autoEmbed) on every vector index, with an Atlas Model key in `VOYAGE_API_KEY` | `autoembed-unavailable` |
 | A replica set, because writes run in transactions | A write fails with `TransactionUnsupportedError` (`TRANSACTION_UNSUPPORTED`) |
@@ -43,9 +43,9 @@ The report is JSON on stdout. The exit code is 0 when boot would pass as is and 
 
 The first M2 boot updates changed Search index definitions in place and creates new ones: `procedures_text`, `entity_autocomplete`, `episode_autocomplete` and `structured_mem_text` change, and `structured_mem_revisions_text` is new. Each update rebuilds that index. Boot waits up to the readiness deadline and fails with `index-not-ready` while one is still building; the build continues on the server, so start the service again. The connecting user needs the privilege to update Search indexes, or boot fails with `search-privileges-denied`. The full list of behavior changes is in [BEHAVIOR-CHANGES.md](../../BEHAVIOR-CHANGES.md).
 
-### Local Atlas preview image
+### Local Atlas image
 
-Local runs and CI use `mongodb/mongodb-atlas-local:preview@sha256:ff75fd47e918952cc91094e888e8aeb7529aeb70f987b075aeef3944c9bd8014`. The digest is the pin in `docker/docker-compose.yml`, `.github/workflows/ci.yml` and the nightly workflow. The `preview` tag moves, so a floating tag is not a supported way to run Memongo. Change the digest in all three places together.
+Local runs and CI use `mongodb/mongodb-atlas-local:9.0.9@sha256:db2837cf73c51510939b832edd4a6a78e0fec7c2395a08e10f2b3aa0b90ebab6`. The same pin is in `docker/docker-compose.yml`, `docker/compose.override.yaml` and the `ci.yml`, `publish.yml` and `e2e-nightly.yml` workflows. Tags can move, so an unpinned image is not a supported way to run Memongo. Change the tag and digest in all these places together.
 
 ### Rolling back to the prior binary
 
@@ -118,7 +118,7 @@ export MEMONGO_MONGODB_URI="mongodb+srv://<user>:<password>@<cluster>.mongodb.ne
 export VOYAGE_API_KEY="al-your-atlas-model-api-key"
 ```
 
-Atlas Local Preview:
+Atlas Local:
 
 ```bash
 export VOYAGE_API_KEY="al-your-atlas-model-api-key"
@@ -126,7 +126,7 @@ docker compose -f docker/docker-compose.yml up -d
 export MEMONGO_MONGODB_URI="mongodb://127.0.0.1:27017/?directConnection=true"
 ```
 
-Use managed Atlas cloud for benchmark/control runs and Atlas Local Preview for local reproducibility.
+Use managed Atlas cloud for benchmark/control runs and Atlas Local for local reproducibility.
 
 ## Migrating retained diagnostics to ordinary collections
 

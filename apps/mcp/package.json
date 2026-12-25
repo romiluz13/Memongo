@@ -47,11 +47,11 @@
 	"dependencies": {
 		"@memongo/client": "^2.3.0",
 		"@memongo/lib": "^2.3.0",
-		"@modelcontextprotocol/sdk": "^1.30.0"
+		"@modelcontextprotocol/sdk": "^1.32.3"
 	},
 	"devDependencies": {
 		"typescript": "^5.8.0",
-		"vitest": "^4.1.10"
+		"vitest": "^4.1.12"
 	},
 	"homepage": "https://github.com/romiluz13/memongo#readme",
 	"bugs": {

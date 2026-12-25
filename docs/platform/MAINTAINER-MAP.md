@@ -16,7 +16,7 @@ This is the shortest path to understanding what Memongo is, what is supported, a
 apps/api
   -> packages/memory-bridge
   -> packages/memory-engine
-  -> MongoDB Atlas Local preview
+  -> MongoDB Atlas Local
 ```
 
 Supported adapters around that core:

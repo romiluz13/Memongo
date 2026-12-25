@@ -2020,7 +2020,7 @@ describeIfMongo(
 						"returns results with autoEmbed vectors",
 						async () => {
 							// $vectorSearch requires Atlas Search index with vector field.
-							// atlas-local:preview with autoEmbed creates these automatically.
+							// atlas-local with autoEmbed creates these automatically.
 							const chunksCol = db.collection(`${PREFIX}chunks`)
 							const pipeline = [
 								{

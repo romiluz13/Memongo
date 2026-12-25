@@ -1,7 +1,7 @@
 /**
  * Real E2E Test: Memory v2 Architecture — Full Capability Validation
  *
- * Tests ALL v2 capabilities against a live MongoDB (atlas-local:preview)
+ * Tests ALL v2 capabilities against a live MongoDB (atlas-local)
  * with realistic multi-turn AI agent simulation data.
  *
  * Run: MONGODB_TEST_URI="mongodb://admin:admin@localhost:27017/memongo?authSource=admin&replicaSet=rs0&directConnection=true" \

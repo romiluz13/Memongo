@@ -54,7 +54,7 @@ Suggested env knobs (if you add a small script locally): concurrency, duration, 
 ## Artifacts to save per release
 
 1. Git SHA and `bun --version`.
-2. MongoDB topology (preview image vs replica set + mongot, etc.).
+2. MongoDB topology (Atlas Local image vs replica set + mongot, etc.).
 3. Embedding provider and model id.
 4. Output of `bun run proof-pack` (PASS/FAIL summary JSON).
 5. Optional: relevance benchmark summary from engine E2E.
