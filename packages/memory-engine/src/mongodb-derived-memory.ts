@@ -342,7 +342,7 @@ export function extractStructuredCandidatesFromEvent(
 	}
 
 	const project = captureSentence(
-		/\b(?:(?:i am|i'm|we are|we're) building\b|project (?:is|called)\b|project\s*:)[:\s-]*(.+)$/i,
+		/\b(?:(?:i am|i'm|we are|we're) building\b|project (?:is|called)\b|repo is at\b|project\s*:)[:\s-]*(.+)$/i,
 	)
 	if (project) {
 		addCandidate({

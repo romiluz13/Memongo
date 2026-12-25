@@ -10,10 +10,12 @@ export function clipStatement(text: string): string {
 				.replace(/(?:\s+\S*|[\uD800-\uDBFF])$/, "")
 }
 
-/** A captured value worth storing: two words or more, not only digits. */
+const EMPTY_VALUE = /^(?:it|that|this|them|these|those|yes|no|so|not)$/i
+
+/** A captured value worth storing: not only punctuation, a pronoun or a yes. */
 export function saysSomething(value: string): boolean {
-	const words = value.split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word))
-	return words.length >= 2 && /\p{L}/u.test(value)
+	const words = value.match(/[\p{L}\p{N}]+/gu) ?? []
+	return words.length > 1 || (words.length === 1 && !EMPTY_VALUE.test(words[0]))
 }
 
 // A common abbreviation or a list number does not end a sentence.

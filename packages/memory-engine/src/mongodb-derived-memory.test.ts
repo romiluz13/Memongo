@@ -142,11 +142,9 @@ describe("mongodb-derived-memory", () => {
 		["user", "It is a decision for themselves to make."],
 		["user", "Can you help me with my project?"],
 		["user", "The project needs a new logo."],
-		["user", "I prefer tea."],
 		["user", "We decided yes."],
-		["user", "Decision: 42 17"],
-		["user", "Project: Memongo"],
-		["user", "Remember this: 4821."],
+		["user", "I like it."],
+		["user", "Project: ..."],
 	] as const)("stores nothing from a %s message %j", (role, body) => {
 		expect(extract(role, body)).toEqual([])
 	})
@@ -177,6 +175,11 @@ describe("mongodb-derived-memory", () => {
 		["decision", "Decision: use Bun for builds.", "use Bun for builds."],
 		["decision", "Key decisions so far: ship on Friday.", "ship on Friday."],
 		["decision", "We decided to use Bun.", "to use Bun."],
+		["preference", "I prefer tea.", "tea."],
+		["project", "Project: Memongo", "Memongo"],
+		["project", "The repo is at github.com/acme/app", "github.com/acme/app"],
+		["fact", "Remember this: 4821.", "4821."],
+		["fact", "Remember this: 我喜欢喝茶", "我喜欢喝茶"],
 		["project", "I'm building a search index.", "a search index."],
 		["project", "My project is a billing rewrite.", "a billing rewrite."],
 		[

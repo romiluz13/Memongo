@@ -713,7 +713,7 @@ describe("matchUserStatement", () => {
 		"Should I bring an umbrella?",
 		"My boss said we must ship it.",
 		"I have a deadline and I need to plan.",
-		"TODO: deploy",
+		"TODO: ...",
 		"I'm excited!",
 	])("stores nothing from %j", async (body) => {
 		const { matchUserStatement } = await import("./mongodb-consolidator.js")
