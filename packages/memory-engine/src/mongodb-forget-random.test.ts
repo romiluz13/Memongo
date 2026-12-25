@@ -1,10 +1,14 @@
 import { expect, it } from "vitest"
+import { buildInferredMemoryEntry } from "./mongodb-consolidation-reasoning.js"
 import { forgetMemories } from "./mongodb-forget.js"
 import type { ForgetPreview, ForgetReceipt } from "./mongodb-forget.js"
 import { makeEntityId } from "./mongodb-graph.js"
 import { writeProcedure } from "./mongodb-procedures.js"
 import { retractMemories } from "./mongodb-retract.js"
-import { writeStructuredMemory } from "./mongodb-structured-memory.js"
+import {
+	invalidateStructuredMemoryByHandle,
+	writeStructuredMemory,
+} from "./mongodb-structured-memory.js"
 import {
 	admit,
 	AGENT,
@@ -63,12 +67,80 @@ async function history(seed: number) {
 	}
 
 	const last = new Map<string, { value: string; day: number }>()
+	/** Every value each item ever held, by its id. */
+	const held = new Map<string, Set<string>>()
+	const hold = (id: string, value: string) =>
+		held.set(id, (held.get(id) ?? new Set()).add(value))
+	const inferences: Array<{ id: string; value: string; from: string[] }> = []
+	const infer = async () => {
+		const values = rowsOfScope(fake, ["structured_mem"])
+			.filter((row) => row.state !== "invalidated")
+			.map((row) => String(row.value))
+		if (values.length === 0) return
+		const from = values.filter(() => next() < 0.5)
+		if (from.length === 0) from.push(pick(values))
+		const value = token(undefined)
+		const entry = buildInferredMemoryEntry({
+			reasoned: {
+				value,
+				rationale: "because",
+				sourceValues: from,
+				kind: "deduction",
+			},
+			agentId: AGENT,
+			...PARTITION,
+			runId: "run",
+		})
+		const id = `structured:fact:${entry.key}`
+		hold(id, value)
+		inferences.push({ id, value, from })
+		await writeStructuredMemory({
+			...base,
+			embeddingMode: "automated",
+			entry,
+		})
+		await pause()
+	}
+	const contradict = async (key: string) => {
+		const by = pick(["pin", "door"].filter((other) => other !== key))
+		const value = last.get(by)?.value
+		if (!value || !fake.all("structured_mem").some((row) => row.key === key))
+			return
+		await invalidateStructuredMemoryByHandle({
+			...base,
+			handle: {
+				family: "structured",
+				id: "x",
+				agentId: AGENT,
+				...PARTITION,
+				revision: 0,
+				state: "active",
+				structured: { type: "fact", key },
+			},
+			invalidatedBy: {
+				reason: "contradiction",
+				byKey: by,
+				byValue: value,
+				rationale: `replaced by ${value}`,
+			},
+		})
+		await pause()
+	}
 	const step = async (key: string, procedure: boolean) => {
 		const id = procedure ? `procedure:${key}` : `structured:fact:${key}`
 		const now = last.get(key)
 		const op = now
-			? pick(["new", "new", "same", "retract", "expire", "direct"])
+			? pick([
+					"new",
+					"new",
+					"same",
+					"retract",
+					"expire",
+					"direct",
+					...(procedure ? [] : ["contradict"]),
+				])
 			: pick(["new", "direct"])
+		if (op === "contradict") return contradict(key)
 		if (op === "retract") {
 			await retractMemories({
 				...base,
@@ -122,14 +194,17 @@ async function history(seed: number) {
 			})
 		await pause()
 		last.set(key, { value, day })
+		hold(id, value)
 	}
 	for (const [key, procedure] of [
 		["pin", false],
 		["door", false],
 		["open", true],
 	] as const)
-		for (let i = 0; i < 2 + Math.floor(next() * 4); i++)
+		for (let i = 0; i < 2 + Math.floor(next() * 4); i++) {
 			await step(key, procedure)
+			if (next() < 0.15) await infer()
+		}
 
 	await writeStructuredMemory({
 		...base,
@@ -179,7 +254,7 @@ async function history(seed: number) {
 				sourceEventIds,
 			})
 		}
-	return { fake, ids, written, next, pick }
+	return { fake, ids, written, held, inferences, next, pick }
 }
 
 const identityOf = (row: Record<string, unknown>) =>
@@ -199,7 +274,8 @@ function rowsOfScope(fake: StatefulMongoFake, names: string[]) {
 }
 
 async function failures(seed: number): Promise<string[]> {
-	const { fake, ids, written, next, pick } = await history(seed)
+	const { fake, ids, written, held, inferences, next, pick } =
+		await history(seed)
 	const call = async (passed: string[], token?: string) =>
 		forgetMemories({
 			db: fake.db,
@@ -225,7 +301,8 @@ async function failures(seed: number): Promise<string[]> {
 			new Set(
 				rowsOfScope(fake, ["structured_mem", "procedures"]).map(identityOf),
 			)
-		const held = current()
+		const stood = current()
+		const derived = rowsOfScope(fake, DERIVED).map((row) => JSON.stringify(row))
 		const graph = rowsOfScope(fake, GRAPH).map((row) => JSON.stringify(row))
 		const shown = (await call([`events/${eventId}`])) as ForgetPreview
 		const listed = shown.items.map((item) => item.id)
@@ -235,7 +312,7 @@ async function failures(seed: number): Promise<string[]> {
 
 		for (const id of receipt.forgotten)
 			if (!listed.includes(id)) found.push(`deleted, not previewed: ${id}`)
-		for (const id of held)
+		for (const id of stood)
 			if (!current().has(id) && !listed.includes(id))
 				found.push(`lost, not previewed: ${id}`)
 		const kept = rowsOfScope(fake, GRAPH).map((row) => JSON.stringify(row))
@@ -245,11 +322,31 @@ async function failures(seed: number): Promise<string[]> {
 		)
 			found.push("graph rows changed, no line in the preview")
 
+		const left = new Set(
+			rowsOfScope(fake, DERIVED).map((row) => JSON.stringify(row)),
+		)
+		const changed = derived.some((text) => {
+			const row = JSON.parse(text)
+			const id = identityOf(row.newValue ?? row.oldValue ?? row)
+			return !left.has(text) && !listed.includes(id)
+		})
+		if (changed && !shown.related.some((row) => row.id === "quotes"))
+			found.push("a row that stays changed, no line in the preview")
+
 		const said = JSON.stringify([shown, receipt])
 		const rows = JSON.stringify(rowsOfScope(fake, [...DERIVED, ...GRAPH]))
 		for (const { text, by } of written)
 			if (gone.has(by) && rows.includes(`${text}`) && !said.includes(text))
 				found.push(`after ${eventId}: ${text} of ${by} stayed`)
+		// Whatever a deleted fact ever held is gone, inferences and quotes too.
+		const dead = new Set(
+			receipt.forgotten.flatMap((id) => [...(held.get(id) ?? [])]),
+		)
+		for (const value of dead)
+			if (rows.includes(value)) found.push(`${value} of a deleted item stayed`)
+		for (const { id, value, from } of inferences)
+			if (from.some((premise) => dead.has(premise)) && rows.includes(value))
+				found.push(`${id} stayed without its premise`)
 		if (theirs() !== before) found.push("another scope changed")
 		if (said.includes("theirs")) found.push("another scope disclosed")
 	}

@@ -30,6 +30,7 @@ import {
 	type ForgetReceipt,
 } from "./mongodb-forget.js"
 import { makeEntityId } from "./mongodb-graph.js"
+import { buildInferredMemoryEntry } from "./mongodb-consolidation-reasoning.js"
 import { MongoDBMemoryManager } from "./mongodb-manager.js"
 import { INDEX_AUTOEMBED_MODEL } from "./mongodb-schema-search-definitions.js"
 import {
@@ -410,6 +411,37 @@ describe("history and graph on a real replica set", () => {
 		await forgetMessage("x1")
 
 		expect(await collectionsHolding(db, token)).toEqual([])
+	})
+
+	it("deletes what was inferred from a value since replaced", async () => {
+		const [token, later, guess] = [1, 2, 3].map(
+			() => `tk${randomBytes(6).toString("hex")}`,
+		)
+		await say("i1", token, 7)
+		const entry = buildInferredMemoryEntry({
+			reasoned: {
+				value: `Owns a safe ${guess}`,
+				rationale: "a pin opens a safe",
+				sourceValues: [`Pin is ${token}`],
+				kind: "deduction",
+			},
+			agentId,
+			...PARTITION,
+		})
+		await writeStructuredMemory({
+			db,
+			prefix: PREFIX,
+			entry,
+			embeddingMode: "automated",
+			client,
+		})
+		await say("i2", later, 8)
+
+		const receipt = (await forgetMessage("i1")) as ForgetReceipt
+
+		expect(receipt.forgotten).toContain(`structured:fact:${entry.key}`)
+		expect(await collectionsHolding(db, token)).toEqual([])
+		expect(await collectionsHolding(db, guess)).toEqual([])
 	})
 
 	it("strips a graph row that keeps another source, and counts it", async () => {
