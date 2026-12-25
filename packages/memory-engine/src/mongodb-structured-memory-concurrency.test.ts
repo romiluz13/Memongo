@@ -54,6 +54,10 @@ class StatefulCollection {
 		return doc ? clone(doc) : null
 	}
 
+	async updateMany(): Promise<{ modifiedCount: number }> {
+		return { modifiedCount: 0 }
+	}
+
 	async insertOne(doc: Document): Promise<{ insertedId: string }> {
 		if (
 			doc._id !== undefined &&

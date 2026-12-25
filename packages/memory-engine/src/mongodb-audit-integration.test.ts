@@ -39,6 +39,7 @@ function createMockCollection(
 			modifiedCount: 0,
 		})),
 		insertOne: vi.fn(async () => ({ acknowledged: true, insertedId: "rev-1" })),
+		updateMany: vi.fn(async () => ({ modifiedCount: 0 })),
 		aggregate: vi.fn(() => ({
 			toArray: vi.fn(async () => []),
 		})),

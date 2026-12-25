@@ -332,6 +332,19 @@ describe("structured fact valid time (live MongoDB)", () => {
 		expect(await valuesAt(agentId, APR)).toEqual(["Paris"])
 	})
 
+	it("ends the older value earlier when the current one is found to start earlier", async () => {
+		const agentId = `agent-${randomUUID()}`
+		await write(city(agentId, "Paris", { validFrom: JAN }))
+		await write(city(agentId, "Rome", { validFrom: JUN }))
+		await write(
+			city(agentId, "Rome", { validFrom: MAR, sourceEventIds: ["e-rome"] }),
+		)
+
+		expect((await current(agentId))?.validFrom).toEqual(MAR)
+		expect(await valuesAt(agentId, FEB)).toEqual(["Paris"])
+		expect(await valuesAt(agentId, APR)).toEqual(["Rome"])
+	})
+
 	it("does not extend an ended window when the record is invalidated", async () => {
 		const agentId = `agent-${randomUUID()}`
 		await write(city(agentId, "Paris", { validFrom: JAN, validTo: MAR }))
