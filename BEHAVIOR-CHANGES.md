@@ -587,7 +587,7 @@ Ticket #121 keeps the fallbacks out and finishes what T1 to T10 left. It adds a 
 
 ### Docs
 
-- The deployment contract, preflight, the preview image digest and rollback are in `docs/platform/self-host.md`. The capability table, with the index each lane needs, what each does when an index is unhealthy and the planned follow-ups after a healthy zero, is in `docs/platform/capability-matrix.md`.
+- The deployment contract, preflight, the local image digest and rollback are in `docs/platform/self-host.md`. The capability table, with the index each lane needs, what each does when an index is unhealthy and the planned follow-ups after a healthy zero, is in `docs/platform/capability-matrix.md`.
 - README, the engine README, the Docker README and the docs site no longer describe a retrieval fallback, a `js-merge` choice, a `$text` tier or a reranker. The engine README's "HTTP reranking" section is replaced by a statement that this release cannot rerank.
 - This file is one ordered document: the upgrade section, then T1 to T11.
 

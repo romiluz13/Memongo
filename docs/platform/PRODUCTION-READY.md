@@ -92,11 +92,11 @@ Capability lanes are separate from the core release lane and must be run with th
 MONGODB_TEST_URI="mongodb://admin@localhost:27017/memongo?authSource=admin&replicaSet=rs0&directConnection=true"
 ```
 
-This lane covers transactions, change streams, and other replica-set-specific behavior. Do not treat the preview connection string as proof for those features unless that lane is green too.
+This lane covers transactions, change streams, and other replica-set-specific behavior. Do not treat the Atlas Local connection string as proof for those features unless that lane is green too.
 
 ### 6. `real-agent`
 
-With `apps/api` running against managed Atlas cloud or the preview stack:
+With `apps/api` running against managed Atlas cloud or the Atlas Local stack:
 
 ```bash
 export MEMONGO_LLM_BASE_URL="https://api.openai.com/v1"

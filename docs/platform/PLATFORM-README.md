@@ -103,4 +103,4 @@ bun run memory-eval
 bun run capability-stress
 ```
 
-For full release validation, follow [PRODUCTION-READY.md](PRODUCTION-READY.md). The preview stack validates Search/auto-embed lanes only when `VOYAGE_API_KEY` is an Atlas Model key with the `al-...` prefix.
+For full release validation, follow [PRODUCTION-READY.md](PRODUCTION-READY.md). The Atlas Local stack validates Search/auto-embed lanes only when `VOYAGE_API_KEY` is an Atlas Model key with the `al-...` prefix.
