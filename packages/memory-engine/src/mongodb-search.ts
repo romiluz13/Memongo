@@ -853,6 +853,11 @@ export type FusionSibling = {
 	maxResults: number
 }
 
+// A turn's score adds its word match to its similarity, so a turn missing from
+// either list loses that part of it. The lists are as deep for one result as
+// for the most a search may ask for, or the same turn would score differently.
+const SCORED_TURNS = 500
+
 type FusionSearchOpts = {
 	maxResults: number
 	minScore: number
@@ -926,6 +931,12 @@ async function chunkFusionSearch(
 		})
 	}
 
+	// $rankFusion scores by rank, not by these two values: its depth is unchanged.
+	const inputDepth = (maxResults: number) =>
+		kind === "scoreFusion"
+			? Math.max(SCORED_TURNS, maxResults * 4)
+			: maxResults * 4
+
 	const vectorStages: Document[] = []
 	for (const subLane of subLanes) {
 		const vsStage = buildVectorSearchStage({
@@ -936,7 +947,7 @@ async function chunkFusionSearch(
 			indexName: opts.vectorIndexName,
 			numCandidates:
 				opts.numCandidates ?? Math.max(subLane.maxResults * 20, 100),
-			limit: subLane.maxResults * 4,
+			limit: inputDepth(subLane.maxResults),
 			filter: subLane.filter,
 			// Authoritative results always hydrate the full current document from
 			// mongod (the documented default lookup); storedSource reads the
@@ -982,7 +993,7 @@ async function chunkFusionSearch(
 				},
 			},
 			...freshnessRevalidationStages(subLane.filter),
-			{ $limit: subLane.maxResults * 4 },
+			{ $limit: inputDepth(subLane.maxResults) },
 		]
 		weights[subLane.vectorName] = opts.vectorWeight
 		weights[subLane.textName] = opts.textWeight

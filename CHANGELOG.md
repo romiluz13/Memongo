@@ -2,6 +2,13 @@
 
 All notable changes to Memongo will be documented in this file.
 
+## Unreleased
+
+- Fixed: how many results you ask for no longer changes how a conversation turn
+  scores. A turn close in meaning to the question could lose its word match when
+  few results were asked for, and drop out of them and of the default context
+  bundle. Questions that need facts from several conversations gain most.
+
 ## 4.1.0 — 2026-12-25
 
 The libraries Memongo is built on are on their newest major versions. The API and
