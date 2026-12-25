@@ -619,8 +619,8 @@ function buildEvidenceSections(entries: EvidenceEntry[]) {
 }
 
 /**
- * Hits are admitted in search order, each with its partner turn, for as long as
- * the budget holds them. A partner never costs a hit its place.
+ * Hits are admitted in search order, each with its partner turn when both fit
+ * and alone when not, so an earlier partner can leave a later hit no room.
  */
 function admitEvidence(params: {
 	results: MemorySearchResult[]

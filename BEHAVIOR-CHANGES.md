@@ -749,6 +749,7 @@ A bundle with a query changes. A wake-up bundle is unchanged, at 250 tokens. A b
 - **No turn twice.** A turn shown as evidence is not repeated by another section, and a section left with nothing is omitted. `recent-events` can therefore be absent from `sectionsIncluded`.
 - **No heading without items.** A query bundle omits a section none of whose items fit.
 - **A single item larger than the budget is skipped**, not cut.
+- **Small budgets.** Pairs are complete, so a budget near 2,000 tokens holds only a few turns and can miss evidence that 8 shortened items held. The default is 4,000.
 - **More is searched than before.** A query bundle searches 20 candidates (was 4) and shows as many as the budget holds.
 - **`maxEvidenceItems`** caps the search hits shown, at most 50 (was 8); above 20 that many are searched. A hit's partner does not count against it.
 - **Trust summary and hit totals** count hits, not their partners.
