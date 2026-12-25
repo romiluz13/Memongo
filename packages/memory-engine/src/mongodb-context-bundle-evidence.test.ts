@@ -431,12 +431,31 @@ describe("question-and-answer pairs", () => {
 		expect(evidencePaths(result)).toEqual(
 			paths("older-q1", "older-a1", "newer-q2", "newer-a2"),
 		)
-		expect(result.rendered).toMatch(
-			/- \[user\] .*\[2026-01-01T00:00:00Z\]: "older first question"/,
+		expect(result.rendered).toContain(
+			'- [user] [2026-01-01 00:00] "older first question" ("events/older-q1")\n- [agent] [2026-01-01 00:01] "Assistant: older first reply" {trust:medium} ("events/older-a1")\n',
 		)
-		expect(result.rendered).toMatch(
-			/- \[agent\] .*\[2026-01-01T00:01:00Z\]: "Assistant: older first reply"/,
-		)
+	})
+
+	it("writes one line per turn whose id resolves to that turn's event", async () => {
+		await conversations()
+		hits("older-q1", "newer-a2")
+
+		const result = await bundle()
+		const lines = result.rendered
+			.split("## Conversation Evidence\n")[1]
+			.split("\n\n")[0]
+			.split("\n")
+			.filter((line) => line.startsWith("- "))
+		const ids = lines.map((line) => {
+			const [, id] = line.match(/\("events\/([^"]+)"\)$/) ?? []
+			const event = events.find((doc) => doc.eventId === id)
+			expect(line).toContain(event?.body)
+			expect(line.split(id)).toHaveLength(2)
+			expect(line).not.toContain("event:")
+			return id
+		})
+
+		expect(ids).toEqual(["older-q1", "older-a1", "newer-q2", "newer-a2"])
 	})
 
 	it("renders no turn twice across sections", async () => {

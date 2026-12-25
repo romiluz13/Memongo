@@ -72,6 +72,7 @@ const DEFAULT_MAX_RECENT_EVENTS = 4
 const MAX_RECENT_EVENTS = 8
 const DEFAULT_MAX_ACTIVE_ITEMS = 4
 const MAX_PROFILE_ITEMS = 6
+const CONVERSATION_TITLE = "Conversation Evidence"
 
 type SearchBundleResult = {
 	results: MemorySearchResult[]
@@ -320,13 +321,30 @@ function renderItem(item: MemoryContextBundleSectionItem): string {
 	return line
 }
 
+// A turn's event path is its one id; high trust is the unmarked case.
+function renderTurn(item: MemoryContextBundleSectionItem): string {
+	const time = formatTimestamp(item.timestamp)?.slice(0, 16).replace("T", " ")
+	const trust = item.trust?.confidence
+	return [
+		`- ${authorshipMarker(item)}`,
+		time && `[${time}]`,
+		frameUntrusted(item.summary),
+		trust && trust !== "high" && `{trust:${trust}}`,
+		`(${frameUntrusted(turnPath(item))})`,
+	]
+		.filter(Boolean)
+		.join(" ")
+}
+
 function renderSectionText(
 	section: {
 		title: string
 		summary?: string
 		items: MemoryContextBundleSectionItem[]
 	},
-	itemLines: string[] = section.items.map(renderItem),
+	itemLines: string[] = section.items.map(
+		section.title === CONVERSATION_TITLE ? renderTurn : renderItem,
+	),
 ): string {
 	const lines = [`## ${section.title}`]
 	// Summaries embed stored source labels and the client sessionId.
@@ -543,7 +561,8 @@ type EvidenceEntry = {
 
 function toEvidenceEntry(result: MemorySearchResult): EvidenceEntry {
 	const item = toEvidenceItem(result)
-	return { result, item, line: renderItem(item) }
+	const line = turnPath(item) ? renderTurn(item) : renderItem(item)
+	return { result, item, line }
 }
 
 /**
@@ -588,7 +607,7 @@ function buildEvidenceSections(entries: EvidenceEntry[]) {
 			a.result.path.localeCompare(b.result.path),
 	)
 	add(
-		"Conversation Evidence",
+		CONVERSATION_TITLE,
 		turns,
 		`${turns.length} conversation turn${turns.length === 1 ? "" : "s"}, oldest first.`,
 	)
