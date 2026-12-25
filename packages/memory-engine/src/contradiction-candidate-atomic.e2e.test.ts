@@ -213,10 +213,10 @@ for (const mode of [
 		const currentBody = decisionCandidate
 			? "We decided moving to Paris"
 			: mode === "quality-drop"
-				? "The project uses TypeScript"
+				? "The project uses strict TypeScript"
 				: body
 		const currentKey =
-			mode === "quality-drop" ? "TypeScript" : "moving to Paris"
+			mode === "quality-drop" ? "strict TypeScript" : "moving to Paris"
 		await seed(
 			agentId,
 			decisionCandidate ? "decision" : "fact",
