@@ -107,17 +107,14 @@ describe("searchKB: one configured native fusion", () => {
 		expect(Object.keys(pipelines[0][0])).toEqual(["$scoreFusion"])
 	})
 
-	it("keeps the $scoreFusion settings: minMaxScaler, avg, 0.7/0.3 weights", async () => {
+	it("fuses raw scores by expression: minMaxScaler would zero a lone match", async () => {
 		const col = mockKBChunksCol([aHit])
 
 		await searchKB(col, "architecture", null, baseOpts)
 
 		const fusion = pipelinesOf(col)[0][0].$scoreFusion
-		expect(fusion.input.normalization).toBe("minMaxScaler")
-		expect(fusion.combination).toEqual({
-			weights: { vector: 0.7, text: 0.3 },
-			method: "avg",
-		})
+		expect(fusion.input.normalization).toBe("none")
+		expect(fusion.combination.method).toBe("expression")
 		const { vector, text } = scoreFusionInputs(pipelinesOf(col)[0])
 		expect(vector[0].$vectorSearch.index).toBe("test_kb_chunks_vector")
 		expect(vector[0].$vectorSearch.query).toEqual({ text: "architecture" })
@@ -249,7 +246,7 @@ describe("searchKB: one configured native fusion", () => {
 		expect(results[0].score).toBeCloseTo(0.5002, 4)
 	})
 
-	it("keeps the native minMaxScaler score of $scoreFusion without a local rescale", async () => {
+	it("keeps the native score of $scoreFusion without a local rescale", async () => {
 		const col = mockKBChunksCol([{ ...aHit, score: 0.62 }])
 
 		const results = await searchKB(col, "test", null, {

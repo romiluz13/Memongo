@@ -218,7 +218,7 @@ A deployment with neither Vector Search nor Atlas Search does not boot, so no ch
 
 Plain queries without retrieval signals prioritize structured memory before procedures within the three primary lanes, while retaining the dedicated high-salience lane. Procedures keep their exact-match and sparse-result semantic backstops. Those backstops can add reads, and non-exact procedures may remain unsearched when other lanes return enough results. This makes ordinary facts reachable; it does not establish an accuracy improvement. Equal-score lane ordering also changes for other tied plans.
 
-KB search is one native fusion over `kb_chunks`: `$scoreFusion` with a minMaxScaler, or `$rankFusion`. A failure or a budget denial is a typed failure. No sibling branch stands in for it, and no weaker tier follows a zero-hit answer.
+KB search is one native fusion over `kb_chunks`: `$scoreFusion` over raw scores (vector similarity plus a bounded text bonus), or `$rankFusion`. A failure or a budget denial is a typed failure. No sibling branch stands in for it, and no weaker tier follows a zero-hit answer.
 
 Exact procedure-alias searches now supply the existing user-search `maxTimeMS` processing limit to `find`. The normal timeout mode uses the configured value or 10,000 ms default; MongoDB driver CSOT configurations can replace the command value with their remaining timeout. This is not a client wall-clock or complete-cursor deadline, and the `find` is still outside the aggregation-only budget.
 
