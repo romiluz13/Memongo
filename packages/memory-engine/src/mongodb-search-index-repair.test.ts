@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest"
 import type { RequiredSearchIndex } from "./mongodb-required-index-manifest.js"
+import { repairSearchIndexes } from "./mongodb-search-index-repair.js"
 import {
 	type RepairRow,
+	type RepairTry,
 	type RepairSpec,
-	repairSearchIndexes,
+	SearchIndexRepairClaimLostError,
 	type SearchIndexRepairStore,
-} from "./mongodb-search-index-repair.js"
+} from "./mongodb-search-index-repair-types.js"
+import { ErasureGateConflictError } from "./mongodb-write-fence.js"
 
 const HOUR = 3_600_000
 const TEXT = "p_events_text"
@@ -31,6 +34,8 @@ class FakeDeployment implements SearchIndexRepairStore {
 	}
 	unhealthy = new Set<string>()
 	rewritten: string[][] = []
+	/** What each rewrite stored about its rows, in the same transaction. */
+	savedTries: RepairTry[][] = []
 	/** What a rewrite of these ids does to the indexes; the default repairs. */
 	onRewrite: (ids: string[]) => void = (ids) => {
 		for (const id of ids) this.index(id)
@@ -70,7 +75,8 @@ class FakeDeployment implements SearchIndexRepairStore {
 		this.beforeReread(ids.map(String))
 		return ids.flatMap((id) => this.rows.get(String(id)) ?? [])
 	}
-	async rewrite(_: RepairSpec, ids: unknown[]) {
+	async rewrite(_: RepairSpec, ids: unknown[], tries: RepairTry[]) {
+		this.savedTries.push(tries)
 		this.rewritten.push(ids.map(String))
 		this.onRewrite(ids.map(String))
 	}
@@ -257,13 +263,168 @@ describe("repairSearchIndexes", () => {
 		expect(run.tries).toEqual([])
 	})
 
+	it("goes on for the index that works when the other takes in nothing", async () => {
+		const d = new FakeDeployment()
+		d.addMany(450, "lost", false)
+		d.onRewrite = (ids) => {
+			for (const id of ids) d.indexed[VECTOR].add(id)
+		}
+		const run = await d.run()
+		expect(of(run, VECTOR)).toMatchObject({ repaired: 450, unresolved: 0 })
+		expect(of(run, VECTOR)?.reason).toBeUndefined()
+		expect(of(run, TEXT)).toMatchObject({
+			repaired: 0,
+			unresolved: 450,
+			reason: "not-catching",
+		})
+		expect(run.stuck).toEqual([TEXT])
+	})
+
+	it.each([
+		["the claim is lost", new SearchIndexRepairClaimLostError()],
+		[
+			"the agent is being erased",
+			new ErasureGateConflictError("agent-1", "test"),
+		],
+	])("ends the whole run when %s", async (_, error) => {
+		const d = new FakeDeployment()
+		d.add("lost", {}, false)
+		d.rewrite = async () => {
+			throw error
+		}
+		await expect(d.run()).rejects.toBe(error)
+	})
+
 	it("does not call a shared index stuck because of one bad row", async () => {
 		const d = new FakeDeployment()
 		d.add("poison", {}, false)
 		d.onRewrite = () => {}
 		const run = await d.run()
+		expect(of(run, VECTOR)).toMatchObject({ unresolved: 1 })
+		expect(of(run, VECTOR)?.reason).toBeUndefined()
+		expect(run.stuck).toEqual([])
+	})
+
+	it("gets past one large bad row", async () => {
+		const d = new FakeDeployment()
+		d.add("poison", { bytes: 3_000_000 }, false)
+		for (let i = 0; i < 6; i++) d.add(`big${i}`, { bytes: 3_000_000 }, false)
+		d.onRewrite = (ids) => {
+			for (const id of ids) if (id !== "poison") d.index(id)
+		}
+		expect(of(await d.run(), VECTOR)).toMatchObject({
+			repaired: 6,
+			unresolved: 1,
+		})
+	})
+
+	it("gives up on an index after three batches of large rows came to nothing", async () => {
+		const d = new FakeDeployment()
+		for (let i = 0; i < 6; i++) d.add(`big${i}`, { bytes: 3_000_000 }, false)
+		d.onRewrite = () => {}
+		const run = await d.run()
+		expect(d.rewritten).toHaveLength(3)
 		expect(of(run, VECTOR)).toMatchObject({ reason: "not-catching" })
 		expect(run.stuck).toEqual([])
+	})
+
+	it("does not add up failures between which rows came back", async () => {
+		const d = new FakeDeployment()
+		for (let i = 0; i < 12; i++) d.add(`big${i}`, { bytes: 3_000_000 }, false)
+		d.onRewrite = (ids) => {
+			if (d.rewritten.length % 2 === 0) for (const id of ids) d.index(id)
+		}
+		const run = await d.run()
+		expect(d.rewritten).toHaveLength(12)
+		expect(of(run, VECTOR)).toMatchObject({ repaired: 6, unresolved: 6 })
+		expect(of(run, VECTOR)?.reason).toBeUndefined()
+	})
+
+	it("notices a stuck index although rows of the other one come back", async () => {
+		const d = new FakeDeployment()
+		d.addMany(1000, "no-text", false)
+		d.addMany(1000, "no-vector", false)
+		for (let i = 0; i < 1000; i++) {
+			d.indexed[VECTOR].add(`no-text${i}`)
+			d.indexed[TEXT].add(`no-vector${i}`)
+		}
+		d.onRewrite = (ids) => {
+			for (const id of ids) d.indexed[TEXT].add(id)
+		}
+		const run = await d.run()
+		expect(of(run, TEXT)).toMatchObject({ repaired: 1000, unresolved: 0 })
+		expect(of(run, VECTOR)).toMatchObject({
+			unresolved: 1000,
+			reason: "not-catching",
+		})
+		expect(run.stuck).toEqual([VECTOR])
+		// One mixed batch, then only the rows the text index lacks.
+		expect(d.touched.length).toBeLessThan(1_300)
+	})
+
+	it("stores a rewrite as tried before it knows the outcome", async () => {
+		const d = new FakeDeployment()
+		d.addMany(150, "lost", false)
+		const controller = new AbortController()
+		d.onRewrite = () => controller.abort()
+		await expect(d.run({ signal: controller.signal })).rejects.toThrow()
+		const saved = d.savedTries[0]
+		expect(saved).toHaveLength(150)
+
+		const next = await d.run({ tries: saved })
+		expect(d.rewritten).toHaveLength(1)
+		expect(of(next, VECTOR)).toMatchObject({ missing: 150, unresolved: 150 })
+	})
+
+	it("ignores a retry time that a wrong clock put far ahead", async () => {
+		const d = new FakeDeployment()
+		d.add("lost", {}, false)
+		const tries = [
+			{
+				collection: "events",
+				id: "lost",
+				tries: 1,
+				changedAt: d.time - HOUR,
+				nextAt: d.time + 8760 * HOUR,
+			},
+		]
+		expect(of(await d.run({ tries }), VECTOR)).toMatchObject({ repaired: 1 })
+	})
+
+	it("does not call a row repaired that was edited during the wait", async () => {
+		const d = new FakeDeployment()
+		d.add("edited", {}, false)
+		d.add("emptied", {}, false)
+		d.onRewrite = () => {
+			d.add("edited", { changedAt: d.time }, false)
+			d.add("emptied", { hasText: false }, false)
+		}
+		expect(of(await d.run(), VECTOR)).toMatchObject({
+			repaired: 0,
+			unresolved: 0,
+		})
+	})
+
+	it("reports no gap for an index that was dropped while it was read", async () => {
+		const d = new FakeDeployment()
+		d.addMany(3, "row")
+		d.indexed[TEXT].clear()
+		d.onSleep = () => {
+			d.unhealthy.add(TEXT)
+		}
+		expect(of(await d.run(), TEXT)).toMatchObject({
+			missing: 0,
+			reason: "absent",
+		})
+	})
+
+	it("does not limit an index that lacks nothing", async () => {
+		const d = new FakeDeployment()
+		d.addMany(6000, "lost", false)
+		for (const id of d.rows.keys()) d.indexed[TEXT].add(id)
+		const run = await d.run()
+		expect(of(run, VECTOR)).toMatchObject({ reason: "row-limit" })
+		expect(of(run, TEXT)?.reason).toBeUndefined()
 	})
 
 	it("remembers a failed row while one of the indexes is unhealthy", async () => {
@@ -276,12 +437,13 @@ describe("repairSearchIndexes", () => {
 		expect((await d.run({ tries })).tries).toEqual(tries)
 	})
 
-	it("does not call a row repaired in an index it could no longer check", async () => {
+	it("does not call a row repaired in an index lost during the wait", async () => {
 		const d = new FakeDeployment()
 		d.add("lost", {}, false)
 		let sleeps = 0
 		d.onSleep = () => {
-			if (++sleeps === 4) d.unhealthy.add(TEXT)
+			// The first four sleeps are before the rewrite.
+			if (++sleeps === 5) d.unhealthy.add(TEXT)
 		}
 		const run = await d.run()
 		expect(of(run, TEXT)).toMatchObject({

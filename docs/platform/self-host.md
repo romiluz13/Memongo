@@ -88,6 +88,8 @@ re-bootstraps its manager (and reconnects) after the idle TTL, and pool
 options are honored per manager instead of per URI (first-resolved options
 win for a shared URI).
 
+Optional file config: `~/.memongo/memongo.json` or `MEMONGO_CONFIG_PATH`. See `apps/docs/guides/memory-config.mdx`.
+
 ### Documents missing from a search index
 
 A MongoDB search index can report `READY` and still lack documents. Memongo looks
@@ -98,20 +100,22 @@ no reader sees a difference and no field keeps a new value.
 
 - It runs in the background of a process that has the agent open, every
   `MEMONGO_SEARCH_INDEX_REPAIR_MS` (default 6 hours, `0` turns it off). A check
-  reads all of the agent's documents, but no text is embedded and nothing is
-  written. In a local test, 12,000 messages took about half a second.
-- A run that could not finish comes again after 30 minutes, then less often.
+  reads all of the agent's documents, but it embeds no text and changes
+  none of them. In a local test, 12,000 messages took about half a second.
+- One run repairs at most 5,000 documents of a collection; `missing` then counts
+  only those, and `reason` is `row-limit`. The next run takes the rest.
+- A run that could not finish comes again after 30 minutes, then less often. A
+  document that stays out is tried again after 30 minutes, 6 hours, then daily.
 - Repaired documents are embedded again. The cost ledger counts them as `indexing`.
 - `GET /v1/status/detailed` shows the last run in `searchIndexRepair`: `checked`,
   `missing`, `repaired` and `unresolved` for each index, and a `reason` when an
   index was not checked or not finished. A gap also logs a warning.
 
 It does not see: documents younger than 10 minutes, agents that no process has
-open, rows without an `agentId`, a document indexed with an older text, and a gap
+open, rows without an `agentId`, a scope, a file path (chunks) or a document id
+(knowledge base), events without a time, a document indexed with an older text, and a gap
 on only one of several search nodes. Entities, episodes and fact revisions are not
 checked.
-
-Optional file config: `~/.memongo/memongo.json` or `MEMONGO_CONFIG_PATH`. See `apps/docs/guides/memory-config.mdx`.
 
 ## Cost observability and telemetry controls
 

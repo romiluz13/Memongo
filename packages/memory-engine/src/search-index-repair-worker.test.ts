@@ -2,9 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import type { MongoDBManagerHost } from "./mongodb-manager-host.js"
 import { MongoDBManagerJobsOps } from "./mongodb-manager-jobs.js"
 import {
+	nextSearchIndexRepairAt,
 	resolveSearchIndexRepairMs,
 	SearchIndexRepairLoop,
 } from "./mongodb-search-index-repair-loop.js"
+import { repairSearchIndexes } from "./mongodb-search-index-repair.js"
 import { withFencedWrite } from "./mongodb-write-fence.js"
 
 const token = { kind: "admission" as const, agentId: "agent-1", epoch: 0 }
@@ -15,6 +17,12 @@ vi.mock("./mongodb-write-fence.js", async (original) => ({
 	readErasureGate: vi.fn(async () => ({ state: "open", epoch: 0 })),
 	withFencedWrite: vi.fn(),
 }))
+
+vi.mock("./mongodb-search-index-repair.js", async (original) => {
+	const module =
+		await original<typeof import("./mongodb-search-index-repair.js")>()
+	return { ...module, repairSearchIndexes: vi.fn(module.repairSearchIndexes) }
+})
 
 function worker() {
 	const host = {
@@ -51,6 +59,9 @@ describe("search index repair in the job worker", () => {
 		jobs.wakeMemoryJobWorker()
 		await host.memoryJobWorkerPromise
 		expect(withFencedWrite).toHaveBeenCalledTimes(1)
+		expect(
+			vi.mocked(host.drainMemoryJobQueue).mock.invocationCallOrder[0],
+		).toBeLessThan(vi.mocked(withFencedWrite).mock.invocationCallOrder[0])
 
 		let stopped = false
 		const stop = jobs.stopMemoryJobWorker().then(() => {
@@ -60,6 +71,25 @@ describe("search index repair in the job worker", () => {
 		expect(stopped).toBe(false)
 		finish()
 		await stop
+	})
+
+	it("ends a run in progress on stop, and may start again at once", async () => {
+		vi.mocked(withFencedWrite).mockResolvedValue({ tries: [], idleRuns: 0 })
+		vi.mocked(repairSearchIndexes).mockImplementationOnce(
+			({ signal }) =>
+				new Promise((_, reject) =>
+					signal?.addEventListener("abort", () => reject(signal.reason)),
+				),
+		)
+		const loop = new SearchIndexRepairLoop(worker().host)
+		loop.startIfDue(token)
+		await vi.waitFor(() => expect(repairSearchIndexes).toHaveBeenCalled())
+		await loop.stop()
+
+		const calls = vi.mocked(withFencedWrite).mock.calls.length
+		loop.startIfDue(token)
+		expect(vi.mocked(withFencedWrite).mock.calls.length).toBe(calls + 1)
+		await loop.stop()
 	})
 
 	it("looks at the stored due time only once until it has passed", async () => {
@@ -86,6 +116,21 @@ describe("search index repair in the job worker", () => {
 		vi.stubEnv("MEMONGO_SEARCH_INDEX_REPAIR_MS", "0")
 		new SearchIndexRepairLoop(worker().host).startIfDue(token)
 		expect(withFencedWrite).not.toHaveBeenCalled()
+	})
+
+	it("comes back for a failed row before the interval is over", () => {
+		const hour = 3_600_000
+		const at = (nextAt: number[]) =>
+			nextSearchIndexRepairAt({
+				tries: nextAt.map((time) => ({ nextAt: time })),
+				intervalMs: 6 * hour,
+				now: 0,
+			})
+		expect(at([])).toBe(6 * hour)
+		expect(at([24 * hour, hour])).toBe(hour)
+		expect(at([24 * hour])).toBe(6 * hour)
+		// Due already, but the run just passed it over: do not spin.
+		expect(at([-hour])).toBe(hour / 2)
 	})
 
 	it("reads the interval, and falls back to six hours", () => {

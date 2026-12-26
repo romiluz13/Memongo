@@ -16,8 +16,9 @@ import { INDEX_AUTOEMBED_MODEL } from "./mongodb-schema-search-definitions.js"
 import type {
 	RepairRow,
 	RepairSpec,
+	RepairTry,
 	SearchIndexRepairStore,
-} from "./mongodb-search-index-repair.js"
+} from "./mongodb-search-index-repair-types.js"
 import { type AdmissionToken, withFencedWrite } from "./mongodb-write-fence.js"
 
 const PAGE_ROWS = 1_000
@@ -92,7 +93,7 @@ function anyVector(index: RequiredSearchIndex): number[] | Binary {
 		: Array.from({ length: dimensions }, (_, i) => (i === 0 ? 1 : 0))
 }
 
-export function indexLookupPipeline(
+function indexLookupPipeline(
 	spec: RepairSpec,
 	index: RequiredSearchIndex,
 	filter: { agentId?: string; groups: string[]; timestamps?: Date[] },
@@ -148,7 +149,10 @@ export function createSearchIndexRepairStore(params: {
 	signal?: AbortSignal
 	keepClaim: () => Promise<void>
 	/** Runs inside the rewrite's transaction; throws when the claim is lost. */
-	renewClaim: (session: ClientSession) => Promise<void>
+	renewClaim: (
+		session: ClientSession,
+		tries: readonly RepairTry[],
+	) => Promise<void>
 }): SearchIndexRepairStore {
 	const { db, prefix, agentId } = params
 	const options = params.signal ? { signal: params.signal } : {}
@@ -249,14 +253,14 @@ export function createSearchIndexRepairStore(params: {
 
 		// Only a change of the text makes mongot embed a row again. Both changes
 		// are in one transaction, so nobody can read the text in between.
-		async rewrite(spec, ids) {
+		async rewrite(spec, ids, tries) {
 			const text = `$${spec.text}`
 			await withFencedWrite({
 				db,
 				prefix,
 				token: params.admission,
 				fn: async (session) => {
-					await params.renewClaim(session)
+					await params.renewClaim(session, tries)
 					const rows = {
 						_id: { $in: ids as ObjectId[] },
 						agentId,

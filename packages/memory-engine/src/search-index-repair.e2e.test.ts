@@ -13,7 +13,7 @@ import { reconcileRequiredIndex } from "./mongodb-boot-contract.js"
 import { deleteAllForAgent } from "./mongodb-erasure.js"
 import { buildRequiredIndexManifest } from "./mongodb-required-index-manifest.js"
 import { ensureCollections } from "./mongodb-schema.js"
-import { REPAIR_SPECS } from "./mongodb-search-index-repair.js"
+import { REPAIR_SPECS } from "./mongodb-search-index-repair-types.js"
 import {
 	getSearchIndexRepairStatus,
 	runSearchIndexRepairIfDue,
@@ -46,13 +46,15 @@ const manifest = () =>
 		serverVersionArray: version,
 	}).filter((entry) => COLLECTIONS.includes(entry.collectionName))
 
+/** Passes quickly, except the wait for rewritten rows: that depends on MongoDB. */
 function fastClock() {
 	let ahead = HOUR
 	return {
 		now: () => Date.now() + ahead,
 		sleep: async (ms: number) => {
-			await new Promise((resolve) => setTimeout(resolve, 1_000))
-			ahead += Math.max(0, ms - 1_000)
+			const real = ms > 5_000 ? 1_000 : ms
+			await new Promise((resolve) => setTimeout(resolve, real))
+			ahead += ms - real
 		},
 	}
 }
@@ -78,7 +80,11 @@ function row(collection: string, agentId: string, i: number): Document {
 
 async function repair(
 	agentId: string,
-	options: { signal?: AbortSignal; clock?: ReturnType<typeof fastClock> } = {},
+	options: {
+		signal?: AbortSignal
+		clock?: ReturnType<typeof fastClock>
+		intervalMs?: number
+	} = {},
 ) {
 	return runSearchIndexRepairIfDue({
 		host: {
@@ -280,18 +286,57 @@ describeLive("search index repair (live MongoDB)", () => {
 	})
 
 	it("waits longer after each run that could do nothing", async () => {
+		const clock = {
+			...fastClock(),
+			sleep: async () => {
+				throw new Error("server went away")
+			},
+		}
+		const waits: number[] = []
+		for (let i = 0; i < 4; i++) {
+			await setState("bob", { nextRunAt: new Date(0) })
+			const next = await repair("bob", { clock, intervalMs: 3 * HOUR })
+			waits.push(Math.round((next.getTime() - Date.now()) / (HOUR / 2)))
+		}
+		expect(waits).toEqual([1, 2, 4, 6])
+		expect(await state("bob")).toMatchObject({ complete: false, idleRuns: 4 })
+	})
+
+	it("does not trust times that a wrong clock put far ahead", async () => {
+		const far = new Date(Date.now() + 365 * 24 * HOUR)
+		await setState("bob", { nextRunAt: far, leaseUntil: far, owner: "peer" })
+		const clock = {
+			...fastClock(),
+			sleep: async () => {
+				throw new Error("server went away")
+			},
+		}
+		const next = await repair("bob", { clock })
+		expect(next.getTime()).toBeLessThanOrEqual(Date.now() + HOUR)
+	})
+
+	it("remembers what it rewrote when it is stopped right after", async () => {
 		await setState("bob", { nextRunAt: new Date(0) })
+		const before = await all("events")
+		const controller = new AbortController()
+		const clock = fastClock()
 		await expect(
 			repair("bob", {
+				signal: controller.signal,
 				clock: {
-					...fastClock(),
-					sleep: async () => {
-						throw new Error("server went away")
-					},
+					...clock,
+					sleep: async (ms) =>
+						ms === 5_000 ? controller.abort() : clock.sleep(ms),
 				},
 			}),
-		).resolves.toBeInstanceOf(Date)
-		expect(await state("bob")).toMatchObject({ complete: false, idleRuns: 1 })
+		).rejects.toThrow()
+		const lost = before.filter((r) => r.agentId === "bob").slice(0, 4)
+		const tries: Array<{ id: string; tries: number }> = (await state("bob"))
+			?.tries
+		expect(tries.map((row) => row.id).sort()).toEqual(
+			lost.map((r) => String(r._id)).sort(),
+		)
+		expect(await all("events")).toEqual(before)
 	})
 
 	it("repairs nothing for an index that was dropped, and says so", async () => {

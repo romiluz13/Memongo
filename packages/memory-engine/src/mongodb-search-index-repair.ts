@@ -5,11 +5,21 @@
 // This file decides; mongodb-search-index-repair-store.ts reads and writes.
 import { setTimeout as delay } from "node:timers/promises"
 import { createSubsystemLogger } from "@memongo/lib"
-import type {
-	IndexHealthCause,
-	IndexHealthVerdict,
-} from "./mongodb-index-health.js"
+import type { IndexHealthVerdict } from "./mongodb-index-health.js"
 import type { RequiredSearchIndex } from "./mongodb-required-index-manifest.js"
+import {
+	type RepairSpec,
+	REPAIR_SPECS,
+	type RepairRow,
+	type SearchIndexRepairStore,
+	type SearchIndexRepairReason,
+	type SearchIndexRepairReport,
+	type RepairTry,
+	type SearchIndexRepairRun,
+	type RepairClock,
+	SearchIndexRepairClaimLostError,
+} from "./mongodb-search-index-repair-types.js"
+import { isErasureGateConflictError } from "./mongodb-write-fence.js"
 import { settledFailureMeta } from "./query-diagnostics.js"
 
 const log = createSubsystemLogger("memory:mongodb:index-repair")
@@ -29,105 +39,12 @@ const BATCH_POLL_MS = 5_000
 const MAX_ROWS_PER_COLLECTION = 5_000
 /** Wait before the 2nd, 3rd and every later rewrite of a row that stays out. */
 const TRY_AGAIN_MS = [30 * MINUTE, 6 * 60 * MINUTE, 24 * 60 * MINUTE]
-/** A smaller batch may be nothing but rows that can never be indexed. */
-const STUCK_BATCH_ROWS = 20
+/** An index is stuck after this many rewrites in a row came to nothing. Fewer
+ * may be nothing but rows that can never be indexed. */
+const STUCK_ROWS = 20
+const STUCK_BATCHES = 3
 /** Keeps the agent's state row small. */
 const MAX_TRIES_KEPT = 1_000
-
-export type RepairSpec = {
-	collection:
-		| "events"
-		| "chunks"
-		| "structured_mem"
-		| "procedures"
-		| "kb_chunks"
-	/** The embedded text field. */
-	text: string
-	/** A field both indexes can filter on, used to look up a page of rows. */
-	group: "scopeRef" | "path" | "docId"
-}
-
-export const REPAIR_SPECS: readonly RepairSpec[] = [
-	{ collection: "events", text: "body", group: "scopeRef" },
-	{ collection: "chunks", text: "text", group: "path" },
-	{ collection: "structured_mem", text: "value", group: "scopeRef" },
-	{ collection: "procedures", text: "searchText", group: "scopeRef" },
-	{ collection: "kb_chunks", text: "text", group: "docId" },
-]
-
-export type RepairRow = {
-	id: unknown
-	group: string
-	/** Events only: narrows the lookup inside a long conversation. */
-	timestamp?: Date
-	/** The latest of the insert and update times, in ms. */
-	changedAt: number
-	/** The text field is a non-empty string. */
-	hasText: boolean
-	bytes: number
-}
-
-export interface SearchIndexRepairStore {
-	/** The agent's rows, at most 1,000 at a time. */
-	pages(spec: RepairSpec): AsyncIterable<RepairRow[]>
-	/** The ids the index holds among these rows (others may be included). */
-	indexedIds(
-		spec: RepairSpec,
-		index: RequiredSearchIndex,
-		rows: readonly RepairRow[],
-	): Promise<Set<string>>
-	/** The rows that still exist, as they are now. */
-	reread(spec: RepairSpec, ids: unknown[]): Promise<RepairRow[]>
-	/** Makes MongoDB index these rows again without changing their content. */
-	rewrite(spec: RepairSpec, ids: unknown[]): Promise<void>
-	/** Called often; throws when another process took this agent's repair over. */
-	keepClaim(): Promise<void>
-}
-
-export type SearchIndexRepairReason =
-	| IndexHealthCause
-	/** Missing rows were still arriving by themselves. */
-	| "catching-up"
-	/** A whole batch was rewritten and none of it reached the index. */
-	| "not-catching"
-	| "row-limit"
-	| "failed"
-
-export type SearchIndexRepairReport = {
-	index: string
-	collection: string
-	/** Rows that should be in the index. */
-	checked: number
-	missing: number
-	repaired: number
-	unresolved: number
-	/** Why this index was not checked, or its repair not finished. */
-	reason?: SearchIndexRepairReason
-}
-
-/** A row that was rewritten and did not reach the index. */
-export type RepairTry = {
-	collection: string
-	id: string
-	tries: number
-	changedAt: number
-	/** Not rewritten again before this time, unless the row changes. */
-	nextAt: number
-}
-
-export type SearchIndexRepairRun = {
-	/** False: an index was not checked or not finished, so try again soon. */
-	complete: boolean
-	indexes: SearchIndexRepairReport[]
-	tries: RepairTry[]
-	/** Indexes that took in nothing of a large batch: likely stuck for everyone. */
-	stuck: string[]
-}
-
-export type RepairClock = {
-	now(): number
-	sleep(ms: number, signal?: AbortSignal): Promise<void>
-}
 
 const systemClock: RepairClock = {
 	now: () => Date.now(),
@@ -151,54 +68,42 @@ type RunParams = {
 	clock?: RepairClock
 }
 
-/** Errors that end the whole run instead of one collection. */
-export class SearchIndexRepairClaimLostError extends Error {
-	constructor() {
-		super("another process took over the search index repair")
-		this.name = "SearchIndexRepairClaimLostError"
-	}
-}
-
 export async function repairSearchIndexes(
 	params: RunParams,
 ): Promise<SearchIndexRepairRun> {
-	const reports: SearchIndexRepairReport[] = []
-	const tries: RepairTry[] = []
-	const stuck: string[] = []
+	const all: CollectionRepair[] = []
+	const tries = () => all.flatMap((work) => [...work.tries.values()])
 	for (const spec of REPAIR_SPECS) {
 		const collection = `${params.prefix}${spec.collection}`
 		const entries = params.manifest.filter(
 			(entry) => entry.collectionName === collection,
 		)
-		if (entries.length === 0) continue
-		const work = new CollectionRepair(params, spec, entries)
+		if (entries.length > 0)
+			all.push(new CollectionRepair(params, spec, entries, tries))
+	}
+	for (const work of all) {
 		try {
 			await work.run()
 		} catch (err) {
-			if (params.signal?.aborted || endsRun(err)) throw err
-			log.warn(`search index check of ${collection} failed`, {
+			if (
+				params.signal?.aborted ||
+				err instanceof SearchIndexRepairClaimLostError ||
+				isErasureGateConflictError(err)
+			)
+				throw err
+			log.warn(`search index check of ${work.spec.collection} failed`, {
 				...settledFailureMeta(err),
 			})
 			work.fail("failed")
 		}
-		reports.push(...work.reports.values())
-		tries.push(...work.tries.values())
-		stuck.push(...work.stuck)
 	}
+	const indexes = all.flatMap((work) => [...work.reports.values()])
 	return {
-		complete: reports.every((report) => report.reason === undefined),
-		indexes: reports,
-		tries,
-		stuck,
+		complete: indexes.every((report) => report.reason === undefined),
+		indexes,
+		tries: tries(),
+		stuck: all.flatMap((work) => work.stuck),
 	}
-}
-
-function endsRun(err: unknown): boolean {
-	return (
-		err instanceof Error &&
-		(err.name === "SearchIndexRepairClaimLostError" ||
-			err.name === "ErasureGateConflictError")
-	)
 }
 
 type Missing = { row: RepairRow; from: Set<string> }
@@ -209,13 +114,18 @@ class CollectionRepair {
 	stuck: string[] = []
 	private readonly clock: RepairClock
 	private usable: RequiredSearchIndex[] = []
-	/** More rows were missing than one run repairs. */
-	private limited = false
+	/** Missing rows that are not due for another try. */
+	private readonly passedOver: Missing[] = []
+	/** Indexes that lack more rows than one run repairs. */
+	private readonly limited = new Set<string>()
+	/** Rewrites in a row, per index, that came to nothing. */
+	private readonly misses = new Map<string, { rows: number; batches: number }>()
 
 	constructor(
 		private readonly params: RunParams,
-		private readonly spec: RepairSpec,
+		readonly spec: RepairSpec,
 		private readonly entries: readonly RequiredSearchIndex[],
+		private readonly triesOfRun: () => RepairTry[],
 	) {
 		this.clock = params.clock ?? systemClock
 		this.reports = new Map(
@@ -252,21 +162,28 @@ class CollectionRepair {
 		if (this.usable.length === 0) return
 		const found = await this.scan()
 		const settled = await this.settle(found)
-		for (const { from } of settled.values()) {
-			for (const name of from) {
-				this.report(name).missing += 1
-				this.report(name).unresolved += 1
-			}
-		}
+		// An index dropped since the first look answers "nothing", not an error.
+		if (settled.size > 0 || this.passedOver.length > 0)
+			this.usable = await this.healthyOf(this.usable)
+		for (const missing of [...settled.values(), ...this.passedOver])
+			this.reportMissing(missing)
 		if (!this.usable.some((entry) => this.report(entry.name).reason))
 			await this.repair(settled)
-		if (this.limited) this.fail("row-limit")
+		for (const name of this.limited) this.report(name).reason ??= "row-limit"
 	}
 
 	private report(name: string): SearchIndexRepairReport {
 		const report = this.reports.get(name)
 		if (!report) throw new Error(`no report for index ${name}`)
 		return report
+	}
+
+	private reportMissing({ from }: Missing): void {
+		for (const { name } of this.usable) {
+			if (!from.has(name)) continue
+			this.report(name).missing += 1
+			this.report(name).unresolved += 1
+		}
 	}
 
 	private async healthyOf(
@@ -297,11 +214,10 @@ class CollectionRepair {
 
 	private triedLately(row: RepairRow): boolean {
 		const known = this.tries.get(String(row.id))
-		return (
-			known !== undefined &&
-			known.changedAt === row.changedAt &&
-			this.clock.now() < known.nextAt
-		)
+		if (known?.changedAt !== row.changedAt) return false
+		const wait = known.nextAt - this.clock.now()
+		// Longer than any wait: written while a clock was wrong.
+		return wait > 0 && wait <= Math.max(...TRY_AGAIN_MS)
 	}
 
 	private readonly lookUp = (
@@ -356,10 +272,7 @@ class CollectionRepair {
 			for (const [key, missing] of await this.missingOf(rows, lookUp)) {
 				if (this.tries.has(key)) seenTries.add(key)
 				if (this.triedLately(missing.row)) {
-					for (const name of missing.from) {
-						this.report(name).missing += 1
-						this.report(name).unresolved += 1
-					}
+					this.passedOver.push(missing)
 					continue
 				}
 				seen += 1
@@ -369,10 +282,12 @@ class CollectionRepair {
 					continue
 				}
 				// Keep an even sample, so the wait below sees all parts of the gap.
-				this.limited = true
-				const drop = Math.floor(Math.random() * seen)
-				found.delete(drop < sample.length ? sample[drop] : key)
-				if (drop < sample.length) sample[drop] = key
+				const at = Math.floor(Math.random() * seen)
+				const dropped = at < sample.length ? sample[at] : key
+				for (const name of found.get(dropped)?.from ?? [])
+					this.limited.add(name)
+				found.delete(dropped)
+				if (at < sample.length) sample[at] = key
 			}
 		}
 		if (this.usable.length === this.entries.length)
@@ -422,8 +337,6 @@ class CollectionRepair {
 	private async repair(missing: Map<string, Missing>): Promise<void> {
 		for (const batch of batches(shuffled([...missing.entries()]))) {
 			await this.step()
-			// An index dropped since the last look answers "nothing", not an error.
-			this.usable = await this.healthyOf(this.usable)
 			const wanted = new Map(
 				batch.filter(([, { from }]) =>
 					this.usable.some((entry) => from.has(entry.name)),
@@ -431,9 +344,12 @@ class CollectionRepair {
 			)
 			if (this.usable.length === 0) return
 			if (wanted.size === 0) continue
+			const rows = [...wanted.values()].map(({ row }) => row)
+			this.rememberTries(rows)
 			await this.params.store.rewrite(
 				this.spec,
-				[...wanted.values()].map(({ row }) => row.id),
+				rows.map((row) => row.id),
+				this.triesOfRun(),
 			)
 			const deadline = this.clock.now() + BATCH_WAIT_MS
 			let left = wanted
@@ -444,48 +360,72 @@ class CollectionRepair {
 			// An index lost during the wait cannot vouch for its rows.
 			this.usable = await this.healthyOf(this.usable)
 			await this.count(wanted, left)
-			if (left.size === wanted.size) {
-				this.fail("not-catching")
-				if (wanted.size >= STUCK_BATCH_ROWS)
-					this.stuck = [
-						...new Set([...left.values()].flatMap((m) => [...m.from])),
-					]
-				return
-			}
+			this.dropNotCatching(wanted, left)
 		}
+	}
+
+	private rememberTries(rows: readonly RepairRow[]): void {
+		for (const row of rows) {
+			const id = String(row.id)
+			const known = this.tries.get(id)
+			if (!known && this.tries.size >= MAX_TRIES_KEPT) continue
+			const tries = known?.changedAt === row.changedAt ? known.tries + 1 : 1
+			const wait = TRY_AGAIN_MS[Math.min(tries, TRY_AGAIN_MS.length) - 1]
+			this.tries.set(id, {
+				collection: this.spec.collection,
+				id,
+				tries,
+				changedAt: row.changedAt,
+				nextAt: this.clock.now() + wait,
+			})
+		}
+	}
+
+	/** The run goes on for the indexes that did take rows in. */
+	private dropNotCatching(
+		batch: ReadonlyMap<string, Missing>,
+		left: ReadonlyMap<string, Missing>,
+	): void {
+		this.usable = this.usable.filter(({ name }) => {
+			const wanted = [...batch].filter(([, { from }]) => from.has(name))
+			if (wanted.length === 0) return true
+			if (wanted.some(([key]) => !left.get(key)?.from.has(name))) {
+				this.misses.delete(name)
+				return true
+			}
+			const before = this.misses.get(name) ?? { rows: 0, batches: 0 }
+			const rows = before.rows + wanted.length
+			const batches = before.batches + 1
+			this.misses.set(name, { rows, batches })
+			if (rows < STUCK_ROWS && batches < STUCK_BATCHES) return true
+			this.report(name).reason = "not-catching"
+			if (rows >= STUCK_ROWS) this.stuck.push(name)
+			return false
+		})
 	}
 
 	private async count(
 		batch: ReadonlyMap<string, Missing>,
 		left: ReadonlyMap<string, Missing>,
 	): Promise<void> {
-		const stored = new Set(
-			(
-				await this.params.store.reread(
-					this.spec,
-					[...batch.values()].map(({ row }) => row.id),
-				)
-			).map((row) => String(row.id)),
+		const now = await this.params.store.reread(
+			this.spec,
+			[...batch.values()].map(({ row }) => row.id),
 		)
+		const current = new Map(now.map((row) => [String(row.id), row]))
 		for (const [key, { row, from }] of batch) {
+			// A row edited meanwhile is new to the index: neither lost nor repaired.
+			const same =
+				current.get(key)?.hasText === true &&
+				current.get(key)?.changedAt === row.changedAt
+			let open = from.size
 			for (const { name } of this.usable) {
 				if (!from.has(name) || left.get(key)?.from.has(name)) continue
+				open -= 1
 				this.report(name).unresolved -= 1
-				if (stored.has(key)) this.report(name).repaired += 1
+				if (same) this.report(name).repaired += 1
 			}
-			if (!left.has(key)) this.tries.delete(key)
-			else if (this.tries.has(key) || this.tries.size < MAX_TRIES_KEPT) {
-				const known = this.tries.get(key)
-				const tries = known?.changedAt === row.changedAt ? known.tries + 1 : 1
-				const wait = TRY_AGAIN_MS[Math.min(tries, TRY_AGAIN_MS.length) - 1]
-				this.tries.set(key, {
-					collection: this.spec.collection,
-					id: key,
-					tries,
-					changedAt: row.changedAt,
-					nextAt: this.clock.now() + wait,
-				})
-			}
+			if (open === 0) this.tries.delete(key)
 		}
 	}
 }
