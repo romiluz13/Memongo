@@ -1085,6 +1085,8 @@ export type MemongoSearchKBResponse = {
 		timestamp?: string
 		scope?: string
 		scopeRef?: string
+		/** Knowledge-base hits are reference material, so they carry no role. */
+		derivation?: "reference"
 	}>
 	/** Present when the vector lane was skipped (throttling), not when results are genuinely empty. */
 	degradation?: MemongoDegradation
