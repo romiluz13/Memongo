@@ -202,6 +202,35 @@ jobs:
           --require-suite mongodb-boot-contract.test.ts
           --require-suite mongodb-boot-controls.test.ts
 
+  # #124: steps 1-3 of apps/docs/quickstart.mdx, run as written on a clean
+  # checkout with the guide's own compose file, until /ready answers 200.
+  # No secret: /ready on an empty database never calls the embedding service,
+  # so a placeholder key is enough. This job says nothing about add or search.
+  quickstart:
+    name: Source quickstart reaches /ready (no secrets)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
+      - name: Run the guide
+        run: bash scripts/ci/run-quickstart.sh
+
+      - name: Database log
+        if: failure()
+        run: docker compose -f docker/docker-compose.yml logs --tail 200
+
   # The api-contract lane runs in its own job so paid embeddings happen only
   # here: Rom's grant is this PR job, at most 60 barrier probe embeddings per
   # run, on the existing VOYAGE_API_KEY secret.
