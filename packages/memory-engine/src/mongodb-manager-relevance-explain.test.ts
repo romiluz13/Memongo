@@ -542,9 +542,12 @@ describe("relevanceExplain diagnoses the V2 pipeline (RET-15)", () => {
 	})
 })
 
-// #39: the benchmark reads through relevanceExplain, users through search().
-// searchV2 is the whole retrieval, so parity means both hand it the same
-// inputs and both deliver its results in its order.
+// #39: users read through search(); relevanceExplain() serves the relevance
+// route and the benchmark's legacy-query fallback. searchV2 is the whole
+// retrieval, so parity means both hand it the same inputs and both deliver its
+// results in its order. Known exception, not covered here: relevanceExplain()
+// takes no kbAgentRefAllowed, so it cannot show knowledge-base documents that
+// search() shows to a caller holding that permission.
 describe("search() and relevanceExplain() retrieve the same way (#39)", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
@@ -558,11 +561,14 @@ describe("search() and relevanceExplain() retrieve the same way (#39)", () => {
 		vi.useRealTimers()
 	})
 
-	const hits = ["third", "first", "second"].map((name, index) => ({
-		...v2Hit,
-		path: `conversation/${name}`,
-		score: 0.9 - index / 10,
-	}))
+	// Neither path order nor score order, so a re-sort on either side shows.
+	const ORDER = ["third", "first", "second", "fourth"]
+	const hits = () =>
+		[0.5, 0.9, 0.45, 0.8].map((score, index) => ({
+			...v2Hit,
+			path: `conversation/${ORDER[index]}`,
+			score,
+		}))
 
 	// Everything searchV2 is given except the per-call admission token.
 	async function retrievals() {
@@ -581,13 +587,26 @@ describe("search() and relevanceExplain() retrieve the same way (#39)", () => {
 		{ query: "notes from this session", sessionKey: "agent:agent-1:s1" },
 		{ query: "a very long question ".repeat(400) },
 		{ query: "what do the documents say", kbRestricted: true },
-	])("$query", async ({ query, ...options }) => {
-		scripted.push(hits, hits)
+		// Workspace scope is the only one that adds the bridge-notes filter.
+		{ query: "workspace notes", workspace: true },
+	])("$query", async ({ query, workspace, ...options }) => {
+		// A copy each, so neither call can reorder what the other receives.
+		scripted.push(hits(), hits())
 		const manager = buildMockManager({
+			...(workspace && {
+				resolveSearchIdentity: () => ({
+					scope: "workspace",
+					scopeRef: "workspace:agent-1",
+				}),
+			}),
 			relevance: buildRelevanceStub(),
 			config: kitMongoConfig({
 				kb: { enabled: true },
 				graph: { enabled: true, maxGraphDepth: 2 },
+				// Not the defaults: an option one side drops must show.
+				queryEmbeddingModel: "voyage-4-lite",
+				conversationEvidenceMode: "serial",
+				searchBudget: { maxAggregations: 11, maxEmbeds: 3 },
 			}),
 		})
 
@@ -597,9 +616,11 @@ describe("search() and relevanceExplain() retrieve the same way (#39)", () => {
 		const [fromSearch, fromExplain, ...more] = await retrievals()
 		expect(more).toEqual([])
 		expect(fromExplain).toEqual(fromSearch)
-		expect(explained.results.map((hit) => hit.path)).toEqual(
-			served.map((hit) => hit.path),
+		expect(fromSearch?.searchOptions?.bridgeFilter !== undefined).toBe(
+			Boolean(workspace),
 		)
-		expect(served.map((hit) => hit.path)).toEqual(hits.map((hit) => hit.path))
+		const paths = ORDER.map((name) => `conversation/${name}`)
+		expect(served.map((hit) => hit.path)).toEqual(paths)
+		expect(explained.results.map((hit) => hit.path)).toEqual(paths)
 	})
 })
