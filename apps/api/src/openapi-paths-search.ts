@@ -173,6 +173,31 @@ export function nonSearchFailureResponses(
 	} as const
 }
 
+const importRejectionsSchema = {
+	type: "array",
+	items: {
+		type: "object",
+		required: ["line", "conversationIndex", "turnIndex", "reason"],
+		properties: {
+			line: { type: "integer", nullable: true },
+			conversationIndex: { type: "integer" },
+			turnIndex: { type: "integer", nullable: true },
+			reason: {
+				type: "string",
+				enum: [
+					"conversation-not-object",
+					"turns-not-array",
+					"no-valid-turns",
+					"turn-not-object",
+					"invalid-role",
+					"empty-body",
+					"invalid-timestamp",
+				],
+			},
+		},
+	},
+} as const
+
 export const searchPaths = {
 	"/health": {
 		get: {
@@ -879,35 +904,7 @@ export const searchPaths = {
 									failedTurns: { type: "integer" },
 									rejectedTurns: { type: "integer" },
 									rejectedConversations: { type: "integer" },
-									rejections: {
-										type: "array",
-										items: {
-											type: "object",
-											required: [
-												"line",
-												"conversationIndex",
-												"turnIndex",
-												"reason",
-											],
-											properties: {
-												line: { type: "integer", nullable: true },
-												conversationIndex: { type: "integer" },
-												turnIndex: { type: "integer", nullable: true },
-												reason: {
-													type: "string",
-													enum: [
-														"conversation-not-object",
-														"turns-not-array",
-														"no-valid-turns",
-														"turn-not-object",
-														"invalid-role",
-														"empty-body",
-														"invalid-timestamp",
-													],
-												},
-											},
-										},
-									},
+									rejections: importRejectionsSchema,
 									startedAt: {
 										type: "string",
 										format: "date-time",
@@ -916,6 +913,30 @@ export const searchPaths = {
 										type: "string",
 										format: "date-time",
 									},
+								},
+							},
+						},
+					},
+				},
+				"422": {
+					description:
+						"No conversation in the dataset is valid (CONVERSATION_IMPORT_REJECTED). Nothing was imported.",
+					content: {
+						"application/json": {
+							schema: {
+								type: "object",
+								properties: {
+									error: {
+										type: "object",
+										properties: {
+											code: { type: "string" },
+											message: { type: "string" },
+										},
+									},
+									failedLines: { type: "integer" },
+									rejectedTurns: { type: "integer" },
+									rejectedConversations: { type: "integer" },
+									rejections: importRejectionsSchema,
 								},
 							},
 						},
