@@ -88,6 +88,29 @@ re-bootstraps its manager (and reconnects) after the idle TTL, and pool
 options are honored per manager instead of per URI (first-resolved options
 win for a shared URI).
 
+### Documents missing from a search index
+
+A MongoDB search index can report `READY` and still lack documents. Memongo looks
+for them: for each agent it compares messages, their chunks, facts, procedures and
+knowledge-base chunks with their text and vector indexes, and makes MongoDB index
+the missing ones again. It changes the text and restores it in one transaction, so
+no reader sees a difference and no field keeps a new value.
+
+- It runs in the background of a process that has the agent open, every
+  `MEMONGO_SEARCH_INDEX_REPAIR_MS` (default 6 hours, `0` turns it off). A check
+  reads all of the agent's documents, but no text is embedded and nothing is
+  written. In a local test, 12,000 messages took about half a second.
+- A run that could not finish comes again after 30 minutes, then less often.
+- Repaired documents are embedded again. The cost ledger counts them as `indexing`.
+- `GET /v1/status/detailed` shows the last run in `searchIndexRepair`: `checked`,
+  `missing`, `repaired` and `unresolved` for each index, and a `reason` when an
+  index was not checked or not finished. A gap also logs a warning.
+
+It does not see: documents younger than 10 minutes, agents that no process has
+open, rows without an `agentId`, a document indexed with an older text, and a gap
+on only one of several search nodes. Entities, episodes and fact revisions are not
+checked.
+
 Optional file config: `~/.memongo/memongo.json` or `MEMONGO_CONFIG_PATH`. See `apps/docs/guides/memory-config.mdx`.
 
 ## Cost observability and telemetry controls

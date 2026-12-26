@@ -2,6 +2,16 @@
 
 All notable changes to Memongo will be documented in this file.
 
+## Unreleased
+
+- Added: Memongo finds stored messages, facts, procedures and knowledge-base chunks
+  that are missing from a `READY` search index, and gets them indexed again. MongoDB
+  reports no error for such a gap, so search silently misses those documents. The
+  check runs every 6 hours per open agent; `MEMONGO_SEARCH_INDEX_REPAIR_MS` changes
+  that, and `0` turns it off. `GET /v1/status/detailed` shows the last run in
+  `searchIndexRepair`. See
+  [`docs/platform/self-host.md`](docs/platform/self-host.md#documents-missing-from-a-search-index).
+
 ## 4.2.0 — 2026-12-26
 
 Search by meaning is no longer crowded out by everyday words, so the context holds

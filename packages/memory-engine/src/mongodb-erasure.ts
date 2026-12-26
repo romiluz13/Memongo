@@ -103,6 +103,7 @@ import {
 	structuredMemRevisionsCollection,
 	telemetryCollection,
 } from "./mongodb-schema.js"
+import { searchIndexRepairStateId } from "./mongodb-search-index-repair-loop.js"
 
 const log = createSubsystemLogger("memory:mongodb:erasure")
 
@@ -977,17 +978,21 @@ export async function deleteAllForAgent(params: {
 						// C5/C6/C7 (settled): the erased agent's KB auto-refresh
 						// marker (mongodb-manager-sync.ts §4.1) is removed with
 						// completion — the ONLY meta write in this module,
-						// exact-_id. B's marker and unrelated meta survive; the
+						// exact-_id, together with its search index repair state
+						// (mongodb-search-index-repair-loop.ts, row ids included).
+						// B's rows and unrelated meta survive; the
 						// gate doc's epoch/state transition belongs to
 						// finalizeErasure's reopen (write-fence.ts), not to
 						// this callback.
-						await metaCollection(db, prefix).deleteOne(
-							{ _id: `kb_last_auto_refresh:${agentId}` } as Record<
-								string,
-								unknown
-							>,
-							{ session },
-						)
+						for (const _id of [
+							`kb_last_auto_refresh:${agentId}`,
+							searchIndexRepairStateId(agentId),
+						]) {
+							await metaCollection(db, prefix).deleteOne(
+								{ _id } as Record<string, unknown>,
+								{ session },
+							)
+						}
 						const recorded = await recordMutation({
 							db,
 							prefix,

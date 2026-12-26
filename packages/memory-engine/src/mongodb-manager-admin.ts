@@ -48,6 +48,10 @@ import {
 	checkEpisodeEventOrphans,
 	checkRelationEntityOrphans,
 } from "./mongodb-schema-integrity.js"
+import {
+	getSearchIndexRepairStatus,
+	type SearchIndexRepairStatus,
+} from "./mongodb-search-index-repair-loop.js"
 import { getActiveSourcesForStatus } from "./mongodb-search-ranking.js"
 import type {
 	AccessEventCollection,
@@ -168,6 +172,11 @@ export type V2Status = {
 		probedAt: Date
 		indexes: IndexHealthReport[]
 	}
+	/**
+	 * The last check for documents missing from a search index, and what it
+	 * repaired. Null before the first one finished.
+	 */
+	searchIndexRepair?: SearchIndexRepairStatus | null
 	/**
 	 * Memory-job queue depth by state. `deadLettered` counts jobs that
 	 * exhausted their attempt budget (deadLetterAt set): those are never
@@ -909,6 +918,11 @@ export class MongoDBManagerAdminOps {
 			...status,
 			changeStream: watcher ? watcher.liveness : null,
 			searchLanes,
+			searchIndexRepair: await getSearchIndexRepairStatus(
+				this.host.db,
+				this.host.prefix,
+				this.host.agentId,
+			),
 		}
 	}
 

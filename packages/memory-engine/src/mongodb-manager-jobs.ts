@@ -71,6 +71,7 @@ import {
 import { recordProjectionRun } from "./mongodb-ops.js"
 import { invalidateQueryCache } from "./mongodb-query-cache.js"
 import { resolveScopeRef } from "./mongodb-scope.js"
+import { SearchIndexRepairLoop } from "./mongodb-search-index-repair-loop.js"
 import { buildEventLifecycleClause } from "./mongodb-temporal.js"
 import { settledFailureMeta } from "./query-diagnostics.js"
 import { emitTelemetry } from "./mongodb-telemetry.js"
@@ -337,7 +338,11 @@ export function resolveAutoConsolidationMs(): number {
 export class MongoDBManagerJobsOps {
 	private pendingWake?: { admission?: AdmissionToken; generation: number }
 	private workerAdmission?: AdmissionToken
-	constructor(private readonly host: MongoDBManagerHost) {}
+	private readonly searchIndexRepair: SearchIndexRepairLoop
+
+	constructor(private readonly host: MongoDBManagerHost) {
+		this.searchIndexRepair = new SearchIndexRepairLoop(host)
+	}
 
 	enqueueDerivedWork(task: () => Promise<void>): void {
 		const run = async () => {
@@ -1716,6 +1721,7 @@ export class MongoDBManagerJobsOps {
 				else selectedTimer = this.host.memoryJobWorkerTimer
 				this.workerAdmission = admission
 				await this.host.drainMemoryJobQueue({ admission })
+				if (isCurrent()) this.searchIndexRepair.startIfDue(admission)
 			} catch (error) {
 				if (isErasureGateConflictError(error)) {
 					if (
@@ -1777,8 +1783,9 @@ export class MongoDBManagerJobsOps {
 		for (;;) {
 			const promise = this.host.memoryJobWorkerPromise
 			await promise
-			if (promise === this.host.memoryJobWorkerPromise) return
+			if (promise === this.host.memoryJobWorkerPromise) break
 		}
+		await this.searchIndexRepair.stop()
 	}
 
 	async scheduleBackgroundExtraction(
