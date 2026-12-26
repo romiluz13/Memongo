@@ -88,10 +88,15 @@ describe("an import with no valid conversation", () => {
 		})
 	})
 
-	it("is documented in the OpenAPI spec", () => {
-		const responses =
-			openApiSpec.paths["/v1/import/conversations"].post.responses
-		expect(Object.keys(responses)).toContain("422")
+	it("documents the diagnostics in the OpenAPI spec", () => {
+		const response = (
+			openApiSpec.paths["/v1/import/conversations"].post.responses as Record<
+				string,
+				unknown
+			>
+		)["422"]
+		expect(JSON.stringify(response)).toContain('"rejections"')
+		expect(JSON.stringify(response)).toContain("#/components/schemas/ApiError")
 	})
 
 	it("keeps any other failure a 500", async () => {

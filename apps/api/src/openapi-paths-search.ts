@@ -9,6 +9,7 @@
  * drift, and apps/api/src/contract-conformance.test.ts fails CI when the
  * hand-written paths and the live router disagree.
  */
+import { API_ERROR_OPENAPI_REF } from "@memongo/lib"
 import { AGENT_ID_FIELD_DESCRIPTION } from "@memongo/lib"
 import { memoryScopeEnum } from "./openapi-schemas.js"
 
@@ -924,20 +925,18 @@ export const searchPaths = {
 					content: {
 						"application/json": {
 							schema: {
-								type: "object",
-								properties: {
-									error: {
+								allOf: [
+									{ $ref: API_ERROR_OPENAPI_REF },
+									{
 										type: "object",
 										properties: {
-											code: { type: "string" },
-											message: { type: "string" },
+											failedLines: { type: "integer" },
+											rejectedTurns: { type: "integer" },
+											rejectedConversations: { type: "integer" },
+											rejections: importRejectionsSchema,
 										},
 									},
-									failedLines: { type: "integer" },
-									rejectedTurns: { type: "integer" },
-									rejectedConversations: { type: "integer" },
-									rejections: importRejectionsSchema,
-								},
+								],
 							},
 						},
 					},
