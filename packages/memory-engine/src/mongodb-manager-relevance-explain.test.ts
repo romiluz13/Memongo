@@ -5,7 +5,7 @@
 // real V2 metadata. These tests drive the real ops class through the
 // manager facade with a captured searchV2 module, replacing the retired
 // hand-rolled legacy re-implementation the audit flagged.
-import { describe, it, expect, vi, beforeEach } from "vitest"
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { MongoDBMemoryManager } from "./mongodb-manager.js"
 import type { MemorySearchResult } from "./types.js"
 import {
@@ -539,5 +539,67 @@ describe("relevanceExplain diagnoses the V2 pipeline (RET-15)", () => {
 
 		expect(result.runId).toBe("relevance-run-1")
 		expect(result.persistFailure).toBeUndefined()
+	})
+})
+
+// #39: the benchmark reads through relevanceExplain, users through search().
+// searchV2 is the whole retrieval, so parity means both hand it the same
+// inputs and both deliver its results in its order.
+describe("search() and relevanceExplain() retrieve the same way (#39)", () => {
+	beforeEach(() => {
+		vi.clearAllMocks()
+		capture.calls.length = 0
+		scripted.length = 0
+		// The lifecycle filters hold the current time.
+		vi.useFakeTimers({ toFake: ["Date"] })
+		vi.setSystemTime(new Date("2026-08-05T00:00:00.000Z"))
+	})
+	afterEach(() => {
+		vi.useRealTimers()
+	})
+
+	const hits = ["third", "first", "second"].map((name, index) => ({
+		...v2Hit,
+		path: `conversation/${name}`,
+		score: 0.9 - index / 10,
+	}))
+
+	// Everything searchV2 is given except the per-call admission token.
+	async function retrievals() {
+		const { searchV2 } = await import("./mongodb-search-v2.js")
+		return vi
+			.mocked(searchV2)
+			.mock.calls.map(([, prefix, query, agentId, context]) => {
+				const { admission: _admission, ...inputs } = context
+				return { prefix, query, agentId, ...inputs }
+			})
+	}
+
+	it.each([
+		{ query: "payment service deployment notes" },
+		{ query: "  what did we decide?  ", maxResults: 3, minScore: 0.4 },
+		{ query: "notes from this session", sessionKey: "agent:agent-1:s1" },
+		{ query: "a very long question ".repeat(400) },
+		{ query: "what do the documents say", kbRestricted: true },
+	])("$query", async ({ query, ...options }) => {
+		scripted.push(hits, hits)
+		const manager = buildMockManager({
+			relevance: buildRelevanceStub(),
+			config: kitMongoConfig({
+				kb: { enabled: true },
+				graph: { enabled: true, maxGraphDepth: 2 },
+			}),
+		})
+
+		const served = await manager.search(query, options)
+		const explained = await manager.relevanceExplain({ query, ...options })
+
+		const [fromSearch, fromExplain, ...more] = await retrievals()
+		expect(more).toEqual([])
+		expect(fromExplain).toEqual(fromSearch)
+		expect(explained.results.map((hit) => hit.path)).toEqual(
+			served.map((hit) => hit.path),
+		)
+		expect(served.map((hit) => hit.path)).toEqual(hits.map((hit) => hit.path))
 	})
 })
