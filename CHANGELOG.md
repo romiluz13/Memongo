@@ -2,7 +2,10 @@
 
 All notable changes to Memongo will be documented in this file.
 
-## Unreleased
+## 4.2.0 — 2026-12-26
+
+Search by meaning is no longer crowded out by everyday words, so the context holds
+more of what a question needs. The API and stored data do not change.
 
 - Fixed, with the default `scoreFusion`: messages that share only everyday words
   with the question ("what", "is", "my") rarely rank above messages closer to it
