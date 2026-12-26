@@ -126,6 +126,7 @@ jobs:
           --require-suite mongodb-temporal-validity.e2e.test.ts
           --require-suite mongodb-memory-jobs.e2e.test.ts
           --require-suite mongodb-search-barrier.e2e.test.ts
+          --require-suite security-adversarial.e2e.test.ts
 
   # M2 startup contract controls, keyless: nothing here embeds. A deployment
   # without Search, an index boot cannot repair and a user without Search
