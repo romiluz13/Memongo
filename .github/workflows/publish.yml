@@ -69,6 +69,7 @@ jobs:
           --require-suite mongodb-projection-repair.e2e.test.ts
           --require-suite mongodb-temporal-validity.e2e.test.ts
           --require-suite mongodb-memory-jobs.e2e.test.ts
+          --require-suite security-adversarial.e2e.test.ts
 
   publish:
     name: Build & Publish
