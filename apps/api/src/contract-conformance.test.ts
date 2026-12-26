@@ -230,8 +230,14 @@ describe("contract conformance: routes vs OpenAPI document", () => {
 					)
 					continue
 				}
-				const ref = response.content?.["application/json"]?.schema?.$ref
-				if (ref !== API_ERROR_OPENAPI_REF) {
+				const schema = response.content?.["application/json"]?.schema as
+					| { $ref?: string; allOf?: { $ref?: string }[] }
+					| undefined
+				// OpenAPI 3.0 adds fields beside the envelope only through allOf.
+				const enveloped = [schema, ...(schema?.allOf ?? [])].some(
+					(part) => part?.$ref === API_ERROR_OPENAPI_REF,
+				)
+				if (!enveloped) {
 					failures.push(
 						`${route.method} ${route.path}: error status ${status} does not $ref ${API_ERROR_OPENAPI_REF}`,
 					)
