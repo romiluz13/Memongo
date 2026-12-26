@@ -101,7 +101,7 @@ no reader sees a difference and no field keeps a new value.
 - It runs in the background of a process that has the agent open, every
   `MEMONGO_SEARCH_INDEX_REPAIR_MS` (default 6 hours, `0` turns it off). A check
   reads all of the agent's documents, but it embeds no text and changes
-  none of them. In a local test, 12,000 messages took about half a second.
+  none of them. In a local test, 12,000 messages took about a second.
 - One run repairs at most 5,000 documents of a collection; `missing` then counts
   only those, and `reason` is `row-limit`. The next run takes the rest.
 - A run that could not finish comes again after 30 minutes, then less often. A
