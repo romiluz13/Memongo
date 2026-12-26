@@ -31,7 +31,13 @@ fi
 
 cat >>"${steps}" <<'WAIT'
 api_pid=$!
-trap 'kill -TERM -- "-${api_pid}" 2>/dev/null || true' EXIT
+# `bun run dev` starts a watcher that starts the server: stop all of them.
+stop_tree() {
+	local child
+	for child in $(pgrep -P "$1"); do stop_tree "${child}"; done
+	kill -TERM "$1" 2>/dev/null || true
+}
+trap 'stop_tree "${api_pid}"' EXIT
 deadline=$((SECONDS + ready_timeout_seconds))
 until curl --silent --fail --max-time 30 http://127.0.0.1:3847/ready; do
 	if ! kill -0 "${api_pid}" 2>/dev/null || ((SECONDS >= deadline)); then
@@ -51,7 +57,5 @@ if curl --silent --max-time 2 http://127.0.0.1:3847/health >/dev/null; then
 	exit 1
 fi
 
-# Job control gives the background API its own process group, so the trap stops
-# `bun run dev` together with the server it spawns.
 ready_timeout_seconds="${ready_timeout_seconds}" api_log="${api_log}" \
-	bash -euo pipefail -m "${steps}"
+	bash -euo pipefail "${steps}"
