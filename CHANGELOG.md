@@ -2,6 +2,28 @@
 
 All notable changes to Memongo will be documented in this file.
 
+## 4.2.0 — 2026-12-26
+
+Search by meaning is no longer crowded out by everyday words, so the context holds
+more of what a question needs. The API and stored data do not change.
+
+- Fixed, with the default `scoreFusion`: messages that share only everyday words
+  with the question ("what", "is", "my") rarely rank above messages closer to it
+  in meaning now. Names, codes and rare words still count. Scores of hits that
+  match by words are lower than before and depend on how many documents the
+  collection holds: check a `minScore` you tuned. The formula is in
+  [`BEHAVIOR-CHANGES.md`](BEHAVIOR-CHANGES.md#search-reads-four-kinds-and-orders-them-on-one-score).
+- Fixed, with either fusion method: a fact or procedure that only the word search
+  found is scored on that same scale, so it no longer outranks a conversation turn
+  with the same word match.
+- Changed: the context bundle picks from the 50 best search hits, not 20, so
+  short messages fill the token budget instead of leaving most of it unused. With
+  `rankFusion` and a budget near 1,000 tokens it can hold slightly less evidence.
+- Fixed, with the default `scoreFusion`: a conversation turn or a knowledge-base
+  chunk could score differently in a short and a long answer. With the default
+  `numCandidates` both searches now read to the same depth for up to 60 results;
+  a lower `numCandidates`, or a recipe that sets one, still reads less.
+
 ## 4.1.0 — 2026-12-25
 
 The libraries Memongo is built on are on their newest major versions. The API and

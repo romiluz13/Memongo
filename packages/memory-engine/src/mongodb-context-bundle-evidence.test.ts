@@ -196,7 +196,7 @@ describe("budget", () => {
 		expect(result.metadata.tokenBudget).toBe(450)
 	})
 
-	it("searches 20 candidates and lets the budget decide how many are shown", async () => {
+	it("searches 50 candidates and lets the budget decide how many are shown", async () => {
 		await session(
 			"s1",
 			Array.from({ length: 60 }, (_, n) => ({
@@ -209,11 +209,11 @@ describe("budget", () => {
 
 		const result = await bundle()
 
-		expect(state.asked).toEqual([20])
-		expect(evidenceItems(result)).toBe(20)
+		expect(state.asked).toEqual([50])
+		expect(evidenceItems(result)).toBe(50)
 	})
 
-	it("caps the hits shown at an explicit maxEvidenceItems, searching up to 50 for it", async () => {
+	it("caps the hits shown at an explicit maxEvidenceItems, at most 50, and searches the same 50 for any", async () => {
 		await session(
 			"s1",
 			Array.from({ length: 60 }, (_, n) => ({
@@ -226,7 +226,7 @@ describe("budget", () => {
 
 		expect(evidenceItems(await bundle({ maxEvidenceItems: 3 }))).toBe(3)
 		expect(evidenceItems(await bundle({ maxEvidenceItems: 500 }))).toBe(50)
-		expect(state.asked).toEqual([20, 50])
+		expect(state.asked).toEqual([50, 50])
 	})
 
 	it("holds the other sections to a quarter when evidence needs the room", async () => {

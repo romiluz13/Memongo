@@ -178,6 +178,7 @@ export function createKbFusionDouble(
 	const pipelines: Document[][] = []
 	const duringSearch: KbFusionDouble["duringSearch"] = {}
 	const collection = {
+		estimatedDocumentCount: async () => chunks.length,
 		aggregate: (pipeline: Document[]) => {
 			pipelines.push(pipeline)
 			return {

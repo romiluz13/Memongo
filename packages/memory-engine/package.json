@@ -1,6 +1,6 @@
 {
 	"name": "@memongo/memory-engine",
-	"version": "4.1.0",
+	"version": "4.2.0",
 	"description": "MongoDB-native memory engine: embeddings, graph, episodes, search, knowledge base, reasoning chains, novelty detection, consolidation, analytics",
 	"type": "module",
 	"engines": {
@@ -47,7 +47,7 @@
 		"prepublishOnly": "bun run build"
 	},
 	"dependencies": {
-		"@memongo/lib": "^4.1.0",
+		"@memongo/lib": "^4.2.0",
 		"chokidar": "^6.0.1",
 		"mongodb": "^8.0.0"
 	},

@@ -45,6 +45,7 @@ type Behavior = (pipeline: Document[]) => Document[] | Error
 function fixture(behavior: Behavior = () => [hit]) {
 	const pipelines: Document[][] = []
 	const collection = {
+		estimatedDocumentCount: async () => 1000,
 		aggregate: (pipeline: Document[]) => {
 			pipelines.push(pipeline)
 			return {
@@ -298,6 +299,25 @@ describe("S9-S18 mongoSearch: one native operation, no fallback after a failure"
 			expect(JSON.stringify(err)).not.toContain("secret")
 		},
 	)
+})
+
+describe("a refused document count", () => {
+	it("fails the turn lane with a typed error and runs no aggregate", async () => {
+		const { collection, pipelines } = fixture()
+		collection.estimatedDocumentCount = async () => {
+			throw serverError(13)
+		}
+		const rows: SearchTierOutcome[] = []
+		const err = await mongoSearch(collection, "garden", null, {
+			...baseOpts,
+			onTierOutcome: (row) => rows.push(row),
+		}).catch((e: unknown) => e)
+		expect(err).toBeInstanceOf(SearchLaneError)
+		expect(err).toMatchObject({ stage: "score-fusion", reason: "query-error" })
+		expect(JSON.stringify(err)).not.toContain("secret")
+		expect(pipelines).toHaveLength(0)
+		expect(rows).toEqual([])
+	})
 })
 
 describe("S19 explain capture", () => {

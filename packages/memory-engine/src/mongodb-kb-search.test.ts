@@ -16,6 +16,7 @@ import { createKbFusionDouble } from "./test-helpers/kb-fusion-double.js"
 
 function mockKBChunksCol(results: Document[] = []): Collection {
 	return {
+		estimatedDocumentCount: async () => 1000,
 		aggregate: vi.fn(() => ({
 			toArray: vi.fn(async () => results),
 		})),
@@ -138,6 +139,54 @@ describe("searchKB: one configured native fusion", () => {
 		})
 		expect(fusion.input.pipelines.vector[0].$vectorSearch).toBeDefined()
 		expect(fusion.input.pipelines.words[0].$search).toBeDefined()
+	})
+
+	const inputDepths = async (opts: {
+		maxResults: number
+		numCandidates: number
+		fusionMethod?: "rankFusion"
+	}) => {
+		const col = mockKBChunksCol([aHit])
+		await searchKB(col, "architecture", null, { ...baseOpts, ...opts })
+		const [fusion] = pipelinesOf(col)[0]
+		const { vector, words } = (fusion.$scoreFusion ?? fusion.$rankFusion).input
+			.pipelines
+		return {
+			numCandidates: vector[0].$vectorSearch.numCandidates,
+			vector: vector[0].$vectorSearch.limit,
+			words: words.at(-1).$limit,
+		}
+	}
+
+	it.each([1, 5, 100])(
+		"scoreFusion reads lists of one length when %i results are asked for",
+		async (maxResults) => {
+			expect(await inputDepths({ maxResults, numCandidates: 500 })).toEqual({
+				numCandidates: 500,
+				vector: 500,
+				words: 2000,
+			})
+		},
+	)
+
+	it("rankFusion keeps its depths", async () => {
+		const depths = await inputDepths({
+			maxResults: 5,
+			numCandidates: 500,
+			fusionMethod: "rankFusion",
+		})
+
+		expect(depths).toEqual({ numCandidates: 500, vector: 5, words: 20 })
+	})
+
+	it("scoreFusion keeps to the caller's candidates, down to four times the results", async () => {
+		expect(
+			await inputDepths({ maxResults: 5, numCandidates: 100 }),
+		).toMatchObject({ numCandidates: 100, vector: 100 })
+		// Below four times the results, four times the results still holds.
+		expect(
+			await inputDepths({ maxResults: 5, numCandidates: 10 }),
+		).toMatchObject({ numCandidates: 20, vector: 20 })
 	})
 
 	it("does not consult the deployment capabilities: it runs the fusion either way", async () => {

@@ -71,7 +71,7 @@ describe("searchKB: hybrid scoring", () => {
 			[
 				chunk("near-one.md", { vectorScore: 0.66 }),
 				chunk("near-two.md", { vectorScore: 0.64 }),
-				chunk("exact-name.md", { vectorScore: 0.61, textScore: 5 }),
+				chunk("exact-name.md", { vectorScore: 0.61, textScore: 1.5 }),
 			],
 			2,
 		)

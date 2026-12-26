@@ -26,6 +26,10 @@ import type { SearchTierOutcome } from "./search-outcomes.js"
 
 type Emitted = { collection: string; pipeline: Document[] }
 
+const DOCUMENTS = 2000
+// Three times what a word found in one of the documents earns.
+const MIDPOINT = 3 * (Math.log(1 + (DOCUMENTS - 0.5) / 1.5) / 2.2)
+
 function fakeDb(handler: (emitted: Emitted) => Document[] | Error = () => []): {
 	db: Db
 	calls: Emitted[]
@@ -34,6 +38,7 @@ function fakeDb(handler: (emitted: Emitted) => Document[] | Error = () => []): {
 	const db = {
 		collection: (collection: string) =>
 			({
+				estimatedDocumentCount: async () => DOCUMENTS,
 				aggregate: vi.fn((pipeline: Document[]) => {
 					const emitted = { collection, pipeline }
 					calls.push(emitted)
@@ -122,12 +127,42 @@ describe("chunk search runs one native operation (#112)", () => {
 		expect(fusion.input.normalization).toBe("none")
 		expect(fusion.combination).toEqual({
 			method: "expression",
-			expression: similarityWithTextBonusExpression("vector", "text"),
+			expression: similarityWithTextBonusExpression("vector", "text", MIDPOINT),
 		})
 		expect(fusion.input.pipelines.vector[0].$vectorSearch.query).toEqual({
 			text: "payment service",
 		})
 		expect(fusion.input.pipelines.text[0].$search.index).toBe("t_chunks_text")
+	})
+
+	it("scoreFusion reads lists of one length however many results are asked for", async () => {
+		const inputs = []
+		for (const maxResults of [1, 20, 100]) {
+			const { collection, pipelines } = fakeCollection(() => [HIT])
+			await mongoSearch(collection, "deploy", null, {
+				...baseOpts,
+				maxResults,
+				fusionMethod: "scoreFusion",
+				numCandidates: 500,
+			})
+			inputs.push(pipelines()[0]?.[0]?.$scoreFusion.input.pipelines)
+		}
+		expect(inputs[1]).toEqual(inputs[0])
+		expect(inputs[2]).toEqual(inputs[0])
+	})
+
+	it("scoreFusion examines no more candidates than the caller allows", async () => {
+		const { collection, pipelines } = fakeCollection(() => [HIT])
+		await mongoSearch(collection, "deploy", null, {
+			...baseOpts,
+			fusionMethod: "scoreFusion",
+			numCandidates: 100,
+		})
+		const inputs = pipelines()[0]?.[0]?.$scoreFusion.input.pipelines
+		expect(inputs.vector[0].$vectorSearch).toMatchObject({
+			numCandidates: 100,
+			limit: 100,
+		})
 	})
 
 	it("rankFusion emits one $rankFusion aggregate with the unchanged weights", async () => {
@@ -378,8 +413,12 @@ describe("planner chunk sub-lanes fuse natively (#112)", () => {
 					method: "expression",
 					expression: {
 						$max: [
-							similarityWithTextBonusExpression("vector", "text"),
-							similarityWithTextBonusExpression("bridgeVector", "bridgeText"),
+							similarityWithTextBonusExpression("vector", "text", MIDPOINT),
+							similarityWithTextBonusExpression(
+								"bridgeVector",
+								"bridgeText",
+								MIDPOINT,
+							),
 						],
 					},
 				})
@@ -399,9 +438,14 @@ describe("planner chunk sub-lanes fuse natively (#112)", () => {
 			expect(JSON.stringify(bridgeFilter)).toContain('"active"')
 			expect(JSON.stringify(bridgeFilter)).not.toContain('"$ne":"deleted"')
 			expect(JSON.stringify(inputs.bridgeText)).toContain('"active"')
-			// Input caps are the sub-lanes' own caps; the output cap is their sum.
-			expect(inputs.vector[0].$vectorSearch.limit).toBe(40)
-			expect(inputs.bridgeVector[0].$vectorSearch.limit).toBe(12)
+			const depth =
+				fusionMethod === "scoreFusion" ? [500, 500, 2000] : [40, 12, 40]
+			expect([
+				inputs.vector[0].$vectorSearch.limit,
+				inputs.bridgeVector[0].$vectorSearch.limit,
+				inputs.text.at(-1).$limit,
+			]).toEqual(depth)
+			// The output cap is the sum of the sub-lanes' own caps.
 			expect(chunks[0]?.find((stage) => stage.$limit != null)?.$limit).toBe(13)
 			expect(result.metadata.outcomeStatus).toBe("complete")
 			expect(

@@ -8,7 +8,10 @@ import {
 } from "@memongo/lib"
 import {
 	rrfScore,
+	SCORED_BY_MEANING,
+	SCORED_BY_WORDS,
 	similarityWithTextBonusExpression,
+	textBonusMidpoint,
 } from "./mongodb-hybrid.js"
 import { resolveChunkProvenance } from "./memory-derivation.js"
 import {
@@ -881,9 +884,14 @@ const FUSION_STAGE = {
 // that found it.
 function turnScoreExpression(
 	subLanes: Array<{ vectorName: string; textName: string }>,
+	midpoint: number,
 ): Document {
 	const [first, ...rest] = subLanes.map((subLane) =>
-		similarityWithTextBonusExpression(subLane.vectorName, subLane.textName),
+		similarityWithTextBonusExpression(
+			subLane.vectorName,
+			subLane.textName,
+			midpoint,
+		),
 	)
 	return rest.length > 0 ? { $max: [first, ...rest] } : (first as Document)
 }
@@ -928,15 +936,20 @@ async function chunkFusionSearch(
 
 	const vectorStages: Document[] = []
 	for (const subLane of subLanes) {
+		const numCandidates =
+			opts.numCandidates ?? Math.max(subLane.maxResults * 20, 100)
 		const vsStage = buildVectorSearchStage({
 			queryVector,
 			queryText: query,
 			embeddingMode: opts.embeddingMode ?? "automated",
 			model: opts.queryEmbeddingModel,
 			indexName: opts.vectorIndexName,
-			numCandidates:
-				opts.numCandidates ?? Math.max(subLane.maxResults * 20, 100),
-			limit: subLane.maxResults * 4,
+			numCandidates,
+			// A caller's lower numCandidates holds, down to four times the results.
+			limit: Math.max(
+				subLane.maxResults * 4,
+				kind === "scoreFusion" ? Math.min(SCORED_BY_MEANING, numCandidates) : 0,
+			),
 			filter: subLane.filter,
 			// Authoritative results always hydrate the full current document from
 			// mongod (the documented default lookup); storedSource reads the
@@ -982,7 +995,10 @@ async function chunkFusionSearch(
 				},
 			},
 			...freshnessRevalidationStages(subLane.filter),
-			{ $limit: subLane.maxResults * 4 },
+			{
+				$limit:
+					kind === "scoreFusion" ? SCORED_BY_WORDS : subLane.maxResults * 4,
+			},
 		]
 		weights[subLane.vectorName] = opts.vectorWeight
 		weights[subLane.textName] = opts.textWeight
@@ -1002,7 +1018,10 @@ async function chunkFusionSearch(
 						input: { pipelines, normalization: "none" },
 						combination: {
 							method: "expression",
-							expression: turnScoreExpression(subLanes),
+							expression: turnScoreExpression(
+								subLanes,
+								await textBonusMidpoint(collection),
+							),
 						},
 						...scoreDetails,
 					},

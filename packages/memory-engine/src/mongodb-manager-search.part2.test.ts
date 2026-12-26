@@ -249,6 +249,7 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 			toArray: vi.fn().mockResolvedValue([]),
 		})
 		mocked(chunksCollection).mockReturnValue({
+			estimatedDocumentCount: async () => 1000,
 			aggregate: chunkAggregate,
 		} as never)
 		mocked(eventsCollection).mockReturnValue({
@@ -391,7 +392,10 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 		const aggregate = vi.fn().mockReturnValue({
 			toArray: vi.fn().mockResolvedValue([]),
 		})
-		mocked(chunksCollection).mockReturnValue({ aggregate } as never)
+		mocked(chunksCollection).mockReturnValue({
+			estimatedDocumentCount: async () => 1000,
+			aggregate,
+		} as never)
 
 		const result = await searchV2(
 			fakeDb,
@@ -455,7 +459,10 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 			const aggregate = vi.fn().mockReturnValue({
 				toArray: vi.fn().mockResolvedValue([]),
 			})
-			mocked(chunksCollection).mockReturnValue({ aggregate } as never)
+			mocked(chunksCollection).mockReturnValue({
+				estimatedDocumentCount: async () => 1000,
+				aggregate,
+			} as never)
 
 			const result = await searchV2(
 				fakeDb,
@@ -491,6 +498,7 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 			toArray: vi.fn().mockResolvedValue([]),
 		})
 		mocked(chunksCollection).mockReturnValue({
+			estimatedDocumentCount: async () => 1000,
 			aggregate: chunksAggregate,
 		} as never)
 		mocked(structuredMemCollection).mockReturnValue({
@@ -1902,6 +1910,7 @@ describe("searchV2 resolved time range and chunk identity guards (RET-02/RET-06)
 			reasoning: "evidence probe",
 		})
 		mocked(chunksCollection).mockReturnValue({
+			estimatedDocumentCount: async () => 1000,
 			aggregate: vi.fn().mockReturnValue({
 				toArray: vi.fn().mockResolvedValue([]),
 			}),
@@ -1996,6 +2005,7 @@ describe("searchDetailed reads episodes only for a caller that asks", () => {
 		})
 		mocked(searchEpisodes).mockResolvedValue([])
 		mocked(chunksCollection).mockReturnValue({
+			estimatedDocumentCount: async () => 1000,
 			aggregate: vi.fn().mockReturnValue({
 				toArray: vi.fn().mockResolvedValue([]),
 			}),

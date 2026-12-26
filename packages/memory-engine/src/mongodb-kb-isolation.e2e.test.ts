@@ -159,6 +159,7 @@ describe("KB tenant isolation (shared collection)", () => {
 	it("scopes searchKB to the calling tenant: the predicate it hands to Search isolates the stored chunks", async () => {
 		const emitted: Document[][] = []
 		const recorder = {
+			estimatedDocumentCount: async () => 2,
 			aggregate: (pipeline: Document[]) => {
 				emitted.push(pipeline)
 				return { toArray: async () => [] }

@@ -5,12 +5,21 @@
  * `$scoreFusion` with minMaxScaler scored the lowest chunk of each input 0, so
  * a tenant's only matching chunk was dropped by minScore.
  *
+ * Nor on how many results are asked for: the word match was read from a list
+ * four times that number, so a chunk far down it lost the match in a short
+ * answer and kept it in a long one.
+ *
  * Each case is its own tenant in one collection, so one index build serves all.
  * Needs an embedding key; every query and chunk is a paid embedding.
  */
 import { randomUUID } from "node:crypto"
 import { type Db, MongoClient } from "mongodb"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import {
+	DEPTH_ANSWER,
+	DEPTH_QUERY,
+	DEPTH_TEXTS,
+} from "./test-helpers/search-depth-corpus.js"
 import { hashText } from "./internal.js"
 import { reconcileRequiredIndex } from "./mongodb-boot-contract.js"
 import { ingestToKB } from "./mongodb-kb.js"
@@ -57,14 +66,20 @@ const TENANTS = {
 	three: [ROTATE, LEAK, EXPIRY],
 	order: [RESTORE, LEAK],
 	exact: [ROTATE, LEAK, EXPIRY, RESTORE, FAILOVER, CARD_READER],
+	depth: DEPTH_TEXTS,
 }
 
 let client: MongoClient
 let db: Db
 
-async function search(tenant: keyof typeof TENANTS, query: string) {
+async function search(
+	tenant: keyof typeof TENANTS,
+	query: string,
+	depth: { maxResults?: number; numCandidates?: number } = {},
+) {
 	const results = await searchKB(kbChunksCollection(db, PREFIX), query, null, {
 		maxResults: 5,
+		...depth,
 		minScore: 0.1,
 		scopeRef: `agent:${tenant}`,
 		vectorIndexName: VECTOR_INDEX,
@@ -75,7 +90,7 @@ async function search(tenant: keyof typeof TENANTS, query: string) {
 		text: snippet,
 		score,
 	}))
-	console.log(JSON.stringify({ tenant, query, scored }))
+	console.log(JSON.stringify({ tenant, query, ...depth, scored }))
 	return scored
 }
 
@@ -200,6 +215,25 @@ describe.skipIf(!resolvePreviewVoyageApiKey())(
 			const results = await search("exact", query)
 
 			expect(results.map((result) => result.text)).toContain(CARD_READER)
+		})
+
+		it("scores a chunk the same when five results are asked for as when fifty are", async () => {
+			const tank = async (maxResults: number) =>
+				(
+					await search("depth", DEPTH_QUERY, {
+						maxResults,
+						// What the manager passes by default.
+						numCandidates: 500,
+					})
+				).find((result) => result.text === DEPTH_ANSWER)?.score
+
+			const fifty = await tank(50)
+			const five = await tank(5)
+
+			console.log(JSON.stringify({ tankScore: { five, fifty } }))
+			expect(five).toBeDefined()
+			// One query embedded twice moves a score by about 0.001.
+			expect(Math.abs((fifty ?? 0) - (five ?? 0))).toBeLessThan(0.003)
 		})
 
 		it("does not give the only chunk of an irrelevant query a high score", async () => {

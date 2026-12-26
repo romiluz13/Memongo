@@ -19,6 +19,7 @@ const opts = {
 function fixture(failFusion = false, emptyFusion = false) {
 	const pipelines: Document[][] = []
 	const collection = {
+		estimatedDocumentCount: async () => 1000,
 		aggregate: (pipeline: Document[]) => {
 			pipelines.push(pipeline)
 			return {

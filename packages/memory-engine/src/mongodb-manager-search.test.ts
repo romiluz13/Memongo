@@ -608,6 +608,7 @@ describe("searchV2", () => {
 			reasoning: "reference + episodic",
 		})
 		mocked(kbChunksCollection).mockReturnValue({
+			estimatedDocumentCount: async () => 1000,
 			aggregate: vi.fn(() => ({
 				toArray: vi.fn(async () => {
 					throw new Error("kb lane broke")
@@ -673,6 +674,7 @@ describe("searchV2", () => {
 				reasoning: "reference + episodic",
 			})
 			mocked(kbChunksCollection).mockReturnValue({
+				estimatedDocumentCount: async () => 1000,
 				aggregate: vi.fn(() => ({
 					toArray: vi.fn(async () => {
 						throw new Error("kb lane broke")

@@ -1137,6 +1137,11 @@ class FakeCollection {
 		return this.matchingDocs(filter).length
 	}
 
+	async estimatedDocumentCount(): Promise<number> {
+		this.gate("estimatedDocumentCount")
+		return this.docs.length
+	}
+
 	async createIndex(
 		keys: Document,
 		options?: {

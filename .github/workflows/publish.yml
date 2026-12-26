@@ -165,15 +165,15 @@ jobs:
           PACKAGES="$(pin packages/lib) $(pin packages/memory-engine) $(pin packages/memory-bridge) $(pin packages/memongo-memory) $(pin packages/client) $(pin packages/tools) $(pin packages/pi-extension) $(pin apps/mcp)"
           echo "Smoke installing: $PACKAGES"
 
-          # The registry can take a minute to serve a freshly published
+          # The registry can take several minutes to serve a freshly published
           # version; retry the install instead of failing the release on
           # propagation lag.
-          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+          for attempt in $(seq 1 30); do
             if npm install --cache "$SMOKE_DIR/.npm-cache" --prefer-online --no-audit --no-fund $PACKAGES; then
               break
             fi
-            if [ "$attempt" -eq 10 ]; then
-              echo "::error::npm install of freshly published packages did not succeed after 10 attempts"
+            if [ "$attempt" -eq 30 ]; then
+              echo "::error::npm install of freshly published packages did not succeed after 30 attempts"
               exit 1
             fi
             echo "attempt $attempt failed (registry propagation?); retrying in 30s..."

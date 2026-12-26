@@ -13,7 +13,7 @@
     },
     "apps/api": {
       "name": "@memongo/api",
-      "version": "4.1.0",
+      "version": "4.2.0",
       "dependencies": {
         "@hono/node-server": "^2.2.0",
         "@memongo/lib": "workspace:*",
@@ -36,13 +36,13 @@
     },
     "apps/mcp": {
       "name": "@memongo/mcp",
-      "version": "4.1.0",
+      "version": "4.2.0",
       "bin": {
         "memongo-mcp": "./dist/server.js",
       },
       "dependencies": {
-        "@memongo/client": "^4.1.0",
-        "@memongo/lib": "^4.1.0",
+        "@memongo/client": "^4.2.0",
+        "@memongo/lib": "^4.2.0",
         "@modelcontextprotocol/sdk": "^1.32.3",
       },
       "devDependencies": {
@@ -70,9 +70,9 @@
     },
     "packages/client": {
       "name": "@memongo/client",
-      "version": "4.1.0",
+      "version": "4.2.0",
       "dependencies": {
-        "@memongo/lib": "^4.1.0",
+        "@memongo/lib": "^4.2.0",
       },
       "devDependencies": {
         "@typescript/typescript6": "^6.0.2",
@@ -81,7 +81,7 @@
     },
     "packages/lib": {
       "name": "@memongo/lib",
-      "version": "4.1.0",
+      "version": "4.2.0",
       "devDependencies": {
         "@typescript/typescript6": "^6.0.2",
         "typescript": "^7.1.2",
@@ -90,10 +90,10 @@
     },
     "packages/memongo-memory": {
       "name": "@memongo/memory",
-      "version": "4.1.0",
+      "version": "4.2.0",
       "dependencies": {
-        "@memongo/memory-bridge": "^4.1.0",
-        "@memongo/memory-engine": "^4.1.0",
+        "@memongo/memory-bridge": "^4.2.0",
+        "@memongo/memory-engine": "^4.2.0",
       },
       "devDependencies": {
         "typescript": "^7.1.2",
@@ -101,10 +101,10 @@
     },
     "packages/memory-bridge": {
       "name": "@memongo/memory-bridge",
-      "version": "4.1.0",
+      "version": "4.2.0",
       "dependencies": {
-        "@memongo/lib": "^4.1.0",
-        "@memongo/memory-engine": "^4.1.0",
+        "@memongo/lib": "^4.2.0",
+        "@memongo/memory-engine": "^4.2.0",
       },
       "devDependencies": {
         "@memongo/tools": "workspace:*",
@@ -114,9 +114,9 @@
     },
     "packages/memory-engine": {
       "name": "@memongo/memory-engine",
-      "version": "4.1.0",
+      "version": "4.2.0",
       "dependencies": {
-        "@memongo/lib": "^4.1.0",
+        "@memongo/lib": "^4.2.0",
         "chokidar": "^6.0.1",
         "mongodb": "^8.0.0",
       },
@@ -129,10 +129,10 @@
     },
     "packages/pi-extension": {
       "name": "@memongo/pi-extension",
-      "version": "4.1.0",
+      "version": "4.2.0",
       "dependencies": {
-        "@memongo/client": "^4.1.0",
-        "@memongo/tools": "^4.1.0",
+        "@memongo/client": "^4.2.0",
+        "@memongo/tools": "^4.2.0",
       },
       "devDependencies": {
         "@earendil-works/pi-ai": "1.11.0",
@@ -148,10 +148,10 @@
     },
     "packages/tools": {
       "name": "@memongo/tools",
-      "version": "4.1.0",
+      "version": "4.2.0",
       "dependencies": {
-        "@memongo/client": "^4.1.0",
-        "@memongo/lib": "^4.1.0",
+        "@memongo/client": "^4.2.0",
+        "@memongo/lib": "^4.2.0",
         "zod": "^4.6.7",
       },
       "devDependencies": {

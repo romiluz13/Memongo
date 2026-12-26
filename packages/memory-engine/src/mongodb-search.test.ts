@@ -24,6 +24,7 @@ import { createKbFusionDouble } from "./test-helpers/kb-fusion-double.js"
 
 function mockCollectionWithResults(results: Document[]): Collection {
 	return {
+		estimatedDocumentCount: async () => 1000,
 		aggregate: vi.fn(() => ({
 			toArray: vi.fn(async () => results),
 		})),
@@ -39,6 +40,7 @@ function mockCollectionWithResults(results: Document[]): Collection {
 
 function mockCollectionThatFails(error: string): Collection {
 	return {
+		estimatedDocumentCount: async () => 1000,
 		aggregate: vi.fn(() => ({
 			toArray: vi.fn(async () => {
 				throw new Error(error)
@@ -63,6 +65,7 @@ function mockCollectionWithWarmupSequence(
 ): Collection {
 	let attempts = 0
 	return {
+		estimatedDocumentCount: async () => 1000,
 		aggregate: vi.fn(() => ({
 			toArray: vi.fn(async () => {
 				attempts++
@@ -775,6 +778,7 @@ describe("mongoSearch dispatcher", () => {
 	it("#101: a $scoreFusion error stops the lane; $rankFusion never runs", async () => {
 		let callCount = 0
 		const col = {
+			estimatedDocumentCount: async () => 1000,
 			aggregate: vi.fn(() => ({
 				toArray: vi.fn(async () => {
 					callCount++
@@ -810,6 +814,7 @@ describe("mongoSearch dispatcher", () => {
 		// under the filter — an empty fusion proves no retrievable documents,
 		// so re-running the same query through more stages is pure cost.
 		const col = {
+			estimatedDocumentCount: async () => 1000,
 			aggregate: vi.fn(() => ({
 				toArray: vi.fn(async () => []),
 			})),
@@ -875,6 +880,7 @@ describe("mongoSearch dispatcher", () => {
 
 	it("enforces the per-search aggregation budget when stages keep failing", async () => {
 		const col = {
+			estimatedDocumentCount: async () => 1000,
 			aggregate: vi.fn(() => ({
 				toArray: vi.fn(async () => {
 					throw new Error("stage unsupported")
@@ -1357,8 +1363,16 @@ describe("mongoSearch: turns are scored on the similarity scale", () => {
 		source: "conversation",
 		...raw,
 	})
-	const search = (chunks: Document[], minScore = 0.1) =>
-		mongoSearch(createKbFusionDouble(chunks).collection, "rotation", null, {
+	const DOCUMENTS = 2000
+	// Three times what a word found in one of the turns earns.
+	const MIDPOINT = 3 * (Math.log(1 + (DOCUMENTS - 0.5) / 1.5) / 2.2)
+	const search = (chunks: Document[], minScore = 0.1) => {
+		// Turns neither input finds: they only make the collection this large.
+		const others = Array.from({ length: DOCUMENTS - chunks.length }, (_, i) =>
+			chunk(`other-${i}`, {}),
+		)
+		const { collection } = createKbFusionDouble([...chunks, ...others])
+		return mongoSearch(collection, "rotation", null, {
 			maxResults: 10,
 			minScore,
 			filter: { agentId: "agent-1" },
@@ -1369,17 +1383,46 @@ describe("mongoSearch: turns are scored on the similarity scale", () => {
 			embeddingMode: "automated",
 			fusionMethod: "scoreFusion",
 		})
+	}
 
-	// v + 0.25 * (1 - v) * t / (t + 2), where v is the raw vector similarity
-	// (0.5 when only the text input found the turn) and t the text score.
+	// v + 0.25 * (1 - v) * t / (t + m), where v is the raw vector similarity
+	// (0.5 when only the text input found the turn), t the text score and m the
+	// midpoint of a collection this size.
 	it.each([
 		["vector only", { vectorScore: 0.7 }, 0.7],
-		["vector and text", { vectorScore: 0.84, textScore: 2 }, 0.86],
-		["text only", { textScore: 2 }, 0.5625],
+		["vector and text", { vectorScore: 0.84, textScore: MIDPOINT }, 0.86],
+		["text only", { textScore: MIDPOINT }, 0.5625],
 	])("scores a %s turn", async (_name, raw, expected) => {
 		const [result] = await search([chunk("turn", raw)])
 
 		expect(result?.score).toBeCloseTo(expected, 6)
+	})
+
+	// Vector scores as MongoDB returned them for "What breed is my dog?": most
+	// turns share "what", "is" or "my" (word score 3), few share a word that
+	// names the subject (12).
+	it("ranks a turn nearer in meaning above one that shares only common words", async () => {
+		const results = await search([
+			chunk("common words", { vectorScore: 0.662, textScore: 3 }),
+			chunk("nearer", { vectorScore: 0.684 }),
+		])
+
+		expect(results.map((result) => result.path)).toEqual([
+			"nearer",
+			"common words",
+		])
+	})
+
+	it("ranks a turn that shares the rare words above one slightly nearer in meaning", async () => {
+		const results = await search([
+			chunk("nearer", { vectorScore: 0.69 }),
+			chunk("rare words", { vectorScore: 0.66, textScore: 12 }),
+		])
+
+		expect(results.map((result) => result.path)).toEqual([
+			"rare words",
+			"nearer",
+		])
 	})
 
 	it("applies minScore to that scale", async () => {
