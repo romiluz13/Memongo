@@ -554,6 +554,16 @@ export type MemongoSearchDetailedResult = {
 	timestamp?: string
 	scope?: string
 	scopeRef?: string
+	/** Authoring role of the source turn (conversation and raw-window lanes). */
+	role?: "user" | "assistant" | "system" | "tool"
+	/** Who authored the underlying span, independent of the score. */
+	derivation?:
+		| "user"
+		| "user-extracted"
+		| "agent"
+		| "derived"
+		| "inferred"
+		| "reference"
 	state?: string
 	provenance?: Record<string, unknown>
 	sourceEventIds?: string[]
