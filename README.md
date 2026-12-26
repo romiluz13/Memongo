@@ -80,7 +80,7 @@ VOYAGE_API_KEY=al-your-key docker compose -f quickstart.yml up -d --wait
 npm install @memongo/client
 ```
 
-MongoDB and the Memongo API now run on `127.0.0.1:3847`, and the snippet above works as it stands. MongoDB embeds and indexes a new memory in the background, so give it a few seconds before you search for it (we saw 7 to 13 seconds on a busy laptop).
+`--wait` returns once the API's `/ready` answers 200, and fails if it never does; `docker compose -f quickstart.yml logs api` shows why. MongoDB and the Memongo API now run on `127.0.0.1:3847`, and the snippet above works as it stands. MongoDB embeds and indexes a new memory in the background, so give it a few seconds before you search for it (we saw 7 to 13 seconds on a busy laptop).
 
 **Pass a `userId` to remember across conversations.** It makes one memory per user, over all of their sessions. A `sessionId` without a `userId` or `scope` keeps the memory inside that one session, so the next conversation does not find it.
 
