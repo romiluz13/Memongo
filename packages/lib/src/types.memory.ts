@@ -133,7 +133,9 @@ export type MemoryMongoDBConfig = {
 		maxGraphDepth?: number
 		entityExtraction?: {
 			method?: "regex" | "llm"
+			/** @deprecated Does nothing; will be refused in the next major version. */
 			model?: string
+			/** @deprecated Does nothing; will be refused in the next major version. */
 			timeoutMs?: number
 		}
 	}

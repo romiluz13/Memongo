@@ -320,8 +320,14 @@ describe("custom-v2 dated answer context", () => {
 		)
 		expect(v1.envelope.judgeVersion).toBe("v1")
 		expect(v2.envelope.judgeVersion).toBe("v2")
+		// Both latencies are wall-clock time and differ between runs.
 		const outcomes = (envelope: typeof v1.envelope) =>
-			envelope.caseResults.map(({ latencyMs: _latency, ...rest }) => rest)
+			envelope.caseResults.map(
+				({ latencyMs: _latency, answerAttempt, ...rest }) => ({
+					...rest,
+					answerAttempt: answerAttempt && { ...answerAttempt, latencyMs: 0 },
+				}),
+			)
 		expect(outcomes(v2.envelope)).toEqual(outcomes(v1.envelope))
 		expect(v2.envelope.caseResults[0]?.answerAttempt).toBeDefined()
 	})

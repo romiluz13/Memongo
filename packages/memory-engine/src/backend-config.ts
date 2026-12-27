@@ -8,6 +8,7 @@ import {
 	type MemoryMongoDBRecallProfile,
 	type MemoryScope,
 	applyMongoDbForceUriOverride,
+	createSubsystemLogger,
 	resolveUserPath,
 } from "@memongo/lib"
 import { resolveSearchBudgetLimits } from "./mongodb-search-budget.js"
@@ -245,6 +246,7 @@ export function resolveMemoryBackendConfig(params: {
 		rejectRemovedEnvSettings()
 		rejectRerankSettings(mongoCfg?.reranking)
 		rejectRemovedMongoKeys(mongoCfg)
+		warnIgnoredSettings(mongoCfg)
 		// P2.6: one URI precedence rule, shared with the bridge via
 		// applyMongoDbForceUriOverride (@memongo/lib): MEMONGO_FORCE_MONGODB_URI
 		// wins over every other URI source, in every layer. Among the
@@ -974,6 +976,29 @@ function rejectRemovedMongoKeys(raw: unknown): void {
 			"config-removed",
 		)
 	}
+}
+
+const log = createSubsystemLogger("memory:mongodb:config")
+
+// The API reads the config again on every request.
+let warnedIgnoredSettings = false
+
+/**
+ * Settings that are accepted and have no effect. They must not fail boot before
+ * the next major version, so a config that worked keeps working.
+ */
+function warnIgnoredSettings(
+	mongo: NonNullable<MemongoConfig["memory"]>["mongodb"],
+): void {
+	const ignored = (["model", "timeoutMs"] as const)
+		.filter((key) => mongo?.graph?.entityExtraction?.[key] !== undefined)
+		.map((key) => `memory.mongodb.graph.entityExtraction.${key}`)
+	if (ignored.length === 0 || warnedIgnoredSettings) return
+	warnedIgnoredSettings = true
+	const one = ignored.length === 1
+	log.warn(
+		`${ignored.join(" and ")} ${one ? "does" : "do"} nothing: entity extraction uses fixed patterns and calls no model. Remove ${one ? "it" : "them"}; ${one ? "it" : "they"} will be refused in the next major version.`,
+	)
 }
 
 function resolveQueryEmbeddingModel(

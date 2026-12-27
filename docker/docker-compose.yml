@@ -4,8 +4,10 @@
 # the startup contract requires MongoDB 8.3+; update the pin deliberately.
 #
 # Usage:
-#   docker compose -f docker/docker-compose.yml up -d
-#   VOYAGE_API_KEY=al-your-atlas-model-api-key docker compose -f docker/docker-compose.yml up -d
+#   VOYAGE_API_KEY=al-your-atlas-model-api-key docker compose -f docker/docker-compose.yml up -d --wait
+#
+# The database starts without a key, but the Memongo API refuses to start
+# against it (autoembed-unavailable).
 #
 # IMPORTANT: VOYAGE_API_KEY must be an Atlas Model API Key (al-... prefix).
 # Create one at: cloud.mongodb.com → AI Models → Create model API key

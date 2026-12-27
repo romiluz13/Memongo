@@ -1,6 +1,6 @@
 {
 	"name": "@memongo/memory-engine",
-	"version": "4.3.0",
+	"version": "4.4.0",
 	"description": "MongoDB-native memory engine: embeddings, graph, episodes, search, knowledge base, reasoning chains, novelty detection, consolidation, analytics",
 	"type": "module",
 	"engines": {
@@ -43,11 +43,11 @@
 		"check-types": "node ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.json",
 		"test": "vitest run",
 		"test:e2e": "vitest run --no-file-parallelism --config vitest.e2e.config.ts e2e.test.ts",
-		"test:e2e:tier-a": "vitest run --no-file-parallelism --config vitest.e2e.config.ts src/mongodb-kb-reingest.e2e.test.ts src/mongodb-kb-isolation.e2e.test.ts src/mongodb-vector-index-shape.e2e.test.ts src/mongodb-rankfusion-score.e2e.test.ts src/mongodb-projection-repair.e2e.test.ts src/mongodb-temporal-validity.e2e.test.ts src/mongodb-memory-jobs.e2e.test.ts src/mongodb-search-barrier.e2e.test.ts",
+		"test:e2e:tier-a": "vitest run --no-file-parallelism --config vitest.e2e.config.ts src/mongodb-kb-reingest.e2e.test.ts src/mongodb-kb-isolation.e2e.test.ts src/mongodb-vector-index-shape.e2e.test.ts src/mongodb-rankfusion-score.e2e.test.ts src/mongodb-projection-repair.e2e.test.ts src/mongodb-temporal-validity.e2e.test.ts src/mongodb-memory-jobs.e2e.test.ts src/mongodb-search-barrier.e2e.test.ts src/security-adversarial.e2e.test.ts",
 		"prepublishOnly": "bun run build"
 	},
 	"dependencies": {
-		"@memongo/lib": "^4.3.0",
+		"@memongo/lib": "^4.4.0",
 		"chokidar": "^6.0.1",
 		"mongodb": "^8.0.0"
 	},

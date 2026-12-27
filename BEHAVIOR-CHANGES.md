@@ -2,8 +2,21 @@
 
 This file lists what each release removed or changed. Read the upgrade section for your version first:
 
+- From 4.3 to 4.4: [4.4 changes](#44-changes). Nothing you must do.
 - From 3.0.2 to 4.0: [Upgrading to 4.0](#upgrading-to-40). The changes themselves start at [4.0 changes](#40-changes).
 - From 2.x: [Upgrading to M2](#upgrading-to-m2), then [Upgrading to 4.0](#upgrading-to-40).
+
+## 4.4 changes
+
+- `memory.mongodb.graph.entityExtraction.model` and `.timeoutMs` do nothing, and
+  never did: entity extraction uses fixed patterns and calls no model. Memongo
+  starts with them as before and logs one warning. The next major version will
+  refuse them, so delete both.
+- `POST /v1/import/conversations` answers `422 CONVERSATION_IMPORT_REJECTED`
+  when no conversation in the dataset is valid (the message counts why) or the
+  file is blank. It answered 500.
+- `docker/quickstart.yml` reports the API healthy only when `/ready` answers 200,
+  no longer when `/health` does.
 
 ## Upgrading to 4.0
 
@@ -47,7 +60,7 @@ M2 is an intentional breaking change. There is no compatibility mode, and Memong
 - Boot requires Search index management.
   - A deployment without Search fails with `search-management-unavailable`.
   - Previously, a failed `$listSearchIndexes` probe skipped the Search bootstrap, and the server served with lanes off.
-- Boot requires Search index management privileges, read through `connectionStatus`. A user without them fails with `search-privileges-denied` before boot writes anything.
+- Boot requires Search index management privileges, read through `connectionStatus`. A user without them fails with `search-privileges-denied` before boot creates or changes a Search index. Boot creates missing collections and applies their validators before this check, so on an empty database a user that may not create them fails on `create` instead.
 - Boot builds a required-index manifest from the selected profile and the enabled surfaces. Every manifest index must meet these conditions within one total deadline (180 s by default):
   - It is READY with `queryable: true`.
   - It serves its manifest definition, including model, path, filter, token and analyzer mappings.

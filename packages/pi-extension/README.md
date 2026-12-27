@@ -19,15 +19,19 @@ Memongo durable memory for the [Pi coding agent](https://pi.dev).
 
 ```bash
 cd /path/to/memongo
+bun install && bun run build
 
-# Optional automated semantic search (Preview; Atlas Model API key):
+# Required: an Atlas Model API key. Without it the API exits at startup.
 export VOYAGE_API_KEY="al-..."
 
 # Start MongoDB (Atlas Local — includes mongod + mongot + Atlas Search + auto-embed)
-docker compose -f docker/docker-compose.yml up -d
+docker compose -f docker/docker-compose.yml up -d --wait
+export MEMONGO_MONGODB_URI="mongodb://127.0.0.1:27017/?directConnection=true"
+export MEMONGO_API_KEY="local-dev-secret"
 
 # Start the HTTP API
-cd apps/api && bun run dev
+cd apps/api
+bun run dev
 ```
 
 `VOYAGE_API_KEY` must be a MongoDB Atlas Model API key with the `al-...`

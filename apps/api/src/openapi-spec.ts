@@ -10,6 +10,7 @@
  * hand-written paths and the live router disagree.
  */
 import {
+	API_ERROR_OPENAPI_REF,
 	API_ERROR_OPENAPI_SCHEMA,
 	apiErrorOpenApiResponse,
 	BEARER_SECURITY_SCHEME,
@@ -70,6 +71,19 @@ const ERROR_STATUS_DESCRIPTIONS: Record<number, string> = {
 	500: "Internal server error",
 }
 
+// A route may add fields beside the envelope with `allOf` on the ApiError $ref;
+// that schema is kept.
+function extendsApiError(content: unknown): boolean {
+	const typed = content as
+		| Record<string, { schema?: { allOf?: { $ref?: string }[] } }>
+		| undefined
+	return (
+		typed?.["application/json"]?.schema?.allOf?.some(
+			(part) => part.$ref === API_ERROR_OPENAPI_REF,
+		) ?? false
+	)
+}
+
 function withContractConformance<T>(document: T): T {
 	type MutableRecord = Record<string, unknown>
 	const doc = document as MutableRecord
@@ -95,7 +109,12 @@ function withContractConformance<T>(document: T): T {
 					"Error",
 			)
 			responses[key] = existing
-				? { ...existing, content: fragment.content }
+				? {
+						...existing,
+						content: extendsApiError(existing.content)
+							? existing.content
+							: fragment.content,
+					}
 				: fragment
 		}
 		operation.responses = responses

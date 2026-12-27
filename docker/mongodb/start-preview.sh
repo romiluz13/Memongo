@@ -3,8 +3,7 @@
 # One command to start the canonical Memongo MongoDB stack
 #
 # Usage:
-#   ./docker/mongodb/start-preview.sh                             # Start (no auto-embed)
-#   VOYAGE_API_KEY=al-your-atlas-model-api-key ./docker/mongodb/start-preview.sh  # Start with auto-embed
+#   VOYAGE_API_KEY=al-your-atlas-model-api-key ./docker/mongodb/start-preview.sh  # Start
 #   ./docker/mongodb/start-preview.sh stop          # Stop
 #   ./docker/mongodb/start-preview.sh clean         # Stop + delete data
 
@@ -55,10 +54,14 @@ case "${1:-start}" in
           echo -e "  - ${YELLOW}VOYAGE_API_KEY is set, but auto-embeddings require an Atlas Model key with the al-... prefix${NC}"
         fi
       else
-        echo -e "  - ${YELLOW}Auto-embeddings disabled (set VOYAGE_API_KEY=al-... to enable)${NC}"
+        echo -e "  - ${YELLOW}No auto-embeddings: the Memongo API will not start (set VOYAGE_API_KEY=al-...)${NC}"
       fi
       echo ""
-      echo "Next: memongo setup"
+      echo "Next, from the repository root:"
+      echo "  bun install && bun run build"
+      echo "  export MEMONGO_MONGODB_URI=\"mongodb://127.0.0.1:${MONGODB_PORT:-27017}/?directConnection=true\""
+      echo "  export MEMONGO_API_KEY=\"local-dev-secret\""
+      echo "  cd apps/api && bun run dev"
     else
       echo -e "${RED}Container did not become healthy within ${TIMEOUT}s.${NC}"
       echo "Check: docker logs memongo-preview"

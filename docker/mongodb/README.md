@@ -11,10 +11,8 @@ The upstream deployment requirements and provider configuration apply.
 The fastest way to run Memongo's full MongoDB stack:
 
 ```bash
-# Start (bundles mongod + mongot + Atlas Search + Vector Search)
-./docker/mongodb/start-preview.sh
-
-# With auto-embeddings
+# Start (mongod + mongot + Atlas Search + Vector Search + auto-embeddings).
+# The key is required: without it the Memongo API exits at startup.
 VOYAGE_API_KEY=al-your-atlas-model-api-key ./docker/mongodb/start-preview.sh
 
 # Stop

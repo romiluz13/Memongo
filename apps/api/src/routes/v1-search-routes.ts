@@ -7,7 +7,7 @@ import {
 	memongoBridgeSearchKBWithDegradation,
 	memongoBridgeSearchWithDegradation,
 } from "@memongo/memory-bridge"
-import { internalError, jsonError } from "../lib/errors.js"
+import { apiErrorJson, internalError, jsonError } from "../lib/errors.js"
 import {
 	boundSearchOutcomeRows,
 	boundSearchOutcomes,
@@ -275,6 +275,32 @@ export function registerSearchRoutes(v1: Hono<V1RouterEnv>): void {
 			const message = err instanceof Error ? err.message : String(err)
 			if (isDatasetPathValidationError(err)) {
 				return jsonError(c, 400, "VALIDATION_ERROR", message)
+			}
+			if (
+				err instanceof Error &&
+				err.name === "ConversationImportRejectedError"
+			) {
+				// The engine's diagnostics hold positions and reason codes only.
+				// MCP passes on the message, not these fields.
+				const {
+					failedLines,
+					rejectedTurns,
+					rejectedConversations,
+					rejections,
+				} = err as Error & Record<string, unknown>
+				return c.json(
+					{
+						...apiErrorJson(
+							"CONVERSATION_IMPORT_REJECTED",
+							`${err.message}; nothing was imported`,
+						),
+						failedLines,
+						rejectedTurns,
+						rejectedConversations,
+						rejections,
+					},
+					422,
+				)
 			}
 			return internalError(c, err, "CONVERSATION_IMPORT_FAILED")
 		}

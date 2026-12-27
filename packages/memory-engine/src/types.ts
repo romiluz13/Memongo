@@ -1287,7 +1287,7 @@ export type MemoryBenchmarkEvaluatorIdentity = {
 	evaluatorBlob: string
 	aggregationEntrypoint: "src/retrieval/run_retrieval.py"
 	cutoffs: readonly number[]
-	eligibilityPolicy: "exclude-abstention-and-no-user-answer-target"
+	eligibilityPolicy: "exclude-abstention-no-evidence-and-no-user-answer-target"
 	candidateProjection:
 		| "one-session-document-one-label"
 		| "native-source-attribution-flattened"

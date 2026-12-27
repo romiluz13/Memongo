@@ -36,6 +36,22 @@ services:
       - MEMONGO_API_HOST=0.0.0.0
       - MEMONGO_API_KEY=${MEMONGO_API_KEY:-local-dev-secret}
       - VOYAGE_API_KEY=${VOYAGE_API_KEY}
+    # /ready checks MongoDB and the search indexes; the image's own check only
+    # calls /health. The API waits up to 180 s for its indexes before it opens
+    # the port, so the start period is longer than that. /ready does not test
+    # the model key.
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3847/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 200s
 
 volumes:
   memongo_quickstart_data:

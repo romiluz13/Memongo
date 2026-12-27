@@ -397,6 +397,21 @@ describe("B01 review corrections", () => {
 		])
 	})
 
+	it.each([
+		["bad.jsonl", ""],
+		["bad.json", " \n\n"],
+	])(
+		"rejects a blank %s the same way, not as a failure",
+		async (name, text) => {
+			const file = await datasetFile(name, text)
+			await expect(loadConversationDataset(file)).rejects.toMatchObject({
+				name: "ConversationImportRejectedError",
+				failedLines: 0,
+				rejections: [],
+			})
+		},
+	)
+
 	it("says why when every record is rejected, without values", async () => {
 		const file = await datasetFile(
 			"bad.jsonl",
@@ -425,6 +440,8 @@ describe("B01 all-invalid imports fail closed with per-record diagnostics", () =
 		expect(sink.written).toEqual([])
 		expect(error).toBeInstanceOf(ConversationImportRejectedError)
 		const rejected = error as ConversationImportRejectedError
+		// #99: the API maps the rejection to 422 by this name.
+		expect(rejected.name).toBe("ConversationImportRejectedError")
 		expect(rejected.message).toContain(
 			"conversation dataset contains no valid conversations",
 		)

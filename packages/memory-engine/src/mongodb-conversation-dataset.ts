@@ -252,7 +252,7 @@ export async function loadConversationDataset(
 		allowedRoots: options?.allowedRoots,
 	})
 	const raw = await readFile(resolvedPath, "utf-8")
-	if (!raw.trim()) throw new Error("conversation dataset is empty")
+	if (!raw.trim()) throw new ConversationImportRejectedError([])
 	try {
 		const rejections: ConversationImportRejection[] = []
 		// A document on one physical line has a knowable line for every record.

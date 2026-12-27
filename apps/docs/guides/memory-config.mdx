@@ -31,6 +31,13 @@ Memongo reads configuration from environment variables and an optional JSON conf
 Without an extraction model, Memongo stores a fact from a message only for a
 "remember" instruction.
 
+## Deprecated settings
+
+`memory.mongodb.graph.entityExtraction.model` and `.timeoutMs` do nothing:
+entity extraction uses fixed patterns and calls no model. Memongo starts with
+them and logs one warning. The next major version will refuse them, so delete
+both.
+
 ## Settings and modes removed in 4.0
 
 `memory.mongodb.queryRewriting.enabled: true` now fails the boot with
