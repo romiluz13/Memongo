@@ -25,6 +25,8 @@ M2 is an intentional breaking change. Memongo serves retrieval only from a deplo
 
 Boot creates or updates Search indexes and waits for them. It never drops a Search index. When a requirement is unmet, the process exits with a typed `MemongoBootError`; `apps/api` does not bind. No URI, host, database name or secret appears in the diagnostics.
 
+The database roles that give these privileges are in [database-roles.md](database-roles.md).
+
 The capability table, with the index each retrieval lane needs and what it does when that index is unhealthy, is in [capability-matrix.md](capability-matrix.md#retrieval-capabilities).
 
 ### Preflight
@@ -37,7 +39,7 @@ bun run --filter @memongo/api preflight
 
 The report is JSON on stdout. The exit code is 0 when boot would pass as is and 1 otherwise, with one entry per unmet requirement (one per failed collection for index listings). Run it with the same environment as the service.
 
-`GET /ready` is the readiness probe. On each call it checks MongoDB, the vector index, the embedding provider and the same manifest, and it answers 503 with a `lanes` object that names each unmet manifest index. `GET /health` is liveness only.
+`GET /ready` is the readiness probe. On each call it pings MongoDB and reads the live status of the Search indexes: the chunks vector index and the same manifest. It never calls the embedding service, so it does not test the model key: the first search does. A 503 carries a `lanes` object; `lanes.manifest.message` lists the unmet indexes, cut at 300 characters. `GET /health` is liveness only.
 
 ### Upgrading from 3.0.2 to 4.0
 

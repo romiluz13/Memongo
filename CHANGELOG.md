@@ -2,6 +2,31 @@
 
 All notable changes to Memongo will be documented in this file.
 
+## 4.4.0 — 2026-12-27
+
+Fixes for both quickstarts, the conversation import and two SDK types. Stored
+data does not change.
+
+- Fixed: the Docker quickstart reported the API healthy while `/ready` answered
+  503\. `up --wait` now returns only when the API is ready. Download
+  `docker/quickstart.yml` again to get this.
+- Fixed: the quickstart from source stopped at startup when no Voyage key was set.
+  The guide now asks for your Atlas Model key before it starts the database, and CI
+  runs its steps up to `/ready` on every pull request.
+- Fixed: `POST /v1/import/conversations` answered 500, with no reasons, when no
+  conversation in the dataset was valid. It now answers `422
+  CONVERSATION_IMPORT_REJECTED` and says why.
+- Fixed: the SDK's search results have types for `role` and `derivation`.
+- Deprecated: `memory.mongodb.graph.entityExtraction.model` and `.timeoutMs` do
+  nothing, and never did. Memongo still starts with them and logs one warning that
+  they do nothing and will be refused in the next major version. Delete both.
+- Docs: the [database roles](docs/platform/database-roles.md) Memongo needs, which
+  the boot error now names. What `/ready` checks, and when the privilege check
+  runs, are described as they behave.
+- Tests: attack cases for owner separation, write quarantine and the untrusted
+  label, against a real MongoDB; and a check that `search()` and
+  `relevanceExplain()` search the same way.
+
 ## 4.3.0 — 2026-12-27
 
 Memongo now notices when MongoDB's search index has silently lost documents, and gets
