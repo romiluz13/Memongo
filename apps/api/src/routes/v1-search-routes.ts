@@ -281,7 +281,7 @@ export function registerSearchRoutes(v1: Hono<V1RouterEnv>): void {
 				err.name === "ConversationImportRejectedError"
 			) {
 				// The engine's diagnostics hold positions and reason codes only.
-				// MCP passes on the message and no other field.
+				// MCP passes on the message, not these fields.
 				const {
 					failedLines,
 					rejectedTurns,
