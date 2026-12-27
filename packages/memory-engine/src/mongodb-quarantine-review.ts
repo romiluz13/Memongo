@@ -34,6 +34,7 @@ import {
 import { memoryQuarantineCollection } from "./mongodb-schema.js"
 import { requireTenantIdentity } from "./mongodb-tenant-identity.js"
 import { DECIDED_DOCUMENT_UNSET } from "./mongodb-held-documents.js"
+import { KBForeignOwnerError } from "./mongodb-kb.js"
 import {
 	approveDocument,
 	approveProcedure,
@@ -58,7 +59,7 @@ const log = createSubsystemLogger("memory:mongodb:quarantine")
 
 export class QuarantineReviewError extends Error {
 	constructor(
-		readonly reason: "not-found" | "conflict",
+		readonly reason: "not-found" | "conflict" | "foreign-owner",
 		message: string,
 	) {
 		super(message)
@@ -546,6 +547,11 @@ export async function promoteQuarantined(params: {
 			throw new QuarantineReviewError(
 				"conflict",
 				`quarantine entry ${quarantineId}: the stored version changed after this one was held; reject it, or have it sent again`,
+			)
+		if (err instanceof KBForeignOwnerError)
+			throw new QuarantineReviewError(
+				"foreign-owner",
+				`quarantine entry ${quarantineId}: another agent owns the stored document`,
 			)
 		throw err
 	}

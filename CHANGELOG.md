@@ -2,6 +2,12 @@
 
 All notable changes to Memongo will be documented in this file.
 
+## Unreleased
+
+- Fixed: `POST /v1/admin/quarantine/promote` answered `500` for a held document when
+  another agent owns the stored one, by path or by text, in the same scope. It is
+  refused with `409` and the reason, a forced import included.
+
 ## 4.5.0 — 2026-12-27
 
 Text that looks like a prompt injection no longer reaches memory through

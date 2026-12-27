@@ -318,7 +318,7 @@ export const adminPaths = {
 				"404": { description: "Quarantine entry not found" },
 				"409": {
 					description:
-						"Quarantine entry was reviewed or is being reviewed, or the stored procedure or document changed after this version was held; refresh its state before deciding again",
+						"Quarantine entry was reviewed or is being reviewed, or the stored procedure or document changed after this version was held; refresh its state before deciding again. Also when another agent owns the stored document; reject the entry then",
 				},
 				"200": {
 					description:

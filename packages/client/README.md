@@ -172,7 +172,9 @@ when the row is missing for the selected agent, or `409`
 (`QUARANTINE_REVIEW_CONFLICT`) when it was already reviewed, has an active
 promotion lease, lost a concurrent claim, or holds a procedure or document whose stored
 version changed since. Refresh the quarantine state before
-deciding again. The client does not automatically retry either status.
+deciding again. Approving a document also returns `409` when another agent owns the stored
+document in that scope: reject the entry. The client does not automatically retry either
+status.
 
 `listQuarantined` cuts a long document and sets `truncated`; pass its `quarantineId` to
 get all of it.

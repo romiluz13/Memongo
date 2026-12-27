@@ -230,6 +230,45 @@ describe("a document that matches the injection screen", () => {
 		expect(fake.all("memory_quarantine")[0].content).toBe("")
 	})
 
+	it.each<
+		[string, { path?: string; text?: string; force?: true; fenced?: false }]
+	>([
+		["under the same path", {}],
+		["under the same path, for a forced import", { force: true }],
+		["under the same path, without an admission", { fenced: false }],
+		["with the same text", { path: "/docs/other.md", text: ATTACK }],
+	])(
+		"is not approved over another agent's document %s",
+		async (_which, { path = PATH, text = "Theirs.", force, fenced }) => {
+			const { fake, ingest, review, documents } = setup({
+				agentId: AGENT,
+				scope: "global",
+				scopeRef: "global",
+			})
+			if (path !== PATH) await ingest("Mine.", {}, { fenced: false })
+			const held = (await ingest(ATTACK, {}, { fenced: false, force })).held[0]
+			await ingest(
+				"Theirs.",
+				{ source: { type: "file", path, importedBy: "agent" } },
+				{ fenced: false },
+			)
+			const theirs = fake.collection("knowledge_base").docs.at(-1)
+			Object.assign(theirs ?? {}, { agentId: "agent-2", hash: hashText(text) })
+			const before = structuredClone(documents())
+			const { admission, ...unfenced } = await review(held.quarantineId)
+			await expect(
+				promoteQuarantined(
+					fenced === false ? unfenced : { ...unfenced, admission },
+				),
+			).rejects.toMatchObject({
+				name: "QuarantineReviewError",
+				reason: "foreign-owner",
+			})
+			expect(documents()).toEqual(before)
+			expect(fake.all("memory_quarantine")[0].status).toBe("pending-review")
+		},
+	)
+
 	it("can be approved in a shared scope", async () => {
 		const { ingest, review, documents } = setup({
 			agentId: AGENT,

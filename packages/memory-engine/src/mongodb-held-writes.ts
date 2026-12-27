@@ -6,7 +6,7 @@ import {
 	documentReviewFields,
 	type DocumentCandidate,
 } from "./mongodb-held-documents.js"
-import { ingestToKB } from "./mongodb-kb.js"
+import { ingestToKB, KBForeignOwnerError } from "./mongodb-kb.js"
 import {
 	kbCollection,
 	memoryQuarantineCollection,
@@ -164,6 +164,19 @@ export async function approveDocument(
 			quarantineId,
 			beforeWrite: async (session) => {
 				await params.requireClaim(session)
+				// The import's own check looks up the path or the text, not both.
+				const foreign = await documents.findOne(
+					{
+						scopeRef: partition.scopeRef,
+						agentId: { $ne: partition.agentId },
+						$or: [{ "source.path": path }, { hash: document.hash }],
+					},
+					{ projection: { _id: 1 }, ...(session ? { session } : {}) },
+				)
+				if (foreign)
+					throw new KBForeignOwnerError(
+						`${path}: another agent owns the stored document`,
+					)
 				const current = await documents.findOne(
 					{ "source.path": path, scopeRef: partition.scopeRef },
 					{ projection: { hash: 1 }, ...(session ? { session } : {}) },

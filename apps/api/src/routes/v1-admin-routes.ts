@@ -345,6 +345,14 @@ export function registerAdminRoutes(v1: Hono<V1RouterEnv>): void {
 						"quarantine entry was reviewed, is being reviewed, or the stored version changed after it was held; refresh its state before deciding again",
 					)
 				}
+				if (reason === "foreign-owner") {
+					return jsonError(
+						c,
+						409,
+						"QUARANTINE_REVIEW_CONFLICT",
+						"another agent owns the document stored in this scope under the same path or with the same text, so this entry cannot be approved; reject it",
+					)
+				}
 			}
 			return internalError(c, err, "QUARANTINE_PROMOTE_FAILED")
 		}

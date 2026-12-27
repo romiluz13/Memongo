@@ -152,6 +152,23 @@ describe("quarantine review HTTP errors", () => {
 			expect(await response.json()).toEqual(receipt)
 		})
 	}
+	it("says that another agent owns the stored document", async () => {
+		bridge.memongoBridgePromoteQuarantined.mockRejectedValueOnce(
+			Object.assign(new Error("upstream sensitive fixture agent-2"), {
+				name: "QuarantineReviewError",
+				reason: "foreign-owner",
+			}),
+		)
+		const response = await request("/v1/admin/quarantine/promote")
+		expect(response.status).toBe(409)
+		expect(await response.json()).toEqual({
+			error: {
+				code: "QUARANTINE_REVIEW_CONFLICT",
+				message:
+					"another agent owns the document stored in this scope under the same path or with the same text, so this entry cannot be approved; reject it",
+			},
+		})
+	})
 	it("declares both new statuses with the shared error envelope", () => {
 		const paths = openApiSpec.paths as Record<
 			string,
