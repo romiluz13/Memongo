@@ -400,14 +400,17 @@ describe("B01 review corrections", () => {
 	it.each([
 		["bad.jsonl", ""],
 		["bad.json", " \n\n"],
-	])("rejects a blank %s the same way, not as a failure", async (name, text) => {
-		const file = await datasetFile(name, text)
-		await expect(loadConversationDataset(file)).rejects.toMatchObject({
-			name: "ConversationImportRejectedError",
-			failedLines: 0,
-			rejections: [],
-		})
-	})
+	])(
+		"rejects a blank %s the same way, not as a failure",
+		async (name, text) => {
+			const file = await datasetFile(name, text)
+			await expect(loadConversationDataset(file)).rejects.toMatchObject({
+				name: "ConversationImportRejectedError",
+				failedLines: 0,
+				rejections: [],
+			})
+		},
+	)
 
 	it("says why when every record is rejected, without values", async () => {
 		const file = await datasetFile(

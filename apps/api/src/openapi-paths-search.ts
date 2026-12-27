@@ -9,10 +9,7 @@
  * drift, and apps/api/src/contract-conformance.test.ts fails CI when the
  * hand-written paths and the live router disagree.
  */
-import {
-	AGENT_ID_FIELD_DESCRIPTION,
-	API_ERROR_OPENAPI_REF,
-} from "@memongo/lib"
+import { AGENT_ID_FIELD_DESCRIPTION, API_ERROR_OPENAPI_REF } from "@memongo/lib"
 import { memoryScopeEnum } from "./openapi-schemas.js"
 
 /**
