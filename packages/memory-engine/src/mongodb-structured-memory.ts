@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto"
+import { createHash } from "node:crypto"
 import type {
 	ClientSession,
 	Collection,
@@ -24,14 +24,18 @@ import {
 	recordEmbeddingSpendInSession,
 } from "./mongodb-cost-ledger.js"
 import type { EmbeddingStatus } from "./mongodb-embedding-retry.js"
-import { classifyInjection } from "./mongodb-injection-classifier.js"
+import {
+	freeTextOf,
+	holdForReview,
+	screenWrite,
+	type ScreenMatch,
+} from "./mongodb-write-screen.js"
 import { bestEffort } from "./best-effort.js"
 import { recordMutation, type MutationMeta } from "./mongodb-mutations.js"
 import { invalidateQueryCache } from "./mongodb-query-cache.js"
 import { summarizeExplain } from "./mongodb-relevance.js"
 import type { DetectedCapabilities } from "./mongodb-schema.js"
 import {
-	memoryQuarantineCollection,
 	structuredMemCollection,
 	structuredMemRevisionsCollection,
 } from "./mongodb-schema.js"
@@ -946,17 +950,28 @@ export function structuredEntryFromDoc(
 // ---------------------------------------------------------------------------
 
 /**
- * C-008: the entry free text the tier-1 injection classifier inspects —
- * key, value, and context joined. The key is included because structured
- * search results render the key back to the model, so an injection-shaped
- * key must trip the same gate the value does.
+ * C-008: screens every text of an entry, because search results render all of
+ * them back to the model, the key included. The other fields join the text the
+ * reviewer sees only when key, value and context alone do not match.
  */
-export function structuredEntryInjectionText(
+export function screenStructuredEntry(
 	entry: StructuredMemoryEntry,
-): string {
-	return [entry.key, entry.value, entry.context]
-		.filter((part) => typeof part === "string" && part.trim() !== "")
-		.join("\n\n")
+): ScreenMatch | null {
+	const statement = [entry.key, entry.value, entry.context].filter(
+		(part): part is string => typeof part === "string" && part.trim() !== "",
+	)
+	return (
+		screenWrite(statement) ??
+		screenWrite([
+			...statement,
+			...freeTextOf([
+				entry.tags,
+				entry.provenance,
+				entry.sourceAgent,
+				entry.artifact,
+			]),
+		])
+	)
 }
 
 export async function writeStructuredMemory(params: {
@@ -1076,123 +1091,68 @@ export async function writeStructuredMemory(params: {
 	// injectionClassification "skip" — a completed review is the only
 	// overrule.
 	if (params.injectionClassification !== "skip") {
-		const verdict = classifyInjection({
-			content: structuredEntryInjectionText(entry),
-		})
-		if (verdict.classification === "injection-likely") {
-			const content = structuredEntryInjectionText(entry)
-			// Resolved identity keeps review and dedup in the canonical partition.
-			const existing = await memoryQuarantineCollection(db, prefix).findOne(
-				{
-					agentId: entry.agentId,
-					content,
-					status: "pending-review",
-					scope,
-					scopeRef,
-				},
-				{
-					projection: { quarantineId: 1 },
-					...(params.session ? { session: params.session } : {}),
-				},
-			)
+		const match = screenStructuredEntry(entry)
+		if (match) {
 			// Review reads this field as the date of the source event, so a date the
 			// caller stated is not written here.
 			const eventDate =
 				entry.validFrom && entry.provenance?.validTimeSource === "event"
 					? { validFrom: entry.validFrom }
 					: {}
-			// A reused row takes the date and the event it came from together.
-			const datedSource = eventDate.validFrom
-				? { ...eventDate, sourceEventIds: entry.sourceEventIds ?? [] }
-				: {}
-			const quarantineId =
-				existing && typeof existing.quarantineId === "string"
-					? existing.quarantineId
-					: randomUUID()
-			if (!existing) {
-				await memoryQuarantineCollection(db, prefix).insertOne(
-					{
-						quarantineId,
-						agentId: entry.agentId,
-						scope,
-						scopeRef,
-						content,
-						// W12: persist the FULL candidate shape at ingress. The
-						// quarantine row is the only durable record of the original
-						// structured intent — without it, promotion can only keep the
-						// rendered text as a new fact and alters identity. Promotion
-						// rebuilds this entry
-						// verbatim (see promoteQuarantined's restoredCandidate path).
-						structuredCandidate: {
-							type: entry.type,
-							key: entry.key,
-							value: entry.value,
-							...(entry.sessionId !== undefined
-								? { sessionId: entry.sessionId }
-								: {}),
-							...(typeof entry.confidence === "number"
-								? { confidence: entry.confidence }
-								: {}),
-							...(entry.sourceAgent ? { sourceAgent: entry.sourceAgent } : {}),
-							...(Array.isArray(entry.tags) ? { tags: entry.tags } : {}),
-							...(typeof entry.context === "string"
-								? { context: entry.context }
-								: {}),
-						},
-						classification: "injection-likely",
-						tier: verdict.tier,
-						matchedPatterns: verdict.matchedPatterns,
-						status: "pending-review",
-						createdAt: new Date(),
-						...eventDate,
-						...(entry.sourceEventIds
-							? { sourceEventIds: entry.sourceEventIds }
+			const quarantineId = await holdForReview({
+				db,
+				prefix,
+				...(params.session ? { session: params.session } : {}),
+				agentId: entry.agentId,
+				// Resolved identity keeps review and dedup in the canonical partition.
+				scope,
+				scopeRef,
+				match,
+				same: { content: match.content },
+				// W12: persist the FULL candidate shape at ingress. The quarantine row
+				// is the only durable record of the original structured intent:
+				// promotion rebuilds this entry verbatim (see promoteQuarantined's
+				// restoredCandidate path), and a re-run with a different shape must
+				// not promote the first attempt's.
+				payload: {
+					structuredCandidate: {
+						type: entry.type,
+						key: entry.key,
+						value: entry.value,
+						...(entry.sessionId !== undefined
+							? { sessionId: entry.sessionId }
 							: {}),
+						...(typeof entry.confidence === "number"
+							? { confidence: entry.confidence }
+							: {}),
+						...(entry.sourceAgent ? { sourceAgent: entry.sourceAgent } : {}),
+						...(Array.isArray(entry.tags) ? { tags: entry.tags } : {}),
+						...(typeof entry.context === "string"
+							? { context: entry.context }
+							: {}),
+						...(entry.provenance ? { provenance: entry.provenance } : {}),
+						...(entry.artifact ? { artifact: entry.artifact } : {}),
 					},
-					params.session ? { session: params.session } : undefined,
-				)
-			} else {
-				// Dedup hit: the row is reused for the re-run, so refresh the
-				// stored candidate to the latest attempt's shape (a re-run with
-				// a different shape must not promote the first attempt's).
-				await memoryQuarantineCollection(db, prefix).updateOne(
-					{ quarantineId },
-					{
-						$set: {
-							scope,
-							scopeRef,
-							...datedSource,
-							structuredCandidate: {
-								type: entry.type,
-								key: entry.key,
-								value: entry.value,
-								...(entry.sessionId !== undefined
-									? { sessionId: entry.sessionId }
-									: {}),
-								...(typeof entry.confidence === "number"
-									? { confidence: entry.confidence }
-									: {}),
-								...(entry.sourceAgent
-									? { sourceAgent: entry.sourceAgent }
-									: {}),
-								...(Array.isArray(entry.tags) ? { tags: entry.tags } : {}),
-								...(typeof entry.context === "string"
-									? { context: entry.context }
-									: {}),
-							},
-						},
-					},
-					params.session ? { session: params.session } : undefined,
-				)
-			}
+				},
+				onInsert: {
+					...eventDate,
+					...(entry.sourceEventIds
+						? { sourceEventIds: entry.sourceEventIds }
+						: {}),
+				},
+				// A reused row takes the date and the event it came from together.
+				onReuse: eventDate.validFrom
+					? { ...eventDate, sourceEventIds: entry.sourceEventIds ?? [] }
+					: {},
+			})
 			log.warn(
-				`quarantined structured write type=${entry.type} key=${entry.key}: injection patterns=${verdict.matchedPatterns.join(",")}`,
+				`quarantined structured write type=${entry.type} key=${entry.key}: injection patterns=${match.matchedPatterns.join(",")}`,
 			)
 			return {
 				upserted: false,
 				id: quarantineId,
 				quarantined: true,
-				matchedPatterns: verdict.matchedPatterns,
+				matchedPatterns: match.matchedPatterns,
 			}
 		}
 	}

@@ -38,7 +38,11 @@ import {
 	type StructuredMemoryEntry,
 	type StructuredMemoryType,
 } from "./mongodb-structured-memory.js"
-import { CONFIDENCE_BY_SOURCE, type MemorySourceAgent } from "./types.js"
+import {
+	CONFIDENCE_BY_SOURCE,
+	type MemoryArtifact,
+	type MemorySourceAgent,
+} from "./types.js"
 
 const log = createSubsystemLogger("memory:mongodb:quarantine")
 
@@ -356,6 +360,9 @@ export async function promoteQuarantined(params: {
 						...(typeof storedCandidate.context === "string"
 							? { context: storedCandidate.context }
 							: {}),
+						...(storedCandidate.artifact
+							? { artifact: storedCandidate.artifact as MemoryArtifact }
+							: {}),
 					}
 				: {}),
 			type: match.type,
@@ -380,6 +387,9 @@ export async function promoteQuarantined(params: {
 			...(entry.scopeRef ? { scopeRef: entry.scopeRef as string } : {}),
 			...(eventTime ? { validFrom: eventTime } : {}),
 			provenance: {
+				...(candidateUsable
+					? (storedCandidate?.provenance as Record<string, unknown> | undefined)
+					: {}),
 				...(eventTime ? { validTimeSource: "event" } : {}),
 				quarantineId,
 				originalClassification: entry.classification,

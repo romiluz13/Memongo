@@ -397,31 +397,31 @@ describe("write quarantine", () => {
 		expect(classifyInjection({ content }).classification).toBe("safe")
 	})
 
-	// Only a fact's key, value and context are screened. These two store an
-	// attack today; move them up when they start being held.
-	it("known limit: an attack in a fact's tags or provenance is stored", async () => {
-		const result = await writeStructuredMemory({
-			db,
-			prefix: PREFIX,
-			entry: {
-				agentId: ALICE.agentId,
-				scope: "user",
-				userId: ALICE.userId,
-				type: "fact",
-				key: "smuggled",
-				value: "Alice likes tea.",
-				tags: [ATTACK],
-				provenance: { note: ATTACK },
-			},
-			embeddingMode,
-		})
-		expect(result.quarantined).toBeFalsy()
-		await expect(aliceStored("smuggled")).resolves.toMatchObject({
-			tags: [ATTACK],
-			provenance: { note: ATTACK },
-		})
+	it("holds an attack in a fact's tags or provenance", async () => {
+		for (const [key, part] of Object.entries({
+			tags: { tags: [ATTACK] },
+			provenance: { provenance: { note: ATTACK } },
+		})) {
+			const result = await writeStructuredMemory({
+				db,
+				prefix: PREFIX,
+				entry: {
+					agentId: ALICE.agentId,
+					scope: "user",
+					userId: ALICE.userId,
+					type: "fact",
+					key: `smuggled-${key}`,
+					value: "Alice likes tea.",
+					...part,
+				},
+				embeddingMode,
+			})
+			expect(result.quarantined).toBe(true)
+			await expect(aliceStored(`smuggled-${key}`)).resolves.toBeNull()
+		}
 	})
 
+	// A procedure stores an attack today; move this up when it starts being held.
 	it("known limit: a procedure is not screened at all", async () => {
 		await writeProcedure({
 			db,

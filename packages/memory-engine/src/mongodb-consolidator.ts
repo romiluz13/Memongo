@@ -91,7 +91,7 @@ import {
 	MemoryLifecycleConflictError,
 	MemoryQuarantinedWriteError,
 	structuredEntryFromDoc,
-	structuredEntryInjectionText,
+	screenStructuredEntry,
 } from "./mongodb-structured-memory.js"
 import { factsStillPresent, readSourceEvents } from "./mongodb-source-events.js"
 import type {
@@ -1306,10 +1306,8 @@ async function runConsolidation(
 							// A merge is housekeeping and both facts are still stored, so
 							// flagged merged text skips it. Checked before the write: inside
 							// the transaction the review row would be rolled back.
-							const guard = classifyInjection({
-								content: structuredEntryInjectionText(merged),
-							})
-							if (guard.classification === "injection-likely") {
+							const guard = screenStructuredEntry(merged)
+							if (guard) {
 								log.warn(
 									`llm-dedup merge skipped for fact=${factId}: merged text matched injection patterns [${guard.matchedPatterns.join(", ")}]`,
 								)
