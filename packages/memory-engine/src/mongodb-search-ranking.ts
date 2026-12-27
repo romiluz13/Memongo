@@ -286,15 +286,21 @@ export function clampSearchMaxResults(value: number): number {
  */
 export const MAX_SEARCH_QUERY_LENGTH = 2000
 
+const QUERY_START_LENGTH = 500
+
 /**
- * Clamp a trimmed query to {@link MAX_SEARCH_QUERY_LENGTH}. Callers compare
- * the pre-clamp length against the constant to decide whether to emit the
- * `search-query-clamped` telemetry event.
+ * Clamp a trimmed query to {@link MAX_SEARCH_QUERY_LENGTH}. A long query is
+ * usually pasted text with the question after it, so the end keeps most of the
+ * budget and the middle is dropped; the line break stops the two parts from
+ * joining into one word. Callers compare the pre-clamp length against the
+ * constant to decide whether to emit the `search-query-clamped` telemetry event.
  */
 export function clampSearchQuery(query: string): string {
-	return query.length > MAX_SEARCH_QUERY_LENGTH
-		? query.slice(0, MAX_SEARCH_QUERY_LENGTH)
-		: query
+	if (query.length <= MAX_SEARCH_QUERY_LENGTH) {
+		return query
+	}
+	const end = query.slice(QUERY_START_LENGTH + 1 - MAX_SEARCH_QUERY_LENGTH)
+	return `${query.slice(0, QUERY_START_LENGTH)}\n${end}`
 }
 
 export function normalizeDetailedSearchRequest(

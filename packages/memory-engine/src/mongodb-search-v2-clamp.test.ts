@@ -35,6 +35,8 @@ import { HEALTHY_TEST_CAPABILITIES } from "./test-helpers/search-capabilities.js
 
 const head = "alpha ".repeat(333) + "al"
 const full = head + " yesterday TAILMARK"
+// 500 characters of the start, a line break, 1,499 of the end.
+const bounded = `${full.slice(0, 500)}\n${full.slice(-1499)}`
 const context = {
 	availablePaths: new Set<"raw-window">(["raw-window"]),
 	searchOptions: { capabilities: HEALTHY_TEST_CAPABILITIES },
@@ -89,15 +91,14 @@ describe("searchV2 top-level query clamp (F206)", () => {
 		expect(result.results).toEqual([])
 	})
 
-	it("clamps before the denied-admission planner can infer a tail constraint", async () => {
+	it("plans on the bounded query, so a time word at its end still counts", async () => {
 		expect(head).toHaveLength(MAX_SEARCH_QUERY_LENGTH)
-		const expected = planRetrieval(head, context)
+		expect(bounded).toHaveLength(MAX_SEARCH_QUERY_LENGTH)
 		denyAdmission()
 		const result = await searchV2(fakeDb, "t_", full, "agent-a", context)
 		expect(result.metadata.throttled).toBeDefined()
-		expect(result.metadata.plan).toEqual(expected)
-		expect(result.metadata.plan.constraints?.timeRange).toBeUndefined()
-		expect(vi.mocked(planRetrieval).mock.lastCall?.[0]).toBe(head)
+		expect(result.metadata.plan.constraints?.timeRange).toBeDefined()
+		expect(vi.mocked(planRetrieval).mock.lastCall?.[0]).toBe(bounded)
 	})
 
 	it("emits one clamp attempt with original length, separately from throttling", async () => {
@@ -130,7 +131,7 @@ describe("searchV2 top-level query clamp (F206)", () => {
 		denyAdmission()
 		await searchV2(fakeDb, "t_", query, "agent-a", context)
 		expect(vi.mocked(planRetrieval).mock.lastCall?.[0]).toBe(
-			query.slice(0, MAX_SEARCH_QUERY_LENGTH),
+			` ${"a".repeat(499)}\n${"a".repeat(1499)}`,
 		)
 		expect(clampEvents()).toHaveLength(1)
 	})
@@ -150,14 +151,14 @@ describe("searchV2 top-level query clamp (F206)", () => {
 		}
 		expect(boom).toBeDefined()
 		expect(caught).toBe(boom)
-		expect(vi.mocked(planRetrieval).mock.lastCall?.[0]).toBe(head)
+		expect(vi.mocked(planRetrieval).mock.lastCall?.[0]).toBe(bounded)
 		expect(clampEvents()).toHaveLength(1)
 		expect(errorLine).toHaveBeenCalledTimes(1)
 		const line = errorLine.mock.calls[0].join(" ")
 		const meta = JSON.parse(line.slice(line.indexOf("{")))
 		expect(meta.queryLength).toBe(MAX_SEARCH_QUERY_LENGTH)
 		expect(meta.queryDigest).toBe(
-			createHash("sha256").update(head).digest("hex").slice(0, 12),
+			createHash("sha256").update(bounded).digest("hex").slice(0, 12),
 		)
 		expect(meta).not.toHaveProperty("error")
 		expect(line).not.toContain("planner failed")
@@ -175,7 +176,7 @@ describe("searchV2 top-level query clamp (F206)", () => {
 				searchV2(fakeDb, "t_", full, "agent-a", context),
 			),
 		).rejects.toBe(boom)
-		expect(vi.mocked(planRetrieval).mock.lastCall?.[0]).toBe(head)
+		expect(vi.mocked(planRetrieval).mock.lastCall?.[0]).toBe(bounded)
 		expect(clampEvents()).toHaveLength(1)
 		expect(clampEvents()[0][2].queryLength).toBe(full.length)
 		expect(errorLine).toHaveBeenCalledTimes(1)

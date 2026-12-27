@@ -65,9 +65,29 @@ describe("clampSearchQuery (C-030)", () => {
 		)
 	})
 
-	it("keeps the first 2,000 characters (prefix, not suffix)", () => {
-		const long = `${"a".repeat(MAX_SEARCH_QUERY_LENGTH)}TAIL`
-		expect(clampSearchQuery(long)).toBe("a".repeat(MAX_SEARCH_QUERY_LENGTH))
+	it("keeps the question at the end of a long pasted message", () => {
+		const email = `Subject: Friday menu\n${"peanut sauce, ".repeat(300)}`
+		const bounded = clampSearchQuery(
+			`${email}\nIs any of it a problem given my allergies?`,
+		)
+
+		expect(bounded).toHaveLength(2000)
+		expect(bounded.startsWith("Subject: Friday menu\n")).toBe(true)
+		expect(
+			bounded.endsWith("\nIs any of it a problem given my allergies?"),
+		).toBe(true)
+	})
+
+	it("keeps 500 characters of the start and 1,499 of the end, apart", () => {
+		const long = `${"a".repeat(500)}${"x".repeat(900)}${"z".repeat(1499)}`
+		expect(clampSearchQuery(long)).toBe(
+			`${"a".repeat(500)}\n${"z".repeat(1499)}`,
+		)
+	})
+
+	it("leaves a bounded query alone when it is clamped again", () => {
+		const bounded = clampSearchQuery("word ".repeat(2000))
+		expect(clampSearchQuery(bounded)).toBe(bounded)
 	})
 
 	it("normalizeDetailedSearchRequest clamps the trimmed query (C-030)", () => {

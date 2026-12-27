@@ -12,6 +12,7 @@ import { MAX_SEARCH_QUERY_LENGTH } from "./mongodb-search-ranking.js"
 const TENANT = { scope: "agent", scopeRef: "agent:a1" } as const
 const head = "a".repeat(MAX_SEARCH_QUERY_LENGTH)
 const longQuery = `  ${head} TAILMARK  `
+const bounded = `${"a".repeat(500)}\n${"a".repeat(1490)} TAILMARK`
 let pipelines: Document[][] = []
 let filters: Document[] = []
 const result = {
@@ -48,7 +49,7 @@ describe("recall query execution bounds", () => {
 			request: { agentId: "a1", ...TENANT, query: longQuery },
 		})
 		expect(response.metadata.searchMethod).toBe("hybrid")
-		expect(response.metadata.queryUsed).toBe(head)
+		expect(response.metadata.queryUsed).toBe(bounded)
 		expect(emitTelemetry).toHaveBeenCalledExactlyOnceWith(
 			{},
 			"test_",
@@ -59,9 +60,9 @@ describe("recall query execution bounds", () => {
 		)
 		expect(filters).toHaveLength(0)
 		const inner = pipelines[0]?.[0]?.$rankFusion?.input?.pipelines
-		expect(inner?.vector?.[0]?.$vectorSearch?.query?.text).toBe(head)
+		expect(inner?.vector?.[0]?.$vectorSearch?.query?.text).toBe(bounded)
 		expect(inner?.text?.[0]?.$search?.compound?.must?.[0]?.text?.query).toBe(
-			head,
+			bounded,
 		)
 	})
 	it.each([undefined, "", "   ", " today ", head])(
@@ -90,7 +91,7 @@ describe("recall query execution bounds", () => {
 			},
 		})
 		expect(response.results).toEqual([])
-		expect(response.metadata.queryUsed).toBe(head)
+		expect(response.metadata.queryUsed).toBe(bounded)
 		expect(pipelines).toHaveLength(0)
 		expect(filters).toHaveLength(0)
 		expect(emitTelemetry).toHaveBeenCalledTimes(1)
@@ -107,7 +108,9 @@ describe("recall query execution bounds", () => {
 			request,
 		})
 		expect(request.query).toBe(`  ${head}x  `)
-		expect(response.metadata.queryUsed).toBe(head)
+		expect(response.metadata.queryUsed).toBe(
+			`${"a".repeat(500)}\n${"a".repeat(1498)}x`,
+		)
 		expect(emitTelemetry).toHaveBeenCalledExactlyOnceWith(
 			{},
 			"test_",
