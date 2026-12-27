@@ -136,7 +136,7 @@ without a decision. With an admin key, or in the web console:
 Documents that the automatic knowledge-base refresh holds are in the agent's own
 scope, as above. The log line `KB auto-refresh complete` counts them. The screen is a
 fixed pattern list, not a guarantee: see
-[what it does not cover](../../BEHAVIOR-CHANGES.md#unreleased-changes).
+[what it does not cover](../../BEHAVIOR-CHANGES.md#45-changes).
 
 ## Cost observability and telemetry controls
 

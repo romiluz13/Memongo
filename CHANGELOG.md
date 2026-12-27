@@ -2,7 +2,7 @@
 
 All notable changes to Memongo will be documented in this file.
 
-## Unreleased
+## 4.5.0 — 2026-12-27
 
 Text that looks like a prompt injection no longer reaches memory through
 procedures, documents or the side fields of a fact. Data that is already stored is not
@@ -25,7 +25,7 @@ migrated, and indexes do not change.
   its text in full. Entries carry `kind`: `procedure`, `kb-document`, or none for a
   fact.
 - The patterns did not change, and stay a fixed list that a paraphrase or another
-  language passes. See [`BEHAVIOR-CHANGES.md`](BEHAVIOR-CHANGES.md#unreleased-changes)
+  language passes. See [`BEHAVIOR-CHANGES.md`](BEHAVIOR-CHANGES.md#45-changes)
   for what this covers and what to check.
 
 ## 4.4.0 — 2026-12-27

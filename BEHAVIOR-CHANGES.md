@@ -2,12 +2,12 @@
 
 This file lists what each release removed or changed. Read the upgrade section for your version first:
 
-- From 4.4 to the next release: [unreleased changes](#unreleased-changes). Someone has to review held procedures and documents.
+- From 4.4 to 4.5: [4.5 changes](#45-changes). Someone has to review held procedures and documents.
 - From 4.3 to 4.4: [4.4 changes](#44-changes). Nothing you must do.
 - From 3.0.2 to 4.0: [Upgrading to 4.0](#upgrading-to-40). The changes themselves start at [4.0 changes](#40-changes).
 - From 2.x: [Upgrading to M2](#upgrading-to-m2), then [Upgrading to 4.0](#upgrading-to-40).
 
-## Unreleased changes
+## 4.5 changes
 
 Procedures, knowledge-base documents, messages and all text of a fact now pass the
 same prompt-injection patterns. Before, a direct write was screened only in a fact's
