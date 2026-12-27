@@ -411,6 +411,8 @@ describe("MongoDBMemoryManager background extraction", () => {
 	})
 
 	it("writes the event and its claimable job in one majority transaction", async () => {
+		// Its claim would be a sixth session, unrelated to this write.
+		vi.stubEnv("MEMONGO_SEARCH_INDEX_REPAIR_MS", "0")
 		const { writeEvent, projectEventChunk } = await import(
 			"./mongodb-events.js"
 		)

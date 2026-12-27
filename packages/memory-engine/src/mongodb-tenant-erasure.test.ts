@@ -1122,10 +1122,11 @@ describe("deleteAllForAgent — S3: KB auto-refresh marker lifecycle (§4.4)", (
 		// Replay the captured callback exactly as finalizeErasure would.
 		await writeAudit(passthroughSession() as unknown as ClientSession)
 
-		// Exactly ONE meta delete, exact-_id on A's marker — the only meta
-		// write in the erasure module.
+		// Exact-_id deletes of A's two rows — the only meta writes in the
+		// erasure module.
 		expect(metaDeleteFilters).toEqual([
 			{ _id: `kb_last_auto_refresh:${AGENT}` },
+			{ _id: `search_index_repair:${AGENT}` },
 		])
 		// A's marker is gone; B's marker, the resume token, and the global
 		// schema marker all survive.

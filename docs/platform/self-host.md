@@ -90,6 +90,36 @@ win for a shared URI).
 
 Optional file config: `~/.memongo/memongo.json` or `MEMONGO_CONFIG_PATH`. See `apps/docs/guides/memory-config.mdx`.
 
+### Documents missing from a search index
+
+A MongoDB search index can report `READY` and still lack documents. Memongo looks
+for them: for each agent it compares messages, their chunks, facts, procedures and
+knowledge-base chunks with their text and vector indexes, and makes MongoDB index
+the missing ones again. It changes the text and restores it in one transaction, so
+no reader sees a difference and no field keeps a new value.
+
+- It runs in the background of a process that has the agent open, every
+  `MEMONGO_SEARCH_INDEX_REPAIR_MS` (default 6 hours, `0` turns it off). A check
+  reads all of the agent's documents, but it embeds no text and changes
+  none of them. In a local test, 12,000 messages took about a second.
+- One run repairs at most 5,000 documents of a collection; `missing` then counts
+  only those, and `reason` is `row-limit`. The next run takes the rest.
+- A run that could not finish comes again after 30 minutes, then less often. A
+  document that stays out is tried again after 30 minutes, 6 hours, then daily.
+- Repaired documents are embedded again. The cost ledger counts them as `indexing`.
+- With your own `mongot`, use 1.78.0 or later (the pinned Atlas Local image has 1.80.0).
+  Older versions can miss an embedding when a document changes twice in quick
+  succession, which is how the repair works.
+- `GET /v1/status/detailed` shows the last run in `searchIndexRepair`: `checked`,
+  `missing`, `repaired` and `unresolved` for each index, and a `reason` when an
+  index was not checked or not finished. A gap also logs a warning.
+
+It does not see: documents younger than 10 minutes, agents that no process has
+open, rows without an `agentId`, a scope, a file path (chunks) or a document id
+(knowledge base), events without a time, a document indexed with an older text, and a gap
+on only one of several search nodes. Entities, episodes and fact revisions are not
+checked.
+
 ## Cost observability and telemetry controls
 
 Per-tenant provider spend is recorded in the `memory_cost_ledger` collection
