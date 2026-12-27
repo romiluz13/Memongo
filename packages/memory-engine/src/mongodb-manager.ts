@@ -825,6 +825,7 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 		minScore?: number
 		deep?: boolean
 		kbRestricted?: boolean
+		kbAgentRefAllowed?: boolean
 	}): Promise<RelevanceExplainResult> {
 		return this.runIndexHealthRequest(() =>
 			relevanceOpsOf(this).relevanceExplain(params),

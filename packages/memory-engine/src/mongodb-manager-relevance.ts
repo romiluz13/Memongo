@@ -69,6 +69,8 @@ export class MongoDBManagerRelevanceOps {
 		minScore?: number
 		deep?: boolean
 		kbRestricted?: boolean
+		/** Trusted boundary decision, as on search(). */
+		kbAgentRefAllowed?: boolean
 	}): Promise<RelevanceExplainResult> {
 		if (!this.host.relevance) {
 			throw new Error("relevance runtime is unavailable")
@@ -162,6 +164,7 @@ export class MongoDBManagerRelevanceOps {
 					bridgeMaxResults: this.host.getBridgeChunkBudget(maxResults),
 					scope: searchScope,
 					scopeRef: searchScopeRef,
+					kbAgentRefAllowed: params.kbAgentRefAllowed,
 					rerankConfig: mongoCfg.reranking,
 					budget: mongoCfg.searchBudget,
 				},

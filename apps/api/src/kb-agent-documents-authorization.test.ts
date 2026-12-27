@@ -16,6 +16,9 @@ const bridge = vi.hoisted(() => ({
 	memongoBridgeSearchKBWithDegradation: vi.fn(
 		async (_params: Record<string, unknown>) => ({ results: [] }),
 	),
+	memongoBridgeRelevanceExplain: vi.fn(
+		async (_params: Record<string, unknown>) => ({ results: [] }),
+	),
 	memongoBridgeResolveAgentId: (explicit?: string) =>
 		(explicit ?? process.env.MEMONGO_AGENT_ID ?? "main").trim() || "main",
 }))
@@ -179,3 +182,18 @@ describe.each(ROUTES)(
 		})
 	},
 )
+
+// Scope-restricted keys are refused on this route, so only the admin key and
+// the open development server reach the decision.
+describe("who may read the agent's documents on /v1/admin/relevance/explain", () => {
+	it("lets the admin key, as on /v1/search", async () => {
+		expect(
+			await decision(
+				"/v1/admin/relevance/explain",
+				bridge.memongoBridgeRelevanceExplain,
+				{ agentId: "owner", sessionKey: "agent:owner:s1" },
+				"fixture-admin",
+			),
+		).toBe(true)
+	})
+})
