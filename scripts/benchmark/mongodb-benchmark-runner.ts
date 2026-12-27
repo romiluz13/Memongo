@@ -43,7 +43,7 @@ const LONGMEMEVAL_EVALUATOR_SOURCE = {
 	evaluatorBlob: "9c43a835e7c41aff0eb3272c448f5cbe76bbbd45",
 	aggregationEntrypoint: "src/retrieval/run_retrieval.py",
 	cutoffs: [1, 3, 5, 10, 30, 50],
-	eligibilityPolicy: "exclude-abstention-and-no-user-answer-target",
+	eligibilityPolicy: "exclude-abstention-no-evidence-and-no-user-answer-target",
 } as const
 
 export type BenchmarkCandidateTrace = {

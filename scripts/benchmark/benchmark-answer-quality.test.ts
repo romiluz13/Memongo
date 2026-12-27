@@ -25,7 +25,7 @@ const evaluatorIdentity: MemoryBenchmarkEvaluatorIdentity = {
 	evaluatorBlob: "test-blob",
 	aggregationEntrypoint: "src/retrieval/run_retrieval.py",
 	cutoffs: [5, 10],
-	eligibilityPolicy: "exclude-abstention-and-no-user-answer-target",
+	eligibilityPolicy: "exclude-abstention-no-evidence-and-no-user-answer-target",
 	candidateProjection: "native-source-attribution-flattened",
 	comparability: "canonical",
 }
