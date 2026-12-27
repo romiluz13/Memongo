@@ -10,7 +10,10 @@ set -euo pipefail
 
 key="${VOYAGE_API_KEY:-al-placeholder-not-a-key}"
 ready_timeout_seconds="${QUICKSTART_READY_TIMEOUT_SECONDS:-300}"
+# The steps file holds the key: readable by this user only, removed at the end.
+umask 077
 work_dir="$(mktemp -d)"
+trap 'rm -rf "${work_dir}"' EXIT
 steps="${work_dir}/steps.sh"
 api_log="${work_dir}/api.log"
 
@@ -40,7 +43,9 @@ stop_tree() {
 trap 'stop_tree "${api_pid}"' EXIT
 deadline=$((SECONDS + ready_timeout_seconds))
 until curl --silent --fail --max-time 30 http://127.0.0.1:3847/ready; do
-	if ! kill -0 "${api_pid}" 2>/dev/null || ((SECONDS >= deadline)); then
+	# The watcher outlives a refused boot, so the log is the sign of one.
+	if ! kill -0 "${api_pid}" 2>/dev/null || ((SECONDS >= deadline)) ||
+		grep -q 'refused to start' "${api_log}"; then
 		cat "${api_log}"
 		echo "::error::the quickstart API did not become ready"
 		exit 1
