@@ -9,8 +9,8 @@ access trends or jobs through MCP or the AI SDK tools in code, their shape chang
 [4.5.3 changes](BEHAVIOR-CHANGES.md#453-changes).
 
 - Fixed: `POST /v1/import/conversations` accepted an unknown `scope` such as `users` and
-  imported as if none was sent. It answers `400`, also for scope `user` or `tenant` without
-  a `scopeRef` or `userId`. Scope `session` still needs none: each conversation has its own session.
+  imported as if none was sent. It answers `400`, also for scope `user` without a
+  `scopeRef` or `userId`, and scope `tenant` without a `scopeRef`. Scope `session` still needs none: each conversation has its own session.
 - Fixed: the MCP and AI SDK tools for lifecycle update and delete, procedure outcome, memory
   feedback and consolidate returned stored text without the label that marks it as
   untrusted. They carry `provenance` first; the other fields do not change.

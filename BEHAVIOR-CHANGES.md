@@ -11,8 +11,8 @@ This file lists what each release removed or changed. Read the upgrade section f
 
 ## 4.5.3 changes
 
-- **Conversation import checks its scope.** An unknown scope, or scope `user` or `tenant`
-  without a `scopeRef` or `userId`, answers `400`. Before, an unknown scope was ignored and the import
+- **Conversation import checks its scope.** An unknown scope, scope `user` without a
+  `scopeRef` or `userId`, or scope `tenant` without a `scopeRef`, answers `400`. Before, an unknown scope was ignored and the import
   ran as if none was sent. Scope `session` needs no `scopeRef` here.
 - **Three list tools answer an object.** `memongo_admin_list_traces`,
   `memongo_admin_access_trends` and `memongo_list_jobs` return `{ provenance, items }`, not a
