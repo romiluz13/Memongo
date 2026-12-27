@@ -255,11 +255,17 @@ export function registerSearchRoutes(v1: Hono<V1RouterEnv>): void {
 		) {
 			return jsonError(c, 400, "VALIDATION_ERROR", "datasetPath is required")
 		}
+		const scope = await readScope(c)
+		const scopeError = await readScopeInputError(c)
+		// A session scope needs no id here: each conversation has its own.
+		if (scopeError && scope !== "session") {
+			return jsonError(c, 400, "VALIDATION_ERROR", scopeError)
+		}
 		try {
 			const result = await memongoBridgeImportConversations({
 				agentId: await readAgentId(c),
 				datasetPath: body.datasetPath,
-				scope: await readScope(c),
+				scope,
 				scopeRef: await readScopeRef(c),
 				limitConversations:
 					typeof body.limitConversations === "number"
