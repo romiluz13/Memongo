@@ -1,6 +1,6 @@
 {
 	"name": "@memongo/memory",
-	"version": "4.5.1",
+	"version": "4.5.2",
 	"description": "Memongo memory: published re-export surface for the memory engine and bridge",
 	"type": "module",
 	"engines": {
@@ -39,8 +39,8 @@
 		"prepublishOnly": "bun run build"
 	},
 	"dependencies": {
-		"@memongo/memory-engine": "^4.5.1",
-		"@memongo/memory-bridge": "^4.5.1"
+		"@memongo/memory-engine": "^4.5.2",
+		"@memongo/memory-bridge": "^4.5.2"
 	},
 	"devDependencies": {
 		"typescript": "^7.1.2"

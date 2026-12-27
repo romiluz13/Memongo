@@ -2,6 +2,34 @@
 
 All notable changes to Memongo will be documented in this file.
 
+## 4.5.2 — 2026-12-27
+
+Two of these fixes gave a wrong result without an error: a long question that was cut,
+and a misspelled scope that was accepted. Nothing to do for stored data, and no index
+changes. If you read MCP results in code, see the two lists below.
+
+- Fixed: a search, recall or context query longer than 2,000 characters lost its end,
+  where the question usually is. It now keeps the first 500 and the last 1,499
+  characters. Shorter queries do not change.
+- Fixed: `POST /v1/write-structured`, `/v1/write-procedure`, `/v1/extract`,
+  `/v1/novelty-scan` and `/v1/consolidate` accepted an unknown `scope` such as `users`
+  and used the agent's shared memory instead. They answer `400` as `/v1/add` does, also
+  for scope `user` or `tenant` without a `scopeRef` and scope `session` without a session.
+- Fixed: the MCP tools for a chain trace, held writes, history, novelty and relevance
+  explain returned stored text without the label that marks it as untrusted. They carry
+  `provenance` first, as search does. Held writes and history were a bare list in the
+  text result and are now `{ provenance, items }`; `structuredContent.items` stays.
+- Fixed: `POST /v1/admin/relevance/explain` left out the agent's documents that a search
+  in a session shows to the same caller (#39).
+- Added: `totalTimeoutMs` in `@memongo/client` limits one whole call with its retries
+  and waits (#132). Off by default; `timeoutMs` still limits each attempt.
+- Removed: new documents no longer carry `embeddingStatus`. It said `pending` forever and
+  nothing read it (#26). Stored documents keep theirs; `/v1/stats` does not change.
+- Docs: Automated Embedding is generally available on Atlas since August 2026, and still
+  Preview on self-managed MongoDB and Atlas Local. Without a key every `/v1` route answers
+  `401`; two pages said the API was open. New: signing in to Atlas with an AWS role and no
+  password (#126), and that a `customId` is unique for one agent, not for one user.
+
 ## 4.5.1 — 2026-12-27
 
 Two fixes, and nothing to do when you upgrade. Stored data, indexes and the API's
