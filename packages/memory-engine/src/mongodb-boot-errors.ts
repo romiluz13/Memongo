@@ -37,10 +37,23 @@ export type MemongoBootFailureDetail = {
 // of a long word is quadratic.
 const URI_TOKEN =
 	/((?<![a-z0-9+.-])[0-9+.-]*)[a-z][a-z0-9+.-]*:\/\/[^\s"'<>`\\]*/gi
+// In both host name patterns the last alternative takes a dotted run that holds
+// no match whole, without group 1. Trying each part of it again is quadratic.
+const HOST_WITH_PORT =
+	/\b(?:((?:[a-z0-9-]+\.)+[a-z0-9-]+:\d{2,5}\b)|(?:[a-z0-9-]+\.)*[a-z0-9-]+)/gi
+const DOTTED_HOST =
+	/\b(?:((?:[a-z0-9-]+\.){2,}[a-z]{2,}\b)|(?:[a-z0-9-]+\.)*[a-z0-9-]+)/gi
+
+function replaceHostNames(text: string, pattern: RegExp): string {
+	return text.replace(pattern, (match, host: unknown) =>
+		host ? "<host>" : match,
+	)
+}
+
 const HOST_TOKENS: RegExp[] = [
 	/\[[0-9a-f:]{2,}\](?::\d{2,5})?/gi,
 	/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{2,5})?\b/g,
-	/\b(?:[a-z0-9-]+\.)+[a-z0-9-]+:\d{2,5}\b/gi,
+	HOST_WITH_PORT,
 	/\blocalhost:\d{2,5}\b/gi,
 	/\b(ENOTFOUND|EAI_AGAIN)\s+\S+/g,
 ]
@@ -55,6 +68,10 @@ const HOST_TOKENS: RegExp[] = [
 export function safeBootText(text: string): string {
 	let safe = text.replace(URI_TOKEN, "$1<uri>")
 	for (const pattern of HOST_TOKENS) {
+		if (pattern === HOST_WITH_PORT) {
+			safe = replaceHostNames(safe, pattern)
+			continue
+		}
 		safe = safe.replace(pattern, (_match, resolver: unknown) =>
 			typeof resolver === "string" ? `${resolver} <host>` : "<host>",
 		)
@@ -130,7 +147,6 @@ export function isMemongoBootError(err: unknown): err is MemongoBootError {
 	)
 }
 
-const DOTTED_HOST = /\b(?:[a-z0-9-]+\.){2,}[a-z]{2,}\b/gi
 const EXCERPT_MAX_LENGTH = 200
 
 /**
@@ -140,7 +156,7 @@ const EXCERPT_MAX_LENGTH = 200
  * length is capped.
  */
 function definitionExcerpt(message: string, database?: string): string {
-	let excerpt = safeBootText(message).replace(DOTTED_HOST, "<host>")
+	let excerpt = replaceHostNames(safeBootText(message), DOTTED_HOST)
 	if (database && database.length >= 3) {
 		excerpt = excerpt.split(database).join("<database>")
 	}

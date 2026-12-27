@@ -64,6 +64,21 @@ describe("redact: bounded credential-path matching", () => {
 		expect(redactSensitiveText(text)).toBe(text)
 	})
 
+	it("reads many URLs without a space between them without stalling", () => {
+		const text = "http://a/".repeat(30_000)
+		const start = performance.now()
+		expect(redactSensitiveText(text)).toBe(text)
+		expect(performance.now() - start).toBeLessThan(1_000)
+	})
+
+	it.each([
+		["http://a/b/http://c/token/x", "http://a/***"],
+		["http://a/b?u=http://c/token/x", "http://a/b?u=http://c/***"],
+		["http://a/b http://c/token/x", "http://a/b http://c/***"],
+	])("masks the credential path in %s", (text, masked) => {
+		expect(redactSensitiveText(text)).toBe(masked)
+	})
+
 	it("reads a long run of spaces after a credential name without stalling", () => {
 		const text = `SECRET${" ".repeat(100_000)}x`
 		const start = performance.now()

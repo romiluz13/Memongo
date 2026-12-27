@@ -15,6 +15,15 @@ const SCHEME_USERINFO_PATTERN =
 const SCHEME_USER_PATTERN =
 	/(?<![a-z0-9+.-])[0-9+.-]*[a-z][a-z0-9+.-]*:\/\/([^:@/\s"]+)@/gi
 
+const URL_HOST = String.raw`(https?:\/\/[^/?#\s]+)\/`
+const CREDENTIAL_PATH = String.raw`(?:[^\s?#]*[/._-])?(?:secrets?|tokens?|credentials?|passwd|password)(?=[/._-]|$)[^\s?#]*`
+// Finds what URL_HOST + CREDENTIAL_PATH finds, in linear time: a path without a
+// credential word is taken whole, without group 2, so no URL in it is tried again.
+const CREDENTIAL_PATH_SCAN = new RegExp(
+	`${URL_HOST}(?:(${CREDENTIAL_PATH})|[^\\s?#]*)`,
+	"gi",
+)
+
 const DEFAULT_REDACT_PATTERNS: RegExp[] = [
 	// Assignment forms: KEY/TOKEN/SECRET/PASSWORD/PASSWD/AUTH/CREDENTIAL(S)
 	// named identifiers (env vars, headers like X-Custom-Auth, config keys)
@@ -53,7 +62,7 @@ const DEFAULT_REDACT_PATTERNS: RegExp[] = [
 	// (…/path-dummy-000001/callback, …/reset/token). The lookahead requires a
 	// delimiter (or end) after the word, so "tokenization" and similar
 	// non-credential paths pass through unmasked.
-	/(https?:\/\/[^/?#\s]+)\/(?:[^\s?#]*[/._-])?(?:secrets?|tokens?|credentials?|passwd|password)(?=[/._-]|$)[^\s?#]*/gi,
+	new RegExp(URL_HOST + CREDENTIAL_PATH, "gi"),
 ]
 
 /**
@@ -73,6 +82,10 @@ const SCHEME_USERINFO_PATTERN_INDEX = DEFAULT_REDACT_PATTERNS.indexOf(
 const SCHEME_USER_PATTERN_INDEX =
 	DEFAULT_REDACT_PATTERNS.indexOf(SCHEME_USER_PATTERN)
 
+const CREDENTIAL_PATH_PATTERN_INDEX = DEFAULT_REDACT_PATTERNS.findIndex((r) =>
+	r.source.includes("(?:secrets?|tokens?|credentials?|passwd|password)"),
+)
+
 /**
  * Indexes of the webhook/credential-path URL patterns. Their callback branch
  * keeps the captured scheme://host prefix and truncates the credential-
@@ -80,9 +93,7 @@ const SCHEME_USER_PATTERN_INDEX =
  */
 const URL_TRUNCATING_PATTERN_INDEXES = [
 	DEFAULT_REDACT_PATTERNS.findIndex((r) => r.source.includes("hooks\\.")),
-	DEFAULT_REDACT_PATTERNS.findIndex((r) =>
-		r.source.includes("(?:secrets?|tokens?|credentials?|passwd|password)"),
-	),
+	CREDENTIAL_PATH_PATTERN_INDEX,
 ].filter((index) => index !== -1)
 
 function maskToken(token: string): string {
@@ -125,6 +136,8 @@ function redactMatch(match: RegExpExecArray, patternIndex: number): string {
 		patternIndex === SCHEME_USER_PATTERN_INDEX
 	)
 		return match[1] ? maskCapture(match, 1, "***") : match[0]
+	if (patternIndex === CREDENTIAL_PATH_PATTERN_INDEX && !match[2])
+		return match[0]
 	if (URL_TRUNCATING_PATTERN_INDEXES.includes(patternIndex))
 		return match[1] ? `${match[1]}/***` : match[0]
 	for (let group = match.length - 1; group > 0; group--) {
@@ -137,7 +150,11 @@ export function redactSensitiveText(text: string): string {
 	if (!text) return text
 	let result = text
 	for (const [patternIndex, pattern] of DEFAULT_REDACT_PATTERNS.entries()) {
-		const regex = new RegExp(pattern.source, `${pattern.flags}d`)
+		const { source, flags } =
+			patternIndex === CREDENTIAL_PATH_PATTERN_INDEX
+				? CREDENTIAL_PATH_SCAN
+				: pattern
+		const regex = new RegExp(source, `${flags}d`)
 		const parts: string[] = []
 		let copiedUntil = 0
 		for (const match of result.matchAll(regex)) {

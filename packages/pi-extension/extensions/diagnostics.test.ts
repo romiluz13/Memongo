@@ -147,6 +147,17 @@ describe("sanitizeDiagnostic (C-002 local classifier)", () => {
 	})
 })
 
+describe("sanitizeDiagnostic on long texts", () => {
+	it.each([
+		["URLs without a space between them", "a://".repeat(30_000)],
+		["spaces after a credential name", `SECRET${" ".repeat(100_000)}x`],
+	])("reads %s without stalling", (_what, text) => {
+		const start = performance.now()
+		expect(sanitizeDiagnostic(text)).toBe(text)
+		expect(performance.now() - start).toBeLessThan(1_000)
+	})
+})
+
 describe("errMessage (C-002 choke point)", () => {
 	it("sanitizes Error messages", () => {
 		const err = new Error(

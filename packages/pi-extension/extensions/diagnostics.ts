@@ -39,7 +39,9 @@ export function sanitizeDiagnostic(text: string): string {
 	let out = text
 	out = maskCapturedValue(
 		out,
-		/(?<![a-z0-9+.-])[0-9+.-]*[a-z][a-z0-9+.-]*:\/\/[^\s:@/]*:([^@\s]+)@/gi,
+		// The last alternative takes text without an "@", so no URL inside it is
+		// tried again.
+		/(?<![a-z0-9+.-])[0-9+.-]*[a-z][a-z0-9+.-]*:\/\/[^\s:@/]*:(?:([^@\s]+)@|[^@\s]*)/gi,
 	)
 	out = maskCapturedValue(
 		out,
@@ -47,7 +49,7 @@ export function sanitizeDiagnostic(text: string): string {
 	)
 	out = maskCapturedValue(
 		out,
-		/\b[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTH|CREDENTIALS?)\b\s*"?\s*[=:]\s*(?:\\?"([^"\\]*)\\?"?|\\?'([^'\\]*)\\?'?|([^\s"'\\,;}\]]+))/gi,
+		/\b[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTH|CREDENTIALS?)\b\s*(?:"\s*)?[=:]\s*(?:\\?"([^"\\]*)\\?"?|\\?'([^'\\]*)\\?'?|([^\s"'\\,;}\]]+))/gi,
 	)
 	out = maskCapturedValue(out, /\bBearer\s+([A-Za-z0-9._\-+=]+)/gi)
 	out = out.replace(
