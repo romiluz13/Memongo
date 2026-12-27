@@ -216,6 +216,30 @@ export async function readScopeInputError(c: Context): Promise<string | null> {
 	return scopeInputError(await resolveScopeInput(c))
 }
 
+/**
+ * The scope for a route that hands the engine no session or tenant id of its
+ * own. The ref carries it: a session scope without one covers every session.
+ */
+export async function readCompleteScope(
+	c: Context,
+): Promise<
+	| { ok: true; scope: ApiScope | undefined; scopeRef: string | undefined }
+	| { ok: false; message: string }
+> {
+	const input = await resolveScopeInput(c)
+	const scope = pickScope(input)
+	const id =
+		scope === "session"
+			? (resolveScopeField(input, "sessionId") ??
+				resolveScopeField(input, "sessionKey"))
+			: scope === "tenant"
+				? resolveScopeField(input, "tenantId")
+				: undefined
+	const scopeRef = pickScopeRef(input) ?? (id ? `${scope}:${id}` : undefined)
+	const message = scopeInputError({ ...input, ...(scopeRef && { scopeRef }) })
+	return message ? { ok: false, message } : { ok: true, scope, scopeRef }
+}
+
 // Issue #57: lifecycle routes accept a full, client-supplied stable handle whose
 // agentId/scope/scopeRef the bridge uses verbatim to select the manager and
 // intra-collection partition. The auth layer only validated the merged-input

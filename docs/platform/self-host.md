@@ -203,10 +203,8 @@ MongoDB keeps its user and password.
    ```
 
 The driver refuses an address that has both `MONGODB-AWS` and AWS keys in it: AWS
-keys belong in the environment, where the AWS package finds them. Tested here: the
-driver accepts this address through Memongo's configuration, and finds the package
-in the extended image. Not tested: a real sign-in from AWS to Atlas. See MongoDB's
-guides for [Atlas](https://www.mongodb.com/docs/atlas/security/aws-iam-authentication/)
+keys belong in the environment, where the AWS package finds them. We have not tested a
+real sign-in from AWS to Atlas. See MongoDB's guides for [Atlas](https://www.mongodb.com/docs/atlas/security/aws-iam-authentication/)
 and the [Node.js driver](https://www.mongodb.com/docs/drivers/node/current/security/authentication/aws-iam/).
 
 ### Atlas Local
@@ -279,7 +277,7 @@ Put TLS termination and your preferred ingress in front of `apps/api` when expos
 
 ## Docker
 
-Inside a Docker container the app **must** bind `0.0.0.0` — binding `127.0.0.1` inside the container's network namespace makes it unreachable from outside, even with `-p` port publishing. The Dockerfile defaults to `MEMONGO_API_HOST=0.0.0.0` for this reason.
+Inside a Docker container the app **must** bind `0.0.0.0` — binding `127.0.0.1` inside the container's network namespace makes it unreachable from outside, even with `-p` port publishing. The compose files and `apps/api/Dockerfile` set `MEMONGO_API_HOST=0.0.0.0` for this reason. The published image does not: with `docker run`, add `-e MEMONGO_API_HOST=0.0.0.0`.
 
 The security boundary in Docker is the **port publish** and the **auth layer**, not the app's bind address:
 

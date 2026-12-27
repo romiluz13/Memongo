@@ -6,19 +6,22 @@ All notable changes to Memongo will be documented in this file.
 
 Two of these fixes gave a wrong result without an error: a long question that was cut,
 and a misspelled scope that was accepted. Nothing to do for stored data, and no index
-changes. If you read MCP results in code, see the two lists below.
+changes. If you read held writes or history through MCP or the AI SDK tools in code,
+their shape changed; see [4.5.2 changes](BEHAVIOR-CHANGES.md#452-changes).
 
 - Fixed: a search, recall or context query longer than 2,000 characters lost its end,
   where the question usually is. It now keeps the first 500 and the last 1,499
   characters. Shorter queries do not change.
 - Fixed: `POST /v1/write-structured`, `/v1/write-procedure`, `/v1/extract`,
-  `/v1/novelty-scan` and `/v1/consolidate` accepted an unknown `scope` such as `users`
-  and used the agent's shared memory instead. They answer `400` as `/v1/add` does, also
-  for scope `user` or `tenant` without a `scopeRef` and scope `session` without a session.
-- Fixed: the MCP tools for a chain trace, held writes, history, novelty and relevance
-  explain returned stored text without the label that marks it as untrusted. They carry
-  `provenance` first, as search does. Held writes and history were a bare list in the
-  text result and are now `{ provenance, items }`; `structuredContent.items` stays.
+  `/v1/novelty-scan` and `/v1/consolidate` accepted an unknown `scope` such as `users`.
+  The two writes then stored under the agent scope, and the other three ran over all
+  scopes of the agent. They answer `400` as `/v1/add` does, also for scope `user` without
+  a `scopeRef`.
+- Fixed: on the same routes, scope `session` with a `sessionId` and no `scopeRef` covered
+  every session of the agent, or failed with `500`. It now means that one session.
+- Fixed: the MCP and AI SDK tools for a chain trace, history and novelty, and the MCP tools
+  for held writes and relevance explain, returned stored text without the label that marks
+  it as untrusted. They carry `provenance` first, as search does (#82).
 - Fixed: `POST /v1/admin/relevance/explain` left out the agent's documents that a search
   in a session shows to the same caller (#39).
 - Added: `totalTimeoutMs` in `@memongo/client` limits one whole call with its retries

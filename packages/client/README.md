@@ -159,7 +159,7 @@ application layer after verifying the operation is safe to repeat.
 
 Each retry can repeat coordination-gate writes, telemetry and retrieval work.
 `timeoutMs` (default 30 seconds) limits each attempt, and every retry starts it
-again. To limit the whole call, set `totalTimeoutMs`: it covers every attempt,
+again. To limit the whole call, set `totalTimeoutMs` (whole milliseconds): it covers every attempt,
 the response body and the waits between retries, and is off by default.
 
 ```ts

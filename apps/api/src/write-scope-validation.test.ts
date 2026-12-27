@@ -74,8 +74,38 @@ describe.each(ROUTES)(
 			expect(response.ok).toBe(true)
 			expect(op).toHaveBeenCalledWith(expect.objectContaining(scope))
 		})
+
+		it.each([{ sessionId: "monday" }, { sessionKey: "monday" }])(
+			"hands on the one session named by %j",
+			async (session) => {
+				const response = await request(path, {
+					...body,
+					scope: "session",
+					...session,
+				})
+
+				expect(response.ok).toBe(true)
+				expect(op).toHaveBeenCalledWith(
+					expect.objectContaining({
+						scope: "session",
+						scopeRef: "session:monday",
+					}),
+				)
+			},
+		)
 	},
 )
+
+it.each([
+	["/write-structured", { type: "fact", key: "diet", value: "no nuts" }],
+	["/write-procedure", { procedureId: "deploy", name: "Deploy", steps: ["x"] }],
+])("%s still takes a tenant from the entry", async (path, entry) => {
+	const response = await request(path, {
+		entry: { ...entry, scope: "tenant", tenantId: "acme" },
+	})
+
+	expect(response.ok).toBe(true)
+})
 
 it("refuses a misspelled scope inside the entry", async () => {
 	const response = await request("/write-structured", {

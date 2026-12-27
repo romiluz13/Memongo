@@ -80,7 +80,7 @@ export type MemongoClientOptions = {
 	/** Timeout of each attempt in ms (default 30_000); every retry starts it again. */
 	timeoutMs?: number
 	/**
-	 * Limit in ms for one whole call: every attempt, its response body and the
+	 * Limit in whole milliseconds for a full call: every attempt, its response body and the
 	 * waits between retries. Unset by default. A retry whose wait would not fit
 	 * is not made, and the call rejects with the server's last answer; an
 	 * attempt still running at the limit rejects with a `TimeoutError`.

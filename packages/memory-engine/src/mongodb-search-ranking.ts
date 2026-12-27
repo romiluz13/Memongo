@@ -299,8 +299,14 @@ export function clampSearchQuery(query: string): string {
 	if (query.length <= MAX_SEARCH_QUERY_LENGTH) {
 		return query
 	}
-	const end = query.slice(QUERY_START_LENGTH + 1 - MAX_SEARCH_QUERY_LENGTH)
-	return `${query.slice(0, QUERY_START_LENGTH)}\n${end}`
+	// A cut inside a surrogate pair would leave half an emoji: drop that half.
+	const start = query
+		.slice(0, QUERY_START_LENGTH)
+		.replace(/[\uD800-\uDBFF]$/, "")
+	const end = query
+		.slice(QUERY_START_LENGTH + 1 - MAX_SEARCH_QUERY_LENGTH)
+		.replace(/^[\uDC00-\uDFFF]/, "")
+	return `${start}\n${end}`
 }
 
 export function normalizeDetailedSearchRequest(

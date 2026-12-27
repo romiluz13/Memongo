@@ -17,10 +17,10 @@ import {
 
 import {
 	readAgentId,
+	readCompleteScope,
 	readJsonBody,
 	readScope,
 	readScopeRef,
-	readScopeInputError,
 	type V1RouterEnv,
 } from "./v1-helpers.js"
 
@@ -81,16 +81,16 @@ export function registerMaintenanceRoutes(v1: Hono<V1RouterEnv>): void {
 
 	v1.post("/novelty-scan", async (c) => {
 		const body = (await readJsonBody(c)) as Record<string, unknown>
-		const scopeError = await readScopeInputError(c)
-		if (scopeError) {
-			return jsonError(c, 400, "VALIDATION_ERROR", scopeError)
+		const target = await readCompleteScope(c)
+		if (!target.ok) {
+			return jsonError(c, 400, "VALIDATION_ERROR", target.message)
 		}
 		try {
 			const report = await memongoBridgeScanNovelty({
 				agentId: await readAgentId(c),
 				limit: typeof body.limit === "number" ? body.limit : undefined,
-				scope: await readScope(c),
-				scopeRef: await readScopeRef(c),
+				scope: target.scope,
+				scopeRef: target.scopeRef,
 			})
 			return c.json(report)
 		} catch (err) {
@@ -108,9 +108,9 @@ export function registerMaintenanceRoutes(v1: Hono<V1RouterEnv>): void {
 				"llmDedup must be a boolean when provided",
 			)
 		}
-		const scopeError = await readScopeInputError(c)
-		if (scopeError) {
-			return jsonError(c, 400, "VALIDATION_ERROR", scopeError)
+		const target = await readCompleteScope(c)
+		if (!target.ok) {
+			return jsonError(c, 400, "VALIDATION_ERROR", target.message)
 		}
 		try {
 			const result = await memongoBridgeConsolidate({
@@ -123,8 +123,8 @@ export function registerMaintenanceRoutes(v1: Hono<V1RouterEnv>): void {
 						: undefined,
 				llmDedup:
 					typeof body.llmDedup === "boolean" ? body.llmDedup : undefined,
-				scope: await readScope(c),
-				scopeRef: await readScopeRef(c),
+				scope: target.scope,
+				scopeRef: target.scopeRef,
 			})
 			return c.json(result)
 		} catch (err) {

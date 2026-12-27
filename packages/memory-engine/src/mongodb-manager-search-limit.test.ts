@@ -51,6 +51,13 @@ describe("clampSearchMaxResults (P2.8)", () => {
  * clampSearchMaxResults above.
  */
 describe("clampSearchQuery (C-030)", () => {
+	it("drops an emoji at a cut instead of keeping half of it", () => {
+		const query = `${"a".repeat(499)}\u{1F600}${"b".repeat(3000)}\u{1F600}${"c".repeat(1498)}`
+
+		expect(clampSearchQuery(query)).toBe(
+			`${"a".repeat(499)}\n${"c".repeat(1498)}`,
+		)
+	})
 	it("clamps at the 2,000-character ceiling", () => {
 		expect(MAX_SEARCH_QUERY_LENGTH).toBe(2000)
 		const long = "x".repeat(MAX_SEARCH_QUERY_LENGTH + 547)
