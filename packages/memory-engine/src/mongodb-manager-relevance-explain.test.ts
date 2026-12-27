@@ -5,7 +5,7 @@
 // real V2 metadata. These tests drive the real ops class through the
 // manager facade with a captured searchV2 module, replacing the retired
 // hand-rolled legacy re-implementation the audit flagged.
-import { describe, it, expect, vi, beforeEach } from "vitest"
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { MongoDBMemoryManager } from "./mongodb-manager.js"
 import type { MemorySearchResult } from "./types.js"
 import {
@@ -539,5 +539,88 @@ describe("relevanceExplain diagnoses the V2 pipeline (RET-15)", () => {
 
 		expect(result.runId).toBe("relevance-run-1")
 		expect(result.persistFailure).toBeUndefined()
+	})
+})
+
+// #39: users read through search(); relevanceExplain() serves the relevance
+// route and the benchmark's legacy-query fallback. searchV2 is the whole
+// retrieval, so parity means both hand it the same inputs and both deliver its
+// results in its order. Known exception, not covered here: relevanceExplain()
+// takes no kbAgentRefAllowed, so it cannot show knowledge-base documents that
+// search() shows to a caller holding that permission.
+describe("search() and relevanceExplain() retrieve the same way (#39)", () => {
+	beforeEach(() => {
+		vi.clearAllMocks()
+		capture.calls.length = 0
+		scripted.length = 0
+		// The lifecycle filters hold the current time.
+		vi.useFakeTimers({ toFake: ["Date"] })
+		vi.setSystemTime(new Date("2026-08-05T00:00:00.000Z"))
+	})
+	afterEach(() => {
+		vi.useRealTimers()
+	})
+
+	// Neither path order nor score order, so a re-sort on either side shows.
+	const ORDER = ["third", "first", "second", "fourth"]
+	const hits = () =>
+		[0.5, 0.9, 0.45, 0.8].map((score, index) => ({
+			...v2Hit,
+			path: `conversation/${ORDER[index]}`,
+			score,
+		}))
+
+	// Everything searchV2 is given except the per-call admission token.
+	async function retrievals() {
+		const { searchV2 } = await import("./mongodb-search-v2.js")
+		return vi
+			.mocked(searchV2)
+			.mock.calls.map(([, prefix, query, agentId, context]) => {
+				const { admission: _admission, ...inputs } = context
+				return { prefix, query, agentId, ...inputs }
+			})
+	}
+
+	it.each([
+		{ query: "payment service deployment notes" },
+		{ query: "  what did we decide?  ", maxResults: 3, minScore: 0.4 },
+		{ query: "notes from this session", sessionKey: "agent:agent-1:s1" },
+		{ query: "a very long question ".repeat(400) },
+		{ query: "what do the documents say", kbRestricted: true },
+		// Workspace scope is the only one that adds the bridge-notes filter.
+		{ query: "workspace notes", workspace: true },
+	])("$query", async ({ query, workspace, ...options }) => {
+		// A copy each, so neither call can reorder what the other receives.
+		scripted.push(hits(), hits())
+		const manager = buildMockManager({
+			...(workspace && {
+				resolveSearchIdentity: () => ({
+					scope: "workspace",
+					scopeRef: "workspace:agent-1",
+				}),
+			}),
+			relevance: buildRelevanceStub(),
+			config: kitMongoConfig({
+				kb: { enabled: true },
+				graph: { enabled: true, maxGraphDepth: 2 },
+				// Not the defaults: an option one side drops must show.
+				queryEmbeddingModel: "voyage-4-lite",
+				conversationEvidenceMode: "serial",
+				searchBudget: { maxAggregations: 11, maxEmbeds: 3 },
+			}),
+		})
+
+		const served = await manager.search(query, options)
+		const explained = await manager.relevanceExplain({ query, ...options })
+
+		const [fromSearch, fromExplain, ...more] = await retrievals()
+		expect(more).toEqual([])
+		expect(fromExplain).toEqual(fromSearch)
+		expect(fromSearch?.searchOptions?.bridgeFilter !== undefined).toBe(
+			Boolean(workspace),
+		)
+		const paths = ORDER.map((name) => `conversation/${name}`)
+		expect(served.map((hit) => hit.path)).toEqual(paths)
+		expect(explained.results.map((hit) => hit.path)).toEqual(paths)
 	})
 })
