@@ -2,7 +2,10 @@
 
 All notable changes to Memongo will be documented in this file.
 
-## Unreleased
+## 4.3.0 — 2026-12-27
+
+Memongo now notices when MongoDB's search index has silently lost documents, and gets
+them back. No API call, stored field or index definition changes.
 
 - Added: Memongo finds stored messages, facts, procedures and knowledge-base chunks
   that are missing from a `READY` search index, and gets them indexed again. MongoDB

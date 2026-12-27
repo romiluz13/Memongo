@@ -107,6 +107,9 @@ no reader sees a difference and no field keeps a new value.
 - A run that could not finish comes again after 30 minutes, then less often. A
   document that stays out is tried again after 30 minutes, 6 hours, then daily.
 - Repaired documents are embedded again. The cost ledger counts them as `indexing`.
+- With your own `mongot`, use 1.78.0 or later (the pinned Atlas Local image has 1.80.0).
+  Older versions can miss an embedding when a document changes twice in quick
+  succession, which is how the repair works.
 - `GET /v1/status/detailed` shows the last run in `searchIndexRepair`: `checked`,
   `missing`, `repaired` and `unresolved` for each index, and a `reason` when an
   index was not checked or not finished. A gap also logs a warning.
