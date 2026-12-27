@@ -564,13 +564,15 @@ function memoryTools(client: MemongoClient): MemongoToolSet {
 			description:
 				"Update a structured memory or procedure via its stable lifecycle handle. Reuses revision history instead of overwriting in place.",
 			inputSchema: lifecycleUpdateSchema,
-			execute: async (input) => client.updateLifecycleItem(input),
+			execute: async (input) =>
+				withUntrustedMemoryProvenance(await client.updateLifecycleItem(input)),
 		}),
 		memongo_lifecycle_delete: tool({
 			description:
 				"Delete a memory item using Memongo lifecycle semantics. This invalidates the current version and preserves history instead of hard-deleting it.",
 			inputSchema: lifecycleDeleteSchema,
-			execute: async (input) => client.deleteLifecycleItem(input),
+			execute: async (input) =>
+				withUntrustedMemoryProvenance(await client.deleteLifecycleItem(input)),
 		}),
 		memongo_lifecycle_history: tool({
 			description:
@@ -585,13 +587,17 @@ function memoryTools(client: MemongoClient): MemongoToolSet {
 			description:
 				"Record whether a procedure succeeded or failed using its stable handle. Updates success/failure counters without bypassing the canonical procedure record.",
 			inputSchema: procedureOutcomeSchema,
-			execute: async (input) => client.reportProcedureOutcome(input),
+			execute: async (input) =>
+				withUntrustedMemoryProvenance(
+					await client.reportProcedureOutcome(input),
+				),
 		}),
 		memongo_memory_feedback: tool({
 			description:
 				"Apply confirm/correct/irrelevant feedback to a structured memory using its stable handle. Confirm reinforces, correct routes through revision-aware updates, and irrelevant invalidates with history.",
 			inputSchema: memoryFeedbackSchema,
-			execute: async (input) => client.applyMemoryFeedback(input),
+			execute: async (input) =>
+				withUntrustedMemoryProvenance(await client.applyMemoryFeedback(input)),
 		}),
 		memongo_status: tool({
 			description: "Memory provider status (model, backend, health).",
@@ -635,7 +641,8 @@ function memoryTools(client: MemongoClient): MemongoToolSet {
 				scope: memoryScopeSchema.optional(),
 				scopeRef: z.string().optional(),
 			}),
-			execute: async (input) => client.consolidate(input),
+			execute: async (input) =>
+				withUntrustedMemoryProvenance(await client.consolidate(input)),
 		}),
 		memongo_self_edit: tool({
 			description:

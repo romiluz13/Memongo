@@ -842,7 +842,7 @@ export async function handleToolCall(
 							handle,
 							patch: patch as MemongoProcedureLifecyclePatch,
 						})
-			return jsonResult(out)
+			return jsonMemoryResult(out)
 		}
 		if (LIFECYCLE_DELETE_TOOL_NAMES.has(name)) {
 			const out = await memongo.deleteLifecycleItem({
@@ -852,7 +852,7 @@ export async function handleToolCall(
 					? { invalidatedBy: args.invalidatedBy as Record<string, unknown> }
 					: {}),
 			})
-			return jsonResult(out)
+			return jsonMemoryResult(out)
 		}
 		if (LIFECYCLE_HISTORY_TOOL_NAMES.has(name)) {
 			const out = await memongo.getLifecycleHistory({
@@ -892,7 +892,7 @@ export async function handleToolCall(
 				...(typeof args.note === "string" ? { note: args.note } : {}),
 				...(actorRole ? { actorRole } : {}),
 			})
-			return jsonResult(out)
+			return jsonMemoryResult(out)
 		}
 		if (name === "memongo_memory_feedback") {
 			const signal =
@@ -952,7 +952,7 @@ export async function handleToolCall(
 								...common,
 								signal,
 							})
-			return jsonResult(out)
+			return jsonMemoryResult(out)
 		}
 		if (name === "memongo_chain_trace") {
 			if (typeof args.factId !== "string" || !args.factId.trim()) {
@@ -993,7 +993,7 @@ export async function handleToolCall(
 				scope: readScopeArg(args),
 				scopeRef: typeof args.scopeRef === "string" ? args.scopeRef : undefined,
 			})
-			return jsonResult(out)
+			return jsonMemoryResult(out)
 		}
 		if (name === "memongo_self_edit") {
 			const block = typeof args.block === "string" ? args.block : ""

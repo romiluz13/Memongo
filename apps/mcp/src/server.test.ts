@@ -436,6 +436,7 @@ describe("handleToolCall", () => {
 			actorRole: "assistant",
 		})
 		expect(parseTextPayload(out)).toEqual({
+			provenance: UNTRUSTED_MEMORY_PROVENANCE,
 			family: "procedure",
 			data: { successCount: 5, failCount: 1 },
 		})
@@ -477,6 +478,7 @@ describe("handleToolCall", () => {
 			actorRole: "user",
 		})
 		expect(parseTextPayload(out)).toEqual({
+			provenance: UNTRUSTED_MEMORY_PROVENANCE,
 			family: "structured",
 			data: { reinforcementCount: 4 },
 		})
