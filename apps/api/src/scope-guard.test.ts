@@ -1,7 +1,7 @@
 // 4.5.2 found five routes that never checked their scope: an unknown one was
 // dropped, and the request then covered more memory than it named. The routes
-// come from the shared contract, so a new one is tested without a change here,
-// apart from a sample of its required fields.
+// come from the shared contract, so a new one that lists its scope or scopeRef
+// there is tested too; it may need a sample of its required fields.
 import { MEMONGO_API_ROUTES } from "@memongo/lib"
 import { Hono } from "hono"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -50,17 +50,25 @@ const SAMPLE: Record<string, Record<string, unknown>> = {
 }
 
 const routes = MEMONGO_API_ROUTES.filter((route) =>
-	[...route.requiredFields, ...route.optionalFields].includes("scope"),
+	[...route.requiredFields, ...route.optionalFields].some(
+		(field) => field === "scope" || field === "scopeRef",
+	),
 )
 
-async function send(route: (typeof routes)[number], scope: string) {
+async function send(
+	route: (typeof routes)[number],
+	target: { scope: string; scopeRef?: string },
+) {
 	const input: Record<string, unknown> = {
 		...Object.fromEntries(
 			route.requiredFields.map((field) => [field, REQUIRED[field]]),
 		),
 		...SAMPLE[route.path],
-		scope,
-		scopeRef: "user:dana",
+		scopeRef: undefined,
+		...target,
+	}
+	for (const [field, value] of Object.entries(input)) {
+		if (value === undefined) delete input[field]
 	}
 	const app = new Hono().route("/v1", createV1Router())
 	return route.method === "get"
@@ -76,13 +84,17 @@ async function send(route: (typeof routes)[number], scope: string) {
 
 describe.each(routes)("$method $path", (route) => {
 	it("runs with a known scope", async () => {
-		await send(route, "user")
+		await send(route, { scope: "user", scopeRef: "user:dana" })
 
 		expect(engine).toHaveBeenCalled()
 	})
 
-	it("refuses an unknown scope before anything runs", async () => {
-		const response = await send(route, "users")
+	it.each([
+		{ scope: "users", scopeRef: "user:dana" },
+		{ scope: "users" },
+		{ scope: "user" },
+	])("refuses %j before anything runs", async (target) => {
+		const response = await send(route, target)
 
 		expect(response.status).toBe(400)
 		expect(engine).not.toHaveBeenCalled()

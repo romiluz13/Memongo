@@ -8,6 +8,12 @@ This file lists what each release removed or changed. Read the upgrade section f
 - From 3.0.2 to 4.0: [Upgrading to 4.0](#upgrading-to-40). The changes themselves start at [4.0 changes](#40-changes).
 - From 2.x: [Upgrading to M2](#upgrading-to-m2), then [Upgrading to 4.0](#upgrading-to-40).
 
+## Unreleased changes
+
+- **Conversation import checks its scope.** An unknown scope, or scope `user` or `tenant`
+  without a `scopeRef`, answers `400`. Before, an unknown scope was ignored and the import
+  ran as if none was sent. Scope `session` needs no `scopeRef` here.
+
 ## 4.5.2 changes
 
 - **A scope is checked on five more routes:** `write-structured`, `write-procedure`,

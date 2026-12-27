@@ -58,7 +58,7 @@ const RETURNS_NO_STORED_TEXT: Record<string, string[]> = {
 		"memongo_status",
 		"memongo_status_detailed",
 	],
-	"a search log: at most the words someone searched for, no memory": [
+	"a search log: the words searched for and the ids of the hits": [
 		"memongo_admin_get_trace",
 		"memongo_admin_list_traces",
 	],

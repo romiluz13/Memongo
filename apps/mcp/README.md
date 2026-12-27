@@ -48,9 +48,10 @@ result.
 Every tool that returns stored text carries a top-level untrusted-memory
 provenance notice: search, recall, profile, context bundle, file read, lifecycle
 get (including its memory-get alias) and history, active slate, discovery,
-unified state, chain trace, novelty scan, relevance explain, held writes, and the
-tools that return the item they changed: lifecycle update and delete, procedure
-outcome, memory feedback and consolidate.
+unified state, chain trace, novelty scan, relevance explain, held writes, the
+preview of a forget, consolidate (it returns message texts), and the tools that
+return the item they changed: lifecycle update and delete, procedure outcome and
+memory feedback.
 History and held writes are lists, so their text result is
 `{ provenance, items }`. The notice appears in both JSON text and `structuredContent`; nested
 provenance remains intact. It is advisory model context, not an authorization
