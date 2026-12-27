@@ -18,7 +18,6 @@ import {
 	recordEmbeddingSpend,
 	recordEmbeddingSpendInSession,
 } from "./mongodb-cost-ledger.js"
-import type { EmbeddingStatus } from "./mongodb-embedding-retry.js"
 import { type HeldDocument, holdDocument } from "./mongodb-held-documents.js"
 import { invalidateQueryCache } from "./mongodb-query-cache.js"
 import { kbCollection, kbChunksCollection } from "./mongodb-schema.js"
@@ -340,10 +339,6 @@ export async function ingestToKB(params: {
 				}
 			}
 
-			// Memongo uses MongoDB community automatic embeddings. KB chunks stay
-			// embedding-free on write and rely on autoEmbed indexes at query time.
-			const embeddingStatus: EmbeddingStatus = "pending"
-
 			// Generate a document ID — or reuse the incomplete parent's id on a
 			// C2 repair so the re-upserted chunks attach to the parent that
 			// already owns the hash.
@@ -414,7 +409,6 @@ export async function ingestToKB(params: {
 					hash: chunk.hash,
 					model,
 					text: chunk.text,
-					embeddingStatus,
 					updatedAt: new Date(),
 				}
 				return {
