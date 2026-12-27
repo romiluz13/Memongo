@@ -28,24 +28,19 @@ this step, `bun run dev` fails with `ERR_MODULE_NOT_FOUND` for
 
 ## 2. Start MongoDB
 
-For the default local path:
+Memongo embeds with MongoDB automated embeddings, so it needs an
+[Atlas Model API key](https://www.mongodb.com/docs/voyageai/management/api-keys/)
+before the database starts. Without one the API exits at startup with
+`autoembed-unavailable`.
 
 ```bash
-docker compose -f docker/docker-compose.yml up -d
+export VOYAGE_API_KEY="al-your-atlas-model-api-key"
+docker compose -f docker/docker-compose.yml up -d --wait
 export MEMONGO_MONGODB_URI="mongodb://127.0.0.1:27017/?directConnection=true"
 export MEMONGO_API_KEY="local-dev-secret"
 ```
 
-For Atlas Local with MongoDB automated embeddings:
-
-```bash
-export VOYAGE_API_KEY="al-your-atlas-model-api-key"
-./docker/mongodb/start-preview.sh
-export MEMONGO_MONGODB_URI="mongodb://127.0.0.1:27017/?directConnection=true"
-```
-
-`VOYAGE_API_KEY` must be a MongoDB Atlas Model API key with the `al-...` prefix
-when you use MongoDB auto-embed. Direct Voyage keys with the `pa-...` prefix do
+The key has the `al-...` prefix. Direct Voyage keys with the `pa-...` prefix do
 not enable MongoDB auto-embed.
 
 <Warning>
@@ -66,12 +61,13 @@ The API runs at `http://127.0.0.1:3847`.
 ## 4. Verify
 
 ```bash
-curl -s http://127.0.0.1:3847/health
+curl -s http://127.0.0.1:3847/ready
 curl -s http://127.0.0.1:3847/v1/status \
   -H "authorization: Bearer local-dev-secret"
 ```
 
-Look for a healthy API response and a memory status payload.
+Look for `"ok": true` from `/ready` and a memory status payload. Neither call
+tests the model key: step 5 does, because a search fails if the key is rejected.
 
 `/health` can report ok even when MongoDB rejects writes. If `/v1/add` returns
 `ADD_FAILED` and the API log shows `Transaction numbers are only allowed on a
