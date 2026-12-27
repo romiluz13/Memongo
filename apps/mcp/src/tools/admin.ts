@@ -532,7 +532,7 @@ export const adminTools: readonly McpToolDefinition[] = [
 	{
 		name: "memongo_quarantine_list",
 		description:
-			"List quarantined memories awaiting review (oldest first); unset status lists every stage including decided history",
+			"List quarantined memories awaiting review (oldest first); unset status lists every stage including decided history. A long document is cut unless quarantineId selects it",
 		inputSchema: {
 			type: "object",
 			properties: {
@@ -546,6 +546,10 @@ export const adminTools: readonly McpToolDefinition[] = [
 					type: "string",
 					enum: ["pending-review", "promoting", "promoted", "rejected"],
 				},
+				quarantineId: {
+					type: "string",
+					description: "Return only this entry, with its text in full",
+				},
 				limit: { type: "integer", minimum: 1, maximum: 100 },
 			},
 			required: ["scope", "scopeRef"],
@@ -555,7 +559,7 @@ export const adminTools: readonly McpToolDefinition[] = [
 	{
 		name: "memongo_quarantine_promote",
 		description:
-			"Overrule the injection classifier and write a quarantined memory as structured memory; irreversible for the entry",
+			"Overrule the injection classifier and store a quarantined fact, procedure or knowledge base document; irreversible for the entry",
 		inputSchema: {
 			type: "object",
 			properties: {

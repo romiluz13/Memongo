@@ -560,6 +560,10 @@ export const writePaths = {
 						},
 					},
 				},
+				"202": {
+					description:
+						"Accepted but quarantined: a procedure with injection-likely text is held in memory_quarantine pending human review, and the stored version does not change; body carries quarantined=true, id (quarantine id) and matchedPatterns",
+				},
 			},
 		},
 	},

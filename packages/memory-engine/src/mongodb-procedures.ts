@@ -801,6 +801,8 @@ export async function writeProcedure(params: {
 						),
 					),
 					heldRevision,
+					// Forget finds a repeated text here, as in a stored procedure.
+					searchText,
 				},
 				shown: procedureReviewText(entry),
 				...(entry.sourceEventIds

@@ -886,6 +886,7 @@ export class MongoDBManagerReadOps {
 		scope: MemoryScope
 		scopeRef: string
 		status?: import("./mongodb-quarantine-review.js").QuarantineStatus
+		quarantineId?: string
 		limit?: number
 	}) {
 		return listQuarantined({
@@ -895,6 +896,7 @@ export class MongoDBManagerReadOps {
 			scope: params.scope,
 			scopeRef: params.scopeRef,
 			status: params.status,
+			quarantineId: params.quarantineId,
 			limit: params.limit,
 		})
 	}

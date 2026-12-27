@@ -921,6 +921,8 @@ export async function memongoBridgeListQuarantined(params: {
 	scope: MemoryScope
 	scopeRef: string
 	status?: QuarantineStatus
+	/** Selects one row, and returns its text in full. */
+	quarantineId?: string
 	limit?: number
 }): Promise<QuarantinedEntry[]> {
 	const m = await memongoBridgeGetManager(params.agentId)
@@ -928,13 +930,14 @@ export async function memongoBridgeListQuarantined(params: {
 		scope: params.scope,
 		scopeRef: params.scopeRef,
 		status: params.status,
+		quarantineId: params.quarantineId,
 		limit: params.limit,
 	})
 }
 
 /**
  * C-004 quarantine review: overrule the injection classifier and write the
- * quarantined candidate as structured memory, recording the decision
+ * held fact, procedure or document, recording the decision
  * (reviewer, notes, timestamp) on the quarantine row and in memory_mutations.
  */
 export async function memongoBridgePromoteQuarantined(params: {

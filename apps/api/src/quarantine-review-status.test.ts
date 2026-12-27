@@ -101,8 +101,9 @@ describe("quarantine review HTTP errors", () => {
 				reason: "conflict",
 				status: 409,
 				code: "QUARANTINE_REVIEW_CONFLICT",
-				message:
-					"quarantine entry was reviewed or is being reviewed; refresh its state before deciding again",
+				message: path.endsWith("promote")
+					? "quarantine entry was reviewed, is being reviewed, or the stored version changed after it was held; refresh its state before deciding again"
+					: "quarantine entry was reviewed or is being reviewed; refresh its state before deciding again",
 			},
 		])(
 			`${path} maps $reason without exposing upstream text`,

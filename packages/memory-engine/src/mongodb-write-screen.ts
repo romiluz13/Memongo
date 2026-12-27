@@ -132,7 +132,10 @@ export async function holdForReview(params: {
 	const sources = params.sourceEventIds ?? []
 	const existing = await rows.findOne(
 		{ agentId, status: "pending-review", scope, scopeRef, ...params.same },
-		{ projection: { quarantineId: 1, shownHash: 1 }, ...options },
+		{
+			projection: { quarantineId: 1, shownHash: 1, validFrom: 1 },
+			...options,
+		},
 	)
 	if (typeof existing?.quarantineId === "string") {
 		const unchanged = existing.shownHash === shownHash
@@ -147,7 +150,8 @@ export async function holdForReview(params: {
 					...(unchanged ? {} : { createdAt: new Date() }),
 					...(validFrom ? { validFrom, sourceEventIds: sources } : {}),
 				},
-				...(!validFrom && sources.length > 0
+				// The row's date belongs to the event stored with it.
+				...(!validFrom && !existing.validFrom && sources.length > 0
 					? { $addToSet: { sourceEventIds: { $each: sources } } }
 					: {}),
 			},

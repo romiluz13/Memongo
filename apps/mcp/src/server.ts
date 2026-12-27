@@ -1175,6 +1175,8 @@ export async function handleToolCall(
 					args.status === "rejected"
 						? args.status
 						: undefined,
+				quarantineId:
+					typeof args.quarantineId === "string" ? args.quarantineId : undefined,
 				limit:
 					typeof args.limit === "number"
 						? Math.max(1, Math.min(100, Math.floor(args.limit)))

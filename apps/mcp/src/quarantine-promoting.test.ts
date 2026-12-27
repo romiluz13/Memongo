@@ -30,6 +30,19 @@ describe("quarantine promoting list filter", () => {
 			})
 		},
 	)
+	it("forwards the id of one row", async () => {
+		const listQuarantined = vi.fn(
+			async (_params: Record<string, unknown>) => [],
+		)
+		await handleToolCall(
+			"memongo_quarantine_list",
+			{ scope: "agent", scopeRef: "agent:a", quarantineId: "q-1" },
+			{ listQuarantined } as unknown as MemongoClient,
+		)
+		expect(listQuarantined).toHaveBeenCalledWith(
+			expect.objectContaining({ quarantineId: "q-1" }),
+		)
+	})
 	it("rejects unsupported status before calling the client", async () => {
 		const listQuarantined = vi.fn(
 			async (_params: Record<string, unknown>) => [],

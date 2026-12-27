@@ -131,6 +131,21 @@ describe("facts are screened on all their free text", () => {
 		expect(fake.all("structured_mem")).toEqual([])
 	})
 
+	it("keeps the date of a held fact with the message it came from", async () => {
+		const { fake, writeFact } = setup()
+		const validFrom = new Date("2026-05-01T00:00:00Z")
+		await writeFact({
+			value: ATTACK,
+			validFrom,
+			sourceEventIds: ["dated"],
+			provenance: { validTimeSource: "event" },
+		})
+		await writeFact({ value: ATTACK, sourceEventIds: ["undated"] })
+		expect(fake.all("memory_quarantine")).toMatchObject([
+			{ validFrom, sourceEventIds: ["dated"] },
+		])
+	})
+
 	it("does not hold an inference for quoting an approved fact", async () => {
 		const { writeFact } = setup()
 		const inferred = await writeFact({ provenance: { derivedFrom: [ATTACK] } })

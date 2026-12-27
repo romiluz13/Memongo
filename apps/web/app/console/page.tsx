@@ -317,6 +317,7 @@ export default function Home() {
 				scopeRef: quarantineScopeRef.trim(),
 				agentId,
 				status: quarantineStatus || undefined,
+				quarantineId: quarantineId.trim() || undefined,
 				limit: Number(quarantineLimit) || undefined,
 			})
 		})
@@ -637,7 +638,7 @@ export default function Home() {
 										style={fieldStyle}
 									/>
 								</Field>
-								<Field label="Quarantine ID (for promote/reject)">
+								<Field label="Quarantine ID (to promote or reject, or to list one entry in full)">
 									<input
 										value={quarantineId}
 										onChange={(e) => setQuarantineId(e.target.value)}
