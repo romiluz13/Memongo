@@ -676,7 +676,10 @@ function memoryTools(client: MemongoClient): MemongoToolSet {
 			description:
 				"Inspect rolling 7-day access trends from the access_events time series collection.",
 			inputSchema: accessTrendsSchema,
-			execute: async (input) => client.accessTrends(input),
+			execute: async (input) =>
+				withUntrustedMemoryProvenance({
+					items: await client.accessTrends(input),
+				}),
 		}),
 		memongo_admin_access_summaries: tool({
 			description:
@@ -690,7 +693,10 @@ function memoryTools(client: MemongoClient): MemongoToolSet {
 				agentId: z.string().optional(),
 				limit: z.number().int().min(1).max(100).optional(),
 			}),
-			execute: async (input) => client.listRecallTraces(input),
+			execute: async (input) =>
+				withUntrustedMemoryProvenance({
+					items: await client.listRecallTraces(input),
+				}),
 		}),
 		memongo_admin_get_trace: tool({
 			description: "Fetch one recall trace by traceId.",
@@ -698,7 +704,10 @@ function memoryTools(client: MemongoClient): MemongoToolSet {
 				traceId: z.string().min(1),
 				agentId: z.string().optional(),
 			}),
-			execute: async (input) => client.getRecallTrace(input),
+			execute: async (input) => {
+				const trace = await client.getRecallTrace(input)
+				return trace && withUntrustedMemoryProvenance(trace)
+			},
 		}),
 		memongo_list_jobs: tool({
 			description: "List memory background jobs for an agent.",

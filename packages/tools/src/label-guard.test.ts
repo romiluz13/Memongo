@@ -6,6 +6,9 @@ import { expect, it } from "vitest"
 import { createMemongoTools } from "./index.js"
 
 const RETURNS_STORED_TEXT = [
+	"memongo_admin_access_trends",
+	"memongo_admin_get_trace",
+	"memongo_admin_list_traces",
 	"memongo_build_context_bundle",
 	"memongo_chain_trace",
 	"memongo_consolidate",
@@ -33,16 +36,11 @@ const RETURNS_NO_STORED_TEXT: Record<string, string[]> = {
 		"memongo_write_event",
 	],
 	"operational figures": [
-		"memongo_admin_access_summaries",
-		"memongo_admin_access_trends",
 		"memongo_get_job",
 		"memongo_list_jobs",
 		"memongo_status",
 	],
-	"a search log: the words searched for and the ids of the hits": [
-		"memongo_admin_get_trace",
-		"memongo_admin_list_traces",
-	],
+	"counts for the ids the caller sent": ["memongo_admin_access_summaries"],
 }
 
 type AnyTool = {
@@ -71,4 +69,20 @@ it.each(tools)("%s says whether its text is untrusted", async (name, tool) => {
 			? UNTRUSTED_MEMORY_PROVENANCE
 			: undefined,
 	)
+})
+
+it.each([
+	["memongo_admin_access_trends", "accessTrends"],
+	["memongo_admin_list_traces", "listRecallTraces"],
+	["memongo_lifecycle_history", "getLifecycleHistory"],
+])("%s keeps its list under items", async (name, method) => {
+	const items = [{ stored: "text" }]
+	const listTools = createMemongoTools({
+		[method]: async () => items,
+	} as unknown as MemongoClient) as unknown as Record<string, AnyTool>
+
+	expect(await listTools[name].execute({}, {})).toEqual({
+		provenance: UNTRUSTED_MEMORY_PROVENANCE,
+		items,
+	})
 })

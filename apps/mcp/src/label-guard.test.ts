@@ -7,6 +7,9 @@ import { handleToolCall } from "./server.js"
 import { toolCatalog } from "./tool-registry.js"
 
 const RETURNS_STORED_TEXT = [
+	"memongo_admin_access_trends",
+	"memongo_admin_get_trace",
+	"memongo_admin_list_traces",
 	"memongo_build_context_bundle",
 	"memongo_chain_trace",
 	"memongo_consolidate",
@@ -46,8 +49,6 @@ const RETURNS_NO_STORED_TEXT: Record<string, string[]> = {
 		"memongo_write_structured",
 	],
 	"operational figures": [
-		"memongo_admin_access_summaries",
-		"memongo_admin_access_trends",
 		"memongo_get_job",
 		"memongo_list_jobs",
 		"memongo_probe_embedding",
@@ -58,10 +59,7 @@ const RETURNS_NO_STORED_TEXT: Record<string, string[]> = {
 		"memongo_status",
 		"memongo_status_detailed",
 	],
-	"a search log: the words searched for and the ids of the hits": [
-		"memongo_admin_get_trace",
-		"memongo_admin_list_traces",
-	],
+	"counts for the ids the caller sent": ["memongo_admin_access_summaries"],
 }
 
 const handle = {
@@ -112,10 +110,10 @@ const SAMPLE: Record<string, Record<string, unknown>> = {
 	},
 }
 
-const client = new Proxy({} as MemongoClient, {
-	get: (_target, key) =>
-		key === "userId" ? undefined : async () => ({ stored: "text" }),
-})
+const clientReturning = (payload: unknown) =>
+	new Proxy({} as MemongoClient, {
+		get: (_target, key) => (key === "userId" ? undefined : async () => payload),
+	})
 const tools = toolCatalog.map((tool) => ({
 	...tool,
 	canonical: tool.canonical ?? tool.name,
@@ -138,12 +136,14 @@ it.each(tools)("$name says whether its text is untrusted", async (tool) => {
 		),
 		...SAMPLE[tool.canonical],
 	}
-	const out = await handleToolCall(tool.name, args, client)
+	for (const payload of [{ stored: "text" }, [{ stored: "text" }]]) {
+		const out = await handleToolCall(tool.name, args, clientReturning(payload))
 
-	expect(out.isError, out.content[0].text).toBeUndefined()
-	expect(out.structuredContent?.provenance).toBe(
-		RETURNS_STORED_TEXT.includes(tool.canonical)
-			? UNTRUSTED_MEMORY_PROVENANCE
-			: undefined,
-	)
+		expect(out.isError, out.content[0].text).toBeUndefined()
+		expect(JSON.parse(out.content[0].text).provenance).toBe(
+			RETURNS_STORED_TEXT.includes(tool.canonical)
+				? UNTRUSTED_MEMORY_PROVENANCE
+				: undefined,
+		)
+	}
 })

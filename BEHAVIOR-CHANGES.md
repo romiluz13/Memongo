@@ -2,17 +2,21 @@
 
 This file lists what each release removed or changed. Read the upgrade section for your version first:
 
+- From 4.5.2 to 4.5.3: [4.5.3 changes](#453-changes). A conversation import with a wrong scope now answers `400`.
 - From 4.5.1 to 4.5.2: [4.5.2 changes](#452-changes). Some calls that were accepted now answer `400`.
 - From 4.4 to 4.5: [4.5 changes](#45-changes). Someone has to review held procedures and documents.
 - From 4.3 to 4.4: [4.4 changes](#44-changes). Nothing you must do.
 - From 3.0.2 to 4.0: [Upgrading to 4.0](#upgrading-to-40). The changes themselves start at [4.0 changes](#40-changes).
 - From 2.x: [Upgrading to M2](#upgrading-to-m2), then [Upgrading to 4.0](#upgrading-to-40).
 
-## Unreleased changes
+## 4.5.3 changes
 
 - **Conversation import checks its scope.** An unknown scope, or scope `user` or `tenant`
   without a `scopeRef`, answers `400`. Before, an unknown scope was ignored and the import
   ran as if none was sent. Scope `session` needs no `scopeRef` here.
+- **Two list tools answer an object.** `memongo_admin_list_traces` and
+  `memongo_admin_access_trends` return `{ provenance, items }`, not a bare list. Read the
+  list from `items`.
 
 ## 4.5.2 changes
 

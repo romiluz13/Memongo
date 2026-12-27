@@ -2,7 +2,11 @@
 
 All notable changes to Memongo will be documented in this file.
 
-## Unreleased
+## 4.5.3 — 2026-12-27
+
+Nothing to do for stored data, and no index changes. If you read the list of recall traces
+or access trends through MCP or the AI SDK tools in code, their shape changed; see
+[4.5.3 changes](BEHAVIOR-CHANGES.md#453-changes).
 
 - Fixed: `POST /v1/import/conversations` accepted an unknown `scope` such as `users` and
   imported as if none was sent. It answers `400`, also for scope `user` or `tenant` without
@@ -10,6 +14,9 @@ All notable changes to Memongo will be documented in this file.
 - Fixed: the MCP and AI SDK tools for lifecycle update and delete, procedure outcome, memory
   feedback and consolidate returned stored text without the label that marks it as
   untrusted. They carry `provenance` first; the other fields do not change.
+- Fixed: the tools for recall traces and access trends had no such label either. A trace can
+  hold the search text and the key of a stored fact, and access trends list those keys. The
+  two list tools now answer `{ provenance, items }` instead of a bare list.
 
 ## 4.5.2 — 2026-12-27
 

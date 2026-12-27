@@ -1316,7 +1316,7 @@ export async function handleToolCall(
 						? Math.max(1, Math.min(100, Math.floor(args.limit)))
 						: undefined,
 			})
-			return jsonResult(out)
+			return jsonMemoryResult(out)
 		}
 		if (name === "memongo_admin_access_summaries") {
 			const memoryIds = Array.isArray(args.memoryIds)
@@ -1355,7 +1355,7 @@ export async function handleToolCall(
 						? Math.max(1, Math.min(100, Math.floor(args.limit)))
 						: undefined,
 			})
-			return jsonResult(out)
+			return jsonMemoryResult(out)
 		}
 		if (name === "memongo_admin_get_trace") {
 			if (typeof args.traceId !== "string" || !args.traceId.trim()) {
@@ -1365,7 +1365,7 @@ export async function handleToolCall(
 				traceId: args.traceId,
 				agentId: typeof args.agentId === "string" ? args.agentId : undefined,
 			})
-			return jsonResult(out)
+			return out === null ? jsonResult(out) : jsonMemoryResult(out)
 		}
 		if (name === "memongo_list_jobs") {
 			const out = await memongo.listJobs({
