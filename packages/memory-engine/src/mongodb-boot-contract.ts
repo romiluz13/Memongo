@@ -198,6 +198,9 @@ export async function findMissingSearchPrivileges(
 	return missing
 }
 
+const DATABASE_ROLES_DOC =
+	"docs/platform/database-roles.md in the Memongo repository"
+
 function privilegeFailure(
 	missing: Array<{ action: string; collection: string }>,
 ): MemongoBootError {
@@ -211,7 +214,7 @@ function privilegeFailure(
 		.join(", ")
 	return new MemongoBootError(
 		details[0],
-		`boot refused: Search index management privileges are denied (${summary})`,
+		`boot refused: Search index management privileges are denied (${summary}); the grants Memongo needs: ${DATABASE_ROLES_DOC}`,
 		details,
 	)
 }
@@ -244,7 +247,7 @@ export function classifySearchIndexError(
 				collection: context.collection,
 				index: context.index,
 			},
-			`boot refused: ${context.operation} was denied for ${where} (${diagnostic})`,
+			`boot refused: ${context.operation} was denied for ${where} (${diagnostic}); the grants Memongo needs: ${DATABASE_ROLES_DOC}`,
 		)
 	}
 	const message = err instanceof Error ? err.message : String(err)

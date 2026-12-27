@@ -191,6 +191,8 @@ describe("enforceBootContract: Search management and privileges", () => {
 		})
 		const err = await bootError(run())
 		expect(err.code).toBe("search-privileges-denied")
+		// #125: the refusal says where the grants are listed.
+		expect(err.message).toContain("docs/platform/database-roles.md")
 		expect(err.failures.map((failure) => failure.requirement)).toContain(
 			"createSearchIndexes privilege",
 		)
@@ -231,7 +233,9 @@ describe("enforceBootContract: Search management and privileges", () => {
 					codeName: "Unauthorized",
 				}),
 		})
-		expect((await bootError(run())).code).toBe("search-privileges-denied")
+		const err = await bootError(run())
+		expect(err.code).toBe("search-privileges-denied")
+		expect(err.message).toContain("docs/platform/database-roles.md")
 	})
 
 	it("fails typed when connectionStatus returns no authInfo", async () => {
