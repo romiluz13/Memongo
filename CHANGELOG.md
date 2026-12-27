@@ -2,15 +2,19 @@
 
 All notable changes to Memongo will be documented in this file.
 
-## Unreleased
+## 4.5.1 — 2026-12-27
+
+Two fixes, and nothing to do when you upgrade. Stored data, indexes and the API's
+routes do not change.
 
 - Fixed: `POST /v1/admin/quarantine/promote` answered `500` for a held document when
   another agent owns the stored one, by path or by text, in the same scope. It is
   refused with `409` and the reason, a forced import included.
-- Fixed: some long texts could stall the server: a run of spaces in a session
-  transcript or after a credential name in a log text, a run of dots in a host name, and
-  a very long word or a repeated "timeseries" in a database error. What these checks
-  match did not change.
+- Fixed: some very long texts could stall the server, or Pi with the extension, for
+  seconds or minutes: a run of spaces in a session transcript or after a credential name
+  in a log text, many URLs without a space between them in a log text, a run of dots in
+  a host name, and a very long word, dotted name or repeated "timeseries" in a database
+  error. What is matched or masked did not change.
 
 ## 4.5.0 — 2026-12-27
 
