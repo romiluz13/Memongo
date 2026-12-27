@@ -13,11 +13,13 @@ const RETURNS_STORED_TEXT = [
 	"memongo_chain_trace",
 	"memongo_consolidate",
 	"memongo_forget",
+	"memongo_get_job",
 	"memongo_lifecycle_delete",
 	"memongo_lifecycle_get",
 	"memongo_lifecycle_history",
 	"memongo_lifecycle_update",
 	"memongo_memory_feedback",
+	"memongo_list_jobs",
 	"memongo_novelty_scan",
 	"memongo_procedure_outcome",
 	"memongo_profile",
@@ -26,6 +28,7 @@ const RETURNS_STORED_TEXT = [
 	"memongo_search",
 	"memongo_search_kb",
 	"memongo_state_unified",
+	"memongo_status",
 ]
 const RETURNS_NO_STORED_TEXT: Record<string, string[]> = {
 	"a receipt: ids, counts and states": [
@@ -34,11 +37,6 @@ const RETURNS_NO_STORED_TEXT: Record<string, string[]> = {
 		"memongo_retract",
 		"memongo_self_edit",
 		"memongo_write_event",
-	],
-	"operational figures": [
-		"memongo_get_job",
-		"memongo_list_jobs",
-		"memongo_status",
 	],
 	"counts for the ids the caller sent": ["memongo_admin_access_summaries"],
 }
@@ -75,6 +73,7 @@ it.each([
 	["memongo_admin_access_trends", "accessTrends"],
 	["memongo_admin_list_traces", "listRecallTraces"],
 	["memongo_lifecycle_history", "getLifecycleHistory"],
+	["memongo_list_jobs", "listJobs"],
 ])("%s keeps its list under items", async (name, method) => {
 	const items = [{ stored: "text" }]
 	const listTools = createMemongoTools({
@@ -85,4 +84,15 @@ it.each([
 		provenance: UNTRUSTED_MEMORY_PROVENANCE,
 		items,
 	})
+})
+
+it.each([
+	["memongo_admin_get_trace", "getRecallTrace"],
+	["memongo_get_job", "getJob"],
+])("%s stays null when there is none", async (name, method) => {
+	const emptyTools = createMemongoTools({
+		[method]: async () => null,
+	} as unknown as MemongoClient) as unknown as Record<string, AnyTool>
+
+	expect(await emptyTools[name].execute({}, {})).toBeNull()
 })

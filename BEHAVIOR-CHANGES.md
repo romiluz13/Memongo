@@ -12,11 +12,12 @@ This file lists what each release removed or changed. Read the upgrade section f
 ## 4.5.3 changes
 
 - **Conversation import checks its scope.** An unknown scope, or scope `user` or `tenant`
-  without a `scopeRef`, answers `400`. Before, an unknown scope was ignored and the import
+  without a `scopeRef` or `userId`, answers `400`. Before, an unknown scope was ignored and the import
   ran as if none was sent. Scope `session` needs no `scopeRef` here.
-- **Two list tools answer an object.** `memongo_admin_list_traces` and
-  `memongo_admin_access_trends` return `{ provenance, items }`, not a bare list. Read the
-  list from `items`.
+- **Three list tools answer an object.** `memongo_admin_list_traces`,
+  `memongo_admin_access_trends` and `memongo_list_jobs` return `{ provenance, items }`, not a
+  bare list. Read the list from `items`. In MCP this is the text result; the list was already
+  under `items` in `structuredContent`.
 
 ## 4.5.2 changes
 

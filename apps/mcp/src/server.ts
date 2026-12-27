@@ -785,7 +785,7 @@ export async function handleToolCall(
 					"context bundle assembly",
 				],
 			}
-			return jsonResult({ ...out, guidance })
+			return jsonMemoryResult({ ...out, guidance })
 		}
 		if (RECALL_TOOL_NAMES.has(name)) {
 			const roles = Array.isArray(args.roles)
@@ -1391,7 +1391,7 @@ export async function handleToolCall(
 						? args.jobType
 						: undefined,
 			})
-			return jsonResult(out)
+			return jsonMemoryResult(out)
 		}
 		if (name === "memongo_get_job") {
 			if (typeof args.jobId !== "string" || !args.jobId.trim()) {
@@ -1401,7 +1401,7 @@ export async function handleToolCall(
 				jobId: args.jobId,
 				agentId: typeof args.agentId === "string" ? args.agentId : undefined,
 			})
-			return jsonResult(out)
+			return out === null ? jsonResult(out) : jsonMemoryResult(out)
 		}
 		throw new Error(`unknown tool: ${name}`)
 	} catch (err) {

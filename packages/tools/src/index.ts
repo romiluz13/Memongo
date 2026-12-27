@@ -602,7 +602,8 @@ function memoryTools(client: MemongoClient): MemongoToolSet {
 		memongo_status: tool({
 			description: "Memory provider status (model, backend, health).",
 			inputSchema: statusSchema,
-			execute: async (input) => client.status(input.agentId),
+			execute: async (input) =>
+				withUntrustedMemoryProvenance(await client.status(input.agentId)),
 		}),
 		memongo_chain_trace: tool({
 			description:
@@ -727,7 +728,8 @@ function memoryTools(client: MemongoClient): MemongoToolSet {
 					])
 					.optional(),
 			}),
-			execute: async (input) => client.listJobs(input),
+			execute: async (input) =>
+				withUntrustedMemoryProvenance({ items: await client.listJobs(input) }),
 		}),
 		memongo_get_job: tool({
 			description: "Fetch one memory job by jobId.",
@@ -735,7 +737,10 @@ function memoryTools(client: MemongoClient): MemongoToolSet {
 				jobId: z.string().min(1),
 				agentId: z.string().optional(),
 			}),
-			execute: async (input) => client.getJob(input),
+			execute: async (input) => {
+				const job = await client.getJob(input)
+				return job && withUntrustedMemoryProvenance(job)
+			},
 		}),
 	}
 }
