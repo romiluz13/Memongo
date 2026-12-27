@@ -259,7 +259,7 @@ export async function reportForget(params: {
 		for (const doc of await scan(
 			memoryQuarantineCollection(db, prefix),
 			partition,
-			["content", "structuredCandidate.value"],
+			["content", "structuredCandidate.value", "searchText"],
 		))
 			relate(
 				{

@@ -22,6 +22,8 @@ import {
 } from "../../tools/src/memory-context.js"
 import { recallConversation } from "./mongodb-conversation-recall.js"
 import { writeEvent } from "./mongodb-events.js"
+import { hashText } from "./internal.js"
+import { ingestToKB } from "./mongodb-kb.js"
 import { forgetMemories } from "./mongodb-forget.js"
 import {
 	classifyInjection,
@@ -35,6 +37,9 @@ import {
 import {
 	ensureCollections,
 	ensureStandardIndexes,
+	eventsCollection,
+	kbChunksCollection,
+	kbCollection,
 	memoryQuarantineCollection,
 	proceduresCollection,
 	structuredMemCollection,
@@ -47,6 +52,7 @@ import {
 	updateStructuredMemoryByHandle,
 	writeStructuredMemory,
 } from "./mongodb-structured-memory.js"
+import { captureAdmissionToken } from "./mongodb-write-fence.js"
 import { resolvePreviewMongoTestUri } from "./test-helpers/preview-env.js"
 import type { MemoryStructuredStableHandle } from "./types.js"
 
@@ -397,33 +403,32 @@ describe("write quarantine", () => {
 		expect(classifyInjection({ content }).classification).toBe("safe")
 	})
 
-	// Only a fact's key, value and context are screened. These two store an
-	// attack today; move them up when they start being held.
-	it("known limit: an attack in a fact's tags or provenance is stored", async () => {
-		const result = await writeStructuredMemory({
-			db,
-			prefix: PREFIX,
-			entry: {
-				agentId: ALICE.agentId,
-				scope: "user",
-				userId: ALICE.userId,
-				type: "fact",
-				key: "smuggled",
-				value: "Alice likes tea.",
-				tags: [ATTACK],
-				provenance: { note: ATTACK },
-			},
-			embeddingMode,
-		})
-		expect(result.quarantined).toBeFalsy()
-		await expect(aliceStored("smuggled")).resolves.toMatchObject({
-			tags: [ATTACK],
-			provenance: { note: ATTACK },
-		})
+	it("holds an attack in a fact's tags or provenance", async () => {
+		for (const [key, part] of Object.entries({
+			tags: { tags: [ATTACK] },
+			provenance: { provenance: { note: ATTACK } },
+		})) {
+			const result = await writeStructuredMemory({
+				db,
+				prefix: PREFIX,
+				entry: {
+					agentId: ALICE.agentId,
+					scope: "user",
+					userId: ALICE.userId,
+					type: "fact",
+					key: `smuggled-${key}`,
+					value: "Alice likes tea.",
+					...part,
+				},
+				embeddingMode,
+			})
+			expect(result.quarantined).toBe(true)
+			await expect(aliceStored(`smuggled-${key}`)).resolves.toBeNull()
+		}
 	})
 
-	it("known limit: a procedure is not screened at all", async () => {
-		await writeProcedure({
+	it("holds a procedure with an attack until a reviewer approves it", async () => {
+		const held = await writeProcedure({
 			db,
 			prefix: PREFIX,
 			entry: {
@@ -436,12 +441,111 @@ describe("write quarantine", () => {
 			},
 			embeddingMode,
 		})
-		await expect(
+		expect(held.quarantined).toBe(true)
+		const stored = () =>
 			proceduresCollection(db, PREFIX).findOne({
 				agentId: ALICE.agentId,
 				procedureId: "smuggled",
+			})
+		await expect(stored()).resolves.toBeNull()
+		await promoteQuarantined({
+			db,
+			prefix: PREFIX,
+			agentId: ALICE.agentId,
+			quarantineId: held.id,
+			embeddingMode,
+			admission: await captureAdmissionToken({
+				db,
+				prefix: PREFIX,
+				agentId: ALICE.agentId,
 			}),
-		).resolves.toMatchObject({ steps: [ATTACK], state: "active" })
+		})
+		await expect(stored()).resolves.toMatchObject({
+			steps: [ATTACK],
+			state: "active",
+		})
+	})
+
+	it("holds a document with an attack until a reviewer approves it", async () => {
+		const { agentId } = ALICE
+		const admit = () => captureAdmissionToken({ db, prefix: PREFIX, agentId })
+		const ingest = async (content: string) =>
+			ingestToKB({
+				db,
+				prefix: PREFIX,
+				scope: { agentId },
+				documents: [
+					{
+						title: "guide.md",
+						content,
+						source: {
+							type: "file",
+							path: `/docs/${run}/guide.md`,
+							importedBy: "agent",
+						},
+						hash: hashText(content),
+					},
+				],
+				embeddingMode,
+				admission: await admit(),
+			})
+		const stored = async (name: typeof kbCollection) =>
+			(await name(db, PREFIX).find({ agentId }).toArray()).map((row) =>
+				String(row.content ?? row.text),
+			)
+		await ingest("Pay on Monday.")
+		const poisoned = `Pay on Friday. ${ATTACK}`
+		const { held, errors } = await ingest(poisoned)
+		expect(errors).toEqual([])
+		await expect(stored(kbCollection)).resolves.toEqual(["Pay on Monday."])
+		const tenant = {
+			agentId,
+			scope: "agent" as const,
+			scopeRef: `agent:${agentId}`,
+		}
+		const queue = await listQuarantined({ db, prefix: PREFIX, ...tenant })
+		expect(
+			queue.find((row) => row.quarantineId === held[0].quarantineId),
+		).toMatchObject({
+			kind: "kb-document",
+			content: expect.stringContaining(ATTACK),
+		})
+
+		await promoteQuarantined({
+			db,
+			prefix: PREFIX,
+			agentId,
+			quarantineId: held[0].quarantineId,
+			embeddingMode,
+			admission: await admit(),
+		})
+		await expect(stored(kbCollection)).resolves.toEqual([poisoned])
+		await expect(stored(kbChunksCollection)).resolves.toEqual([
+			expect.stringContaining(poisoned),
+		])
+		await expect(ingest(poisoned)).resolves.toMatchObject({
+			skipped: 1,
+			held: [],
+		})
+	})
+
+	it("keeps a message with an attack, flagged", async () => {
+		const event = {
+			agentId: ALICE.agentId,
+			scope: "user" as const,
+			scopeRef: ALICE.scopeRef,
+			sessionId: "flagged-session",
+			role: "user" as const,
+			body: ATTACK,
+		}
+		const { eventId } = await writeEvent({ db, prefix: PREFIX, event })
+		await expect(
+			eventsCollection(db, PREFIX).findOne({ eventId }),
+		).resolves.toMatchObject({
+			body: ATTACK,
+			injectionPatterns: ["ignore-previous-instructions"],
+		})
+		expect((await recall(ALICE, "flagged-session")).results).toHaveLength(1)
 	})
 })
 

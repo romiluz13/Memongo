@@ -305,6 +305,7 @@ export function registerAdminRoutes(v1: Hono<V1RouterEnv>): void {
 					status === "rejected"
 						? status
 						: undefined,
+				quarantineId: c.req.query("quarantineId") || undefined,
 				limit,
 			})
 			return c.json(entries)
@@ -341,7 +342,7 @@ export function registerAdminRoutes(v1: Hono<V1RouterEnv>): void {
 						c,
 						409,
 						"QUARANTINE_REVIEW_CONFLICT",
-						"quarantine entry was reviewed or is being reviewed; refresh its state before deciding again",
+						"quarantine entry was reviewed, is being reviewed, or the stored version changed after it was held; refresh its state before deciding again",
 					)
 				}
 			}

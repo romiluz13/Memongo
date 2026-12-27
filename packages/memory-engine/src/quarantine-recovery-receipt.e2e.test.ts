@@ -35,7 +35,7 @@ function manager(agentId: string) {
 		prefix,
 		client,
 		agentId,
-		config: { mongodb: { embeddingMode: "automated" } },
+		config: { mongodb: { embeddingMode: "automated", kb: {} } },
 	} as unknown as MongoDBManagerHost)
 }
 

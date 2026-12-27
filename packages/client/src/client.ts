@@ -1416,6 +1416,10 @@ export class MemongoClient {
 	}): Promise<{
 		upserted: boolean
 		id: string
+		/** True when the procedure waits for review; `id` is then the row to review. */
+		quarantined?: boolean
+		/** INJECTION_PATTERNS ids that matched, present when quarantined. */
+		matchedPatterns?: string[]
 		searchBarrier?: MemongoSearchBarrierResult
 	}> {
 		return apiPost(this._opts, "/v1/write-procedure", {
@@ -1595,6 +1599,8 @@ export class MemongoClient {
 		agentId?: string
 		userId?: MemongoUserId
 		status?: MemongoQuarantineStatus
+		/** Selects one entry, and returns its text in full. */
+		quarantineId?: string
 		limit?: number
 	}): Promise<MemongoQuarantinedMemory[]> {
 		return apiGet(this._opts, "/v1/admin/quarantine", {
@@ -1603,13 +1609,14 @@ export class MemongoClient {
 			scope: input.scope,
 			scopeRef: input.scopeRef,
 			status: input.status,
+			quarantineId: input.quarantineId,
 			limit: input.limit,
 		})
 	}
 
 	/**
-	 * C-004: overrule the injection classifier and write a quarantined memory
-	 * as structured memory. Irreversible for the entry (status flips to
+	 * C-004: overrule the injection classifier and store a quarantined fact,
+	 * procedure or document. Irreversible for the entry (status flips to
 	 * `promoted` and it leaves the TTL expiry index).
 	 */
 	async promoteQuarantined(input: {

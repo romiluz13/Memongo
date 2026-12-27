@@ -162,6 +162,7 @@ describe("getUnconsolidatedEvents", () => {
 			scope: "agent",
 			scopeRef: "agent:agent-1",
 			consolidatedAt: { $exists: false },
+			injectionPatterns: { $exists: false },
 			// P4.4.1: expired events are hidden until the TTL sweep runs.
 			$or: [
 				{ expiresAt: { $exists: false } },
@@ -191,6 +192,7 @@ describe("getUnconsolidatedEvents", () => {
 		expect(findFn).toHaveBeenCalledWith({
 			agentId: "agent-1",
 			consolidatedAt: { $exists: false },
+			injectionPatterns: { $exists: false },
 			scope: "session",
 			scopeRef: "session:sess-1",
 			// P4.4.1: expired events are hidden until the TTL sweep runs.

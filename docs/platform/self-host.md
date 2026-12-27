@@ -122,6 +122,22 @@ open, rows without an `agentId`, a scope, a file path (chunks) or a document id
 on only one of several search nodes. Entities, episodes and fact revisions are not
 checked.
 
+### Reviewing held writes
+
+A fact, procedure or knowledge-base document that matches the prompt-injection
+patterns is not stored. It waits in a review queue, and is deleted after 30 days
+without a decision. With an admin key, or in the web console:
+
+1. List the queue: `GET /v1/admin/quarantine?scope=agent&scopeRef=agent:<agentId>&agentId=<agentId>&status=pending-review`.
+2. Read `content`. If it says `truncated: true`, list again with that `quarantineId`.
+3. Approve with `POST /v1/admin/quarantine/promote`, or discard with
+   `POST /v1/admin/quarantine/reject`.
+
+Documents that the automatic knowledge-base refresh holds are in the agent's own
+scope, as above. The log line `KB auto-refresh complete` counts them. The screen is a
+fixed pattern list, not a guarantee: see
+[what it does not cover](../../BEHAVIOR-CHANGES.md#45-changes).
+
 ## Cost observability and telemetry controls
 
 Per-tenant provider spend is recorded in the `memory_cost_ledger` collection

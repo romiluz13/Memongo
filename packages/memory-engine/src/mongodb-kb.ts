@@ -19,6 +19,7 @@ import {
 	recordEmbeddingSpendInSession,
 } from "./mongodb-cost-ledger.js"
 import type { EmbeddingStatus } from "./mongodb-embedding-retry.js"
+import { type HeldDocument, holdDocument } from "./mongodb-held-documents.js"
 import { invalidateQueryCache } from "./mongodb-query-cache.js"
 import { kbCollection, kbChunksCollection } from "./mongodb-schema.js"
 import { INDEX_AUTOEMBED_MODEL } from "./mongodb-schema-search-definitions.js"
@@ -32,6 +33,8 @@ import {
 	withFencedWrite,
 	type AdmissionToken,
 } from "./mongodb-write-fence.js"
+
+import { newTextOf, screenWrite } from "./mongodb-write-screen.js"
 
 const log = createSubsystemLogger("memory:mongodb:kb")
 
@@ -127,7 +130,11 @@ export class KBParentVanishedError extends Error {
  * (`agent:${agentId}` with no override) — it validates the supplied
  * identity; it does not capture or refresh an epoch.
  */
-function assertKBAdmission(scope: KBScope, admission?: AdmissionToken): void {
+function assertKBAdmission(
+	scope: KBScope,
+	admission?: AdmissionToken,
+	approval?: KBApproval,
+): void {
 	if (!admission) {
 		return
 	}
@@ -135,8 +142,10 @@ function assertKBAdmission(scope: KBScope, admission?: AdmissionToken): void {
 	if (
 		admission.kind !== "admission" ||
 		admission.agentId !== resolved.agentId ||
-		resolved.scope !== "agent" ||
-		resolved.scopeRef !== `agent:${resolved.agentId}`
+		// An approval writes to the scope the document was held in.
+		(!approval &&
+			(resolved.scope !== "agent" ||
+				resolved.scopeRef !== `agent:${resolved.agentId}`))
 	) {
 		throw new KBAdmissionError(
 			"admission requires its owner's canonical agent scope",
@@ -169,6 +178,15 @@ export type KBIngestResult = {
 	chunksCreated: number
 	skipped: number
 	errors: string[]
+	/** Documents that match the injection screen and are not stored. */
+	held: HeldDocument[]
+}
+
+/** A reviewer approved this document: it is not screened, and errors throw. */
+export type KBApproval = {
+	quarantineId: string
+	/** Runs in the writing transaction, before the first write. */
+	beforeWrite: (session?: ClientSession) => Promise<void>
 }
 
 // ---------------------------------------------------------------------------
@@ -189,15 +207,16 @@ export async function ingestToKB(params: {
 	/** Admission token (plan e5ec10dc §3 S2): present → the fenced, fail-closed
 	 * write boundary; absent → every current path byte-preserved. */
 	admission?: AdmissionToken
+	approval?: KBApproval
 	progress?: (update: {
 		completed: number
 		total: number
 		label: string
 	}) => void
 }): Promise<KBIngestResult> {
+	const { db, prefix, documents, force, progress, admission, approval } = params
 	// §2.1: the guard fires before collections, dedup or chunking.
-	assertKBAdmission(params.scope, params.admission)
-	const { db, prefix, documents, force, progress, admission } = params
+	assertKBAdmission(params.scope, admission, approval)
 	const { agentId, scope: memoryScope, scopeRef } = resolveKBScope(params.scope)
 	// Clamp under the 16 MiB BSON document limit with headroom for the KB
 	// document's own metadata — a caller override above the ceiling would only
@@ -217,6 +236,7 @@ export async function ingestToKB(params: {
 		chunksCreated: 0,
 		skipped: 0,
 		errors: [],
+		held: [],
 	}
 
 	for (let i = 0; i < documents.length; i++) {
@@ -270,6 +290,8 @@ export async function ingestToKB(params: {
 			let reIngestionOldId: string | null = null
 			let reIngestionOldDocId: unknown = null
 			let repairExistingDocId: string | null = null
+			// The version this one replaces or repairs.
+			let stored: Record<string, unknown> | null = null
 			if (!force) {
 				const sourcePath = doc.source.path ?? doc.title
 				const existingByPath = requireOwned(
@@ -279,6 +301,7 @@ export async function ingestToKB(params: {
 					}),
 					"path dedup",
 				)
+				stored = existingByPath
 				if (existingByPath) {
 					if (existingByPath.hash === doc.hash) {
 						// W07: a same-hash skip is only valid when the stored
@@ -304,6 +327,7 @@ export async function ingestToKB(params: {
 						await kb.findOne({ hash: doc.hash, scopeRef }),
 						"hash dedup",
 					)
+					stored = existingByHash
 					if (existingByHash) {
 						const schemeCurrent =
 							existingByHash.chunkScheme === CHUNK_SCHEME_VERSION
@@ -315,9 +339,6 @@ export async function ingestToKB(params: {
 					}
 				}
 			}
-
-			// Chunk the document content — OUTSIDE transaction body (CPU-bound)
-			const chunks = chunkMarkdown(doc.content, chunking)
 
 			// Memongo uses MongoDB community automatic embeddings. KB chunks stay
 			// embedding-free on write and rely on autoEmbed indexes at query time.
@@ -336,11 +357,44 @@ export async function ingestToKB(params: {
 					await kb.findOne({ hash: doc.hash, scopeRef }),
 					"force dedup",
 				)
+				stored = existingDoc
 				if (existingDoc) {
 					forceOldId = String(existingDoc._id)
 					forceOldDocId = existingDoc._id
 				}
 			}
+
+			const { title, content, tags, category, source } = doc
+			const match = approval
+				? null
+				: screenWrite(
+						newTextOf([title, content, tags, category, source], stored),
+					)
+			if (match) {
+				const hold = (session?: ClientSession) =>
+					holdDocument({
+						db,
+						prefix,
+						...(session ? { session } : {}),
+						agentId,
+						scope: memoryScope,
+						scopeRef,
+						doc,
+						...(force ? { force } : {}),
+						match,
+					})
+				const held = admission
+					? await withFencedWrite({ db, prefix, token: admission, fn: hold })
+					: await hold()
+				result.held.push(held)
+				log.warn(
+					`quarantined KB document ${title}: injection patterns=${match.matchedPatterns.join(",")}`,
+				)
+				continue
+			}
+
+			// Chunk the document content — OUTSIDE transaction body (CPU-bound)
+			const chunks = chunkMarkdown(doc.content, chunking)
 
 			// Build the chunk operation list (data prep, not DB I/O)
 			const chunkOps = chunks.map((chunk) => {
@@ -406,6 +460,7 @@ export async function ingestToKB(params: {
 				// skip is only valid when this matches CHUNK_SCHEME_VERSION.
 				chunkScheme: CHUNK_SCHEME_VERSION,
 				updatedAt: new Date(),
+				...(approval ? { quarantineId: approval.quarantineId } : {}),
 			}
 
 			// C2: run the chunk upserts and flip the parent complete only when
@@ -460,6 +515,7 @@ export async function ingestToKB(params: {
 			const oldDocIdToDelete = reIngestionOldDocId ?? forceOldDocId
 
 			if (!admission) {
+				await approval?.beforeWrite()
 				// C-017: chunks that actually landed this document (0 on skip,
 				// dedup, or no-op repair re-upserts). Billed after the persist path
 				// returns — past the transaction commit on the re-ingest path.
@@ -530,6 +586,7 @@ export async function ingestToKB(params: {
 					prefix,
 					token: admission,
 					fn: async (session): Promise<number> => {
+						await approval?.beforeWrite(session)
 						// §2.3 in-fence identity+ownership revalidation —
 						// the pre-fence lookup is only a plan.
 						const revalidate = async (
@@ -647,6 +704,7 @@ export async function ingestToKB(params: {
 				result.documentsProcessed++
 			}
 		} catch (err) {
+			if (approval) throw err
 			if (admission && isErasureGateConflictError(err)) {
 				// C2 settled: an original-token gate conflict aborts the whole
 				// attempt — no further documents, no cache fence, no
@@ -665,7 +723,7 @@ export async function ingestToKB(params: {
 		label: "Done",
 	})
 	log.info(
-		`KB ingest: processed=${result.documentsProcessed} chunks=${result.chunksCreated} skipped=${result.skipped} errors=${result.errors.length}`,
+		`KB ingest: processed=${result.documentsProcessed} chunks=${result.chunksCreated} skipped=${result.skipped} held=${result.held.length} errors=${result.errors.length}`,
 	)
 	if (result.documentsProcessed > 0) {
 		if (admission) {

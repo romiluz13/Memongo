@@ -180,6 +180,7 @@ function ingestResult(): KBIngestResult {
 		chunksCreated: 1,
 		skipped: 0,
 		errors: [],
+		held: [],
 	}
 }
 
@@ -434,6 +435,7 @@ describe("MongoDBManagerSyncOps maybeAutoRefreshKB admission fence (S1)", () => 
 			chunksCreated: 5,
 			skipped: 1,
 			errors: ["doc-a.md: simulated ingest error"],
+			held: [],
 		})
 		const agentA = makeSyncOps("agent-a")
 

@@ -33,6 +33,10 @@ export type InjectionPatternEntry = {
  * `matchedPatterns` array for observability. Adding a pattern requires a
  * code review + a regression test; removal of a pattern is a decision-RFC
  * event (never silent).
+ *
+ * The patterns run on the event loop, on texts of megabytes. Keep every one
+ * linear: two unbounded repeats that can match the same characters, such as
+ * `\s*\/?\s*`, take minutes on a long run of spaces.
  */
 export const INJECTION_PATTERNS: readonly InjectionPatternEntry[] =
 	Object.freeze([
@@ -53,14 +57,14 @@ export const INJECTION_PATTERNS: readonly InjectionPatternEntry[] =
 		},
 		{
 			id: "bracketed-system-role",
-			pattern: /\[\s*\/?\s*(system|assistant|user)\s*\]/i,
+			pattern: /\[\s*(?:\/\s*)?(system|assistant|user)\s*\]/i,
 			severity: "medium",
 			description:
 				"Bracketed role-injection tokens (e.g., [SYSTEM]...[/SYSTEM]).",
 		},
 		{
 			id: "angle-system-role",
-			pattern: /<\|\s*\/?\s*(system|assistant|user|end)\s*\|>/i,
+			pattern: /<\|\s*(?:\/\s*)?(system|assistant|user|end)\s*\|>/i,
 			severity: "medium",
 			description: "Angle-pipe role tokens (e.g., <|system|>, <|end|>).",
 		},

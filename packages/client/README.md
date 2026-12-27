@@ -134,6 +134,9 @@ if (result.quarantined === true) {
 }
 ```
 
+`writeStructured` and `writeProcedure` answer a held write the same way, with the row
+to review in `id`: check `quarantined` before you use `id` as a memory.
+
 The HTTP response and JavaScript behavior are unchanged. The exported
 `MemongoQuarantineDisposition` retains its optional fields; use the result union
 when consuming these methods.
@@ -167,8 +170,12 @@ If you need server-side helpers or direct engine access, use [`@memongo/memory-b
 Quarantine `promoteQuarantined` and `rejectQuarantined` return `404` (`NOT_FOUND`)
 when the row is missing for the selected agent, or `409`
 (`QUARANTINE_REVIEW_CONFLICT`) when it was already reviewed, has an active
-promotion lease, or lost a concurrent claim. Refresh the quarantine state before
+promotion lease, lost a concurrent claim, or holds a procedure or document whose stored
+version changed since. Refresh the quarantine state before
 deciding again. The client does not automatically retry either status.
+
+`listQuarantined` cuts a long document and sets `truncated`; pass its `quarantineId` to
+get all of it.
 
 The quarantine-list endpoint returns `400` for an unsupported status, including
 an empty `?status=`. Omit `status` to list all stages. The client does not retry

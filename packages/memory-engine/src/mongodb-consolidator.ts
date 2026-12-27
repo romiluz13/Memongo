@@ -57,7 +57,7 @@ import {
 	memoryQuarantineCollection,
 } from "./mongodb-schema.js"
 import { INDEX_AUTOEMBED_MODEL } from "./mongodb-schema-search-definitions.js"
-import { classifyInjection } from "./mongodb-injection-classifier.js"
+import { screenWrite } from "./mongodb-write-screen.js"
 import {
 	type AdmissionToken,
 	captureAdmissionToken,
@@ -91,7 +91,7 @@ import {
 	MemoryLifecycleConflictError,
 	MemoryQuarantinedWriteError,
 	structuredEntryFromDoc,
-	structuredEntryInjectionText,
+	screenStructuredEntry,
 } from "./mongodb-structured-memory.js"
 import { factsStillPresent, readSourceEvents } from "./mongodb-source-events.js"
 import type {
@@ -843,6 +843,9 @@ async function runConsolidation(
 				importanceDecay: impDecay,
 				accessCount: rawAccess,
 				combinedScore,
+				...(Array.isArray(event.injectionPatterns)
+					? { injectionPatterns: event.injectionPatterns as string[] }
+					: {}),
 				...(eventScope ? { scope: eventScope } : {}),
 				...(eventScopeRef ? { scopeRef: eventScopeRef } : {}),
 			}
@@ -920,8 +923,15 @@ async function runConsolidation(
 				// Route injection-shaped candidates to memory_quarantine with
 				// status="pending-review". Tier-1 classifier is always on; tier-2
 				// LLM is off by default.
-				const injectionVerdict = classifyInjection({ content: candidate.body })
-				if (injectionVerdict.classification === "injection-likely") {
+				// A message flagged when it was stored counts too: its metadata may
+				// be what matched. An older one has no flag.
+				const match = candidate.injectionPatterns
+					? {
+							tier: "pattern" as const,
+							matchedPatterns: candidate.injectionPatterns,
+						}
+					: screenWrite([candidate.body])
+				if (match) {
 					const quarantine = {
 						quarantineId: randomUUID(),
 						agentId,
@@ -929,8 +939,7 @@ async function runConsolidation(
 						...(candidateScopeRef ? { scopeRef: candidateScopeRef } : {}),
 						content: candidate.body,
 						classification: "injection-likely",
-						tier: injectionVerdict.tier,
-						matchedPatterns: injectionVerdict.matchedPatterns,
+						...match,
 						status: "pending-review",
 						createdAt: new Date(),
 						sourceEventIds: [candidate.eventId],
@@ -952,7 +961,7 @@ async function runConsolidation(
 						if (!held) await rows.insertOne(quarantine, { session })
 					})
 					log.warn(
-						`quarantined candidate event=${candidate.eventId}: injection patterns=${injectionVerdict.matchedPatterns.join(",")}`,
+						`quarantined candidate event=${candidate.eventId}: injection patterns=${match.matchedPatterns.join(",")}`,
 					)
 				}
 			} catch (err) {
@@ -1306,10 +1315,14 @@ async function runConsolidation(
 							// A merge is housekeeping and both facts are still stored, so
 							// flagged merged text skips it. Checked before the write: inside
 							// the transaction the review row would be rolled back.
-							const guard = classifyInjection({
-								content: structuredEntryInjectionText(merged),
+							const guard = await screenStructuredEntry({
+								db,
+								prefix,
+								entry: merged,
+								scope: keptDoc.scope,
+								scopeRef: keptDoc.scopeRef,
 							})
-							if (guard.classification === "injection-likely") {
+							if (guard) {
 								log.warn(
 									`llm-dedup merge skipped for fact=${factId}: merged text matched injection patterns [${guard.matchedPatterns.join(", ")}]`,
 								)

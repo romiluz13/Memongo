@@ -879,16 +879,19 @@ export class MongoDBManagerWriteOps {
 			? events.reduce(
 					(count, event) =>
 						count +
-						extractStructuredCandidatesFromEvent({
-							eventId: event.eventId,
-							agentId,
-							role: event.role,
-							body: event.body,
-							timestamp: event.timestamp,
-							sessionId: event.sessionId,
-							scope: event.scope,
-							scopeRef: event.scopeRef,
-						}).length,
+						(event.injectionPatterns
+							? []
+							: extractStructuredCandidatesFromEvent({
+									eventId: event.eventId,
+									agentId,
+									role: event.role,
+									body: event.body,
+									timestamp: event.timestamp,
+									sessionId: event.sessionId,
+									scope: event.scope,
+									scopeRef: event.scopeRef,
+								})
+						).length,
 					0,
 				)
 			: 0
@@ -1129,6 +1132,9 @@ export class MongoDBManagerWriteOps {
 					scopeRef: written.scopeRef,
 					timestamp: written.timestamp,
 					validAt: event.validAt ?? written.timestamp,
+					...(written.injectionPatterns
+						? { injectionPatterns: written.injectionPatterns }
+						: {}),
 					...(event.invalidAt ? { invalidAt: event.invalidAt } : {}),
 					...(expiresAt ? { expiresAt } : {}),
 					...(event.sessionId ? { sessionId: event.sessionId } : {}),

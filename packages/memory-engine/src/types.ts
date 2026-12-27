@@ -2455,6 +2455,8 @@ export type ConsolidationCandidate = {
 	 */
 	importance?: number
 	combinedScore: number
+	/** Set when the stored message is flagged (#79). */
+	injectionPatterns?: string[]
 	/**
 	 * Source-event scope. Scope-isolation safety threads scope/scopeRef from
 	 * the originating event through the candidate so cross-scope merges become

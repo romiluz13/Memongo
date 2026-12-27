@@ -596,7 +596,7 @@ export const MEMONGO_API_ROUTES: readonly ApiRouteContract[] = [
 		operationId: "listQuarantinedMemories",
 		summary: "List quarantined memories awaiting review (oldest first)",
 		requiredFields: ["scope", "scopeRef"],
-		optionalFields: ["agentId", "status", "limit", "userId"],
+		optionalFields: ["agentId", "status", "quarantineId", "limit", "userId"],
 		errorStatuses: [400, 500],
 		tools: ["memongo_quarantine_list"],
 	},
@@ -605,7 +605,7 @@ export const MEMONGO_API_ROUTES: readonly ApiRouteContract[] = [
 		method: "post",
 		operationId: "promoteQuarantinedMemory",
 		summary:
-			"Overrule the injection classifier and write a quarantined memory as structured memory",
+			"Overrule the injection classifier and store a quarantined fact, procedure or knowledge base document",
 		requiredFields: ["quarantineId"],
 		optionalFields: ["agentId", "reviewerId", "reviewNotes"],
 		errorStatuses: [400, 404, 409, 500],

@@ -79,6 +79,16 @@ const project = (...fields: string[]): Document => ({
 const OWNER = ["agentId", "scope", "scopeRef"]
 const SOURCES = ["sourceEventIds", "provenance.supportingEventIds"]
 
+const CANDIDATES = ["structuredCandidate", "procedureCandidate"] as const
+/** Where a held fact or procedure names a message it was made from. */
+const HELD_CITING = [
+	"sourceEventIds",
+	...CANDIDATES.flatMap((candidate) => [
+		`${candidate}.provenance.supportingEventIds`,
+		`${candidate}.sourceAgent.runId`,
+	]),
+]
+
 /** What names one fact or procedure. */
 export const IDENTITY = project(...OWNER, "type", "key", "procedureId")
 
@@ -121,7 +131,9 @@ const FIELDS: Record<MemoryId["kind"], Document> = {
 		"quarantineId",
 		"content",
 		"status",
-		"sourceEventIds",
+		"searchText",
+		"procedureCandidate.procedureId",
+		...HELD_CITING,
 	),
 	episode: project(
 		...OWNER,
@@ -152,7 +164,7 @@ export function textOf(kind: MemoryId["kind"], doc: Document): string {
 		case "procedure":
 			return [doc.name, ...strings(doc.steps)].filter(Boolean).join("\n")
 		case "quarantine":
-			return String(doc.content ?? "")
+			return String(doc.content || doc.searchText || "")
 		case "episode":
 			return [doc.title, doc.summary].filter(Boolean).join("\n")
 	}
@@ -448,6 +460,15 @@ export async function planForget(params: {
 		return [...citedEventIds(row), ...(cited.has(runId) ? [runId] : [])]
 	}
 
+	const citedByHeld = (row: Document, cited: Set<string>) => [
+		...strings(row.sourceEventIds),
+		...CANDIDATES.flatMap((name) =>
+			row[name]
+				? citedBy({ ...row[name], sourceEventIds: undefined }, cited)
+				: [],
+		),
+	]
+
 	/** Adds each item that `filter` or an `audited` row names, with its history. */
 	const addWhole = async (
 		kind: Kind,
@@ -586,13 +607,20 @@ export async function planForget(params: {
 			collection: string,
 			row: Document,
 			reason: string,
+			cites = strings(row.sourceEventIds),
 		) =>
 			inPartition(partition, row)
-				? add(target, row, reason, strings(row.sourceEventIds), true)
+				? add(target, row, reason, cites, true)
 				: noteElsewhere(elsewhere, collection, target.id)
 		// Before anything else can list these rows without marking them copies.
 		const held = await quarantine
-			.find(citing, read(FIELDS.quarantine))
+			.find(
+				{
+					agentId,
+					$or: HELD_CITING.map((field) => ({ [field]: { $in: eventIds } })),
+				},
+				read(FIELDS.quarantine),
+			)
 			.toArray()
 		for (const row of held)
 			copy(
@@ -600,6 +628,7 @@ export async function planForget(params: {
 				"memory_quarantine",
 				row,
 				"holds a forgotten message and is deleted with it",
+				citedByHeld(row, cited),
 			)
 		const summaries = await episodes
 			.find(citing, read(FIELDS.episode))
@@ -700,30 +729,46 @@ export async function planForget(params: {
 			"inferred from a forgotten fact and deleted with it",
 			false,
 		)
-	}
-
-	const chosenFacts = [...items.values()].flatMap((entry) =>
-		entry.target.kind === "fact" ? [entry.target] : [],
-	)
-	if (chosenFacts.length > 0) {
-		const pending = await quarantine
+		const heldInferences = await quarantine
 			.find(
 				{
-					agentId,
-					$or: chosenFacts.map((fact) => ({
-						"structuredCandidate.type": fact.type,
-						"structuredCandidate.key": fact.key,
-					})),
+					...partition,
+					"structuredCandidate.provenance.derivedFrom": { $in: [...found] },
 				},
 				read(FIELDS.quarantine),
 			)
+			.toArray()
+		for (const row of heldInferences)
+			add(
+				quarantineTarget(row),
+				row,
+				"inferred from a forgotten fact and deleted with it",
+				strings(row.sourceEventIds),
+			)
+	}
+
+	const versions = [...items.values()].flatMap(({ target }): Document[] =>
+		target.kind === "fact"
+			? [
+					{
+						"structuredCandidate.type": target.type,
+						"structuredCandidate.key": target.key,
+					},
+				]
+			: target.kind === "procedure"
+				? [{ "procedureCandidate.procedureId": target.procedureId }]
+				: [],
+	)
+	if (versions.length > 0) {
+		const pending = await quarantine
+			.find({ agentId, $or: versions }, read(FIELDS.quarantine))
 			.toArray()
 		for (const row of pending)
 			if (inPartition(partition, row))
 				add(
 					quarantineTarget(row),
 					row,
-					"a pending version of a forgotten fact",
+					`a pending version of a forgotten ${row.procedureCandidate ? "procedure" : "fact"}`,
 					strings(row.sourceEventIds),
 				)
 	}
@@ -732,14 +777,16 @@ export async function planForget(params: {
 		target.kind === "quarantine" ? [target.quarantineId] : [],
 	)
 	if (promoted.length > 0) {
-		const rows = await facts.current
-			.find(
-				{ ...partition, "provenance.quarantineId": { $in: promoted } },
-				read(FIELDS.fact),
-			)
-			.toArray()
-		for (const doc of rows)
-			relate(facts.target(doc), doc, "promoted from a forgotten pending entry")
+		for (const kind of [facts, procedures]) {
+			const rows = await kind.current
+				.find(
+					{ ...partition, "provenance.quarantineId": { $in: promoted } },
+					read(FIELDS[kind.kind]),
+				)
+				.toArray()
+			for (const doc of rows)
+				relate(kind.target(doc), doc, "promoted from a forgotten pending entry")
+		}
 	}
 
 	return {

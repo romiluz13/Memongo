@@ -635,7 +635,8 @@ export function registerWriteRoutes(v1: Hono<V1RouterEnv>): void {
 				entry: entry.value as ProcedureEntry,
 				...(searchBarrier.value ? { searchBarrier: searchBarrier.value } : {}),
 			})
-			return c.json(out)
+			// Held for review (#79), as for write-structured above.
+			return c.json(out, out.quarantined ? 202 : 200)
 		} catch (err) {
 			const barrierReason = readSearchBarrierUnsupportedReason(err)
 			if (barrierReason) {

@@ -2,6 +2,32 @@
 
 All notable changes to Memongo will be documented in this file.
 
+## 4.5.0 — 2026-12-27
+
+Text that looks like a prompt injection no longer reaches memory through
+procedures, documents or the side fields of a fact. Data that is already stored is not
+migrated, and indexes do not change.
+
+- Changed: a procedure or knowledge-base document that matches the injection
+  patterns waits for a reviewer, as a fact already did. `POST /v1/write-procedure`
+  answers `202` with `quarantined: true`, and the stored version stays as it was.
+- Changed: a conversation message that matches is stored and recalled as before,
+  with a flag. Nothing is derived from it.
+- Fixed: a fact is screened in its tags, provenance, artifact and source agent too,
+  not only in its key, value and context.
+- Fixed: a held entry whose text changes gets a new `quarantineId`, and the review
+  shows all of its text, so nobody approves text they did not read.
+- Fixed: a text with a very long run of spaces after `[` or `<|` could stop the server
+  for minutes while it was screened.
+- Fixed: forgetting a message, fact or procedure also deletes the held entries made
+  from it.
+- Added: `GET /v1/admin/quarantine` takes `quarantineId`, and returns that entry with
+  its text in full. Entries carry `kind`: `procedure`, `kb-document`, or none for a
+  fact.
+- The patterns did not change, and stay a fixed list that a paraphrase or another
+  language passes. See [`BEHAVIOR-CHANGES.md`](BEHAVIOR-CHANGES.md#45-changes)
+  for what this covers and what to check.
+
 ## 4.4.0 — 2026-12-27
 
 Fixes for both quickstarts, the conversation import and the SDK's search result

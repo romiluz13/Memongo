@@ -317,6 +317,7 @@ export default function Home() {
 				scopeRef: quarantineScopeRef.trim(),
 				agentId,
 				status: quarantineStatus || undefined,
+				quarantineId: quarantineId.trim() || undefined,
 				limit: Number(quarantineLimit) || undefined,
 			})
 		})
@@ -342,9 +343,13 @@ export default function Home() {
 				...(reviewerId.trim() ? { reviewerId: reviewerId.trim() } : {}),
 				...(reviewNotes.trim() ? { reviewNotes: reviewNotes.trim() } : {}),
 			}
-			return decision === "promote"
-				? await client.promoteQuarantined(input)
-				: await client.rejectQuarantined(input)
+			const receipt =
+				decision === "promote"
+					? await client.promoteQuarantined(input)
+					: await client.rejectQuarantined(input)
+			// The same field filters the list, which would look empty next.
+			setQuarantineId("")
+			return receipt
 		})
 	}
 
@@ -637,7 +642,7 @@ export default function Home() {
 										style={fieldStyle}
 									/>
 								</Field>
-								<Field label="Quarantine ID (for promote/reject)">
+								<Field label="Quarantine ID (to promote or reject, or to list one entry in full)">
 									<input
 										value={quarantineId}
 										onChange={(e) => setQuarantineId(e.target.value)}

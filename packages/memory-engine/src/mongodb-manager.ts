@@ -1188,6 +1188,10 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 	): Promise<{
 		upserted: boolean
 		id: string
+		/** True when the procedure waits for review; `id` is then the row to review. */
+		quarantined?: boolean
+		/** INJECTION_PATTERNS ids that matched, present when quarantined. */
+		matchedPatterns?: string[]
 		searchBarrier?: SearchBarrierResult
 	}> {
 		return options
@@ -1308,13 +1312,14 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 		scope: MemoryScope
 		scopeRef: string
 		status?: import("./mongodb-quarantine-review.js").QuarantineStatus
+		quarantineId?: string
 		limit?: number
 	}) {
 		return readOpsOf(this).listQuarantined(params)
 	}
 
 	/**
-	 * C-004: promote a quarantined candidate to structured memory, recording
+	 * C-004: store a held fact, procedure or document, recording
 	 * the review decision.
 	 */
 	async promoteQuarantined(params: {

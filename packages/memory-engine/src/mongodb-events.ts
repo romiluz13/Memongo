@@ -26,6 +26,7 @@ import {
 	isErasureGateConflictError,
 	type AdmissionToken,
 } from "./mongodb-write-fence.js"
+import { messageFlag, UNFLAGGED_MESSAGE } from "./mongodb-write-screen.js"
 
 const log = createSubsystemLogger("memory:mongodb:events")
 const DURABLE_EVENT_WRITE_CONCERN = {
@@ -167,6 +168,11 @@ export type CanonicalEvent = {
 	 * opt-in search barrier write (see mongodb-search-barrier.ts).
 	 */
 	searchWriteToken?: string
+	/**
+	 * Injection patterns the message matched (#79). It is stored and recalled as
+	 * sent; no fact, entity, relation or episode is derived from it.
+	 */
+	injectionPatterns?: string[]
 	/** Set by the batch writers: it orders turns that share a timestamp. */
 	batch?: EventBatchPlace
 }
@@ -287,7 +293,7 @@ export function renderEventChunkText(
 
 export type EventWriteInput = Omit<
 	CanonicalEvent,
-	"eventId" | "timestamp" | "scopeRef" | "recordedAt"
+	"eventId" | "timestamp" | "scopeRef" | "recordedAt" | "injectionPatterns"
 > & {
 	eventId?: string
 	timestamp?: Date
@@ -487,6 +493,7 @@ export function buildCanonicalEventDocument(
 			? { searchWriteToken: event.searchWriteToken }
 			: {}),
 		...(event.batch ? { batch: event.batch } : {}),
+		...messageFlag(event),
 	}
 }
 
@@ -508,7 +515,12 @@ export async function writeEvent(params: {
 	prefix: string
 	session?: ClientSession
 	event: EventWriteInput
-}): Promise<{ eventId: string; timestamp: Date; scopeRef: string }> {
+}): Promise<
+	Pick<
+		CanonicalEvent,
+		"eventId" | "timestamp" | "scopeRef" | "injectionPatterns"
+	>
+> {
 	const { db, prefix, event } = params
 	const collection = eventsCollection(db, prefix)
 	const doc = buildCanonicalEventDocument(event)
@@ -527,7 +539,14 @@ export async function writeEvent(params: {
 		: await retryTransientMongoWrite("events.updateOne", update)
 	if (updateResult.upsertedCount === 1) {
 		log.info(`event written: ${eventId} role=${event.role}`)
-		return { eventId, timestamp: doc.timestamp, scopeRef: doc.scopeRef }
+		return {
+			eventId,
+			timestamp: doc.timestamp,
+			scopeRef: doc.scopeRef,
+			...(doc.injectionPatterns
+				? { injectionPatterns: doc.injectionPatterns }
+				: {}),
+		}
 	}
 
 	let stored: Document | null
@@ -1039,6 +1058,8 @@ export async function getEventsByTimeRange(params: {
 	scope: MemoryScope
 	scopeRef: string
 	limit?: number
+	/** Leaves out messages that nothing may be derived from. */
+	unflaggedOnly?: true
 }): Promise<CanonicalEvent[]> {
 	const { db, prefix, start, end, limit } = params
 	const tenant = requireTenantIdentity("getEventsByTimeRange", params)
@@ -1046,6 +1067,7 @@ export async function getEventsByTimeRange(params: {
 	const filter: Document = {
 		...tenant,
 		timestamp: { $gte: start, $lte: end },
+		...(params.unflaggedOnly ? UNFLAGGED_MESSAGE : {}),
 		// P4.4.1: hide expired docs until the TTL sweep removes them.
 		...buildUnexpiredClause(),
 	}
@@ -1184,6 +1206,8 @@ export async function getUnconsolidatedEvents(params: {
 	const filter: Document = {
 		...tenant,
 		consolidatedAt: { $exists: false },
+		// Never consolidated, so they would pile up at the head of the window.
+		...UNFLAGGED_MESSAGE,
 		// P4.4.1: hide expired docs until the TTL sweep removes them.
 		...buildUnexpiredClause(),
 	}

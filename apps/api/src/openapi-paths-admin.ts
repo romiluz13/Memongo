@@ -232,7 +232,7 @@ export const adminPaths = {
 		get: {
 			summary: "List quarantined memories awaiting review (oldest first)",
 			description:
-				"Returns the injection-classified memories held for review, oldest first, with the matched patterns and decision metadata. Admin-only: scoped and agent-scoped API keys are rejected, because quarantined payloads must not flow back to agent credentials.",
+				"Returns the injection-classified memories held for review, oldest first, with the matched patterns and decision metadata. kind is procedure or kb-document; an entry without one is a fact. content holds every field to review; a long document is cut, with truncated=true, unless quarantineId selects it. Admin-only: scoped and agent-scoped API keys are rejected, because quarantined payloads must not flow back to agent credentials.",
 			parameters: [
 				{
 					name: "scope",
@@ -261,6 +261,12 @@ export const adminPaths = {
 					},
 				},
 				{
+					name: "quarantineId",
+					in: "query",
+					description: "Return only this entry, with its text in full",
+					schema: { type: "string" },
+				},
+				{
 					name: "limit",
 					in: "query",
 					schema: { type: "integer", minimum: 1, maximum: 100 },
@@ -275,9 +281,9 @@ export const adminPaths = {
 	"/v1/admin/quarantine/promote": {
 		post: {
 			summary:
-				"Overrule the injection classifier and write a quarantined memory as structured memory",
+				"Overrule the injection classifier and store a quarantined fact, procedure or knowledge base document",
 			description:
-				"Writes the structured entry the quarantine row holds, or else the quarantined text verbatim as one fact, with provenance back to the quarantine row. The decision (reviewer, notes, timestamp) is recorded on the row and in the mutation audit log. Admin-only: scoped and agent-scoped API keys are rejected.",
+				"Writes the fact, procedure or document the quarantine row holds, or else the quarantined text verbatim as one fact, with provenance back to the quarantine row. The decision (reviewer, notes, timestamp) is recorded on the row and in the mutation audit log. Admin-only: scoped and agent-scoped API keys are rejected.",
 			requestBody: {
 				required: true,
 				content: {
@@ -312,7 +318,7 @@ export const adminPaths = {
 				"404": { description: "Quarantine entry not found" },
 				"409": {
 					description:
-						"Quarantine entry was reviewed or is being reviewed; refresh its state before deciding again",
+						"Quarantine entry was reviewed or is being reviewed, or the stored procedure or document changed after this version was held; refresh its state before deciding again",
 				},
 				"200": {
 					description:

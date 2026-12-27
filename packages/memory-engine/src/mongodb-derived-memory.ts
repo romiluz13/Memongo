@@ -38,6 +38,8 @@ import {
 	splitStatements,
 } from "./statement-text.js"
 
+import { UNFLAGGED_MESSAGE } from "./mongodb-write-screen.js"
+
 const log = createSubsystemLogger("memory:mongodb:derived")
 
 type PromotionDecision =
@@ -430,7 +432,11 @@ async function findSupportingEventIds(params: {
 		// event exclusion on the hydrated event before the window.
 		{
 			$match: mergeQueryClauses(
-				{ ...tenant, eventId: { $ne: event.eventId } },
+				{
+					...tenant,
+					eventId: { $ne: event.eventId },
+					...UNFLAGGED_MESSAGE,
+				},
 				buildEventLifecycleClause(),
 			),
 		},

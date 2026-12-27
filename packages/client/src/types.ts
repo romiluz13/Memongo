@@ -791,9 +791,16 @@ export type MemongoQuarantineStatus =
 export type MemongoQuarantinedMemory = {
 	quarantineId: string
 	agentId: string
+	/** What the entry holds; absent means a fact. */
+	kind?: "procedure" | "kb-document"
 	scope?: string
 	scopeRef?: string
+	/** Every field a reviewer has to read. */
 	content: string
+	/** A long document was cut; list its quarantineId to read all of it. */
+	truncated?: true
+	/** Length of a held document's text. */
+	contentLength?: number
 	classification: string
 	tier?: "pattern" | "llm"
 	matchedPatterns: string[]
@@ -813,7 +820,7 @@ export type MemongoQuarantineReviewReceipt = {
 	reviewedAt: string
 	reviewerId?: string
 	reviewNotes?: string
-	/** structured_mem document id; promote only. */
+	/** Id of the stored fact, procedure or document; promote only. */
 	memoryId?: string
 	/** The statement was filed in history; the current value did not change. */
 	historyOnly?: true

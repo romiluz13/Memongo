@@ -175,6 +175,14 @@ describe("supporting events for a full LLM claim: $search phrase", () => {
 		expect(promotable).toEqual([])
 	})
 
+	it("never counts a message flagged as an injection", async () => {
+		const { ids } = await claimSupport([
+			hit("evt-flagged", CLAIM, { injectionPatterns: ["act-as-override"] }),
+			hit("evt-ok", CLAIM),
+		])
+		expect(ids).toEqual(["evt-ok"])
+	})
+
 	it("keeps internal punctuation significant even though Search ignores it", async () => {
 		const { ids } = await claimSupport([
 			hit("evt-comma", "My favorite color, is blue."),

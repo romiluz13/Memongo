@@ -965,7 +965,7 @@ export class MongoDBManagerAdminOps {
 
 	/**
 	 * C-004 quarantine review: overrule the injection classifier and write
-	 * the quarantined candidate as structured memory, recording the decision.
+	 * the held fact, procedure or document, recording the decision.
 	 */
 	async promoteQuarantined(params: {
 		quarantineId: string
@@ -983,6 +983,7 @@ export class MongoDBManagerAdminOps {
 			agentId: this.host.agentId,
 			quarantineId: params.quarantineId,
 			embeddingMode: this.host.config.mongodb?.embeddingMode ?? "automated",
+			chunking: this.host.config.mongodb?.kb.chunking,
 			reviewerId: params.reviewerId,
 			reviewNotes: params.reviewNotes,
 			admission,

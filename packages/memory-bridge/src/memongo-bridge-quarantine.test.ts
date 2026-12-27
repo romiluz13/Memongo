@@ -77,6 +77,18 @@ describe("bridge quarantine review (C-004)", () => {
 		vi.mocked(getMemorySearchManager).mockClear()
 	})
 
+	it("forwards the id of one row", async () => {
+		await memongoBridgeListQuarantined({
+			agentId: "agent-A",
+			scope: "agent",
+			scopeRef: "agent:agent-A",
+			quarantineId: "q-1",
+		})
+		expect(listQuarantined).toHaveBeenCalledWith(
+			expect.objectContaining({ quarantineId: "q-1" }),
+		)
+	})
+
 	it("lists the authorized agent's review queue with status and limit filters", async () => {
 		const entries = await memongoBridgeListQuarantined({
 			agentId: "agent-A",

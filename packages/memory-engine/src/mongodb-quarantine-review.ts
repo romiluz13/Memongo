@@ -4,8 +4,8 @@
 // classifier false positive was silent permanent data loss. This module adds
 // the three review operations:
 //   - listQuarantined: bounded, oldest-first listing for the review queue
-//   - promoteQuarantined: overrule the classifier and write the candidate as
-//     structured memory, with provenance pointing back at the quarantine row
+//   - promoteQuarantined: overrule the classifier and store the held fact,
+//     procedure or document, with a pointer back at the quarantine row
 //   - rejectQuarantined: discard the candidate, recording the decision
 // Decision metadata (status, reviewedAt, reviewerId, reviewNotes) is
 // persisted on the quarantine document and audited to memory_mutations —
@@ -17,7 +17,7 @@
 // idx_memory_quarantine_ttl_pending (schema): 30-day default, so a review
 // backlog can never accumulate forever. Reviewed rows (promoted/rejected)
 // stay out of that index and persist as the audit trail.
-import type { ClientSession, Db } from "mongodb"
+import type { ClientSession, Db, Document } from "mongodb"
 import { createHash, randomUUID } from "node:crypto"
 import {
 	createSubsystemLogger,
@@ -33,12 +33,26 @@ import {
 } from "./mongodb-write-fence.js"
 import { memoryQuarantineCollection } from "./mongodb-schema.js"
 import { requireTenantIdentity } from "./mongodb-tenant-identity.js"
+import { DECIDED_DOCUMENT_UNSET } from "./mongodb-held-documents.js"
+import {
+	approveDocument,
+	approveProcedure,
+	type HeldKind,
+	heldPlanOf,
+	heldReviewRow,
+	isHeldKind,
+	isStaleApproval,
+} from "./mongodb-held-writes.js"
 import {
 	writeStructuredMemory,
 	type StructuredMemoryEntry,
 	type StructuredMemoryType,
 } from "./mongodb-structured-memory.js"
-import { CONFIDENCE_BY_SOURCE, type MemorySourceAgent } from "./types.js"
+import {
+	CONFIDENCE_BY_SOURCE,
+	type MemoryArtifact,
+	type MemorySourceAgent,
+} from "./types.js"
 
 const log = createSubsystemLogger("memory:mongodb:quarantine")
 
@@ -85,9 +99,16 @@ function promoteLeaseExpired(entry: unknown): boolean {
 export type QuarantinedEntry = {
 	quarantineId: string
 	agentId: string
+	/** What the row holds; absent means a fact. */
+	kind?: HeldKind
 	scope?: string
 	scopeRef?: string
+	/** Every field of the held write that a reviewer has to read. */
 	content: string
+	/** The listing cut a long document; ask for its quarantineId to read all. */
+	truncated?: true
+	/** Length of a held document's text. */
+	contentLength?: number
 	classification: string
 	tier?: "pattern" | "llm"
 	matchedPatterns: string[]
@@ -107,7 +128,7 @@ export type QuarantineReviewReceipt = {
 	reviewedAt: Date
 	reviewerId?: string
 	reviewNotes?: string
-	/** structured_mem document id; promote only. */
+	/** Id of the stored fact, procedure or document; promote only. */
 	memoryId?: string
 	/**
 	 * The approved statement was older than the current value: it was filed in
@@ -139,7 +160,7 @@ export type QuarantineReviewReceipt = {
  * oldest first (FIFO review queue). `status` filters the lifecycle stage;
  * unset lists every stage so the console can show decided history alongside
  * the pending queue. A row written without a scope belongs to no tenant and
- * is not listed.
+ * is not listed. `quarantineId` selects one row, with its text in full.
  */
 export async function listQuarantined(params: {
 	db: Db
@@ -148,20 +169,28 @@ export async function listQuarantined(params: {
 	scope: MemoryScope
 	scopeRef: string
 	status?: QuarantineStatus
+	quarantineId?: string
 	limit?: number
 }): Promise<QuarantinedEntry[]> {
-	const { db, prefix, status } = params
+	const { db, prefix, status, quarantineId } = params
 	const tenant = requireTenantIdentity("listQuarantined", params)
 	const limit = clampListLimit(params.limit)
 	const docs = await memoryQuarantineCollection(db, prefix)
-		.find({
-			...tenant,
-			...(status ? { status } : {}),
-		})
+		.find(
+			{
+				...tenant,
+				...(status ? { status } : {}),
+				...(quarantineId ? { quarantineId } : {}),
+			},
+			// One held document can be megabytes long.
+			quarantineId ? {} : { projection: { "kbCandidate.content": 0 } },
+		)
 		.sort({ createdAt: 1 })
 		.limit(limit)
 		.toArray()
-	return docs as unknown as QuarantinedEntry[]
+	return docs.map((doc) =>
+		isHeldKind(doc.kind) ? heldReviewRow(doc) : doc,
+	) as unknown as QuarantinedEntry[]
 }
 
 type ReviewMetadata = {
@@ -184,9 +213,126 @@ function buildDecisionFields(metadata: ReviewMetadata): DecisionFields {
 	}
 }
 
+type PromotionPlan = {
+	/** What the audit record names. */
+	match: { type: string; key: string }
+	restored: boolean
+	/** The fact to write; absent for the other kinds. */
+	fact?: StructuredMemoryEntry
+}
+
+/**
+ * The fact a row holds: the stored candidate verbatim, or the reviewed text
+ * when the row has none.
+ */
+function factPlanOf(entry: Document): PromotionPlan {
+	const { agentId, quarantineId } = entry as QuarantinedEntry
+	const content = typeof entry.content === "string" ? entry.content : ""
+	// W12: exact roundtrip for structured-write-sourced rows; the reviewed
+	// text verbatim for rows with no stored candidate shape.
+	const storedCandidate =
+		entry.structuredCandidate && typeof entry.structuredCandidate === "object"
+			? (entry.structuredCandidate as Record<string, unknown>)
+			: null
+	const candidateType =
+		typeof storedCandidate?.type === "string" ? storedCandidate.type : undefined
+	const candidateKey =
+		typeof storedCandidate?.key === "string" ? storedCandidate.key : undefined
+	const candidateValue =
+		typeof storedCandidate?.value === "string"
+			? storedCandidate.value
+			: undefined
+	const candidateUsable =
+		candidateType !== undefined &&
+		candidateKey !== undefined &&
+		candidateValue !== undefined
+	let match: { type: StructuredMemoryType; key: string; value: string }
+	if (candidateUsable) {
+		// The candidate's type was a validated StructuredMemoryType at ingress
+		// (it came from a StructuredMemoryEntry); the doc read-back only
+		// proves string-ness, hence the narrow cast.
+		match = {
+			type: candidateType as StructuredMemoryType,
+			key: candidateKey,
+			value: candidateValue,
+		}
+	} else if (content.trim()) {
+		const hash = createHash("sha1").update(content.toLowerCase())
+		match = {
+			type: "fact",
+			key: `fact-${hash.digest("hex").slice(0, 12)}`,
+			value: content,
+		}
+	} else {
+		throw new Error(
+			`quarantine entry ${quarantineId} has no content to promote`,
+		)
+	}
+
+	const eventTime =
+		entry.validFrom instanceof Date ? entry.validFrom : undefined
+	const memoryEntry: StructuredMemoryEntry = {
+		// W12: rebuild the persisted candidate verbatim (shape fields only —
+		// tenant identity and provenance are always re-derived here). The
+		// original confidence (if stored) is applied in the explicit
+		// `confidence` field below; a stored sourceAgent wins over the
+		// review default so the roundtrip preserves who originally produced
+		// the memory.
+		...(candidateUsable && storedCandidate
+			? {
+					...(typeof storedCandidate.sessionId === "string"
+						? { sessionId: storedCandidate.sessionId }
+						: {}),
+					...(Array.isArray(storedCandidate.tags)
+						? { tags: storedCandidate.tags as string[] }
+						: {}),
+					...(typeof storedCandidate.context === "string"
+						? { context: storedCandidate.context }
+						: {}),
+					...(storedCandidate.artifact
+						? { artifact: storedCandidate.artifact as MemoryArtifact }
+						: {}),
+				}
+			: {}),
+		type: match.type,
+		key: match.key,
+		value: match.value,
+		agentId,
+		source: "agent",
+		confidence:
+			candidateUsable && storedCandidate
+				? typeof storedCandidate.confidence === "number"
+					? storedCandidate.confidence
+					: CONFIDENCE_BY_SOURCE.agent_extracted
+				: CONFIDENCE_BY_SOURCE.agent_extracted,
+		sourceAgent:
+			candidateUsable && storedCandidate?.sourceAgent
+				? (storedCandidate.sourceAgent as MemorySourceAgent)
+				: { id: agentId, name: "quarantine-review" },
+		sourceEventIds: Array.isArray(entry.sourceEventIds)
+			? (entry.sourceEventIds as string[])
+			: undefined,
+		...(entry.scope ? { scope: entry.scope as MemoryScope } : {}),
+		...(entry.scopeRef ? { scopeRef: entry.scopeRef as string } : {}),
+		...(eventTime ? { validFrom: eventTime } : {}),
+		provenance: {
+			...(candidateUsable
+				? (storedCandidate?.provenance as Record<string, unknown> | undefined)
+				: {}),
+			...(eventTime ? { validTimeSource: "event" } : {}),
+			quarantineId,
+			originalClassification: entry.classification,
+			matchedPatterns: entry.matchedPatterns,
+			promotedByReview: true,
+			...(candidateUsable ? { restoredCandidate: true } : {}),
+		},
+	}
+	return { match, restored: candidateUsable, fact: memoryEntry }
+}
+
 /**
  * Promote a quarantined candidate: overrule the injection classifier and
- * write the candidate's content as structured memory.
+ * store it as the fact, procedure or document it was sent as.
  *
  * W12 claim protocol (leased intermediate state): the row flips
  * pending-review -> "promoting" (a LEASED claim, not a terminal decision)
@@ -194,8 +340,9 @@ function buildDecisionFields(metadata: ReviewMetadata): DecisionFields {
  * The memory write then finalizes promoting -> promoted. If the process
  * dies between claim and finalize, the row stays "promoting" with an
  * expired lease — recoverable by a re-promotion (writeStructuredMemory is
- * an identity-keyed upsert, so re-running it is idempotent). A thrown
- * write error reverts the claim to pending-review as before.
+ * an identity-keyed upsert, so re-running it is idempotent; a stored
+ * procedure or document names the row it came from). A thrown write error
+ * reverts the claim to pending-review as before.
  *
  * Candidate identity: a structured write that was routed to quarantine
  * persists its FULL original entry as `structuredCandidate` at ingress
@@ -213,6 +360,8 @@ export async function promoteQuarantined(params: {
 	embeddingMode: import("@memongo/lib").MemoryMongoDBEmbeddingMode
 	reviewerId?: string
 	reviewNotes?: string
+	/** How an approved document is cut for search. */
+	chunking?: { tokens: number; overlap: number }
 	admission?: AdmissionToken
 }): Promise<QuarantineReviewReceipt> {
 	const { db, prefix, agentId, quarantineId, embeddingMode, admission } = params
@@ -257,49 +406,9 @@ export async function promoteQuarantined(params: {
 			)
 		}
 
-		const content = typeof entry.content === "string" ? entry.content : ""
-		// W12: exact roundtrip for structured-write-sourced rows; the reviewed
-		// text verbatim for rows with no stored candidate shape.
-		const storedCandidate =
-			entry.structuredCandidate && typeof entry.structuredCandidate === "object"
-				? (entry.structuredCandidate as Record<string, unknown>)
-				: null
-		const candidateType =
-			typeof storedCandidate?.type === "string"
-				? storedCandidate.type
-				: undefined
-		const candidateKey =
-			typeof storedCandidate?.key === "string" ? storedCandidate.key : undefined
-		const candidateValue =
-			typeof storedCandidate?.value === "string"
-				? storedCandidate.value
-				: undefined
-		const candidateUsable =
-			candidateType !== undefined &&
-			candidateKey !== undefined &&
-			candidateValue !== undefined
-		let match: { type: StructuredMemoryType; key: string; value: string }
-		if (candidateUsable) {
-			// The candidate's type was a validated StructuredMemoryType at ingress
-			// (it came from a StructuredMemoryEntry); the doc read-back only
-			// proves string-ness, hence the narrow cast.
-			match = {
-				type: candidateType as StructuredMemoryType,
-				key: candidateKey,
-				value: candidateValue,
-			}
-		} else if (content.trim()) {
-			const hash = createHash("sha1").update(content.toLowerCase())
-			match = {
-				type: "fact",
-				key: `fact-${hash.digest("hex").slice(0, 12)}`,
-				value: content,
-			}
-		} else {
-			throw new Error(
-				`quarantine entry ${quarantineId} has no content to promote`,
-			)
-		}
+		const plan: PromotionPlan = isHeldKind(entry.kind)
+			? heldPlanOf(entry)
+			: factPlanOf(entry)
 
 		const decision = buildDecisionFields(params)
 		const now = new Date()
@@ -336,76 +445,9 @@ export async function promoteQuarantined(params: {
 			)
 		}
 
-		const eventTime =
-			entry.validFrom instanceof Date ? entry.validFrom : undefined
-		const memoryEntry: StructuredMemoryEntry = {
-			// W12: rebuild the persisted candidate verbatim (shape fields only —
-			// tenant identity and provenance are always re-derived here). The
-			// original confidence (if stored) is applied in the explicit
-			// `confidence` field below; a stored sourceAgent wins over the
-			// review default so the roundtrip preserves who originally produced
-			// the memory.
-			...(candidateUsable && storedCandidate
-				? {
-						...(typeof storedCandidate.sessionId === "string"
-							? { sessionId: storedCandidate.sessionId }
-							: {}),
-						...(Array.isArray(storedCandidate.tags)
-							? { tags: storedCandidate.tags as string[] }
-							: {}),
-						...(typeof storedCandidate.context === "string"
-							? { context: storedCandidate.context }
-							: {}),
-					}
-				: {}),
-			type: match.type,
-			key: match.key,
-			value: match.value,
-			agentId,
-			source: "agent",
-			confidence:
-				candidateUsable && storedCandidate
-					? typeof storedCandidate.confidence === "number"
-						? storedCandidate.confidence
-						: CONFIDENCE_BY_SOURCE.agent_extracted
-					: CONFIDENCE_BY_SOURCE.agent_extracted,
-			sourceAgent:
-				candidateUsable && storedCandidate?.sourceAgent
-					? (storedCandidate.sourceAgent as MemorySourceAgent)
-					: { id: agentId, name: "quarantine-review" },
-			sourceEventIds: Array.isArray(entry.sourceEventIds)
-				? (entry.sourceEventIds as string[])
-				: undefined,
-			...(entry.scope ? { scope: entry.scope as MemoryScope } : {}),
-			...(entry.scopeRef ? { scopeRef: entry.scopeRef as string } : {}),
-			...(eventTime ? { validFrom: eventTime } : {}),
-			provenance: {
-				...(eventTime ? { validTimeSource: "event" } : {}),
-				quarantineId,
-				originalClassification: entry.classification,
-				matchedPatterns: entry.matchedPatterns,
-				promotedByReview: true,
-				...(candidateUsable ? { restoredCandidate: true } : {}),
-			},
-		}
-
-		return {
-			decision,
-			match,
-			candidateUsable,
-			memoryEntry,
-			classification: entry.classification,
-			matchedPatterns: entry.matchedPatterns,
-		}
+		return { decision, plan, entry }
 	}
-	const {
-		decision,
-		match,
-		candidateUsable,
-		memoryEntry,
-		classification,
-		matchedPatterns,
-	} = admission
+	const { decision, plan, entry } = admission
 		? await withFencedWrite({
 				db,
 				prefix,
@@ -413,13 +455,40 @@ export async function promoteQuarantined(params: {
 				fn: claimPromotion,
 			})
 		: await claimPromotion()
+	const classification = entry.classification
+	const matchedPatterns = entry.matchedPatterns
 
 	let writeResult: { upserted: boolean; id: string; historyOnly?: boolean }
-	const write = (session?: ClientSession) =>
-		writeStructuredMemory({
+	const isDocument = entry.kind === "kb-document"
+	const requireClaim = async (session?: ClientSession) => {
+		// A forget can take the claimed row before this write.
+		const claimed = await collection.findOne(
+			{ quarantineId, agentId, status: "promoting" },
+			session ? { session } : undefined,
+		)
+		if (!claimed)
+			throw new QuarantineReviewError(
+				"not-found",
+				`quarantine entry not found: ${quarantineId}`,
+			)
+	}
+	const write = async (session?: ClientSession) => {
+		const approval = { db, prefix, row: entry, embeddingMode }
+		if (isDocument)
+			return approveDocument({
+				...approval,
+				...(params.chunking ? { chunking: params.chunking } : {}),
+				...(admission ? { admission } : {}),
+				requireClaim,
+			})
+		if (entry.kind === "procedure")
+			return approveProcedure({ ...approval, ...(session ? { session } : {}) })
+		if (!plan.fact)
+			throw new Error(`quarantine entry ${quarantineId} has an unknown kind`)
+		return writeStructuredMemory({
 			db,
 			prefix,
-			entry: memoryEntry,
+			entry: plan.fact,
 			embeddingMode,
 			...(session
 				? { session, transactionalSideEffects: "inline" as const }
@@ -432,27 +501,21 @@ export async function promoteQuarantined(params: {
 			// would loop straight back into quarantine.
 			injectionClassification: "skip",
 		})
+	}
 	try {
-		writeResult = admission
-			? await withFencedWrite({
-					db,
-					prefix,
-					token: admission,
-					fn: async (session) => {
-						// A forget can take the claimed row before this write.
-						const claimed = await collection.findOne(
-							{ quarantineId, agentId, status: "promoting" },
-							{ session },
-						)
-						if (!claimed)
-							throw new QuarantineReviewError(
-								"not-found",
-								`quarantine entry not found: ${quarantineId}`,
-							)
-						return write(session)
-					},
-				})
-			: await write()
+		// A document opens its own fence and checks the claim inside it.
+		writeResult =
+			admission && !isDocument
+				? await withFencedWrite({
+						db,
+						prefix,
+						token: admission,
+						fn: async (session) => {
+							await requireClaim(session)
+							return write(session)
+						},
+					})
+				: await write()
 	} catch (err) {
 		if (admission && isErasureGateConflictError(err)) throw err
 		// Compensating revert: the claim holds the row in "promoting", but no
@@ -479,6 +542,11 @@ export async function promoteQuarantined(params: {
 		if (admission)
 			await withFencedWrite({ db, prefix, token: admission, fn: revertClaim })
 		else await revertClaim()
+		if (isStaleApproval(err))
+			throw new QuarantineReviewError(
+				"conflict",
+				`quarantine entry ${quarantineId}: the stored version changed after this one was held; reject it, or have it sent again`,
+			)
 		throw err
 	}
 
@@ -496,6 +564,7 @@ export async function promoteQuarantined(params: {
 						status: "promoted" as const,
 						memoryId: writeResult.id,
 					},
+					...(isDocument ? { $unset: DECIDED_DOCUMENT_UNSET } : {}),
 				},
 				session ? { session } : undefined,
 			)
@@ -547,8 +616,8 @@ export async function promoteQuarantined(params: {
 				newValue: {
 					status: finalizeError ? "promoting (finalize pending)" : "promoted",
 					memoryId: writeResult.id,
-					type: match.type,
-					key: match.key,
+					type: plan.match.type,
+					key: plan.match.key,
 				},
 				changedFields: ["status", "reviewedAt"],
 				severity: "warning",
@@ -557,7 +626,7 @@ export async function promoteQuarantined(params: {
 					quarantineId,
 					originalClassification: classification,
 					matchedPatterns: matchedPatterns,
-					...(candidateUsable ? { restoredCandidate: true } : {}),
+					...(plan.restored ? { restoredCandidate: true } : {}),
 					...(finalizeError ? { finalizeError } : {}),
 					...(params.reviewerId ? { reviewerId: params.reviewerId } : {}),
 					...(params.reviewNotes ? { reviewNotes: params.reviewNotes } : {}),
@@ -637,6 +706,7 @@ export async function rejectQuarantined(params: {
 			)
 		}
 		const recoveringPromotion = entry.status === "promoting"
+		const isDocument = entry.kind === "kb-document"
 
 		const decision = {
 			...buildDecisionFields(params),
@@ -657,11 +727,13 @@ export async function rejectQuarantined(params: {
 			rejectFilter,
 			{
 				$set: decision,
-				...(recoveringPromotion
+				...(recoveringPromotion || isDocument
 					? {
 							$unset: {
-								promoteClaimedAt: "",
-								promoteLeaseExpiresAt: "",
+								...(isDocument ? DECIDED_DOCUMENT_UNSET : {}),
+								...(recoveringPromotion
+									? { promoteClaimedAt: "", promoteLeaseExpiresAt: "" }
+									: {}),
 							},
 						}
 					: {}),

@@ -323,6 +323,7 @@ export async function materializeEpisode(params: {
 				end: timeRange.end,
 				scope,
 				scopeRef,
+				unflaggedOnly: true,
 			}))
 
 		// 2. If fewer than 2 events, return null (not enough content for an episode)
