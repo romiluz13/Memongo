@@ -1188,6 +1188,10 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 	): Promise<{
 		upserted: boolean
 		id: string
+		/** True when the procedure waits for review; `id` is then the row to review. */
+		quarantined?: boolean
+		/** INJECTION_PATTERNS ids that matched, present when quarantined. */
+		matchedPatterns?: string[]
 		searchBarrier?: SearchBarrierResult
 	}> {
 		return options

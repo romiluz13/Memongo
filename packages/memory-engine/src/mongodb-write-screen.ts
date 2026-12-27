@@ -42,6 +42,15 @@ export function freeTextOf(value: unknown): string[] {
 	return found
 }
 
+/**
+ * The texts of a write that its stored version does not hold already: those
+ * were admitted, maybe by a reviewer, and are not screened again.
+ */
+export function newTextOf(value: unknown, stored: unknown): string[] {
+	const known = new Set(freeTextOf(stored))
+	return freeTextOf(value).filter((text) => !known.has(text))
+}
+
 /** What matched; null from screenWrite means the text may be stored. */
 export type ScreenMatch = Pick<InjectionVerdict, "tier" | "matchedPatterns">
 
@@ -126,8 +135,8 @@ export async function holdForReview(params: {
 		{ projection: { quarantineId: 1, shownHash: 1 }, ...options },
 	)
 	if (typeof existing?.quarantineId === "string") {
-		const quarantineId =
-			existing.shownHash === shownHash ? existing.quarantineId : randomUUID()
+		const unchanged = existing.shownHash === shownHash
+		const quarantineId = unchanged ? existing.quarantineId : randomUUID()
 		const reused = await rows.updateOne(
 			{ quarantineId: existing.quarantineId, status: "pending-review" },
 			{
@@ -135,6 +144,7 @@ export async function holdForReview(params: {
 					...payload,
 					shownHash,
 					quarantineId,
+					...(unchanged ? {} : { createdAt: new Date() }),
 					...(validFrom ? { validFrom, sourceEventIds: sources } : {}),
 				},
 				...(!validFrom && sources.length > 0

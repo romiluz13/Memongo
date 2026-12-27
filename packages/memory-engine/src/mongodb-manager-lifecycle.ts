@@ -206,6 +206,10 @@ export class MongoDBManagerLifecycleOps {
 	): Promise<{
 		upserted: boolean
 		id: string
+		/** True when the procedure waits for review; `id` is then the row to review. */
+		quarantined?: boolean
+		/** INJECTION_PATTERNS ids that matched, present when quarantined. */
+		matchedPatterns?: string[]
 		searchBarrier?: SearchBarrierResult
 	}> {
 		if (entry.agentId !== this.host.agentId)
@@ -220,7 +224,12 @@ export class MongoDBManagerLifecycleOps {
 	private async persistProcedure(
 		entry: ProcedureEntry,
 		searchWriteToken?: string,
-	): Promise<{ upserted: boolean; id: string }> {
+	): Promise<{
+		upserted: boolean
+		id: string
+		quarantined?: boolean
+		matchedPatterns?: string[]
+	}> {
 		const admission = await captureAdmissionToken({
 			db: this.host.db,
 			prefix: this.host.prefix,

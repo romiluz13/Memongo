@@ -751,7 +751,7 @@ export class MongoDBManagerSyncOps {
 				})
 			}
 			log.info(
-				`KB auto-refresh complete: ${result.documentsProcessed} docs, ${result.chunksCreated} chunks, ${result.skipped} skipped`,
+				`KB auto-refresh complete: ${result.documentsProcessed} docs, ${result.chunksCreated} chunks, ${result.skipped} skipped, ${result.held.length} held for review`,
 			)
 
 			// Update last refresh timestamp inside the fence: a gate

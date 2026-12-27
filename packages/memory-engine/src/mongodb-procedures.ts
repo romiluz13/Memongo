@@ -57,7 +57,17 @@ import type {
 	MemorySearchResult,
 	MemorySourceAgent,
 } from "./types.js"
-import { MemoryLifecycleConflictError } from "./mongodb-structured-memory.js"
+import {
+	MemoryLifecycleConflictError,
+	MemoryQuarantinedWriteError,
+} from "./mongodb-structured-memory.js"
+import {
+	freeTextOf,
+	holdForReview,
+	newTextOf,
+	otherFields,
+	screenWrite,
+} from "./mongodb-write-screen.js"
 import {
 	SearchLaneUnavailableError,
 	type SearchTierOutcomeSink,
@@ -223,6 +233,24 @@ function buildSearchText(entry: ProcedureEntry): string {
 		.map((part) => part.trim())
 		.filter((part) => part.length > 0)
 		.join("\n")
+}
+
+/** Everything of a held procedure that a reviewer reads. */
+export function procedureReviewText(entry: ProcedureEntry): string {
+	const { name, steps, intentTags, triggerQueries, successSignals } = entry
+	const { provenance, sourceAgent } = entry
+	return [
+		name,
+		...steps.map((step, index) => `${index + 1}. ${step}`),
+		...otherFields({
+			procedureId: entry.procedureId,
+			intentTags,
+			triggerQueries,
+			successSignals,
+			provenance,
+			sourceAgent,
+		}),
+	].join("\n")
 }
 
 function buildProcedureSetDoc(params: {
@@ -656,10 +684,16 @@ export async function writeProcedure(params: {
 	 * token-only $set.
 	 */
 	searchWriteToken?: string
+	/** Only an approval by a reviewer passes "skip". */
+	injectionClassification?: "skip"
 }): Promise<{
 	upserted: boolean
 	id: string
 	changed?: boolean
+	/** True when the write waits in memory_quarantine; `id` is its row. */
+	quarantined?: boolean
+	/** INJECTION_PATTERNS ids that matched, present when quarantined. */
+	matchedPatterns?: string[]
 	pendingSideEffects?: () => Promise<void>
 }> {
 	const { admission, ...rest } = params
@@ -706,6 +740,83 @@ export async function writeProcedure(params: {
 		agentId: entry.agentId,
 		scope,
 		scopeRef,
+	}
+
+	if (params.injectionClassification !== "skip") {
+		const { procedureId, name, steps, provenance, sourceAgent } = entry
+		const { intentTags, triggerQueries, successSignals, confidence } = entry
+		const text = {
+			procedureId,
+			name,
+			steps,
+			intentTags,
+			triggerQueries,
+			successSignals,
+			provenance,
+			sourceAgent,
+		}
+		const written = Object.values(text)
+		const current = screenWrite(freeTextOf(written))
+			? await collection.findOne(
+					identityFilter,
+					params.session ? { session: params.session } : undefined,
+				)
+			: null
+		const isActive = current && procedureStateFromDoc(current) === "active"
+		const match = screenWrite(
+			newTextOf(written, isActive ? current : undefined),
+		)
+		if (match) {
+			const heldRevision = current ? procedureRevisionFromDoc(current) : 0
+			if (
+				params.expectedRevision !== undefined &&
+				params.expectedRevision !== heldRevision
+			)
+				throw new MemoryLifecycleConflictError({
+					reason: "stale-revision",
+					expectedRevision: params.expectedRevision,
+					actualRevision: heldRevision,
+				})
+			const candidate = { ...text, confidence, state: entry.state }
+			const quarantineId = await holdForReview({
+				db,
+				prefix,
+				...(params.session ? { session: params.session } : {}),
+				agentId: entry.agentId,
+				scope,
+				scopeRef,
+				match,
+				same: {
+					kind: "procedure",
+					"procedureCandidate.procedureId": procedureId,
+				},
+				payload: {
+					kind: "procedure",
+					// A server that does not know this kind would store `content` as a
+					// fact, and refuses a row without any.
+					content: "",
+					procedureCandidate: Object.fromEntries(
+						Object.entries(candidate).filter(
+							([, value]) => value !== undefined,
+						),
+					),
+					heldRevision,
+				},
+				shown: procedureReviewText(entry),
+				...(entry.sourceEventIds
+					? { sourceEventIds: entry.sourceEventIds }
+					: {}),
+			})
+			log.warn(
+				`quarantined procedure id=${procedureId}: injection patterns=${match.matchedPatterns.join(",")}`,
+			)
+			return {
+				upserted: false,
+				id: quarantineId,
+				quarantined: true,
+				matchedPatterns: match.matchedPatterns,
+			}
+		}
 	}
 
 	let existingBeforeWrite: Document | null = null
@@ -1049,7 +1160,7 @@ export async function updateProcedureByHandle(params: {
 		existing,
 		rejectInvalidated: true,
 	})
-	await writeProcedure({
+	const write = await writeProcedure({
 		db: params.db,
 		prefix: params.prefix,
 		entry: procedureEntryFromDoc(existing, params.patch),
@@ -1060,6 +1171,8 @@ export async function updateProcedureByHandle(params: {
 		expectedRevision: currentRevision,
 		admission: params.admission,
 	})
+	if (write.quarantined)
+		throw new MemoryQuarantinedWriteError(write.id, write.matchedPatterns ?? [])
 	return getProcedureByHandle(params)
 }
 
@@ -1496,6 +1609,13 @@ export async function evolveProcedure(params: {
 			if (!existing) {
 				throw new Error(`Procedure not found: ${procedureId}`)
 			}
+			const match = screenWrite(
+				newTextOf([newSteps, changeType, changeDescription], existing),
+			)
+			if (match)
+				throw new Error(
+					`procedure evolution refused: the text matched injection patterns [${match.matchedPatterns.join(", ")}]`,
+				)
 			const currentVersion =
 				typeof existing.version === "number" &&
 				Number.isFinite(existing.version)
