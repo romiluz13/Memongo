@@ -21,6 +21,9 @@ const EXEMPT: Record<string, string[]> = {
 	"projects files and transcripts the operator syncs; a documented limit": [
 		"mongodb-sync.ts",
 	],
+	"builds each message with buildCanonicalEventDocument, which flags it": [
+		"mongodb-manager-write.ts",
+	],
 	"writes the review queue itself": [
 		"mongodb-quarantine-review.ts",
 		"mongodb-write-screen.ts",
@@ -30,7 +33,6 @@ const EXEMPT: Record<string, string[]> = {
 		"mongodb-forget-copies.ts",
 		"mongodb-manager-read.ts",
 		"mongodb-manager-sync.ts",
-		"mongodb-manager-write.ts",
 		"mongodb-retract.ts",
 		"mongodb-search-index-repair-store.ts",
 	],
@@ -70,6 +72,6 @@ it("every file that writes to the database is screened or exempt", () => {
 	)
 })
 
-it.each(SCREENED)("%s uses the shared screen", (name) => {
-	expect(read(name)).toContain('from "./mongodb-write-screen.js"')
+it.each(SCREENED)("%s calls the shared screen", (name) => {
+	expect(read(name)).toMatch(/\b(screenWrite|messageFlag)\(/)
 })

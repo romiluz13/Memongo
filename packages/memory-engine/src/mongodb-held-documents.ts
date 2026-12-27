@@ -40,7 +40,9 @@ export function documentReviewFields(row: Document): Document {
 		...rest,
 		kbCandidate: candidate,
 		content: reviewText(candidate, content ?? preview),
-		...(content === undefined && row.contentLength > preview.length
+		...(content === undefined &&
+		row.preview !== undefined &&
+		row.contentLength > preview.length
 			? { truncated: true }
 			: {}),
 	}
@@ -109,9 +111,6 @@ export async function holdDocument(params: {
 		same: { kind: "kb-document", "kbCandidate.path": path },
 		payload: {
 			kind: "kb-document",
-			// A server that does not know this kind would store `content` as a
-			// fact, and refuses a row without any.
-			content: "",
 			// The text is here once: two copies could pass the 16 MB limit.
 			kbCandidate: { ...candidate, content },
 			preview: content.slice(0, PREVIEW_CHARS),

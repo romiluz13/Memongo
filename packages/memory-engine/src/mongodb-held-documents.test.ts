@@ -207,6 +207,13 @@ describe("a document that matches the injection screen", () => {
 		expect((await ingest(`${ATTACK} Now.`)).held[0].rejected).toBeUndefined()
 	})
 
+	it("is not called truncated once its text is dropped", async () => {
+		const { ingest, review, list } = setup()
+		const held = (await ingest(ATTACK)).held[0]
+		await rejectQuarantined(await review(held.quarantineId))
+		expect((await list(held.quarantineId))[0].truncated).toBeUndefined()
+	})
+
 	it("is cut in the list, and whole when asked for by id", async () => {
 		const { fake, ingest, list } = setup()
 		const long = `${ATTACK} ${"word ".repeat(4000)}END`

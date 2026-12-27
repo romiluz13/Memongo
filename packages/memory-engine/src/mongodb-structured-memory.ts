@@ -958,15 +958,39 @@ const statementOf = (entry: StructuredMemoryEntry): string[] =>
 /**
  * C-008: screens every text of an entry, because search results render all of
  * them back to the model, the key included. Key, value and context read as one
- * statement. `derivedFrom` quotes facts that were already admitted.
+ * statement. A match in `derivedFrom` counts unless it quotes a fact that is
+ * stored: that one was admitted.
  */
-export function screenStructuredEntry(
-	entry: StructuredMemoryEntry,
-): ScreenMatch | null {
-	const { derivedFrom: _, ...provenance } = entry.provenance ?? {}
+export async function screenStructuredEntry(params: {
+	db: Db
+	prefix: string
+	session?: ClientSession
+	entry: StructuredMemoryEntry
+	scope: string
+	scopeRef: string
+}): Promise<ScreenMatch | null> {
+	const { db, prefix, session, entry, scope, scopeRef } = params
+	const { derivedFrom, ...provenance } = entry.provenance ?? {}
+	const quoted = freeTextOf(derivedFrom).filter((text) => screenWrite([text]))
+	const admitted =
+		quoted.length > 0
+			? await structuredMemCollection(db, prefix)
+					.find(
+						{
+							agentId: entry.agentId,
+							scope,
+							scopeRef,
+							value: { $in: quoted },
+						},
+						{ projection: { value: 1 }, ...(session ? { session } : {}) },
+					)
+					.toArray()
+			: []
+	const known = new Set(admitted.map((doc) => doc.value))
 	return screenWrite([
 		statementOf(entry).join("\n\n"),
 		...freeTextOf([entry.tags, provenance, entry.sourceAgent, entry.artifact]),
+		...quoted.filter((text) => !known.has(text)),
 	])
 }
 
@@ -1087,7 +1111,14 @@ export async function writeStructuredMemory(params: {
 	// injectionClassification "skip" — a completed review is the only
 	// overrule.
 	if (params.injectionClassification !== "skip") {
-		const match = screenStructuredEntry(entry)
+		const match = await screenStructuredEntry({
+			db,
+			prefix,
+			...(params.session ? { session: params.session } : {}),
+			entry,
+			scope,
+			scopeRef,
+		})
 		if (match) {
 			const { type, key, value, context, tags, provenance, artifact } = entry
 			const { sourceAgent } = entry

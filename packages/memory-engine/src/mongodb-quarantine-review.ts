@@ -4,8 +4,8 @@
 // classifier false positive was silent permanent data loss. This module adds
 // the three review operations:
 //   - listQuarantined: bounded, oldest-first listing for the review queue
-//   - promoteQuarantined: overrule the classifier and write the candidate as
-//     structured memory, with provenance pointing back at the quarantine row
+//   - promoteQuarantined: overrule the classifier and store the held fact,
+//     procedure or document, with a pointer back at the quarantine row
 //   - rejectQuarantined: discard the candidate, recording the decision
 // Decision metadata (status, reviewedAt, reviewerId, reviewNotes) is
 // persisted on the quarantine document and audited to memory_mutations —
@@ -332,7 +332,7 @@ function factPlanOf(entry: Document): PromotionPlan {
 
 /**
  * Promote a quarantined candidate: overrule the injection classifier and
- * write the candidate's content as structured memory.
+ * store it as the fact, procedure or document it was sent as.
  *
  * W12 claim protocol (leased intermediate state): the row flips
  * pending-review -> "promoting" (a LEASED claim, not a terminal decision)
@@ -340,8 +340,9 @@ function factPlanOf(entry: Document): PromotionPlan {
  * The memory write then finalizes promoting -> promoted. If the process
  * dies between claim and finalize, the row stays "promoting" with an
  * expired lease — recoverable by a re-promotion (writeStructuredMemory is
- * an identity-keyed upsert, so re-running it is idempotent). A thrown
- * write error reverts the claim to pending-review as before.
+ * an identity-keyed upsert, so re-running it is idempotent; a stored
+ * procedure or document names the row it came from). A thrown write error
+ * reverts the claim to pending-review as before.
  *
  * Candidate identity: a structured write that was routed to quarantine
  * persists its FULL original entry as `structuredCandidate` at ingress
@@ -480,8 +481,10 @@ export async function promoteQuarantined(params: {
 				...(admission ? { admission } : {}),
 				requireClaim,
 			})
-		if (!plan.fact)
+		if (entry.kind === "procedure")
 			return approveProcedure({ ...approval, ...(session ? { session } : {}) })
+		if (!plan.fact)
+			throw new Error(`quarantine entry ${quarantineId} has an unknown kind`)
 		return writeStructuredMemory({
 			db,
 			prefix,

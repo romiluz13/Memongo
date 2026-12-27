@@ -1315,7 +1315,13 @@ async function runConsolidation(
 							// A merge is housekeeping and both facts are still stored, so
 							// flagged merged text skips it. Checked before the write: inside
 							// the transaction the review row would be rolled back.
-							const guard = screenStructuredEntry(merged)
+							const guard = await screenStructuredEntry({
+								db,
+								prefix,
+								entry: merged,
+								scope: keptDoc.scope,
+								scopeRef: keptDoc.scopeRef,
+							})
 							if (guard) {
 								log.warn(
 									`llm-dedup merge skipped for fact=${factId}: merged text matched injection patterns [${guard.matchedPatterns.join(", ")}]`,

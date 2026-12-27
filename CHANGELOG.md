@@ -5,8 +5,8 @@ All notable changes to Memongo will be documented in this file.
 ## Unreleased
 
 Text that looks like a prompt injection no longer reaches memory through
-procedures, documents or the side fields of a fact. Stored data and indexes do not
-change.
+procedures, documents or the side fields of a fact. Data that is already stored is not
+migrated, and indexes do not change.
 
 - Changed: a procedure or knowledge-base document that matches the injection
   patterns waits for a reviewer, as a fact already did. `POST /v1/write-procedure`
@@ -16,7 +16,9 @@ change.
 - Fixed: a fact is screened in its tags, provenance, artifact and source agent too,
   not only in its key, value and context.
 - Fixed: a held entry whose text changes gets a new `quarantineId`, and the review
-  shows every field, so nobody approves text they did not read.
+  shows all of its text, so nobody approves text they did not read.
+- Fixed: a text with a very long run of spaces after `[` or `<|` could stop the server
+  for minutes while it was screened.
 - Fixed: forgetting a message, fact or procedure also deletes the held entries made
   from it.
 - Added: `GET /v1/admin/quarantine` takes `quarantineId`, and returns that entry with

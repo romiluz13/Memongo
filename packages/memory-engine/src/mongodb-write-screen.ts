@@ -1,6 +1,6 @@
-// The one admission seam for memory writes (#79): every writer passes its free
-// text through screenWrite, and a writer that holds a match stores it with
-// holdForReview. mongodb-write-screen-writers.test.ts lists the writers.
+// The one admission seam for memory writes (#79): a writer passes its free text
+// through screenWrite, and stores a match that has to wait with holdForReview.
+// mongodb-write-screen-writers.test.ts lists the writers and the exceptions.
 import { BSON, type ClientSession, type Db, type Document } from "mongodb"
 import { createHash, randomUUID } from "node:crypto"
 import {
@@ -123,6 +123,9 @@ export async function holdForReview(params: {
 	const rows = memoryQuarantineCollection(params.db, params.prefix)
 	const options = session ? { session } : {}
 	const payload = {
+		// A server that does not know a row's kind would store `content` as a
+		// fact, and refuses a row without any.
+		content: "",
 		...params.payload,
 		classification: "injection-likely",
 		tier: match.tier,

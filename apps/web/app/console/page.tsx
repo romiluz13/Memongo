@@ -343,9 +343,13 @@ export default function Home() {
 				...(reviewerId.trim() ? { reviewerId: reviewerId.trim() } : {}),
 				...(reviewNotes.trim() ? { reviewNotes: reviewNotes.trim() } : {}),
 			}
-			return decision === "promote"
-				? await client.promoteQuarantined(input)
-				: await client.rejectQuarantined(input)
+			const receipt =
+				decision === "promote"
+					? await client.promoteQuarantined(input)
+					: await client.rejectQuarantined(input)
+			// The same field filters the list, which would look empty next.
+			setQuarantineId("")
+			return receipt
 		})
 	}
 

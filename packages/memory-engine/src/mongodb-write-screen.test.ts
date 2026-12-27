@@ -147,9 +147,18 @@ describe("facts are screened on all their free text", () => {
 	})
 
 	it("does not hold an inference for quoting an approved fact", async () => {
-		const { writeFact } = setup()
+		const { writeFact, approve } = setup()
+		await approve((await writeFact({ key: "quoted", value: ATTACK })).id)
 		const inferred = await writeFact({ provenance: { derivedFrom: [ATTACK] } })
 		expect(inferred.quarantined).toBeUndefined()
+	})
+
+	it("holds a fact that claims to quote a fact nobody stored", async () => {
+		const { fake, writeFact } = setup()
+		await writeFact({ key: "quoted", value: ATTACK })
+		const claimed = await writeFact({ provenance: { derivedFrom: [ATTACK] } })
+		expect(claimed.quarantined).toBe(true)
+		expect(fake.all("structured_mem")).toEqual([])
 	})
 
 	it("does not hold an approved fact again for the pattern names in its provenance", async () => {

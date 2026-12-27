@@ -163,7 +163,8 @@ describe("a message that matches the injection screen", () => {
 				prefix: PREFIX,
 				event: { ...tenant, role: "user", body, timestamp: at(minute) },
 			})
-		await write(ATTACK, 0)
+		// One read takes 1,000 messages: flagged ones must not use them up.
+		for (let index = 0; index < 1_000; index++) await write(ATTACK, 0)
 		await write("one", 1)
 		await write("two", 2)
 		const seen: string[] = []

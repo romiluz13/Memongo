@@ -170,6 +170,27 @@ describe("a procedure that matches the injection screen", () => {
 		expect((await list())[0].status).toBe("pending-review")
 	})
 
+	it("needs a new decision when its state or confidence changes", async () => {
+		const { write, review, list } = setup()
+		const held = await write({ steps: [ATTACK], confidence: 0.1 })
+		expect((await list())[0].content).toContain("0.1")
+		await write({ steps: [ATTACK], confidence: 1, state: "invalidated" })
+		expect((await list())[0].content).toContain("invalidated")
+		await expect(promoteQuarantined(review(held.id))).rejects.toMatchObject({
+			reason: "not-found",
+		})
+	})
+
+	it("is not reported as stored because another write names its id", async () => {
+		const { write, review, stored } = setup()
+		const held = await write({ steps: [ATTACK] })
+		await write({ provenance: { quarantineId: held.id } })
+		await expect(promoteQuarantined(review(held.id))).rejects.toMatchObject({
+			reason: "conflict",
+		})
+		expect(stored()).toMatchObject({ steps: PAYOUT.steps })
+	})
+
 	it("finishes an approval that stopped after its write", async () => {
 		const { fake, write, review, stored } = setup()
 		const held = await write({ steps: [ATTACK] })

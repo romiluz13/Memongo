@@ -1058,6 +1058,8 @@ export async function getEventsByTimeRange(params: {
 	scope: MemoryScope
 	scopeRef: string
 	limit?: number
+	/** Leaves out messages that nothing may be derived from. */
+	unflaggedOnly?: true
 }): Promise<CanonicalEvent[]> {
 	const { db, prefix, start, end, limit } = params
 	const tenant = requireTenantIdentity("getEventsByTimeRange", params)
@@ -1065,6 +1067,7 @@ export async function getEventsByTimeRange(params: {
 	const filter: Document = {
 		...tenant,
 		timestamp: { $gte: start, $lte: end },
+		...(params.unflaggedOnly ? UNFLAGGED_MESSAGE : {}),
 		// P4.4.1: hide expired docs until the TTL sweep removes them.
 		...buildUnexpiredClause(),
 	}

@@ -11,6 +11,7 @@ import { kbCollection, proceduresCollection } from "./mongodb-schema.js"
 import type { AdmissionToken } from "./mongodb-write-fence.js"
 import {
 	procedureReviewText,
+	procedureRevisionFromDoc,
 	writeProcedure,
 	type ProcedureEntry,
 } from "./mongodb-procedures.js"
@@ -82,17 +83,21 @@ export async function approveProcedure(
 	const current = await proceduresCollection(db, prefix).findOne(
 		{ ...partition, procedureId },
 		{
-			projection: { revision: 1, "provenance.quarantineId": 1 },
+			projection: {
+				revision: 1,
+				searchText: 1,
+				"provenance.quarantineId": 1,
+			},
 			...(session ? { session } : {}),
 		},
 	)
-	if (current?.provenance?.quarantineId === row.quarantineId)
+	// A caller can write any provenance, so the id alone proves nothing.
+	if (
+		current?.provenance?.quarantineId === row.quarantineId &&
+		current?.searchText === row.searchText
+	)
 		return { upserted: false, id: procedureId }
-	const revision = current
-		? typeof current.revision === "number"
-			? current.revision
-			: 1
-		: 0
+	const revision = current ? procedureRevisionFromDoc(current) : 0
 	if (revision !== row.heldRevision) throw new StaleApprovalError()
 	const { upserted } = await writeProcedure({
 		db,

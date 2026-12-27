@@ -238,7 +238,7 @@ function buildSearchText(entry: ProcedureEntry): string {
 /** Everything of a held procedure that a reviewer reads. */
 export function procedureReviewText(entry: ProcedureEntry): string {
 	const { name, steps, intentTags, triggerQueries, successSignals } = entry
-	const { provenance, sourceAgent } = entry
+	const { provenance, sourceAgent, confidence, state } = entry
 	return [
 		name,
 		...steps.map((step, index) => `${index + 1}. ${step}`),
@@ -249,6 +249,8 @@ export function procedureReviewText(entry: ProcedureEntry): string {
 			successSignals,
 			provenance,
 			sourceAgent,
+			confidence,
+			state,
 		}),
 	].join("\n")
 }
@@ -497,7 +499,7 @@ function procedureFilterFromHandle(
 	}
 }
 
-function procedureRevisionFromDoc(doc: Document): number {
+export function procedureRevisionFromDoc(doc: Document): number {
 	return typeof doc.revision === "number" && Number.isFinite(doc.revision)
 		? doc.revision
 		: 1
@@ -792,9 +794,6 @@ export async function writeProcedure(params: {
 				},
 				payload: {
 					kind: "procedure",
-					// A server that does not know this kind would store `content` as a
-					// fact, and refuses a row without any.
-					content: "",
 					procedureCandidate: Object.fromEntries(
 						Object.entries(candidate).filter(
 							([, value]) => value !== undefined,
