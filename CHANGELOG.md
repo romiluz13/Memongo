@@ -14,9 +14,10 @@ their shape changed; see [4.5.2 changes](BEHAVIOR-CHANGES.md#452-changes).
   characters. Shorter queries do not change.
 - Fixed: `POST /v1/write-structured`, `/v1/write-procedure`, `/v1/extract`,
   `/v1/novelty-scan` and `/v1/consolidate` accepted an unknown `scope` such as `users`.
-  The two writes then stored under the agent scope, and the other three ran over all
-  scopes of the agent. They answer `400` as `/v1/add` does, also for scope `user` without
-  a `scopeRef`.
+  The three others then ran over all scopes of the agent, unless a `scopeRef` was sent.
+  The two writes stored under the agent scope when the scope stood beside `entry`, and
+  failed when it stood inside. All answer `400` as `/v1/add` does, also for scope `user`
+  without a `scopeRef`.
 - Fixed: on the same routes, scope `session` with a `sessionId` and no `scopeRef` covered
   every session of the agent, or failed with `500`. It now means that one session.
 - Fixed: the MCP and AI SDK tools for a chain trace, history and novelty, and the MCP tools

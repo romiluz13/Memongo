@@ -12,9 +12,10 @@ This file lists what each release removed or changed. Read the upgrade section f
 
 - **A scope is checked on five more routes:** `write-structured`, `write-procedure`,
   `extract`, `novelty-scan` and `consolidate`. An unknown scope, or scope `user` without a
-  `scopeRef` or `userId`, answers `400`. Before, the two writes stored a fact or procedure
-  with an unknown scope under the agent scope, and the other three ran over all scopes of
-  the agent. If a call of yours starts to fail, look for what it wrote under scope `agent`.
+  `scopeRef` or `userId`, answers `400`. Before, an unknown scope made the last three run
+  over all scopes of the agent, unless a `scopeRef` was sent. A write that sent it beside
+  `entry` was stored under scope `agent`: if such a call starts to fail, look there for
+  what it wrote. Inside `entry` the write already failed.
 - **Scope `session` with a `sessionId`** on these routes means that one session. Before,
   `consolidate` and `novelty-scan` covered every session.
 - **Held writes and history** are `{ provenance, items }` in the text result of the MCP
