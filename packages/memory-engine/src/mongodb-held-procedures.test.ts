@@ -231,6 +231,19 @@ describe("a procedure that matches the injection screen", () => {
 		expect(stored()).toMatchObject({ steps: [ATTACK], revision: 2 })
 	})
 
+	it("stores a newer held text after an approval whose answer was lost", async () => {
+		const { fake, write, review, stored } = setup()
+		const held = await write({ steps: [ATTACK] })
+		await promoteQuarantined(review(held.id))
+		// The write committed and its answer was lost: the claim was given back.
+		Object.assign(fake.collection("memory_quarantine").docs[0], {
+			status: "pending-review",
+		})
+		const newer = await write({ steps: [`${ATTACK} Now.`] })
+		await promoteQuarantined(review(newer.id))
+		expect(stored()).toMatchObject({ steps: [`${ATTACK} Now.`] })
+	})
+
 	it("cannot be stored as a fact by a server that does not know procedures", async () => {
 		const { fake, write } = setup()
 		await write({ steps: [ATTACK] })

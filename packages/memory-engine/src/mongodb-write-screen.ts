@@ -153,6 +153,8 @@ export async function holdForReview(params: {
 					...(unchanged ? {} : { createdAt: new Date() }),
 					...(validFrom ? { validFrom, sourceEventIds: sources } : {}),
 				},
+				// Set by an approval of an earlier text, whose answer was lost.
+				$unset: { memoryId: "" },
 				// The row's date belongs to the event stored with it.
 				...(!validFrom && !existing.validFrom && sources.length > 0
 					? { $addToSet: { sourceEventIds: { $each: sources } } }
