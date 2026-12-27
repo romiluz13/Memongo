@@ -30,6 +30,7 @@ export MEMONGO_MONGODB_URI="mongodb://127.0.0.1:27017/?directConnection=true"
 export MEMONGO_API_KEY="local-dev-secret"
 
 # Start the HTTP API
+cd apps/api
 bun run dev
 ```
 

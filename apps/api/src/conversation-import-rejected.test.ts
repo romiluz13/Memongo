@@ -69,7 +69,7 @@ function importDataset() {
 }
 
 describe("an import with no valid conversation", () => {
-	// MCP and SDK users see the message, not the fields beside `error`.
+	// MCP passes on the message, not the fields beside `error`.
 	it("answers 422 with the reasons in the message and the diagnostics", async () => {
 		bridge.memongoBridgeImportConversations.mockRejectedValue(rejectedImport())
 

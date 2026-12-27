@@ -12,9 +12,9 @@ This file lists what each release removed or changed. Read the upgrade section f
   never did: entity extraction uses fixed patterns and calls no model. Memongo
   starts with them as before and logs one warning. The next major version will
   refuse them, so delete both.
-- `POST /v1/import/conversations` answers `422 CONVERSATION_IMPORT_REJECTED`,
-  with the reasons, when no conversation in the dataset is valid or the file is
-  blank. It answered 500.
+- `POST /v1/import/conversations` answers `422 CONVERSATION_IMPORT_REJECTED`
+  when no conversation in the dataset is valid (the message counts why) or the
+  file is blank. It answered 500.
 - `docker/quickstart.yml` reports the API healthy only when `/ready` answers 200,
   no longer when `/health` does.
 

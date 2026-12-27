@@ -4,8 +4,8 @@ All notable changes to Memongo will be documented in this file.
 
 ## 4.4.0 — 2026-12-27
 
-Fixes for both quickstarts, the conversation import and two SDK types. Stored
-data does not change.
+Fixes for both quickstarts, the conversation import and the SDK's search result
+types. Stored data does not change.
 
 - Fixed: the Docker quickstart reported the API healthy while `/ready` answered
   503\. `up --wait` now returns only when the API is ready. Download
@@ -15,8 +15,8 @@ data does not change.
   runs its steps up to `/ready` on every pull request.
 - Fixed: `POST /v1/import/conversations` answered 500, with no reasons, when no
   conversation in the dataset was valid, or the file was blank. It now answers
-  `422 CONVERSATION_IMPORT_REJECTED`, with the count of each reason in the
-  message.
+  `422 CONVERSATION_IMPORT_REJECTED`, and the message counts why each record was
+  rejected.
 - Fixed: the SDK types `role` and `derivation` on search results.
 - Deprecated: `memory.mongodb.graph.entityExtraction.model` and `.timeoutMs` do
   nothing, and never did. Memongo still starts with them and logs one warning that

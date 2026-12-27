@@ -57,7 +57,11 @@ case "${1:-start}" in
         echo -e "  - ${YELLOW}No auto-embeddings: the Memongo API will not start (set VOYAGE_API_KEY=al-...)${NC}"
       fi
       echo ""
-      echo "Next: start the API (apps/docs/quickstart.mdx, step 3)"
+      echo "Next, from the repository root:"
+      echo "  bun install && bun run build"
+      echo "  export MEMONGO_MONGODB_URI=\"mongodb://127.0.0.1:${MONGODB_PORT:-27017}/?directConnection=true\""
+      echo "  export MEMONGO_API_KEY=\"local-dev-secret\""
+      echo "  cd apps/api && bun run dev"
     else
       echo -e "${RED}Container did not become healthy within ${TIMEOUT}s.${NC}"
       echo "Check: docker logs memongo-preview"
