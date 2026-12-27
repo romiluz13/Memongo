@@ -63,6 +63,7 @@ import { HEALTHY_TEST_CAPABILITIES } from "./test-helpers/search-capabilities.js
 
 const prefix = `${"alpha ".repeat(333)}al`
 const longQuery = `${prefix} yesterday TAILMARK`
+const boundedLongQuery = `${longQuery.slice(0, 500)}\n${longQuery.slice(-1499)}`
 const context = {
 	availablePaths: new Set<"raw-window">(["raw-window"]),
 	searchOptions: { capabilities: HEALTHY_TEST_CAPABILITIES },
@@ -101,17 +102,18 @@ describe("shared-budget search input bounds", () => {
 			},
 		)
 		expect(prefix).toHaveLength(MAX_SEARCH_QUERY_LENGTH)
+		expect(boundedLongQuery).toHaveLength(MAX_SEARCH_QUERY_LENGTH)
 		expect(value.first.metadata.budget?.aggregations).toBe(2)
 		expect(value.second.metadata.budget?.aggregations).toBe(3)
 		expect(budget.aggregations).toBe(3)
 		expect(budget.maxAggregations).toBe(5)
 		expect(vi.mocked(planRetrieval).mock.calls.map((call) => call[0])).toEqual([
-			prefix,
+			boundedLongQuery,
 			"today",
 		])
 		expect(
 			vi.mocked(extractRawWindowQueryTerms).mock.calls.map((call) => call[0]),
-		).toEqual([prefix, "today"])
+		).toEqual([boundedLongQuery, "today"])
 	})
 	it("uses parent admission and records one truncation for the oversized entry", async () => {
 		for (let i = 0; i < DEFAULT_SEARCH_ADMISSION_BURST; i++)
