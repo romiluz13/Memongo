@@ -158,7 +158,7 @@ export const MEMONGO_API_ROUTES: readonly ApiRouteContract[] = [
 			"limitTurnsPerConversation",
 			"userId",
 		],
-		errorStatuses: [400, 500],
+		errorStatuses: [400, 422, 500],
 		tools: [
 			"memongo_import_conversations",
 			"memongo_import_conversation_history",

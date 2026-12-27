@@ -9,6 +9,7 @@
  * drift, and apps/api/src/contract-conformance.test.ts fails CI when the
  * hand-written paths and the live router disagree.
  */
+import { API_ERROR_OPENAPI_REF } from "@memongo/lib"
 import { AGENT_ID_FIELD_DESCRIPTION } from "@memongo/lib"
 import { memoryScopeEnum } from "./openapi-schemas.js"
 
@@ -172,6 +173,31 @@ export function nonSearchFailureResponses(
 		},
 	} as const
 }
+
+const importRejectionsSchema = {
+	type: "array",
+	items: {
+		type: "object",
+		required: ["line", "conversationIndex", "turnIndex", "reason"],
+		properties: {
+			line: { type: "integer", nullable: true },
+			conversationIndex: { type: "integer" },
+			turnIndex: { type: "integer", nullable: true },
+			reason: {
+				type: "string",
+				enum: [
+					"conversation-not-object",
+					"turns-not-array",
+					"no-valid-turns",
+					"turn-not-object",
+					"invalid-role",
+					"empty-body",
+					"invalid-timestamp",
+				],
+			},
+		},
+	},
+} as const
 
 export const searchPaths = {
 	"/health": {
@@ -879,35 +905,7 @@ export const searchPaths = {
 									failedTurns: { type: "integer" },
 									rejectedTurns: { type: "integer" },
 									rejectedConversations: { type: "integer" },
-									rejections: {
-										type: "array",
-										items: {
-											type: "object",
-											required: [
-												"line",
-												"conversationIndex",
-												"turnIndex",
-												"reason",
-											],
-											properties: {
-												line: { type: "integer", nullable: true },
-												conversationIndex: { type: "integer" },
-												turnIndex: { type: "integer", nullable: true },
-												reason: {
-													type: "string",
-													enum: [
-														"conversation-not-object",
-														"turns-not-array",
-														"no-valid-turns",
-														"turn-not-object",
-														"invalid-role",
-														"empty-body",
-														"invalid-timestamp",
-													],
-												},
-											},
-										},
-									},
+									rejections: importRejectionsSchema,
 									startedAt: {
 										type: "string",
 										format: "date-time",
@@ -917,6 +915,28 @@ export const searchPaths = {
 										format: "date-time",
 									},
 								},
+							},
+						},
+					},
+				},
+				"422": {
+					description:
+						"No conversation in the dataset is valid (CONVERSATION_IMPORT_REJECTED). Nothing was imported.",
+					content: {
+						"application/json": {
+							schema: {
+								allOf: [
+									{ $ref: API_ERROR_OPENAPI_REF },
+									{
+										type: "object",
+										properties: {
+											failedLines: { type: "integer" },
+											rejectedTurns: { type: "integer" },
+											rejectedConversations: { type: "integer" },
+											rejections: importRejectionsSchema,
+										},
+									},
+								],
 							},
 						},
 					},

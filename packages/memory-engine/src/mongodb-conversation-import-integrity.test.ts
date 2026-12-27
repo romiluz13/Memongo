@@ -425,6 +425,8 @@ describe("B01 all-invalid imports fail closed with per-record diagnostics", () =
 		expect(sink.written).toEqual([])
 		expect(error).toBeInstanceOf(ConversationImportRejectedError)
 		const rejected = error as ConversationImportRejectedError
+		// #99: the API maps the rejection to 422 by this name.
+		expect(rejected.name).toBe("ConversationImportRejectedError")
 		expect(rejected.message).toContain(
 			"conversation dataset contains no valid conversations",
 		)
