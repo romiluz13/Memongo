@@ -263,6 +263,23 @@ describe("createMemongoTools", () => {
 	})
 })
 
+it.each([
+	["memongo_chain_trace", "traceChain", { chain: ["x"] }, { chain: ["x"] }],
+	["memongo_novelty_scan", "scanNovelty", { events: ["x"] }, { events: ["x"] }],
+	["memongo_lifecycle_history", "getLifecycleHistory", ["x"], { items: ["x"] }],
+] as const)(
+	"%s labels stored text as untrusted memory",
+	async (toolName, method, response, labeled) => {
+		const tools = createMemongoTools({
+			[method]: vi.fn(async () => response),
+		} as unknown as MemongoClient)
+
+		const out = await (tools[toolName] as ExecutableTool).execute({}, {})
+
+		expect(out).toEqual({ provenance: UNTRUSTED_MEMORY_PROVENANCE, ...labeled })
+	},
+)
+
 describe("WS-12 search degradation passthrough (C-019)", () => {
 	it("memongo_search returns the degradation marker alongside empty results", async () => {
 		const search = vi.fn(async () => ({

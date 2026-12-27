@@ -59,6 +59,7 @@ export function registerAdminRoutes(v1: Hono<V1RouterEnv>): void {
 				minScore: typeof body.minScore === "number" ? body.minScore : undefined,
 				deep: typeof body.deep === "boolean" ? body.deep : undefined,
 				kbRestricted: c.get("kbRestricted"),
+				kbAgentRefAllowed: c.get("kbAgentRefAllowed"),
 			})
 			// M2 T10 (X-11): lanes that all failed are a non-2xx; a partial answer
 			// keeps its failure rows on the 200.

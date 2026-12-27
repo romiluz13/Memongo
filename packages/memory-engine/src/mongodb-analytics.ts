@@ -308,11 +308,11 @@ export async function measureEmbeddingCoverage(params: {
  * Embedding coverage across all chunk collections (chunks, kb_chunks,
  * structured_mem).
  *
- * #26: the `embeddingStatus` field is written as "pending" by every writer and
- * never advanced, so grouping on it produced a fabricated, always-pending
- * coverage number. Instead derive coverage from the REAL signal — whether the
- * document actually carries a non-empty `embedding` vector (the field the vector
- * index queries) — so the reported number reflects reality.
+ * #26: documents written before 4.5.2 carry an `embeddingStatus` of "pending"
+ * that nothing ever advanced, so it must not be read as coverage. Coverage is
+ * derived from the REAL signal — whether the document actually carries a
+ * non-empty `embedding` vector (the field the vector index queries) — so the
+ * reported number reflects reality.
  *
  * NOTE (autoEmbed): with Atlas autoEmbed the vector is generated and stored by
  * Atlas in a managed collection, NOT on the document, so on-document presence

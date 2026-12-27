@@ -27,6 +27,7 @@ import {
 import {
 	MAX_WRITE_EVENTS_BATCH,
 	readAgentId,
+	readCompleteScope,
 	readJsonBody,
 	readSessionId,
 	readScope,
@@ -509,11 +510,15 @@ export function registerWriteRoutes(v1: Hono<V1RouterEnv>): void {
 		if (!eventId.trim()) {
 			return jsonError(c, 400, "VALIDATION_ERROR", "eventId is required")
 		}
+		const target = await readCompleteScope(c)
+		if (!target.ok) {
+			return jsonError(c, 400, "VALIDATION_ERROR", target.message)
+		}
 		try {
 			const out = await memongoBridgeExtractEvent({
 				agentId: await readAgentId(c),
-				scope: await readScope(c),
-				scopeRef: await readScopeRef(c),
+				scope: target.scope,
+				scopeRef: target.scopeRef,
 				eventId,
 			})
 			return c.json({ ok: true, ...out }, 202)
@@ -538,6 +543,10 @@ export function registerWriteRoutes(v1: Hono<V1RouterEnv>): void {
 		const searchBarrier = readSearchBarrier(c, body)
 		if (!searchBarrier.ok) {
 			return jsonError(c, 400, "VALIDATION_ERROR", searchBarrier.message)
+		}
+		const target = await readCompleteScope(c)
+		if (!target.ok) {
+			return jsonError(c, 400, "VALIDATION_ERROR", target.message)
 		}
 		const validFrom = readDateValue(entry.value.validFrom)
 		const validTo = readDateValue(entry.value.validTo)
@@ -579,8 +588,8 @@ export function registerWriteRoutes(v1: Hono<V1RouterEnv>): void {
 		try {
 			const out = await memongoBridgeWriteStructuredMemory({
 				agentId: await readAgentId(c),
-				scope: await readScope(c),
-				scopeRef: await readScopeRef(c),
+				scope: target.scope,
+				scopeRef: target.scopeRef,
 				entry: {
 					...entry.value,
 					...(validFrom ? { validFrom } : {}),
@@ -627,11 +636,15 @@ export function registerWriteRoutes(v1: Hono<V1RouterEnv>): void {
 		if (!searchBarrier.ok) {
 			return jsonError(c, 400, "VALIDATION_ERROR", searchBarrier.message)
 		}
+		const target = await readCompleteScope(c)
+		if (!target.ok) {
+			return jsonError(c, 400, "VALIDATION_ERROR", target.message)
+		}
 		try {
 			const out = await memongoBridgeWriteProcedure({
 				agentId: await readAgentId(c),
-				scope: await readScope(c),
-				scopeRef: await readScopeRef(c),
+				scope: target.scope,
+				scopeRef: target.scopeRef,
 				entry: entry.value as ProcedureEntry,
 				...(searchBarrier.value ? { searchBarrier: searchBarrier.value } : {}),
 			})

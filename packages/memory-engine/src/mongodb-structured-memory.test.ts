@@ -404,7 +404,7 @@ describe("writeStructuredMemory", () => {
 		expect(update?.$set.sourceEventIds[199]).toBe("evt-200")
 	})
 
-	it("stores pending embedding status for combined value + context text", async () => {
+	it("stores no embedding status for combined value + context text", async () => {
 		const col = createMockStructuredCol()
 		const revisionsCol = createMockStructuredCol()
 
@@ -427,7 +427,7 @@ describe("writeStructuredMemory", () => {
 		})
 
 		const updateCall = (col.updateOne as ReturnType<typeof vi.fn>).mock.calls[0]
-		expect(updateCall[1].$setOnInsert.embeddingStatus).toBe("pending")
+		expect(updateCall[1].$setOnInsert).not.toHaveProperty("embeddingStatus")
 		expect(updateCall[1].$setOnInsert.embedding).toBeUndefined()
 	})
 
@@ -531,7 +531,7 @@ describe("writeStructuredMemory", () => {
 
 		const updateCall = (col.updateOne as ReturnType<typeof vi.fn>).mock.calls[0]
 		const setDoc = updateCall[1].$setOnInsert
-		expect(setDoc.embeddingStatus).toBe("pending")
+		expect(setDoc).not.toHaveProperty("embeddingStatus")
 		expect(setDoc.embedding).toBeUndefined()
 	})
 

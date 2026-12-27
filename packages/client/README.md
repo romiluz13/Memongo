@@ -34,6 +34,8 @@ const results = await client.search({
 })
 ```
 
+A search, recall or context bundle uses at most 2,000 characters of `query`. From a longer one it keeps the first 500 and the last 1,499 characters, so a question after a pasted text still counts, and the middle does not. Document search (`searchKB`) has no such limit.
+
 A new memory is searchable a few seconds after the write. Without a `userId` or `scope`, a `sessionId` keeps the memory inside that one session, and only a call that names the same session finds it.
 
 ## One memory per user
@@ -80,6 +82,11 @@ To end one fact or procedure you hold a handle for, `deleteLifecycleItem` also w
 - `client.consolidate()` -- trigger consolidation agent (`POST /v1/consolidate`)
 
 ## Retries and idempotency
+
+A `customId` is unique for one agent, not for one user. If two users of the same
+agent send `customId: "msg-1"`, the second message is refused: `422
+IDEMPOTENCY_CONFLICT`, or a failed receipt inside a batch. Put the user in it, for
+example `dana:msg-1`.
 
 An explicit `customId` must be a nonblank string. `add` and `writeEvent`
 also require a valid HTTP header value: Latin-1 characters are allowed;
@@ -151,7 +158,18 @@ conservatively. If you need retries for those calls, retry at the
 application layer after verifying the operation is safe to repeat.
 
 Each retry can repeat coordination-gate writes, telemetry and retrieval work.
-The timeout is per attempt; no overall deadline spans retries and backoff.
+`timeoutMs` (default 30 seconds) limits each attempt, and every retry starts it
+again. To limit the whole call, set `totalTimeoutMs` (whole milliseconds): it covers every attempt,
+the response body and the waits between retries, and is off by default.
+
+```ts
+const client = new MemongoClient({ timeoutMs: 3_000, totalTimeoutMs: 5_000 })
+```
+
+A retry whose wait would not fit in the time left is not made, and the call
+rejects at once with the server's last answer (`429` or `503`). An attempt that
+is still running at the limit rejects with a `TimeoutError`; a write stopped that
+way may still have been stored, so retry it with the same `customId`.
 
 `state` returns an error when all three state reads reject. It returns `503`
 only when every rejection matches the supported dependency-unavailable

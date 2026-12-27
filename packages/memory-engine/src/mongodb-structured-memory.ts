@@ -23,7 +23,6 @@ import {
 	recordEmbeddingSpend,
 	recordEmbeddingSpendInSession,
 } from "./mongodb-cost-ledger.js"
-import type { EmbeddingStatus } from "./mongodb-embedding-retry.js"
 import {
 	freeTextOf,
 	holdForReview,
@@ -1208,10 +1207,6 @@ export async function writeStructuredMemory(params: {
 	const collection = structuredMemCollection(db, prefix)
 	const revisions = structuredMemRevisionsCollection(db, prefix)
 
-	// Memongo stores structured memory as text and relies on MongoDB automatic
-	// embeddings during vector search instead of precomputing vectors here.
-	const embeddingStatus: EmbeddingStatus = "pending"
-
 	const now = new Date()
 	const salience = inferSalience(entry)
 	const temporalScope = inferTemporalScope(entry)
@@ -1235,7 +1230,6 @@ export async function writeStructuredMemory(params: {
 		agentId: entry.agentId,
 		scope,
 		scopeRef,
-		embeddingStatus,
 		state,
 		salience,
 		temporalScope,

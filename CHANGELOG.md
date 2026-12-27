@@ -2,6 +2,38 @@
 
 All notable changes to Memongo will be documented in this file.
 
+## 4.5.2 — 2026-12-27
+
+Two of these fixes gave a wrong result without an error: a long question that was cut,
+and a misspelled scope that was accepted. Nothing to do for stored data, and no index
+changes. If you read held writes or history through MCP or the AI SDK tools in code,
+their shape changed; see [4.5.2 changes](BEHAVIOR-CHANGES.md#452-changes).
+
+- Fixed: a search, recall or context query longer than 2,000 characters lost its end,
+  where the question usually is. It now keeps the first 500 and the last 1,499
+  characters. Shorter queries do not change.
+- Fixed: `POST /v1/write-structured`, `/v1/write-procedure`, `/v1/extract`,
+  `/v1/novelty-scan` and `/v1/consolidate` accepted an unknown `scope` such as `users`.
+  The three others then ran over all scopes of the agent, unless a `scopeRef` was sent.
+  The two writes stored under the agent scope when the scope stood beside `entry`, and
+  failed when it stood inside. All answer `400` as `/v1/add` does, also for scope `user`
+  without a `scopeRef`.
+- Fixed: on the same routes, scope `session` with a `sessionId` and no `scopeRef` covered
+  every session of the agent, or failed with `500`. It now means that one session.
+- Fixed: the MCP and AI SDK tools for a chain trace, history and novelty, and the MCP tools
+  for held writes and relevance explain, returned stored text without the label that marks
+  it as untrusted. They carry `provenance` first, as search does (#82).
+- Fixed: `POST /v1/admin/relevance/explain` left out the agent's documents that a search
+  in a session shows to the same caller (#39).
+- Added: `totalTimeoutMs` in `@memongo/client` limits one whole call with its retries
+  and waits (#132). Off by default; `timeoutMs` still limits each attempt.
+- Removed: new documents no longer carry `embeddingStatus`. It said `pending` forever and
+  nothing read it (#26). Stored documents keep theirs; `/v1/stats` does not change.
+- Docs: Automated Embedding is generally available on Atlas since August 2026, and still
+  Preview on self-managed MongoDB and Atlas Local. Without a key every `/v1` route answers
+  `401`; two pages said the API was open. New: signing in to Atlas with an AWS role and no
+  password (#126), and that a `customId` is unique for one agent, not for one user.
+
 ## 4.5.1 — 2026-12-27
 
 Two fixes, and nothing to do when you upgrade. Stored data, indexes and the API's

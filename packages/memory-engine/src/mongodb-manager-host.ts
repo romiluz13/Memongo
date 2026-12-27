@@ -245,6 +245,7 @@ export interface MongoDBManagerHost {
 		minScore?: number
 		deep?: boolean
 		kbRestricted?: boolean
+		kbAgentRefAllowed?: boolean
 	}): Promise<RelevanceExplainResult>
 	relevanceReport(params?: { windowMs?: number }): Promise<RelevanceReport>
 	relevanceSampleRate(): RelevanceSampleState

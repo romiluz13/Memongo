@@ -508,7 +508,10 @@ function jsonMemoryResult(payload: unknown, isError = false) {
 	return jsonResult(
 		payload !== null && typeof payload === "object" && !Array.isArray(payload)
 			? withUntrustedMemoryProvenance(payload as Record<string, unknown>)
-			: { provenance: UNTRUSTED_MEMORY_PROVENANCE, value: payload },
+			: {
+					provenance: UNTRUSTED_MEMORY_PROVENANCE,
+					[Array.isArray(payload) ? "items" : "value"]: payload,
+				},
 		isError,
 	)
 }
@@ -859,7 +862,7 @@ export async function handleToolCall(
 						? Math.max(1, Math.min(200, Math.floor(args.limit)))
 						: undefined,
 			})
-			return jsonResult(out)
+			return jsonMemoryResult(out)
 		}
 		if (name === "memongo_procedure_outcome") {
 			if (typeof args.success !== "boolean") {
@@ -962,7 +965,7 @@ export async function handleToolCall(
 				agentId: typeof args.agentId === "string" ? args.agentId : undefined,
 				maxDepth: typeof args.maxDepth === "number" ? args.maxDepth : undefined,
 			})
-			return jsonResult(out)
+			return jsonMemoryResult(out)
 		}
 		if (name === "memongo_novelty_scan") {
 			const out = await memongo.scanNovelty({
@@ -971,7 +974,7 @@ export async function handleToolCall(
 				scope: readScopeArg(args),
 				scopeRef: typeof args.scopeRef === "string" ? args.scopeRef : undefined,
 			})
-			return jsonResult(out)
+			return jsonMemoryResult(out)
 		}
 		if (name === "memongo_consolidate") {
 			if ("llmDedup" in args && typeof args.llmDedup !== "boolean") {
@@ -1182,7 +1185,7 @@ export async function handleToolCall(
 						? Math.max(1, Math.min(100, Math.floor(args.limit)))
 						: undefined,
 			})
-			return jsonResult(out)
+			return jsonMemoryResult(out)
 		}
 		if (name === "memongo_quarantine_promote") {
 			// C-004: mirror the route's 400 contract for the missing id before
@@ -1242,7 +1245,7 @@ export async function handleToolCall(
 				minScore: typeof args.minScore === "number" ? args.minScore : undefined,
 				deep: typeof args.deep === "boolean" ? args.deep : undefined,
 			})
-			return jsonResult(out)
+			return jsonMemoryResult(out)
 		}
 		if (name === "memongo_relevance_report") {
 			const out = await memongo.relevanceReport(

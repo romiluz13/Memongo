@@ -45,13 +45,14 @@ pay prompt tokens only for the write -> extract -> recall loop. Every tool
 returns `structuredContent` alongside the text serialization of its JSON
 result.
 
-Lifecycle get (including its memory-get alias), active-slate, discovery and
-unified-state results carry the same top-level untrusted-memory provenance
-notice as the existing search, recall, profile, context-bundle and file-read
-results. The notice appears in both JSON text and `structuredContent`; nested
+Every tool that returns stored text carries a top-level untrusted-memory
+provenance notice: search, recall, profile, context bundle, file read, lifecycle
+get (including its memory-get alias) and history, active slate, discovery,
+unified state, chain trace, novelty scan, relevance explain and held writes.
+History and held writes are lists, so their text result is
+`{ provenance, items }`. The notice appears in both JSON text and `structuredContent`; nested
 provenance remains intact. It is advisory model context, not an authorization
-check or a guarantee against prompt injection. Lifecycle history results remain
-outside this change.
+check or a guarantee against prompt injection.
 
 The MCP `memongo_quarantine_list` tool rejects a provided status outside
 `pending-review`, `promoting`, `promoted`, and `rejected` with `isError: true`

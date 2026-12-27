@@ -2,10 +2,29 @@
 
 This file lists what each release removed or changed. Read the upgrade section for your version first:
 
+- From 4.5.1 to 4.5.2: [4.5.2 changes](#452-changes). Some calls that were accepted now answer `400`.
 - From 4.4 to 4.5: [4.5 changes](#45-changes). Someone has to review held procedures and documents.
 - From 4.3 to 4.4: [4.4 changes](#44-changes). Nothing you must do.
 - From 3.0.2 to 4.0: [Upgrading to 4.0](#upgrading-to-40). The changes themselves start at [4.0 changes](#40-changes).
 - From 2.x: [Upgrading to M2](#upgrading-to-m2), then [Upgrading to 4.0](#upgrading-to-40).
+
+## 4.5.2 changes
+
+- **A scope is checked on five more routes:** `write-structured`, `write-procedure`,
+  `extract`, `novelty-scan` and `consolidate`. An unknown scope, or scope `user` without a
+  `scopeRef` or `userId`, answers `400`. Before, an unknown scope made the last three run
+  over all scopes of the agent, unless a `scopeRef` was sent. A write that sent it beside
+  `entry` was stored under scope `agent`: if such a call starts to fail, look there for
+  what it wrote. Inside `entry` the write already failed.
+- **Scope `session` with a `sessionId`** on these routes means that one session. Before,
+  `consolidate` and `novelty-scan` covered every session.
+- **Held writes and history** are `{ provenance, items }` in the text result of the MCP
+  tools (`memongo_quarantine_list`, `memongo_lifecycle_history` and its alias). It was a bare
+  list; `structuredContent.items` stays. `memongo_lifecycle_history` of `@memongo/tools`
+  returns the same object instead of a list.
+- **A query over 2,000 characters** keeps its first 500 and last 1,499 characters, not its
+  first 2,000, so its results can change.
+- **`embeddingStatus`** is no longer written on new documents. Stored ones keep theirs.
 
 ## 4.5 changes
 

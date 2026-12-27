@@ -576,7 +576,10 @@ function memoryTools(client: MemongoClient): MemongoToolSet {
 			description:
 				"Fetch ordered revision history for a structured memory or procedure from its stable lifecycle handle.",
 			inputSchema: lifecycleHistorySchema,
-			execute: async (input) => client.getLifecycleHistory(input),
+			execute: async (input) =>
+				withUntrustedMemoryProvenance({
+					items: await client.getLifecycleHistory(input),
+				}),
 		}),
 		memongo_procedure_outcome: tool({
 			description:
@@ -606,7 +609,8 @@ function memoryTools(client: MemongoClient): MemongoToolSet {
 				agentId: z.string().optional(),
 				maxDepth: z.number().optional(),
 			}),
-			execute: async (input) => client.traceChain(input),
+			execute: async (input) =>
+				withUntrustedMemoryProvenance(await client.traceChain(input)),
 		}),
 		memongo_novelty_scan: tool({
 			description:
@@ -617,7 +621,8 @@ function memoryTools(client: MemongoClient): MemongoToolSet {
 				scope: memoryScopeSchema.optional(),
 				scopeRef: z.string().optional(),
 			}),
-			execute: async (input) => client.scanNovelty(input),
+			execute: async (input) =>
+				withUntrustedMemoryProvenance(await client.scanNovelty(input)),
 		}),
 		memongo_consolidate: tool({
 			description:

@@ -258,7 +258,7 @@ describe("syncToMongoDB", () => {
 		const bulkOps = (mockChunks.bulkWrite as ReturnType<typeof vi.fn>).mock
 			.calls[0][0]
 		for (const op of bulkOps) {
-			expect(op.updateOne.update.$set.embeddingStatus).toBe("pending")
+			expect(op.updateOne.update.$set).not.toHaveProperty("embeddingStatus")
 			expect(op.updateOne.update.$set.embedding).toBeUndefined()
 		}
 	})
@@ -738,7 +738,7 @@ describe("syncToMongoDB — session files", () => {
 		const bulkOps = (mockChunks.bulkWrite as ReturnType<typeof vi.fn>).mock
 			.calls[0][0]
 		for (const op of bulkOps) {
-			expect(op.updateOne.update.$set.embeddingStatus).toBe("pending")
+			expect(op.updateOne.update.$set).not.toHaveProperty("embeddingStatus")
 			expect(op.updateOne.update.$set.embedding).toBeUndefined()
 			expect(op.updateOne.update.$set.source).toBe("sessions")
 		}
@@ -1158,11 +1158,11 @@ describe("syncToMongoDB — transaction wrapping", () => {
 })
 
 // ---------------------------------------------------------------------------
-// Embedding resilience: embeddingStatus field + retry
+// MongoDB embeds after the write: no status is stored, nothing is retried here
 // ---------------------------------------------------------------------------
 
-describe("syncToMongoDB — embeddingStatus and retry", () => {
-	it("keeps embeddingStatus='pending' even if a legacy provider is passed", async () => {
+describe("syncToMongoDB — no embedding status, no retry", () => {
+	it("writes no vector and no embedding status", async () => {
 		const sessionEntry = {
 			path: "sessions/pending-success.jsonl",
 			absPath: "/tmp/sessions/pending-success.jsonl",
@@ -1188,12 +1188,12 @@ describe("syncToMongoDB — embeddingStatus and retry", () => {
 		const bulkOps = (mockChunks.bulkWrite as ReturnType<typeof vi.fn>).mock
 			.calls[0][0]
 		for (const op of bulkOps) {
-			expect(op.updateOne.update.$set.embeddingStatus).toBe("pending")
+			expect(op.updateOne.update.$set).not.toHaveProperty("embeddingStatus")
 			expect(op.updateOne.update.$set.embedding).toBeUndefined()
 		}
 	})
 
-	it("ignores legacy embedding provider failures and keeps pending status", async () => {
+	it("ignores legacy embedding provider failures", async () => {
 		const sessionEntry = {
 			path: "sessions/pending-failed.jsonl",
 			absPath: "/tmp/sessions/pending-failed.jsonl",
@@ -1227,12 +1227,12 @@ describe("syncToMongoDB — embeddingStatus and retry", () => {
 		const bulkOps = (mockChunks.bulkWrite as ReturnType<typeof vi.fn>).mock
 			.calls[0][0]
 		for (const op of bulkOps) {
-			expect(op.updateOne.update.$set.embeddingStatus).toBe("pending")
+			expect(op.updateOne.update.$set).not.toHaveProperty("embeddingStatus")
 			expect(op.updateOne.update.$set.embedding).toBeUndefined()
 		}
 	})
 
-	it("sets embeddingStatus='pending' in automated mode (MongoDB manages embeddings)", async () => {
+	it("writes no embedding status in automated mode (MongoDB manages embeddings)", async () => {
 		const sessionEntry = {
 			path: "sessions/pending-auto.jsonl",
 			absPath: "/tmp/sessions/pending-auto.jsonl",
@@ -1258,7 +1258,7 @@ describe("syncToMongoDB — embeddingStatus and retry", () => {
 		const bulkOps = (mockChunks.bulkWrite as ReturnType<typeof vi.fn>).mock
 			.calls[0][0]
 		for (const op of bulkOps) {
-			expect(op.updateOne.update.$set.embeddingStatus).toBe("pending")
+			expect(op.updateOne.update.$set).not.toHaveProperty("embeddingStatus")
 		}
 	})
 
@@ -1303,7 +1303,7 @@ describe("syncToMongoDB — embeddingStatus and retry", () => {
 		const bulkOps = (mockChunks.bulkWrite as ReturnType<typeof vi.fn>).mock
 			.calls[0][0]
 		for (const op of bulkOps) {
-			expect(op.updateOne.update.$set.embeddingStatus).toBe("pending")
+			expect(op.updateOne.update.$set).not.toHaveProperty("embeddingStatus")
 			expect(op.updateOne.update.$set.embedding).toBeUndefined()
 		}
 	})
@@ -1429,7 +1429,7 @@ describe("syncToMongoDB — embeddingStatus and retry", () => {
 		expect(sessionBulkOps![0].length).toBeLessThanOrEqual(50)
 	})
 
-	it("session chunks also keep embeddingStatus='pending'", async () => {
+	it("writes no embedding status on session chunks", async () => {
 		const sessionEntry = {
 			path: "sessions/status-test.jsonl",
 			absPath: "/tmp/sessions/status-test.jsonl",
@@ -1456,7 +1456,7 @@ describe("syncToMongoDB — embeddingStatus and retry", () => {
 		const bulkOps = (mockChunks.bulkWrite as ReturnType<typeof vi.fn>).mock
 			.calls[0][0]
 		for (const op of bulkOps) {
-			expect(op.updateOne.update.$set.embeddingStatus).toBe("pending")
+			expect(op.updateOne.update.$set).not.toHaveProperty("embeddingStatus")
 		}
 	})
 })

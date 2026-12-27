@@ -1037,6 +1037,7 @@ describe("ingestToKB — C2 partial-chunk completeness", () => {
 			updateOne: { update: { $set: Record<string, unknown> } }
 		}>
 		expect(ops[0]?.updateOne.update.$set.docId).toBe("existing-parent")
+		expect(ops[0]?.updateOne.update.$set).not.toHaveProperty("embeddingStatus")
 		// …and the parent flips complete once the repair fully lands, with
 		// the current scheme stamped.
 		expect(vi.mocked(mockKB.updateOne)).toHaveBeenCalledWith(

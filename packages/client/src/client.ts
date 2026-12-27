@@ -77,8 +77,15 @@ export type MemongoClientOptions = {
 	apiKey?: string
 	/** Max retries for 429/503 (default 2). */
 	maxRetries?: number
-	/** Per-request timeout in ms (default 30_000). */
+	/** Timeout of each attempt in ms (default 30_000); every retry starts it again. */
 	timeoutMs?: number
+	/**
+	 * Limit in whole milliseconds for a full call: every attempt, its response body and the
+	 * waits between retries. Unset by default. A retry whose wait would not fit
+	 * is not made, and the call rejects with the server's last answer; an
+	 * attempt still running at the limit rejects with a `TimeoutError`.
+	 */
+	totalTimeoutMs?: number
 	/**
 	 * When true, search/read calls resolve to a benign empty result instead of
 	 * throwing on HTTP errors, timeouts, or network failures — so callers like
@@ -434,12 +441,21 @@ async function apiFetch<T>(
 	}
 	const retrySafe =
 		retrySafeOverride ?? isRetrySafeRequest(method, mergedHeaders)
+	const totalTimeoutMs = opts.totalTimeoutMs
+	const deadline =
+		totalTimeoutMs === undefined ? undefined : Date.now() + totalTimeoutMs
+	const callSignals = [
+		...(init.signal ? [init.signal] : []),
+		...(totalTimeoutMs === undefined
+			? []
+			: [AbortSignal.timeout(totalTimeoutMs)]),
+	]
 	let attempt = 0
 	for (;;) {
-		const timeoutSignal = AbortSignal.timeout(timeoutMs)
-		const signal = init.signal
-			? AbortSignal.any([init.signal, timeoutSignal])
-			: timeoutSignal
+		const signal = AbortSignal.any([
+			...callSignals,
+			AbortSignal.timeout(timeoutMs),
+		])
 		const res = await fetch(url, {
 			...init,
 			signal,
@@ -454,8 +470,11 @@ async function apiFetch<T>(
 		if (retrySafe && shouldRetryStatus(res.status) && attempt < maxRetries) {
 			attempt += 1
 			// The server's Retry-After (set on 429) wins over local backoff, capped.
-			await sleep(retryAfterDelayMs(res) ?? 200 * attempt)
-			continue
+			const delayMs = retryAfterDelayMs(res) ?? 200 * attempt
+			if (deadline === undefined || Date.now() + delayMs < deadline) {
+				await sleep(delayMs)
+				continue
+			}
 		}
 		throw new MemongoClientError(res.status, text)
 	}

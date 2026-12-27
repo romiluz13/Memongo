@@ -1087,6 +1087,8 @@ export async function memongoBridgeRelevanceExplain(params: {
 	minScore?: number
 	deep?: boolean
 	kbRestricted?: boolean
+	/** Trusted boundary decision: this request may read the agent's documents. */
+	kbAgentRefAllowed?: boolean
 }): Promise<RelevanceExplainResult> {
 	const m = await memongoBridgeGetManager(params.agentId)
 	return m.relevanceExplain({
@@ -1097,6 +1099,7 @@ export async function memongoBridgeRelevanceExplain(params: {
 		minScore: params.minScore,
 		deep: params.deep,
 		kbRestricted: params.kbRestricted,
+		kbAgentRefAllowed: params.kbAgentRefAllowed,
 	})
 }
 

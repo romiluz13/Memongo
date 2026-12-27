@@ -2,8 +2,8 @@
 
 Atlas Local is the canonical Memongo MongoDB stack.
 
-Memongo uses MongoDB Automated Embedding, which MongoDB currently labels
-[Preview](https://www.mongodb.com/docs/vector-search/crud-embeddings/automated-embedding/).
+Memongo uses MongoDB Automated Embedding, which is generally available on Atlas
+and still [Preview](https://www.mongodb.com/docs/vector-search/crud-embeddings/automated-embedding/) in this local stack.
 The upstream deployment requirements and provider configuration apply.
 
 ## Recommended: Atlas Local (Single Container)

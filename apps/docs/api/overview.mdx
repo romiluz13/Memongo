@@ -118,9 +118,9 @@ what a forget also deletes and what it cannot reach, read
 
 ## Authentication
 
-Set `MEMONGO_API_KEY` for every shared or network-exposed deployment. If no
-admin or scoped key is configured, `/v1` routes stay open for trusted local
-development and the API logs a startup warning.
+Set `MEMONGO_API_KEY`. If no admin or scoped key is configured, every `/v1`
+route answers `401 AUTH_NOT_CONFIGURED`. For trusted local development only,
+`MEMONGO_ALLOW_INSECURE_NO_AUTH=true` opens them without a key and logs a warning.
 
 When `MEMONGO_API_KEY` is set, all requests must include a `Bearer` token:
 

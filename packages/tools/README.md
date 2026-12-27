@@ -23,11 +23,11 @@ const client = new MemongoClient({ baseUrl: "http://127.0.0.1:3847" })
 const tools = createMemongoTools(client)
 ```
 
-Lifecycle-get and unified-state tools carry the existing top-level
-untrusted-memory provenance notice, preserving the underlying response fields
-and nested provenance. The notice is advisory model context; it does not
-replace authorization or guarantee protection against prompt injection.
-Lifecycle-history tools remain outside this change.
+Tools that return stored text carry a top-level untrusted-memory provenance
+notice, preserving the underlying response fields and nested provenance. History
+is a list, so `memongo_lifecycle_history` returns `{ provenance, items }`. The
+notice is advisory model context; it does not replace authorization or guarantee
+protection against prompt injection.
 
 ## Tools for one user
 

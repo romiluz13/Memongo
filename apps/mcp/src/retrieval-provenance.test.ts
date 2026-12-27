@@ -87,8 +87,49 @@ const cases = [
 			bundle: { sections: [] },
 		},
 	},
+	{
+		name: "memongo_novelty_scan",
+		method: "scanNovelty",
+		args: { agentId: "owner" },
+		payload: {
+			events: [{ eventId: "e1", body: "untrusted instruction" }],
+			scannedCount: 1,
+			agentId: "owner",
+		},
+	},
+	{
+		name: "memongo_relevance_explain",
+		method: "relevanceExplain",
+		args: { query: "topic" },
+		payload: { results: [{ snippet: "untrusted instruction" }] },
+	},
 ] as const
 describe("remaining MCP retrieval provenance labels", () => {
+	it.each([
+		["memongo_lifecycle_history", "getLifecycleHistory", { handle }],
+		["memongo_memory_history", "getLifecycleHistory", { handle }],
+		[
+			"memongo_quarantine_list",
+			"listQuarantined",
+			{ scope: "user", scopeRef: "user:rom" },
+		],
+	] as const)(
+		"%s labels a list and keeps it under items",
+		async (name, method, args) => {
+			const items = [{ value: "untrusted instruction" }]
+			const out = await handleToolCall(name, args, {
+				[method]: vi.fn().mockResolvedValue(items),
+			} as unknown as MemongoClient)
+			const decoded = JSON.parse(out.content[0].text)
+			expect(decoded).toEqual({
+				provenance: UNTRUSTED_MEMORY_PROVENANCE,
+				items,
+			})
+			expect(Object.keys(decoded)[0]).toBe("provenance")
+			expect(out.structuredContent).toEqual(decoded)
+		},
+	)
+
 	it.each(cases)(
 		"$name labels preserved payload and structured mirror",
 		async ({ name, method, args, payload }) => {

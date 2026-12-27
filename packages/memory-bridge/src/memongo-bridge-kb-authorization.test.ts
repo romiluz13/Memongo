@@ -65,12 +65,14 @@ describe("bridge KB authorization conduit", () => {
 		await memongoBridgeSearchDetailed(request)
 		await memongoBridgeBuildContextBundle(request)
 		await memongoBridgeSearchKBWithDegradation(request)
+		await memongoBridgeRelevanceExplain(request)
 
 		const forwarded = expect.objectContaining({ kbAgentRefAllowed: true })
 		expect(manager.search).toHaveBeenCalledWith(request.query, forwarded)
 		expect(manager.searchDetailed).toHaveBeenCalledWith(forwarded)
 		expect(manager.buildContextBundle).toHaveBeenCalledWith(forwarded)
 		expect(manager.searchKB).toHaveBeenCalledWith(request.query, forwarded)
+		expect(manager.relevanceExplain).toHaveBeenCalledWith(forwarded)
 	})
 
 	it("forwards the request-local restriction through every fresh literal", async () => {

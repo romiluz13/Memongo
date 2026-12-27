@@ -545,9 +545,7 @@ describe("relevanceExplain diagnoses the V2 pipeline (RET-15)", () => {
 // #39: users read through search(); relevanceExplain() serves the relevance
 // route and the benchmark's legacy-query fallback. searchV2 is the whole
 // retrieval, so parity means both hand it the same inputs and both deliver its
-// results in its order. Known exception, not covered here: relevanceExplain()
-// takes no kbAgentRefAllowed, so it cannot show knowledge-base documents that
-// search() shows to a caller holding that permission.
+// results in its order.
 describe("search() and relevanceExplain() retrieve the same way (#39)", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
@@ -587,6 +585,11 @@ describe("search() and relevanceExplain() retrieve the same way (#39)", () => {
 		{ query: "notes from this session", sessionKey: "agent:agent-1:s1" },
 		{ query: "a very long question ".repeat(400) },
 		{ query: "what do the documents say", kbRestricted: true },
+		{
+			query: "what do the shared documents say",
+			sessionKey: "agent:agent-1:s1",
+			kbAgentRefAllowed: true,
+		},
 		// Workspace scope is the only one that adds the bridge-notes filter.
 		{ query: "workspace notes", workspace: true },
 	])("$query", async ({ query, workspace, ...options }) => {

@@ -1,15 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type {
-	EmbeddingStatus,
-	EmbeddingStatusCoverage,
-} from "./mongodb-embedding-retry.js"
-
-describe("EmbeddingStatus type", () => {
-	it("accepts valid status values", () => {
-		const statuses: EmbeddingStatus[] = ["success", "failed", "pending"]
-		expect(statuses).toHaveLength(3)
-	})
-})
+import type { EmbeddingStatusCoverage } from "./mongodb-embedding-retry.js"
 
 describe("EmbeddingStatusCoverage type", () => {
 	it("has expected shape", () => {
