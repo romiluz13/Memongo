@@ -1,6 +1,6 @@
 // Procedures read as instructions, so one that matches the injection screen
 // waits for a person (#79). The stateful Mongo fake is the database.
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import {
 	evolveProcedure,
 	getProcedureByHandle,
@@ -183,12 +183,12 @@ describe("a procedure that matches the injection screen", () => {
 
 	it("is not reported as stored because another write names its id", async () => {
 		const { write, review, stored } = setup()
-		const held = await write({ steps: [ATTACK] })
-		await write({ provenance: { quarantineId: held.id } })
+		const held = await write({ provenance: { note: ATTACK }, confidence: 0.1 })
+		await write({ provenance: { quarantineId: held.id }, confidence: 1 })
 		await expect(promoteQuarantined(review(held.id))).rejects.toMatchObject({
 			reason: "conflict",
 		})
-		expect(stored()).toMatchObject({ steps: PAYOUT.steps })
+		expect(stored()).toMatchObject({ confidence: 1 })
 	})
 
 	it("finishes an approval that stopped after its write", async () => {
@@ -205,6 +205,30 @@ describe("a procedure that matches the injection screen", () => {
 			memoryId: "payout",
 		})
 		expect(stored()).toMatchObject({ revision: 1 })
+	})
+
+	it("finishes a stopped approval of a version that left fields out", async () => {
+		const { fake, common, write, review, stored } = setup()
+		await write({ intentTags: ["money"] })
+		const held = await write({ steps: [ATTACK] })
+		const admission = await captureAdmissionToken({ ...common, agentId: AGENT })
+		const rows = fake.collection("memory_quarantine")
+		const update = rows.updateOne.bind(rows)
+		const stop = vi
+			.spyOn(rows, "updateOne")
+			.mockImplementation(async (...args: Parameters<typeof update>) => {
+				if (JSON.stringify(args[1]).includes('"promoted"'))
+					throw new Error("stopped")
+				return update(...args)
+			})
+		const first = await promoteQuarantined({ ...review(held.id), admission })
+		expect(first.finalizeError).toBe("stopped")
+		stop.mockRestore()
+		Object.assign(rows.docs[0], { promoteLeaseExpiresAt: new Date(0) })
+		await expect(
+			promoteQuarantined({ ...review(held.id), admission }),
+		).resolves.toMatchObject({ status: "promoted", memoryId: "payout" })
+		expect(stored()).toMatchObject({ steps: [ATTACK], revision: 2 })
 	})
 
 	it("cannot be stored as a fact by a server that does not know procedures", async () => {

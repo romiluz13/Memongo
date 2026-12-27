@@ -7,7 +7,11 @@ import {
 	type DocumentCandidate,
 } from "./mongodb-held-documents.js"
 import { ingestToKB } from "./mongodb-kb.js"
-import { kbCollection, proceduresCollection } from "./mongodb-schema.js"
+import {
+	kbCollection,
+	memoryQuarantineCollection,
+	proceduresCollection,
+} from "./mongodb-schema.js"
 import type { AdmissionToken } from "./mongodb-write-fence.js"
 import {
 	procedureReviewText,
@@ -79,24 +83,15 @@ export async function approveProcedure(
 	const { db, prefix, row, session, embeddingMode } = params
 	const candidate = row.procedureCandidate as ProcedureEntry
 	const { procedureId } = candidate
+	if (row.memoryId === procedureId) return { upserted: false, id: procedureId }
 	const partition = partitionOf(row)
 	const current = await proceduresCollection(db, prefix).findOne(
 		{ ...partition, procedureId },
 		{
-			projection: {
-				revision: 1,
-				searchText: 1,
-				"provenance.quarantineId": 1,
-			},
+			projection: { revision: 1 },
 			...(session ? { session } : {}),
 		},
 	)
-	// A caller can write any provenance, so the id alone proves nothing.
-	if (
-		current?.provenance?.quarantineId === row.quarantineId &&
-		current?.searchText === row.searchText
-	)
-		return { upserted: false, id: procedureId }
 	const revision = current ? procedureRevisionFromDoc(current) : 0
 	if (revision !== row.heldRevision) throw new StaleApprovalError()
 	const { upserted } = await writeProcedure({
@@ -121,6 +116,13 @@ export async function approveProcedure(
 		...(revision > 0 ? { expectedRevision: revision } : {}),
 		injectionClassification: "skip",
 	})
+	// In the same transaction: an approval that stops here finds it when it runs
+	// again. The stored provenance proves nothing, since a caller can write any.
+	await memoryQuarantineCollection(db, prefix).updateOne(
+		{ quarantineId: row.quarantineId, status: "promoting" },
+		{ $set: { memoryId: procedureId } },
+		session ? { session } : undefined,
+	)
 	return { upserted, id: procedureId }
 }
 

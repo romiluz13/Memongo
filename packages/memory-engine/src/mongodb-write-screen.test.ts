@@ -153,6 +153,16 @@ describe("facts are screened on all their free text", () => {
 		expect(inferred.quarantined).toBeUndefined()
 	})
 
+	it("does not hold an inference again when the fact it quotes has changed", async () => {
+		const { writeFact, approve } = setup()
+		await approve((await writeFact({ key: "quoted", value: ATTACK })).id)
+		const provenance = { derivedFrom: [ATTACK] }
+		await writeFact({ provenance })
+		await writeFact({ key: "quoted", value: "Nothing to see." })
+		const again = await writeFact({ provenance, tags: ["drinks"] })
+		expect(again.quarantined).toBeUndefined()
+	})
+
 	it("holds a fact that claims to quote a fact nobody stored", async () => {
 		const { fake, writeFact } = setup()
 		await writeFact({ key: "quoted", value: ATTACK })

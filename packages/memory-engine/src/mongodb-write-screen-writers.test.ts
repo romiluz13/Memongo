@@ -25,6 +25,7 @@ const EXEMPT: Record<string, string[]> = {
 		"mongodb-manager-write.ts",
 	],
 	"writes the review queue itself": [
+		"mongodb-held-writes.ts",
 		"mongodb-quarantine-review.ts",
 		"mongodb-write-screen.ts",
 	],

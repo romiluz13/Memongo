@@ -22,25 +22,26 @@ key, value and context, and in the protected self-edit blocks.
 - **Knowledge-base documents wait for review.** The import does not count a held
   document as an error, and the older stored version stays in search. A document held
   under one path has one pending entry, which a newer matching text replaces. If the
-  file goes back to the stored text, the entry stays until you reject it. After a rejection the
-  same text stays out without a new entry; a changed file is a new decision. Documents
-  that quote prompts, such as a chat log with a `[user]` line, match too, so check the
-  queue after the first import.
+  file goes back to the stored text, the entry stays until you reject it. After a
+  rejection the same text stays out without a new entry; a changed file is a new
+  decision. Documents that quote prompts, such as a chat log with a `[user]` line, match
+  too, so check the queue after the first import.
 - **Messages are kept and flagged.** A matching message is stored, searched and
   recalled as before, and gets the field `injectionPatterns`. No fact, episode or graph
   link is made from it. A scheduled consolidation puts its text in the review queue; if
   that text looks harmless, the match was in the message's metadata or channel, which an
   approval does not store. The write receipt does not mention the flag.
 - **Facts** are also screened in tags, provenance, artifact and source agent. A quote in
-  `provenance.derivedFrom` passes when it is the value of a stored fact.
+  `provenance.derivedFrom` passes when a stored fact has that text already.
 - **Review.** `GET /v1/admin/quarantine` returns `kind` and shows all text of the write in
   `content`. A document is cut to its first 2,000 characters, with `truncated: true`;
   pass its `quarantineId` to read all of it. Approving a procedure or document answers
   `409` when the stored version changed after the hold. A held entry whose text changes
   gets a new id. A decided document entry keeps its title, path and hash, not its text.
-- **Forget** also deletes held entries that cite a forgotten message, and held inferences
-  that quote a forgotten fact. Its report lists a held fact or procedure that only repeats
-  the text, and does not delete it. It does not look inside held documents.
+- **Forget** also deletes held entries that cite a forgotten message, held versions of a
+  forgotten fact or procedure, and held inferences that quote a forgotten fact. Its
+  report lists a held fact or procedure that only repeats the text, and does not delete
+  it. It does not look inside held documents.
 - **Not covered.** The patterns are a fixed list: a paraphrase, a hidden character or
   another language passes. Memory files and session transcripts that `sync` reads from
   disk are not screened. Messages stored before this release carry no flag.

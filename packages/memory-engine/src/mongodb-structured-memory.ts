@@ -958,8 +958,8 @@ const statementOf = (entry: StructuredMemoryEntry): string[] =>
 /**
  * C-008: screens every text of an entry, because search results render all of
  * them back to the model, the key included. Key, value and context read as one
- * statement. A match in `derivedFrom` counts unless it quotes a fact that is
- * stored: that one was admitted.
+ * statement. A match in `derivedFrom` counts unless a stored fact has that text
+ * as its value or as a quote: then it was admitted.
  */
 export async function screenStructuredEntry(params: {
 	db: Db
@@ -972,7 +972,7 @@ export async function screenStructuredEntry(params: {
 	const { db, prefix, session, entry, scope, scopeRef } = params
 	const { derivedFrom, ...provenance } = entry.provenance ?? {}
 	const quoted = freeTextOf(derivedFrom).filter((text) => screenWrite([text]))
-	const admitted =
+	const holders =
 		quoted.length > 0
 			? await structuredMemCollection(db, prefix)
 					.find(
@@ -980,13 +980,23 @@ export async function screenStructuredEntry(params: {
 							agentId: entry.agentId,
 							scope,
 							scopeRef,
-							value: { $in: quoted },
+							$or: [
+								{ value: { $in: quoted } },
+								{ "provenance.derivedFrom": { $in: quoted } },
+							],
 						},
-						{ projection: { value: 1 }, ...(session ? { session } : {}) },
+						{
+							projection: { value: 1, "provenance.derivedFrom": 1 },
+							...(session ? { session } : {}),
+						},
 					)
 					.toArray()
 			: []
-	const known = new Set(admitted.map((doc) => doc.value))
+	const known = new Set(
+		holders.flatMap((doc) =>
+			freeTextOf([doc.value, doc.provenance?.derivedFrom]),
+		),
+	)
 	return screenWrite([
 		statementOf(entry).join("\n\n"),
 		...freeTextOf([entry.tags, provenance, entry.sourceAgent, entry.artifact]),
