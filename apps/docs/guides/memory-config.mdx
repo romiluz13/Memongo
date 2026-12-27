@@ -78,9 +78,9 @@ Create `~/.memongo/memongo.json`:
 ## Notes
 
 - `MEMONGO_MONGODB_URI` is the quickest way to point the API at MongoDB during development.
-- When `MEMONGO_API_KEY` and scoped keys are unset, `/v1` routes are unauthenticated and the API logs a startup warning.
+- Without `MEMONGO_API_KEY` or scoped keys, every `/v1` route answers `401 AUTH_NOT_CONFIGURED`. For trusted local development only, `MEMONGO_ALLOW_INSECURE_NO_AUTH=true` opens them without a key and logs a warning.
 - Managed Atlas cloud and Atlas Local both use `embeddingMode: "automated"` with MongoDB Automated Embedding.
-- [MongoDB Automated Embedding](https://www.mongodb.com/docs/vector-search/crud-embeddings/automated-embedding/) is an upstream Preview feature that MongoDB says not to use in production. Treat this mode as evaluation or controlled-preview infrastructure until the feature is generally available or Memongo ships a production-supported client-side embedding path.
+- [MongoDB Automated Embedding](https://www.mongodb.com/docs/vector-search/crud-embeddings/automated-embedding/) is generally available on Atlas since August 2026. On self-managed MongoDB and Atlas Local it is still a Preview feature: use those for development and evaluation.
 - `$scoreFusion` is the default after the August 2026 benchmark comparison. Memongo requires MongoDB 8.3 or later, which supports both stages, and it runs the one stage you configure. A deployment that cannot run it fails boot with a typed error; there is no other stage or client-side merge behind it.
 - Run `bun run --filter @memongo/api preflight` to list every unmet boot requirement without starting the server. The full contract is in the [self-hosting guide](https://github.com/romiluz13/memongo/blob/main/docs/platform/self-host.md#deployment-contract).
 - The engine infers `deploymentProfile: "atlas-managed"` for `mongodb+srv://...mongodb.net` URIs and `deploymentProfile: "atlas-local-preview"` for local URIs unless you set it explicitly.

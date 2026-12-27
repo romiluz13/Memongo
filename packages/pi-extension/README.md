@@ -35,8 +35,9 @@ bun run dev
 ```
 
 `VOYAGE_API_KEY` must be a MongoDB Atlas Model API key with the `al-...`
-prefix, not a direct Voyage `pa-...` key. MongoDB Automated Embedding is an
-upstream Preview feature that MongoDB says not to use in production.
+prefix, not a direct Voyage `pa-...` key. MongoDB Automated Embedding is
+generally available on Atlas since August 2026, and still a Preview feature on
+self-managed MongoDB and Atlas Local: use those for development and evaluation.
 
 ### 2. Wire into Pi
 

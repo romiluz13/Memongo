@@ -73,11 +73,10 @@ Without an `al-...` Atlas Model key, auto-embed/vector assertions should be
 treated as skipped capability checks, not product proof.
 
 > [!IMPORTANT]
-> MongoDB Automated Embedding is an upstream Preview feature that MongoDB says
-> not to use in production. A green auto-embed capability lane proves preview
-> behavior only; it cannot certify a production release. Memongo needs either
-> upstream general availability or a production-supported client-side embedding
-> path before this lane can support a production-readiness claim.
+> MongoDB Automated Embedding is generally available on Atlas since August 2026,
+> and still a Preview feature on self-managed MongoDB and Atlas Local. A green
+> auto-embed lane on Atlas Local therefore proves preview behavior only. Run the
+> lane against an Atlas cluster before you make a production-readiness claim.
 
 ### 5. `live-capability`
 

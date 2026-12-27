@@ -134,7 +134,7 @@ The old build does better with its best settings (60.0% at 2,452 tokens); 3.0 st
 **Active.** 4.0 is a breaking release: read [Behavior changes](BEHAVIOR-CHANGES.md) before upgrading.
 
 - MongoDB 8.3 or later as a replica set or Atlas cluster, with Search and Automated Embedding. Memongo refuses to start on anything less and names what is missing. See the [deployment contract](docs/platform/self-host.md#deployment-contract).
-- ⚠️ [MongoDB Automated Embedding](https://www.mongodb.com/docs/vector-search/crud-embeddings/automated-embedding/) is a Preview feature, and MongoDB advises against it in production.
+- [MongoDB Automated Embedding](https://www.mongodb.com/docs/vector-search/crud-embeddings/automated-embedding/) is generally available on Atlas since August 2026. On self-managed MongoDB and Atlas Local it is still a Preview feature: use those for development and evaluation.
 - Node.js 22.24 or later for the npm packages.
 
 | Package                                                  | Use it for                                      |

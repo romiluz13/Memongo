@@ -161,8 +161,10 @@ flipped without a restart:
   `1 / rate`. Invalid values fall back to full emission; the cost ledger is
   never sampled regardless of this setting.
 
-Memongo's automated semantic-search path uses MongoDB Automated Embedding,
-currently labeled [Preview by MongoDB](https://www.mongodb.com/docs/vector-search/crud-embeddings/automated-embedding/).
+Memongo's automated semantic-search path uses
+[MongoDB Automated Embedding](https://www.mongodb.com/docs/vector-search/crud-embeddings/automated-embedding/):
+generally available on Atlas since August 2026, still a Preview feature on
+self-managed MongoDB and Atlas Local.
 Boot refuses a deployment that does not support it (`autoembed-unavailable`). Verify the upstream requirements for the deployment you use.
 
 ## MongoDB runtimes
@@ -174,7 +176,40 @@ export MEMONGO_MONGODB_URI="mongodb+srv://<user>:<password>@<cluster>.mongodb.ne
 export VOYAGE_API_KEY="al-your-atlas-model-api-key"
 ```
 
-Atlas Local:
+### Atlas without a database password (AWS IAM)
+
+On AWS, Memongo can connect to Atlas as an IAM role, such as an ECS task role, so
+there is no database password to store. This works with Atlas only; a self-managed
+MongoDB keeps its user and password.
+
+1. In Atlas, add a database user with the authentication method **AWS IAM**, type
+   **Role**, and the ARN of the role that Memongo runs as. Give it the two roles
+   in [database-roles.md](database-roles.md).
+2. Use an address without a user or password:
+
+   ```bash
+   export MEMONGO_MONGODB_URI="mongodb+srv://<cluster>.mongodb.net/?authSource=%24external&authMechanism=MONGODB-AWS&appName=memongo"
+   ```
+
+3. Install `@aws-sdk/credential-providers` next to `mongodb`. The MongoDB driver
+   reads the role's credentials through it and cannot connect without it. In your
+   own project, `npm install @aws-sdk/credential-providers`. The Memongo image does
+   not contain it, so extend the image:
+
+   ```dockerfile
+   FROM ghcr.io/romiluz13/memongo:4
+   RUN npm install --prefix /aws @aws-sdk/credential-providers
+   ENV NODE_PATH=/aws/node_modules
+   ```
+
+The driver refuses an address that has both `MONGODB-AWS` and AWS keys in it: AWS
+keys belong in the environment, where the AWS package finds them. Tested here: the
+driver accepts this address through Memongo's configuration, and finds the package
+in the extended image. Not tested: a real sign-in from AWS to Atlas. See MongoDB's
+guides for [Atlas](https://www.mongodb.com/docs/atlas/security/aws-iam-authentication/)
+and the [Node.js driver](https://www.mongodb.com/docs/drivers/node/current/security/authentication/aws-iam/).
+
+### Atlas Local
 
 ```bash
 export VOYAGE_API_KEY="al-your-atlas-model-api-key"

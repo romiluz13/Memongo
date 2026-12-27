@@ -37,9 +37,9 @@ bun install
 
 **MongoDB:** use either managed MongoDB Atlas cloud or Atlas Local. Both lanes use MongoDB Search, Vector Search, and auto-embeddings with an Atlas Model API key.
 
-MongoDB Automated Embedding is an upstream Preview feature that MongoDB says
-not to use in production. Use Memongo's automated lane for evaluation and
-controlled preview deployments, not production certification.
+MongoDB Automated Embedding is generally available on Atlas since August 2026,
+and still a Preview feature on self-managed MongoDB and Atlas Local. Use those
+for development and evaluation, not for production certification.
 
 Managed Atlas cloud:
 

@@ -94,7 +94,7 @@ vector-only assertions in `production-readiness.e2e.test.ts` will skip.
 These lanes are real but environment-specific:
 
 - Auto-embed/search:
-  `packages/memory-engine/src/real-e2e-v2.e2e.test.ts` against managed Atlas cloud or the Atlas Local stack with a valid `al-...` Atlas Model key. MongoDB Automated Embedding is Preview and not for production use, so this is preview capability evidence only.
+  `packages/memory-engine/src/real-e2e-v2.e2e.test.ts` against managed Atlas cloud or the Atlas Local stack with a valid `al-...` Atlas Model key. Automated Embedding is generally available on Atlas and Preview on Atlas Local, so a local run is preview evidence only.
 - Replica-set-only:
   `packages/memory-engine/src/mongodb-e2e.e2e.test.ts` against `docker/mongodb/docker-compose.mongodb.yml` `replicaset` or `fullstack` (requires `ADMIN_PASSWORD` and `MONGOT_PASSWORD` to be set — no defaults) using:
 
