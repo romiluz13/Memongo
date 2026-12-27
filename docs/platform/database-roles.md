@@ -53,8 +53,8 @@ with `search-privileges-denied`.
 
 ## What was tested
 
-On a local `mongodb-atlas-local` 9.0.9 with access control on, with no
-embedding key:
+On a local `mongodb-atlas-local` 9.0.9 with access control on, with a
+placeholder embedding key, so nothing was embedded:
 
 - with both roles: start on an empty database, add, structured and procedure
   writes, recall of a conversation, status, stats, sync, jobs, quarantine

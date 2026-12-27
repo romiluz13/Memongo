@@ -14,9 +14,10 @@ data does not change.
   The guide now asks for your Atlas Model key before it starts the database, and CI
   runs its steps up to `/ready` on every pull request.
 - Fixed: `POST /v1/import/conversations` answered 500, with no reasons, when no
-  conversation in the dataset was valid. It now answers `422
-  CONVERSATION_IMPORT_REJECTED` and says why.
-- Fixed: the SDK's search results have types for `role` and `derivation`.
+  conversation in the dataset was valid, or the file was blank. It now answers
+  `422 CONVERSATION_IMPORT_REJECTED`, with the count of each reason in the
+  message.
+- Fixed: the SDK types `role` and `derivation` on search results.
 - Deprecated: `memory.mongodb.graph.entityExtraction.model` and `.timeoutMs` do
   nothing, and never did. Memongo still starts with them and logs one warning that
   they do nothing and will be refused in the next major version. Delete both.

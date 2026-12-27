@@ -745,7 +745,7 @@ export function createApp(): Hono<V1RouterEnv> {
 	// P1.7: readiness (deep) beside liveness (cheap). Unauthenticated like
 	// /health — orchestrator probes carry no API key; the per-lane payload is
 	// sanitized in lib/readiness.ts so it cannot leak secrets. 503 until every
-	// required lane (mongo, vector, embedding) is up; the Docker HEALTHCHECK
+	// required lane (mongo, vector, embedding, manifest) is up; the Docker HEALTHCHECK
 	// and any orchestrator readiness probe should target this route.
 	app.get("/ready", async (c) => {
 		const report = await checkReadiness()

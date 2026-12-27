@@ -39,7 +39,7 @@ bun run --filter @memongo/api preflight
 
 The report is JSON on stdout. The exit code is 0 when boot would pass as is and 1 otherwise, with one entry per unmet requirement (one per failed collection for index listings). Run it with the same environment as the service.
 
-`GET /ready` is the readiness probe. On each call it pings MongoDB and reads the live status of the Search indexes: the chunks vector index and the same manifest. It never calls the embedding service, so it does not test the model key: the first search does. A 503 carries a `lanes` object; `lanes.manifest.message` lists the unmet indexes, cut at 300 characters. `GET /health` is liveness only.
+`GET /ready` is the readiness probe. On each call it checks that MongoDB answers and reads the live status of the Search indexes: the chunks vector index and the same manifest. It never calls the embedding service, so it does not test the model key: the first search does. A 503 carries a `lanes` object; `lanes.manifest.message` lists the unmet indexes and requirements (the same manifest pass also checks the server version and Search privileges), cut at 300 characters. `GET /health` is liveness only.
 
 ### Upgrading from 3.0.2 to 4.0
 
@@ -267,6 +267,7 @@ Requests using a scoped token must send the matching `agentId`, `scope`, and `sc
 ## Health checks
 
 - Liveness: `GET /health`
+- Readiness: `GET /ready`
 - OpenAPI: `GET /openapi.json`
 - Memory status: `GET /v1/status`
 - Contract proof: `bun run proof-pack`

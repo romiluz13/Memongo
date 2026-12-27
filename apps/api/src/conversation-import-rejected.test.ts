@@ -69,7 +69,8 @@ function importDataset() {
 }
 
 describe("an import with no valid conversation", () => {
-	it("answers 422 with the engine's rejection diagnostics", async () => {
+	// MCP and SDK users see the message, not the fields beside `error`.
+	it("answers 422 with the reasons in the message and the diagnostics", async () => {
 		bridge.memongoBridgeImportConversations.mockRejectedValue(rejectedImport())
 
 		const res = await importDataset()
@@ -79,7 +80,7 @@ describe("an import with no valid conversation", () => {
 			error: {
 				code: "CONVERSATION_IMPORT_REJECTED",
 				message:
-					"the dataset contains no valid conversations; nothing was imported",
+					"conversation dataset contains no valid conversations (invalid-role=1, no-valid-turns=1); nothing was imported",
 			},
 			failedLines: 2,
 			rejectedTurns: 1,

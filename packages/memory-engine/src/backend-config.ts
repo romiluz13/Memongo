@@ -984,8 +984,8 @@ const log = createSubsystemLogger("memory:mongodb:config")
 let warnedIgnoredSettings = false
 
 /**
- * Settings that are accepted and never read. They must not fail boot before the
- * next major version, so a config that worked keeps working.
+ * Settings that are accepted and have no effect. They must not fail boot before
+ * the next major version, so a config that worked keeps working.
  */
 function warnIgnoredSettings(
 	mongo: NonNullable<MemongoConfig["memory"]>["mongodb"],

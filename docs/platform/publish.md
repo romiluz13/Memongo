@@ -117,7 +117,9 @@ order so install smoke and downstream resolution stay clean:
 
 ## Docker
 
-There is no single Memongo all-in-one image in-tree as of this writing. Production deployments typically:
+Each `v*` tag publishes the API image `ghcr.io/romiluz13/memongo` from the root
+`Dockerfile`. There is no all-in-one image with MongoDB. Production deployments
+typically:
 
 - Run MongoDB.
 - Run `apps/api` as a container or process behind a reverse proxy.

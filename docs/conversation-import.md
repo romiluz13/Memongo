@@ -50,7 +50,7 @@ Coordinates:
 `no-valid-turns`, `turn-not-object`, `invalid-role`, `empty-body` or
 `invalid-timestamp`. Rejections never include turn text or the rejected value.
 
-When no conversation is valid, nothing is written and the import throws
+When no conversation is valid, or the file is blank, nothing is written and the import throws
 `ConversationImportRejectedError`. It carries the same `failedLines`,
 `rejectedTurns`, `rejectedConversations` and `rejections` as a receipt, and its
 message lists counts by reason (for example `failedLines=1, invalid-timestamp=1,

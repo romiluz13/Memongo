@@ -280,7 +280,8 @@ export function registerSearchRoutes(v1: Hono<V1RouterEnv>): void {
 				err instanceof Error &&
 				err.name === "ConversationImportRejectedError"
 			) {
-				// The engine's diagnostics hold positions and reason codes only.
+				// The engine's diagnostics hold positions and reason codes only,
+				// and MCP and SDK users see only the message.
 				const {
 					failedLines,
 					rejectedTurns,
@@ -291,7 +292,7 @@ export function registerSearchRoutes(v1: Hono<V1RouterEnv>): void {
 					{
 						...apiErrorJson(
 							"CONVERSATION_IMPORT_REJECTED",
-							"the dataset contains no valid conversations; nothing was imported",
+							`${err.message}; nothing was imported`,
 						),
 						failedLines,
 						rejectedTurns,

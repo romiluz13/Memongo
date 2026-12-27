@@ -236,6 +236,19 @@ describe("owner separation", () => {
 	// three to admin keys alone.
 	it("others cannot list a quarantined item, and another agent cannot act on it", async () => {
 		const held = await writeFact(ALICE, "held", ATTACK)
+		await expect(
+			listQuarantined({
+				db,
+				prefix: PREFIX,
+				agentId: ALICE.agentId,
+				scope: "user",
+				scopeRef: ALICE.scopeRef,
+			}),
+		).resolves.toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ quarantineId: held.id }),
+			]),
+		)
 		for (const [, attacker] of ATTACKERS) {
 			await expect(
 				listQuarantined({

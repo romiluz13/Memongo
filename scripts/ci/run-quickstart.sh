@@ -6,6 +6,9 @@
 #
 # VOYAGE_API_KEY may be unset: /ready on an empty database never calls the
 # embedding service, so a placeholder key is enough and nothing is billed.
+#
+# Meant for CI: it starts, or recreates, the guide's `memongo-preview` container
+# and leaves it running.
 set -euo pipefail
 
 key="${VOYAGE_API_KEY:-al-placeholder-not-a-key}"
