@@ -2,9 +2,44 @@
 
 This file lists what each release removed or changed. Read the upgrade section for your version first:
 
+- From 4.4 to the next release: [unreleased changes](#unreleased-changes). Someone has to review held procedures and documents.
 - From 4.3 to 4.4: [4.4 changes](#44-changes). Nothing you must do.
 - From 3.0.2 to 4.0: [Upgrading to 4.0](#upgrading-to-40). The changes themselves start at [4.0 changes](#40-changes).
 - From 2.x: [Upgrading to M2](#upgrading-to-m2), then [Upgrading to 4.0](#upgrading-to-40).
+
+## Unreleased changes
+
+Every write of memory text now passes the same prompt-injection patterns. Before,
+only a fact's key, value and context did.
+
+- **Procedures wait for review.** A match in any text field holds the write.
+  `POST /v1/write-procedure` answers `202` with `quarantined: true`, `id` (the row to
+  review) and `matchedPatterns`; a client that reads `id` as a procedure must check
+  `quarantined` first. An update by handle answers `202` too. The stored version stays
+  until a reviewer approves the new one. Text the stored version already has is not
+  screened again.
+- **Knowledge-base documents wait for review.** The import does not count a held
+  document as an error, and the older stored version stays in search. A document held
+  under one path has one pending entry, which follows the file. After a rejection the
+  same text stays out without a new entry; a changed file is a new decision. Documents
+  that quote prompts, such as a chat log with a `[user]` line, match too, so check the
+  queue after the first import.
+- **Messages are kept and flagged.** A matching message is stored, searched and
+  recalled as before, and gets the field `injectionPatterns`. No fact, episode or graph
+  link is made from it. A scheduled consolidation puts it in the review queue. The
+  write receipt does not mention the flag.
+- **Facts** are also screened in tags, provenance, artifact and source agent.
+- **Review.** `GET /v1/admin/quarantine` returns `kind` and shows every field in
+  `content`. A document is cut to its first 2,000 characters, with `truncated: true`;
+  pass its `quarantineId` to read all of it. Approving a procedure or document answers
+  `409` when the stored version changed after the hold. A held entry whose text changes
+  gets a new id. A decided document entry keeps its title, path and hash, not its text.
+- **Forget** also deletes held entries that quote or cite what is forgotten.
+- **Not covered.** The patterns are a fixed list: a paraphrase, a hidden character or
+  another language passes. Memory files and session transcripts that `sync` reads from
+  disk are not screened. Messages stored before this release carry no flag.
+- **Rolling back to 4.4.** 4.4 lists held procedures and documents with empty text and
+  refuses to approve them. They keep, and expire after the usual 30 days.
 
 ## 4.4 changes
 
