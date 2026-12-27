@@ -20,6 +20,7 @@ import {
 	readJsonBody,
 	readScope,
 	readScopeRef,
+	readScopeInputError,
 	type V1RouterEnv,
 } from "./v1-helpers.js"
 
@@ -80,6 +81,10 @@ export function registerMaintenanceRoutes(v1: Hono<V1RouterEnv>): void {
 
 	v1.post("/novelty-scan", async (c) => {
 		const body = (await readJsonBody(c)) as Record<string, unknown>
+		const scopeError = await readScopeInputError(c)
+		if (scopeError) {
+			return jsonError(c, 400, "VALIDATION_ERROR", scopeError)
+		}
 		try {
 			const report = await memongoBridgeScanNovelty({
 				agentId: await readAgentId(c),
@@ -102,6 +107,10 @@ export function registerMaintenanceRoutes(v1: Hono<V1RouterEnv>): void {
 				"VALIDATION_ERROR",
 				"llmDedup must be a boolean when provided",
 			)
+		}
+		const scopeError = await readScopeInputError(c)
+		if (scopeError) {
+			return jsonError(c, 400, "VALIDATION_ERROR", scopeError)
 		}
 		try {
 			const result = await memongoBridgeConsolidate({

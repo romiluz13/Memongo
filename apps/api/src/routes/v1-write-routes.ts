@@ -509,6 +509,10 @@ export function registerWriteRoutes(v1: Hono<V1RouterEnv>): void {
 		if (!eventId.trim()) {
 			return jsonError(c, 400, "VALIDATION_ERROR", "eventId is required")
 		}
+		const scopeError = await readScopeInputError(c)
+		if (scopeError) {
+			return jsonError(c, 400, "VALIDATION_ERROR", scopeError)
+		}
 		try {
 			const out = await memongoBridgeExtractEvent({
 				agentId: await readAgentId(c),
@@ -538,6 +542,10 @@ export function registerWriteRoutes(v1: Hono<V1RouterEnv>): void {
 		const searchBarrier = readSearchBarrier(c, body)
 		if (!searchBarrier.ok) {
 			return jsonError(c, 400, "VALIDATION_ERROR", searchBarrier.message)
+		}
+		const scopeError = await readScopeInputError(c)
+		if (scopeError) {
+			return jsonError(c, 400, "VALIDATION_ERROR", scopeError)
 		}
 		const validFrom = readDateValue(entry.value.validFrom)
 		const validTo = readDateValue(entry.value.validTo)
@@ -626,6 +634,10 @@ export function registerWriteRoutes(v1: Hono<V1RouterEnv>): void {
 		const searchBarrier = readSearchBarrier(c, body)
 		if (!searchBarrier.ok) {
 			return jsonError(c, 400, "VALIDATION_ERROR", searchBarrier.message)
+		}
+		const scopeError = await readScopeInputError(c)
+		if (scopeError) {
+			return jsonError(c, 400, "VALIDATION_ERROR", scopeError)
 		}
 		try {
 			const out = await memongoBridgeWriteProcedure({
