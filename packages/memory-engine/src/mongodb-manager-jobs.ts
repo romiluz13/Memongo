@@ -91,6 +91,7 @@ import {
 } from "./mongodb-write-fence.js"
 import { createSubsystemLogger } from "@memongo/lib"
 import type { MemoryScope } from "@memongo/lib"
+import { UNFLAGGED_MESSAGE } from "./mongodb-write-screen.js"
 
 const log = createSubsystemLogger("memory:mongodb")
 
@@ -646,6 +647,30 @@ export class MongoDBManagerJobsOps {
 				throw new Error(`event not found: ${eventId}`)
 			}
 			eventSnapshot = eventDoc
+			if (eventDoc.injectionPatterns) {
+				await commitBatch("flagged message skip", (session) =>
+					completeClaimedMemoryJob({
+						db: this.host.db,
+						prefix: this.host.prefix,
+						session,
+						jobId: job.jobId,
+						agentId: this.host.agentId,
+						leaseOwner: job.leaseOwner,
+						leaseToken: job.leaseToken,
+						...extractionCompletion({
+							eventId,
+							startedAt,
+							result: {
+								structuredCreated: 0,
+								skipped: true,
+								skipReason: "injection-flagged",
+							},
+							searchBudget: getSearchBudgetSnapshot(),
+						}),
+					}),
+				)
+				return
+			}
 			await commitBatch("entity extraction", (session) =>
 				writeEventGraph({
 					db: this.host.db,
@@ -1564,6 +1589,7 @@ export class MongoDBManagerJobsOps {
 					{
 						agentId: this.host.agentId,
 						eventId: { $in: [...jobByEventId.keys()] },
+						...UNFLAGGED_MESSAGE,
 						...buildEventLifecycleClause(),
 					},
 					{

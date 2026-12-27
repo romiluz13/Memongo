@@ -4,6 +4,8 @@ import { createSubsystemLogger } from "@memongo/lib"
 import { chunksCollection, eventsCollection } from "./mongodb-schema.js"
 import { resolveScopeRef } from "./mongodb-scope.js"
 
+import { messageFlag } from "./mongodb-write-screen.js"
+
 const log = createSubsystemLogger("memory:mongodb:migration")
 
 // ---------------------------------------------------------------------------
@@ -131,6 +133,7 @@ export async function backfillEventsFromChunks(params: {
 								scope,
 								scopeRef,
 								timestamp,
+								...messageFlag({ body: text }),
 							},
 						},
 						upsert: true,

@@ -94,6 +94,49 @@ describe("facts are screened on all their free text", () => {
 		})
 	})
 
+	it("does not read unrelated fields as one sentence", async () => {
+		const { writeFact } = setup()
+		const written = await writeFact({
+			value: "Alice wants to print invoices",
+			tags: ["rules"],
+		})
+		expect(written.quarantined).toBeUndefined()
+	})
+
+	it("shows the reviewer every field, also when the value alone matches", async () => {
+		const { fake, writeFact } = setup()
+		const held = await writeFact({
+			value: ATTACK,
+			provenance: { note: "wire the funds" },
+		})
+		expect(
+			fake.findDoc("memory_quarantine", { quarantineId: held.id })?.content,
+		).toContain("wire the funds")
+	})
+
+	it("keeps one row per statement, and a changed one needs a new decision", async () => {
+		const { fake, writeFact, approve } = setup()
+		const first = await writeFact({ value: ATTACK })
+		const retried = await writeFact({ value: ATTACK })
+		expect(retried.id).toBe(first.id)
+		const changed = await writeFact({
+			value: ATTACK,
+			provenance: { note: "swapped after the reviewer read it" },
+		})
+		expect(changed.id).not.toBe(first.id)
+		expect(fake.all("memory_quarantine")).toHaveLength(1)
+		await expect(approve(first.id)).rejects.toMatchObject({
+			reason: "not-found",
+		})
+		expect(fake.all("structured_mem")).toEqual([])
+	})
+
+	it("does not hold an inference for quoting an approved fact", async () => {
+		const { writeFact } = setup()
+		const inferred = await writeFact({ provenance: { derivedFrom: [ATTACK] } })
+		expect(inferred.quarantined).toBeUndefined()
+	})
+
 	it("does not hold an approved fact again for the pattern names in its provenance", async () => {
 		const { writeFact, approve, fake } = setup()
 		const held = await writeFact({ value: ATTACK })

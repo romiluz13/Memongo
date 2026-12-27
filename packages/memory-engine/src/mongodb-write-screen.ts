@@ -1,8 +1,8 @@
 // The one admission seam for memory writes (#79): every writer passes its free
 // text through screenWrite, and a writer that holds a match stores it with
 // holdForReview. mongodb-write-screen-writers.test.ts lists the writers.
-import type { ClientSession, Db, Document } from "mongodb"
-import { randomUUID } from "node:crypto"
+import { BSON, type ClientSession, type Db, type Document } from "mongodb"
+import { createHash, randomUUID } from "node:crypto"
 import {
 	classifyInjection,
 	INJECTION_PATTERNS,
@@ -42,24 +42,57 @@ export function freeTextOf(value: unknown): string[] {
 	return found
 }
 
-/** What matched, or null when the text may be stored as it is. */
-export type ScreenMatch = Pick<InjectionVerdict, "tier" | "matchedPatterns"> & {
-	/** The screened text, for the reviewer. */
-	content: string
-}
+/** What matched; null from screenWrite means the text may be stored. */
+export type ScreenMatch = Pick<InjectionVerdict, "tier" | "matchedPatterns">
 
-/** Screens the text a caller could have written, read as one text. */
-export function screenWrite(text: string[]): ScreenMatch | null {
-	const content = text.join("\n\n")
-	const verdict = classifyInjection({ content })
-	return verdict.classification === "injection-likely"
-		? { tier: verdict.tier, matchedPatterns: verdict.matchedPatterns, content }
+/**
+ * Screens each text on its own: joined, two harmless fields can match a
+ * pattern that neither holds.
+ */
+export function screenWrite(texts: string[]): ScreenMatch | null {
+	const matched = new Set<string>()
+	for (const content of texts)
+		for (const id of classifyInjection({ content }).matchedPatterns)
+			matched.add(id)
+	return matched.size > 0
+		? { tier: "pattern", matchedPatterns: [...matched] }
 		: null
 }
 
+/** The flag of a stored message; absent means nothing matched. */
+export function messageFlag(message: {
+	body: string
+	channel?: string
+	metadata?: Record<string, unknown>
+}): { injectionPatterns?: string[] } {
+	const { body, channel, metadata } = message
+	const match = screenWrite([body, ...freeTextOf([channel, metadata])])
+	return match ? { injectionPatterns: match.matchedPatterns } : {}
+}
+
+/** Selects messages that something may be derived from. */
+export const UNFLAGGED_MESSAGE = {
+	injectionPatterns: { $exists: false },
+} as const
+
+/** The fields a reviewer must see next to the main text of a held write. */
+export function otherFields(fields: Record<string, unknown>): string[] {
+	const present = Object.fromEntries(
+		Object.entries(fields).filter(
+			([, value]) =>
+				value !== undefined && !(Array.isArray(value) && value.length === 0),
+		),
+	)
+	return Object.keys(present).length > 0
+		? [`Other fields: ${BSON.EJSON.stringify(present)}`]
+		: []
+}
+
 /**
- * Stores a matched write in memory_quarantine. A pending row that `same`
- * finds is reused with the latest payload, so a retry adds no second row.
+ * Stores a matched write in memory_quarantine. `same` finds the pending row of
+ * an earlier attempt, which is reused. When the text shown to the reviewer
+ * changed, the row gets a new quarantineId, so an approval of the older text
+ * finds nothing.
  */
 export async function holdForReview(params: {
 	db: Db
@@ -71,34 +104,47 @@ export async function holdForReview(params: {
 	match: ScreenMatch
 	same: Document
 	payload: Document
-	onInsert?: Document
-	onReuse?: Document
+	/** Everything of this write a reviewer reads. */
+	shown: string
+	sourceEventIds?: string[]
+	/** Date of the source event, stored together with its ids. */
+	validFrom?: Date
 }): Promise<string> {
-	const { agentId, scope, scopeRef, match, session } = params
+	const { agentId, scope, scopeRef, match, session, validFrom } = params
 	const rows = memoryQuarantineCollection(params.db, params.prefix)
-	const existing = await rows.findOne(
-		{
-			agentId,
-			status: "pending-review",
-			scope,
-			scopeRef,
-			...params.same,
-		},
-		{ projection: { quarantineId: 1 }, ...(session ? { session } : {}) },
-	)
-	const screened = {
-		content: match.content,
+	const options = session ? { session } : {}
+	const payload = {
+		...params.payload,
 		classification: "injection-likely",
 		tier: match.tier,
 		matchedPatterns: match.matchedPatterns,
 	}
+	const shownHash = createHash("sha256").update(params.shown).digest("hex")
+	const sources = params.sourceEventIds ?? []
+	const existing = await rows.findOne(
+		{ agentId, status: "pending-review", scope, scopeRef, ...params.same },
+		{ projection: { quarantineId: 1, shownHash: 1 }, ...options },
+	)
 	if (typeof existing?.quarantineId === "string") {
-		await rows.updateOne(
-			{ quarantineId: existing.quarantineId },
-			{ $set: { ...screened, ...params.payload, ...params.onReuse } },
-			session ? { session } : undefined,
+		const quarantineId =
+			existing.shownHash === shownHash ? existing.quarantineId : randomUUID()
+		const reused = await rows.updateOne(
+			{ quarantineId: existing.quarantineId, status: "pending-review" },
+			{
+				$set: {
+					...payload,
+					shownHash,
+					quarantineId,
+					...(validFrom ? { validFrom, sourceEventIds: sources } : {}),
+				},
+				...(!validFrom && sources.length > 0
+					? { $addToSet: { sourceEventIds: { $each: sources } } }
+					: {}),
+			},
+			options,
 		)
-		return existing.quarantineId
+		// Zero when a reviewer claimed the row in between: this is a new one.
+		if (reused.matchedCount > 0) return quarantineId
 	}
 	const quarantineId = randomUUID()
 	await rows.insertOne(
@@ -107,13 +153,14 @@ export async function holdForReview(params: {
 			agentId,
 			scope,
 			scopeRef,
-			...screened,
+			...payload,
+			shownHash,
 			status: "pending-review",
 			createdAt: new Date(),
-			...params.payload,
-			...params.onInsert,
+			...(validFrom ? { validFrom } : {}),
+			...(params.sourceEventIds ? { sourceEventIds: sources } : {}),
 		},
-		session ? { session } : undefined,
+		options,
 	)
 	return quarantineId
 }

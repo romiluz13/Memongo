@@ -27,6 +27,7 @@ import type { EmbeddingStatus } from "./mongodb-embedding-retry.js"
 import {
 	freeTextOf,
 	holdForReview,
+	otherFields,
 	screenWrite,
 	type ScreenMatch,
 } from "./mongodb-write-screen.js"
@@ -949,29 +950,24 @@ export function structuredEntryFromDoc(
 // Write (upsert)
 // ---------------------------------------------------------------------------
 
+const statementOf = (entry: StructuredMemoryEntry): string[] =>
+	[entry.key, entry.value, entry.context].filter(
+		(part): part is string => typeof part === "string" && part.trim() !== "",
+	)
+
 /**
  * C-008: screens every text of an entry, because search results render all of
- * them back to the model, the key included. The other fields join the text the
- * reviewer sees only when key, value and context alone do not match.
+ * them back to the model, the key included. Key, value and context read as one
+ * statement. `derivedFrom` quotes facts that were already admitted.
  */
 export function screenStructuredEntry(
 	entry: StructuredMemoryEntry,
 ): ScreenMatch | null {
-	const statement = [entry.key, entry.value, entry.context].filter(
-		(part): part is string => typeof part === "string" && part.trim() !== "",
-	)
-	return (
-		screenWrite(statement) ??
-		screenWrite([
-			...statement,
-			...freeTextOf([
-				entry.tags,
-				entry.provenance,
-				entry.sourceAgent,
-				entry.artifact,
-			]),
-		])
-	)
+	const { derivedFrom: _, ...provenance } = entry.provenance ?? {}
+	return screenWrite([
+		statementOf(entry).join("\n\n"),
+		...freeTextOf([entry.tags, provenance, entry.sourceAgent, entry.artifact]),
+	])
 }
 
 export async function writeStructuredMemory(params: {
@@ -1093,12 +1089,21 @@ export async function writeStructuredMemory(params: {
 	if (params.injectionClassification !== "skip") {
 		const match = screenStructuredEntry(entry)
 		if (match) {
-			// Review reads this field as the date of the source event, so a date the
-			// caller stated is not written here.
-			const eventDate =
-				entry.validFrom && entry.provenance?.validTimeSource === "event"
-					? { validFrom: entry.validFrom }
-					: {}
+			const { type, key, value, context, tags, provenance, artifact } = entry
+			const { sourceAgent } = entry
+			const isDefaultAgent =
+				sourceAgent?.name === "user" &&
+				sourceAgent.id === entry.agentId &&
+				sourceAgent.runId === undefined
+			const content = [
+				...statementOf(entry),
+				...otherFields({
+					tags,
+					provenance,
+					artifact,
+					...(isDefaultAgent ? {} : { sourceAgent }),
+				}),
+			].join("\n\n")
 			const quarantineId = await holdForReview({
 				db,
 				prefix,
@@ -1108,42 +1113,44 @@ export async function writeStructuredMemory(params: {
 				scope,
 				scopeRef,
 				match,
-				same: { content: match.content },
-				// W12: persist the FULL candidate shape at ingress. The quarantine row
-				// is the only durable record of the original structured intent:
-				// promotion rebuilds this entry verbatim (see promoteQuarantined's
-				// restoredCandidate path), and a re-run with a different shape must
-				// not promote the first attempt's.
+				same: {
+					"structuredCandidate.type": type,
+					"structuredCandidate.key": key,
+					"structuredCandidate.value": value,
+					"structuredCandidate.context":
+						typeof context === "string" ? context : { $exists: false },
+				},
 				payload: {
+					content,
+					// W12: the FULL candidate shape. This row is the only durable
+					// record of the original intent; promotion rebuilds the entry
+					// from it (see promoteQuarantined's restoredCandidate path).
 					structuredCandidate: {
-						type: entry.type,
-						key: entry.key,
-						value: entry.value,
+						type,
+						key,
+						value,
 						...(entry.sessionId !== undefined
 							? { sessionId: entry.sessionId }
 							: {}),
 						...(typeof entry.confidence === "number"
 							? { confidence: entry.confidence }
 							: {}),
-						...(entry.sourceAgent ? { sourceAgent: entry.sourceAgent } : {}),
-						...(Array.isArray(entry.tags) ? { tags: entry.tags } : {}),
-						...(typeof entry.context === "string"
-							? { context: entry.context }
-							: {}),
-						...(entry.provenance ? { provenance: entry.provenance } : {}),
-						...(entry.artifact ? { artifact: entry.artifact } : {}),
+						...(sourceAgent ? { sourceAgent } : {}),
+						...(Array.isArray(tags) ? { tags } : {}),
+						...(typeof context === "string" ? { context } : {}),
+						...(provenance ? { provenance } : {}),
+						...(artifact ? { artifact } : {}),
 					},
 				},
-				onInsert: {
-					...eventDate,
-					...(entry.sourceEventIds
-						? { sourceEventIds: entry.sourceEventIds }
-						: {}),
-				},
-				// A reused row takes the date and the event it came from together.
-				onReuse: eventDate.validFrom
-					? { ...eventDate, sourceEventIds: entry.sourceEventIds ?? [] }
-					: {},
+				shown: content,
+				...(entry.sourceEventIds
+					? { sourceEventIds: entry.sourceEventIds }
+					: {}),
+				// Review reads this field as the date of the source event, so a date
+				// the caller stated is not written here.
+				...(entry.validFrom && provenance?.validTimeSource === "event"
+					? { validFrom: entry.validFrom }
+					: {}),
 			})
 			log.warn(
 				`quarantined structured write type=${entry.type} key=${entry.key}: injection patterns=${match.matchedPatterns.join(",")}`,

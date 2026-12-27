@@ -315,15 +315,17 @@ export async function materializeEpisode(params: {
 		//    selected the exact event set (auto-trigger path).
 		const events =
 			params.events ??
-			(await getEventsByTimeRange({
-				db,
-				prefix,
-				agentId,
-				start: timeRange.start,
-				end: timeRange.end,
-				scope,
-				scopeRef,
-			}))
+			(
+				await getEventsByTimeRange({
+					db,
+					prefix,
+					agentId,
+					start: timeRange.start,
+					end: timeRange.end,
+					scope,
+					scopeRef,
+				})
+			).filter((event) => !event.injectionPatterns)
 
 		// 2. If fewer than 2 events, return null (not enough content for an episode)
 		if (events.length < 2) {

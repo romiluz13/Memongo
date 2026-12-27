@@ -99,6 +99,7 @@ export type ExtractionEvent = {
 	sessionId?: string
 	scope: MemoryScope
 	scopeRef: string
+	injectionPatterns?: string[]
 }
 
 /** Matches the event only while it is still what the job read. */
@@ -228,9 +229,11 @@ async function readGroupEvents(
 		for (const job of firstAttempts) {
 			const { eventId, scope, scopeRef } = job.payload ?? {}
 			const event = eventId ? events.get(eventId) : undefined
-			// A missing event, or one outside the job's scope, fails alone.
+			// A missing event, or one outside the job's scope, fails alone. A flagged
+			// one is skipped there.
 			if (
 				event &&
+				!event.injectionPatterns &&
 				(scope === undefined || event.scope === scope) &&
 				(scopeRef === undefined || event.scopeRef === scopeRef)
 			) {
