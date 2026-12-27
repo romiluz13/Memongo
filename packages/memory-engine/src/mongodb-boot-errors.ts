@@ -33,7 +33,10 @@ export type MemongoBootFailureDetail = {
 	setting?: string
 }
 
-const URI_TOKEN = /[a-z][a-z0-9+.-]*:\/\/[^\s"'<>`\\]*/gi
+// Starts only where a run of scheme characters starts: starting at each letter
+// of a long word is quadratic.
+const URI_TOKEN =
+	/((?<![a-z0-9+.-])[0-9+.-]*)[a-z][a-z0-9+.-]*:\/\/[^\s"'<>`\\]*/gi
 const HOST_TOKENS: RegExp[] = [
 	/\[[0-9a-f:]{2,}\](?::\d{2,5})?/gi,
 	/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{2,5})?\b/g,
@@ -50,7 +53,7 @@ const HOST_TOKENS: RegExp[] = [
  * driver, config or provider text.
  */
 export function safeBootText(text: string): string {
-	let safe = text.replace(URI_TOKEN, "<uri>")
+	let safe = text.replace(URI_TOKEN, "$1<uri>")
 	for (const pattern of HOST_TOKENS) {
 		safe = safe.replace(pattern, (_match, resolver: unknown) =>
 			typeof resolver === "string" ? `${resolver} <host>` : "<host>",

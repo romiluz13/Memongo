@@ -63,4 +63,21 @@ describe("redact: bounded credential-path matching", () => {
 		const text = `https://example.test/${path}`
 		expect(redactSensitiveText(text)).toBe(text)
 	})
+
+	it("reads a long run of spaces after a credential name without stalling", () => {
+		const text = `SECRET${" ".repeat(100_000)}x`
+		const start = performance.now()
+		expect(redactSensitiveText(text)).toBe(text)
+		expect(performance.now() - start).toBeLessThan(1_000)
+	})
+
+	it.each([
+		"secret=dummyvalue",
+		"secret : dummyvalue",
+		'"secret" : dummyvalue',
+		'secret "=dummyvalue',
+		'secret  "  = dummyvalue',
+	])("still masks %s", (text) => {
+		expect(redactSensitiveText(text)).not.toContain("dummyvalue")
+	})
 })

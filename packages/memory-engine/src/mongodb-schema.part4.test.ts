@@ -555,4 +555,28 @@ describe("ensureTimeseriesOrPlain", () => {
 		// "already exists" means the timeseries is already there — no fallback.
 		expect(createCallCount).toBe(1)
 	})
+
+	it.each([undefined, 9])(
+		"reads a long error message without stalling (code %s)",
+		async (code) => {
+			const error = Object.assign(new Error("timeseries".repeat(30_000)), {
+				code,
+			})
+			const db = {
+				createCollection: vi.fn(async () => {
+					throw error
+				}),
+			} as unknown as Db
+			const start = performance.now()
+			await expect(
+				ensureTimeseriesOrPlain(db, "test_telemetry", {
+					timeField: "ts",
+					metaField: "meta",
+					granularity: "seconds",
+					expireAfterSeconds: 604800,
+				}),
+			).rejects.toBe(error)
+			expect(performance.now() - start).toBeLessThan(1_000)
+		},
+	)
 })

@@ -132,12 +132,21 @@ function isTimeseriesUnsupported(err: unknown): boolean {
 	if (code === 72) {
 		return /time-series collection is not enabled/i.test(msg)
 	}
+	// One pattern with `.*` between the words is quadratic on a long message.
+	const lines = msg.split(/[\n\r\u2028\u2029]/)
 	// (b) pre-5.0 strict IDL: unknown field 'timeseries'
 	if (code === 9 || code === 40414) {
-		return /unknown field.*timeseries|timeseries.*unknown field/i.test(msg)
+		return lines.some(
+			(line) => /unknown field/i.test(line) && /timeseries/i.test(line),
+		)
 	}
 	// (c) DocumentDB / other emulations: match a "not supported" message only
-	return /time.?series.*(not supported|not enabled|unsupported)/i.test(msg)
+	return lines.some((line) => {
+		const at = line.search(/time.?series/i)
+		return (
+			at >= 0 && /not supported|not enabled|unsupported/i.test(line.slice(at))
+		)
+	})
 }
 export async function ensureTimeseriesOrPlain(
 	db: Db,

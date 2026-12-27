@@ -71,8 +71,15 @@ export function isPrivateIpAddress(address: string): boolean {
 	return isPrivateIpv4(trimmed)
 }
 
+// /\.+$/ is quadratic on a run of dots that does not end the name.
+function withoutTrailingDots(hostname: string): string {
+	let end = hostname.length
+	while (hostname[end - 1] === ".") end--
+	return hostname.slice(0, end)
+}
+
 export function isBlockedHostname(hostname: string): boolean {
-	const lower = hostname.toLowerCase().replace(/\.+$/, "")
+	const lower = withoutTrailingDots(hostname.toLowerCase())
 	if (BLOCKED_HOSTNAMES.has(lower)) return true
 	return (
 		lower.endsWith(".localhost") ||
@@ -91,7 +98,7 @@ export function isPrivateNetworkAllowedByPolicy(policy?: SsrFPolicy): boolean {
 function isHostnameInAllowlist(hostname: string, policy?: SsrFPolicy): boolean {
 	const allowlist = policy?.allowedHostnames ?? policy?.hostnameAllowlist
 	if (!allowlist?.length) return false
-	const lower = hostname.toLowerCase().replace(/\.+$/, "")
+	const lower = withoutTrailingDots(hostname.toLowerCase())
 	return allowlist.some((pattern) => {
 		const p = pattern.toLowerCase()
 		if (p.startsWith("*.")) {

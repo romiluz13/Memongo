@@ -56,10 +56,7 @@ export function sessionPathForFile(absPath: string): string {
 }
 
 function normalizeSessionText(value: string): string {
-	return value
-		.replace(/\s*\n+\s*/g, " ")
-		.replace(/\s+/g, " ")
-		.trim()
+	return value.replace(/\s+/g, " ").trim()
 }
 
 export function extractSessionText(content: unknown): string | null {

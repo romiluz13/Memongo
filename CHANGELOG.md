@@ -7,6 +7,10 @@ All notable changes to Memongo will be documented in this file.
 - Fixed: `POST /v1/admin/quarantine/promote` answered `500` for a held document when
   another agent owns the stored one, by path or by text, in the same scope. It is
   refused with `409` and the reason, a forced import included.
+- Fixed: some long texts could stall the server: a run of spaces in a session
+  transcript or after a credential name in a log text, a run of dots in a host name, and
+  a very long word or a repeated "timeseries" in a database error. What these checks
+  match did not change.
 
 ## 4.5.0 — 2026-12-27
 

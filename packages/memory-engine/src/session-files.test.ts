@@ -108,4 +108,22 @@ describe("buildSessionEntry", () => {
 		expect(entry).not.toBeNull()
 		expect(entry!.lineMap).toEqual([3, 5])
 	})
+
+	it("reads a message with a very long run of spaces without stalling", async () => {
+		const filePath = path.join(tmpDir, "spaces.jsonl")
+		await fs.writeFile(
+			filePath,
+			JSON.stringify({
+				type: "message",
+				message: {
+					role: "user",
+					content: ` a \n\n b${" ".repeat(60_000)}c\n`,
+				},
+			}),
+		)
+		const start = performance.now()
+		const entry = await buildSessionEntry(filePath)
+		expect(performance.now() - start).toBeLessThan(1_000)
+		expect(entry?.content).toBe("User: a b c")
+	})
 })

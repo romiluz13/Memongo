@@ -152,6 +152,14 @@ describe("ssrf: isBlockedHostname", () => {
 		expect(isBlockedHostname("Metadata.Google.Internal..")).toBe(true)
 	})
 
+	it("reads a long run of dots without stalling", () => {
+		const host = `${".".repeat(60_000)}a`
+		const start = performance.now()
+		expect(isBlockedHostname(host)).toBe(false)
+		assertAllowedHostOrIp(host, { allowedHostnames: ["db.example"] })
+		expect(performance.now() - start).toBeLessThan(1_000)
+	})
+
 	it("blocks .localhost, .local, and .internal suffixes", () => {
 		expect(isBlockedHostname("foo.localhost")).toBe(true)
 		expect(isBlockedHostname("printer.local")).toBe(true)
