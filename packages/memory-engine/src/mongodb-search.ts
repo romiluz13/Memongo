@@ -7,7 +7,6 @@ import {
 	createSubsystemLogger,
 } from "@memongo/lib"
 import {
-	nearCopiesLast,
 	nearCopyReadLimit,
 	rrfScore,
 	SCORED_BY_MEANING,
@@ -873,6 +872,7 @@ type FusionSearchOpts = {
 	explain?: SearchExplainOptions
 	onTierOutcome?: SearchTierOutcomeSink
 	sibling?: FusionSibling
+	onSpareHits?: (hits: MemorySearchResult[]) => void
 }
 
 export type NativeFusionMethod = "scoreFusion" | "rankFusion"
@@ -1038,7 +1038,7 @@ async function chunkFusionSearch(
 	const places = subLanes.reduce((sum, subLane) => sum + subLane.maxResults, 0)
 	const pipeline: Document[] = [
 		fusionStage,
-		{ $limit: nearCopyReadLimit(places) },
+		{ $limit: opts.onSpareHits ? nearCopyReadLimit(places) : places },
 		...(includeScoreDetails
 			? [{ $addFields: { scoreDetails: { $meta: "scoreDetails" } } }]
 			: []),
@@ -1104,7 +1104,8 @@ async function chunkFusionSearch(
 					opts.vectorWeight,
 					opts.textWeight,
 				)
-	return nearCopiesLast(scored).slice(0, places)
+	opts.onSpareHits?.(scored.slice(places))
+	return scored.slice(0, places)
 }
 
 export function hybridSearchScoreFusion(
@@ -1140,6 +1141,8 @@ export async function mongoSearch(
 		explain?: SearchExplainOptions
 		/** A second sub-lane fused into this same aggregate. */
 		sibling?: FusionSibling
+		/** Asks for a deeper read, and receives the hits past the cut. */
+		onSpareHits?: (hits: MemorySearchResult[]) => void
 		/** #101: per-call sink for this lane's tier outcomes. */
 		onTierOutcome?: SearchTierOutcomeSink
 	},

@@ -127,7 +127,7 @@ export function rrfScore(rank: number, k: number = DEFAULT_RRF_K): number {
 const TOP_RESULTS = 10
 const MAX_TOP_NON_TURNS = 3
 
-function isConversationTurn(result: MemorySearchResult): boolean {
+export function isConversationTurn(result: MemorySearchResult): boolean {
 	// Graph relations and episode summaries carry source "conversation" but
 	// are not turns.
 	return (
@@ -139,8 +139,8 @@ function isConversationTurn(result: MemorySearchResult): boolean {
 
 /**
  * At most 3 of the top 10 are not conversation turns. The rest are deferred,
- * not dropped: they follow in score order, so places no turn can take are
- * still filled and a list of one kind keeps its order.
+ * not dropped: they follow in the order they came, so places no turn can take
+ * are still filled and a list of one kind keeps its order.
  */
 export function limitNonTurns(
 	results: MemorySearchResult[],
@@ -192,7 +192,7 @@ function isNearCopy(words: Set<string>, kept: Set<string>): boolean {
 	)
 }
 
-/** How many results to read so that distinct turns can fill `places`. */
+/** How many hits to read so that turns are left to replace near-copies. */
 export function nearCopyReadLimit(places: number): number {
 	return isScoringHeuristicAblated("near-copies")
 		? places
@@ -200,37 +200,64 @@ export function nearCopyReadLimit(places: number): number {
 }
 
 /**
- * Moves each long turn that is a near-copy of a turn ranked above it behind all
- * other results. Nothing is dropped and no score changes, so a later sort by
- * score undoes the move.
+ * Replaces each long turn that is a near-copy of a turn kept above it with the
+ * best spare turn that is not one. `order` places the kept and the new turns
+ * among themselves; near-copies follow them, and those without a place go to the
+ * end. Results of other kinds keep their places, and no score changes.
  */
-export function nearCopiesLast(
-	results: MemorySearchResult[],
-): MemorySearchResult[] {
-	if (isScoringHeuristicAblated("near-copies")) return results
-	const kept: MemorySearchResult[] = []
+export function replaceNearCopies(params: {
+	ranked: MemorySearchResult[]
+	/** Turns ranked below the list, best first. */
+	spare: MemorySearchResult[]
+	order: (turns: MemorySearchResult[]) => MemorySearchResult[]
+}): MemorySearchResult[] {
+	if (isScoringHeuristicAblated("near-copies")) return params.ranked
 	const keptWords: Set<string>[] = []
-	const nearCopies: MemorySearchResult[] = []
-	for (const result of results) {
-		if (!isConversationTurn(result)) {
-			kept.push(result)
-			continue
-		}
+	const keep = (turn: MemorySearchResult): boolean => {
 		// Recent events carry their whole text in the snippet.
-		const text = result.text ?? result.snippet
+		const text = turn.text ?? turn.snippet
 		const words = new Set(text.toLowerCase().match(/[\p{L}\p{N}_]+/gu))
 		if (
 			words.size >= NEAR_COPY_MIN_WORDS &&
 			keptWords.some((other) => isNearCopy(words, other))
 		) {
-			nearCopies.push(result)
-		} else {
-			kept.push(result)
-			keptWords.push(words)
+			return false
 		}
+		keptWords.push(words)
+		return true
 	}
-	return [...kept, ...nearCopies]
+	const kept: MemorySearchResult[] = []
+	const nearCopies: MemorySearchResult[] = []
+	for (const turn of params.ranked.filter(isConversationTurn)) {
+		;(keep(turn) ? kept : nearCopies).push(turn)
+	}
+	if (nearCopies.length === 0) return params.ranked
+	const listed = new Set(params.ranked.map(searchResultIdentityKey))
+	const added: MemorySearchResult[] = []
+	for (const turn of params.spare) {
+		if (added.length === nearCopies.length) break
+		const key = searchResultIdentityKey(turn)
+		if (listed.has(key)) continue
+		listed.add(key)
+		if (keep(turn)) added.push(turn)
+	}
+	const turns = [...params.order([...kept, ...added]), ...nearCopies]
+	let next = 0
+	const filled = params.ranked.map((result) =>
+		isConversationTurn(result) ? (turns[next++] ?? result) : result,
+	)
+	return [...filled, ...turns.slice(next)]
 }
+
+/**
+ * What a search served before near-copies were replaced, and the turns it could
+ * still use. Keyed by the results array of one search: the executor filters and
+ * reorders results, so it must replace near-copies itself, after that.
+ */
+export const beforeNearCopiesByResults = new WeakMap<
+	MemorySearchResult[],
+	{ served: MemorySearchResult[]; spare: MemorySearchResult[] }
+>()
 
 const MAX_REQUESTED_PLACES = 3
 

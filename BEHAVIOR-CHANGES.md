@@ -12,22 +12,29 @@ This file lists what each release removed or changed. Read the upgrade section f
 
 ## Unreleased changes
 
-- **Near-copies of a long message move to the back of a search.** A message with 100 or
-  more distinct words is a near-copy when it shares at least 70% of its words with a
-  message ranked above it, counted over the distinct words of both together. It moves
-  behind the other messages, and messages that say something else take its place. Its score
-  does not change, so the list is not always in score order. A short message never moves.
+- **Near-copies of a long message give up their place in a search.** A message with 100 or
+  more distinct words is a near-copy when it shares at least 70% of its words with a message
+  that stays above it, counted over the distinct words of both together. It is compared only
+  with messages that stay, not with other near-copies. The best messages that say something
+  else take the places, and near-copies follow the other messages if there is room.
 - **Risk: a second version of a long text moves down.** If two versions of a report or a page
   are stored as messages, the one that ranks higher for the query stays, even if it is the
   older one. The other can drop out of a short list. Ask for more results to see both, or
   turn the rule off.
 - **To turn it off,** set the environment variable `MEMONGO_SCORING_ABLATION=near-copies`
   and restart. It takes a list separated by commas. Search then returns the same results in
-  the same order as 4.5.3.
-- **What stays the same:** the number of results. Facts, procedures, knowledge-base documents
-  and memory files are never treated as near-copies. To fill the list, a search now reads at
-  least 80 message hits from the database, not only as many as it returns. The `fast` recipe reads
-  no more than before, but near-copies among its results still move to the back.
+  the same order as 4.5.3. A misspelled name has no effect and gives no warning.
+- **What stays the same:** scores and the number of results. Facts, procedures, documents
+  and memory files keep the places they had, so a message with a low score can stand above
+  one of them. A detailed search with a time range, `needExactEvidence` or a
+  `conversationScope.sessionKey` does not use the rule, because its filter could refuse the
+  message that stays.
+- **Short messages never move.** A word is a run of letters, digits and underscores. Chinese,
+  Japanese and Thai put no spaces between words, so a whole phrase counts as one word there,
+  and the rule skips most messages in these languages.
+- **A search reads more.** To find replacements it reads at least 80 hits from the message
+  search, not only as many as it returns. The `fast` recipe reads no more than before, but
+  near-copies among its results still move behind the other messages.
 
 ## 4.5.3 changes
 

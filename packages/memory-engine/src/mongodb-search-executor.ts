@@ -8,10 +8,11 @@ import { isExactCapableDerivation } from "./memory-derivation.js"
 import { sharedDocumentOrigin, resolveScopeRef } from "./mongodb-scope.js"
 import { SearchLaneError } from "./search-outcomes.js"
 import {
+	beforeNearCopiesByResults,
 	jaccardSimilarity,
 	keepRequestedPlaces,
 	limitNonTurns,
-	nearCopiesLast,
+	replaceNearCopies,
 	requestedLanesByResults,
 	type RequestedLanes,
 } from "./mongodb-hybrid.js"
@@ -1146,7 +1147,9 @@ function tokenize(text: string): Set<string> {
 
 // #40 ablation switches. Each named heuristic can be turned OFF through the
 // same shipped code path (never a parallel benchmark scorer), so on/off
-// recall deltas measure exactly what production would do. The env var is in
+// recall deltas measure exactly what production would do. Operators use the
+// same list to turn a rule off; a name that is not in ScoringAblationName has
+// no effect and logs nothing. The env var is in
 // the benchmark run identity's environmentKeys, so an ablated run hashes
 // differently and can never masquerade as the shipped default.
 export type ScoringAblationName = "classification-mmr" | "near-copies"
@@ -1325,6 +1328,7 @@ export async function executeMongoSearchPlan(params: {
 		if (!kept || result.score > kept.score) acceptedById.set(key, result)
 	}
 	const requestedLanes: RequestedLanes = new Map()
+	const spareTurns: MemorySearchResult[] = []
 	const executePass: typeof params.executePass = async (input) => {
 		const executed = await params.executePass(input)
 		const lanes = requestedLanesByResults.get(executed.results) ?? []
@@ -1334,7 +1338,10 @@ export async function executeMongoSearchPlan(params: {
 				new Set([...(requestedLanes.get(key) ?? []), ...names]),
 			)
 		}
-		return executed
+		const before = beforeNearCopiesByResults.get(executed.results)
+		if (!before) return executed
+		spareTurns.push(...before.spare)
+		return { ...executed, results: before.served }
 	}
 
 	for (let passIndex = 0; passIndex < passPlans.length; passIndex++) {
@@ -1732,9 +1739,27 @@ export async function executeMongoSearchPlan(params: {
 	// abstention on the pool implies abstention on the slice); the slice is
 	// what the caller receives, so trustSummary and evidenceCoverage
 	// describe the served results, not the internal pool.
-	// The trust rerank reorders across kinds, so the near-copy rule and the cap
-	// are applied again.
-	const ranked = limitNonTurns(nearCopiesLast(trustRankedResults))
+	// The trust rerank reorders across kinds, so the cap is applied again.
+	const capped = limitNonTurns(trustRankedResults)
+	// A filter can refuse the turn a near-copy resembles, so a filtered request
+	// keeps its near-copies.
+	const filtersResults =
+		timeRange !== undefined ||
+		normalized.needExactEvidence === true ||
+		Boolean(normalized.conversationScope?.sessionKey)
+	const ranked = filtersResults
+		? capped
+		: replaceNearCopies({
+				ranked: capped,
+				spare: annotateResultsWithTrust([...acceptedResults, ...spareTurns], {
+					now: params.trustContext?.now,
+					scope: params.trustContext?.scope,
+					scopeRef: params.trustContext?.scopeRef,
+				})
+					.slice(acceptedResults.length)
+					.toSorted((a, b) => b.score - a.score),
+				order: rerankResultsByTrust,
+			})
 	const servedResults = keepRequestedPlaces({
 		served: ranked.slice(0, normalized.maxResults),
 		ranked,

@@ -16,9 +16,11 @@ import { searchEntitiesAutocomplete, expandGraph } from "./mongodb-graph.js"
 import type { GraphExpansionResult } from "./mongodb-graph.js"
 import { derivationFromRole } from "./memory-derivation.js"
 import {
+	beforeNearCopiesByResults,
+	isConversationTurn,
 	keepRequestedPlaces,
 	limitNonTurns,
-	nearCopiesLast,
+	replaceNearCopies,
 	requestedLanesByResults,
 	type RequestedLanes,
 	textBonusMidpoint,
@@ -846,6 +848,7 @@ async function searchV2WithBudget(
 		}
 
 		const results: MemorySearchResult[] = []
+		const spareHits: MemorySearchResult[] = []
 		const pathsExecuted: RetrievalPath[] = []
 		const resultsByPath: Record<string, number> = {}
 		// #101: the ONE failure policy used at every lane seam. Strict →
@@ -1390,6 +1393,7 @@ async function searchV2WithBudget(
 											sessionKey: context.searchOptions?.sessionKey,
 											filter: chunkFilter,
 											sibling: chunkSibling,
+											onSpareHits: (hits) => spareHits.push(...hits),
 											fusionMethod,
 											vectorIndexName: `${prefix}chunks_vector`,
 											textIndexName: `${prefix}chunks_text`,
@@ -1931,29 +1935,47 @@ async function searchV2WithBudget(
 		latencyByPath["phase:precision-merge"] =
 			Date.now() - precisionMergeStartedAt
 
-		// The sorts above put near-copies back at their score.
-		const capped = limitNonTurns(nearCopiesLast(precisionScored))
+		const capped = limitNonTurns(precisionScored)
 		const finalNormalizeStartedAt = Date.now()
-		const normalized = normalizeFinalSearchScores(
-			keepRequestedPlaces({
-				served: capped.slice(0, maxResults),
-				ranked: capped,
-				lanes: requestedLanes,
-				maxResults,
-			}),
-		)
+		const byScore = (a: MemorySearchResult, b: MemorySearchResult) =>
+			b.score - a.score
+		const serve = (ranked: MemorySearchResult[]) =>
+			normalizeFinalSearchScores(
+				keepRequestedPlaces({
+					served: ranked.slice(0, maxResults),
+					ranked,
+					lanes: requestedLanes,
+					maxResults,
+				}),
+			)
+		const servedBefore = serve(capped)
+		const replaced = replaceNearCopies({
+			ranked: capped,
+			spare: spareHits.filter(isConversationTurn),
+			order: (turns) => turns.toSorted(byScore),
+		})
+		const normalized = replaced === capped ? servedBefore : serve(replaced)
 		latencyByPath["phase:final-normalize"] =
 			Date.now() - finalNormalizeStartedAt
 
 		// Phase 9: Tiered retrieval — strip text for ids-only projection mode
 		const projectionMode = context.searchOptions?.projection ?? "full"
 		const projectionStartedAt = Date.now()
-		const projected =
+		const project = (hits: MemorySearchResult[]) =>
 			projectionMode === "ids-only"
-				? normalized.map((r) => ({ ...r, snippet: "" }))
-				: normalized
+				? hits.map((r) => ({ ...r, snippet: "" }))
+				: hits
+		const projected = project(normalized)
 		latencyByPath["phase:projection"] = Date.now() - projectionStartedAt
 		requestedLanesByResults.set(projected, requestedLanes)
+		beforeNearCopiesByResults.set(projected, {
+			served: project(servedBefore),
+			spare: project(
+				[...capped.slice(maxResults), ...spareHits]
+					.filter(isConversationTurn)
+					.toSorted(byScore),
+			),
+		})
 
 		return {
 			results: projected,
