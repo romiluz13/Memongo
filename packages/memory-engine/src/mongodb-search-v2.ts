@@ -1942,7 +1942,9 @@ async function searchV2WithBudget(
 			lanes: requestedLanes,
 			maxResults,
 		})
-		const candidates = [...capped, ...spareHits]
+		const candidates = [...capped, ...spareHits].toSorted(
+			(a, b) => b.score - a.score,
+		)
 		const replaced = replaceNearCopies({
 			served,
 			candidates,
@@ -1964,6 +1966,7 @@ async function searchV2WithBudget(
 		requestedLanesByResults.set(projected, requestedLanes)
 		beforeNearCopiesByResults.set(projected, {
 			// The same array when nothing moved, so what a caller adds to it counts.
+			// When a near-copy moved, the executor does not see such additions.
 			served:
 				replaced === served
 					? projected

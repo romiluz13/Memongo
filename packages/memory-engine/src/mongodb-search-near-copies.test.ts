@@ -624,12 +624,51 @@ describe("search-detailed: a turn that replaces a near-copy", () => {
 		chunk("last", "a last one", 0.4),
 	]
 
+	it("is the one search-detailed would rank next, not a stale one with a higher score", async () => {
+		const today = { timestamp: now }
+		const longAgo = { timestamp: new Date(now.getTime() - 300 * 86_400_000) }
+		const [original, copy] = invoices(2)
+		const stored = [
+			{ ...original, ...today },
+			{ ...copy, ...today },
+			{ ...chunk("stale", "an old answer", 0.8), ...longAgo },
+			{ ...chunk("fresh", "a new answer", 0.79), ...today },
+		]
+
+		const { results } = await detailed(stored, { maxResults: 2 })
+		const plain = await search(stored, { maxResults: 2 })
+
+		expect(ids(results)).toEqual(["invoice0", "fresh"])
+		expect(ids(plain.results)).toEqual(["invoice0", "stale"])
+	})
+
 	it("has its score on the same scale as the others", async () => {
 		fact(2)
 		const { results } = await detailed(docs, { maxResults: 3 }, withFacts(3))
 
 		// The fact's 2.0 becomes 1, so every score is halved.
 		expect(results.find((hit) => ids([hit])[0] === "other")?.score).toBe(0.3)
+	})
+
+	it("keeps its higher score when it is also a recent event", async () => {
+		vi.mocked(searchRawWindowEvents).mockResolvedValue([
+			recentEvent("invoice0", page("invoice", 5, "v0x")),
+			recentEvent("both", "found twice"),
+		])
+		const { results } = await detailed(
+			[...invoices(2), chunk("both", "found twice", 0.51)],
+			{ maxResults: 2 },
+			{
+				maxResults: 2,
+				paths: ["hybrid", "raw-window"],
+				options: { resolvedTimeRange: lastWeek() },
+			},
+		)
+
+		expect(results.map((hit) => [ids([hit])[0], hit.score])).toEqual([
+			["invoice0", 0.9],
+			["both", 0.51],
+		])
 	})
 
 	it("is not trusted more for a fact that was not served", async () => {

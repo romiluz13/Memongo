@@ -211,7 +211,7 @@ export function nearCopyReadLimit(places: number): number {
  */
 export function replaceNearCopies(params: {
 	served: MemorySearchResult[]
-	/** Where new turns come from, in any order; served ones are skipped. */
+	/** Where new turns come from, best first; served ones are skipped. */
 	candidates: MemorySearchResult[]
 	lanes: RequestedLanes
 }): MemorySearchResult[] {
@@ -241,10 +241,7 @@ export function replaceNearCopies(params: {
 	if (nearCopies.length === 0) return served
 	const seen = new Set(served.map(searchResultIdentityKey))
 	const added: MemorySearchResult[] = []
-	const bestFirst = params.candidates
-		.filter(isConversationTurn)
-		.toSorted((a, b) => b.score - a.score)
-	for (const turn of bestFirst) {
+	for (const turn of params.candidates.filter(isConversationTurn)) {
 		if (added.length === nearCopies.length) break
 		const key = searchResultIdentityKey(turn)
 		if (seen.has(key)) continue
@@ -259,8 +256,10 @@ export function replaceNearCopies(params: {
 
 /**
  * What a search served before near-copies were replaced, and every hit a new
- * turn can come from, served ones included. Keyed by the results array of one search: the executor filters and
- * reorders results, so it must replace near-copies itself, after that.
+ * turn can come from, served ones included. Keyed by the results array of one
+ * search: the executor filters and reorders results, so it must replace
+ * near-copies itself, after that. A copy of that array has no entry, so the
+ * executor then finds new turns only among the results it was given.
  */
 export const beforeNearCopiesByResults = new WeakMap<
 	MemorySearchResult[],
@@ -333,7 +332,11 @@ export function keepRequestedPlaces(params: {
 	const room = params.maxResults - taken.size
 	// The first served hit always stays, ahead of any lane's only hit.
 	const kept = new Set(
-		[...params.served.slice(0, 1), ...first.values()].slice(0, room),
+		// One turn can be the first hit of two lanes, and takes one place.
+		[...new Set([...params.served.slice(0, 1), ...first.values()])].slice(
+			0,
+			room,
+		),
 	)
 	for (const result of params.served) {
 		if (kept.size >= room) break

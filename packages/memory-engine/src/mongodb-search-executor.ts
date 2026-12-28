@@ -17,6 +17,7 @@ import {
 	requestedLanesByResults,
 	type RequestedLanes,
 } from "./mongodb-hybrid.js"
+import { deduplicateSearchResults } from "./mongodb-search-ranking.js"
 import {
 	annotateResultsWithTrust,
 	rerankResultsByTrust,
@@ -1760,15 +1761,18 @@ export async function executeMongoSearchPlan(params: {
 		? placed
 		: replaceNearCopies({
 				served: placed,
-				candidates: [
-					...capped,
-					// Trust counts the sources in the whole list, so new turns are
-					// judged beside the accepted results.
-					...annotateResultsWithTrust(
-						[...acceptedResults, ...nearCopyCandidates],
-						trustContext,
-					).slice(acceptedResults.length),
-				],
+				// Ranked as one list, as if the request had asked for more results.
+				candidates: rerankResultsByTrust(
+					deduplicateSearchResults([
+						...capped,
+						// Trust counts the sources in the whole list, so new turns are
+						// judged beside the accepted results.
+						...annotateResultsWithTrust(
+							[...acceptedResults, ...nearCopyCandidates],
+							trustContext,
+						).slice(acceptedResults.length),
+					]),
+				),
 				lanes: requestedLanes,
 			})
 	trustSummary = summarizeTrust(servedResults)

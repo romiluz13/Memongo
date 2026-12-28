@@ -53,7 +53,7 @@ vi.mock("./mongodb-search-lanes.js", async (original) => ({
 }))
 
 import { searchEpisodes } from "./mongodb-episodes.js"
-import { searchEntitiesAutocomplete } from "./mongodb-graph.js"
+import { expandGraph, searchEntitiesAutocomplete } from "./mongodb-graph.js"
 import { searchKB } from "./mongodb-kb-search.js"
 import { getLaneCoverage } from "./mongodb-lane-coverage.js"
 import { searchProcedures } from "./mongodb-procedures.js"
@@ -598,6 +598,51 @@ describe("searchV2: what a request asks for appears", () => {
 		})
 
 		expect(paths(result)).toEqual([...first(8), "events/t9", "episode:e1"])
+	})
+
+	it("gives a turn that two lanes found one place, so a third lane keeps its hit", async () => {
+		store({ turns: eventTurns.slice(0, 3) })
+		vi.mocked(searchRawWindowEvents).mockResolvedValue([
+			{ ...event, eventId: "t1" },
+		] as never)
+		vi.mocked(searchConversationEvidenceEvents).mockResolvedValue([
+			{ ...turn("t1", 0.5), canonicalId: "event:t1" },
+		])
+		const alice = { entityId: "alice", name: "Alice", type: "person" }
+		vi.mocked(searchEntitiesAutocomplete).mockResolvedValueOnce([
+			alice,
+		] as never)
+		vi.mocked(expandGraph).mockResolvedValueOnce({
+			rootEntity: alice,
+			connections: [
+				{
+					entity: { entityId: "billing", name: "Billing", type: "project" },
+					relation: {
+						fromEntityId: "alice",
+						toEntityId: "billing",
+						type: "works_on",
+					},
+					depth: 0,
+				},
+			],
+		} as never)
+		vi.mocked(searchEpisodes).mockResolvedValue(episodes(1) as never)
+
+		const result = await search("what did Alice deploy yesterday", {
+			maxResults: 4,
+			searchOptions: {
+				conversationEvidenceMode: "parallel",
+				needExactEvidence: true,
+				sourcePreference: ["conversation", "graph", "episodic"],
+			},
+		})
+
+		expect(paths(result)).toEqual([
+			"events/t0",
+			"events/t1",
+			"relation:alice-billing-works_on",
+			"episode:e1",
+		])
 	})
 
 	it("keeps the best match when requested lanes need the other place", async () => {
