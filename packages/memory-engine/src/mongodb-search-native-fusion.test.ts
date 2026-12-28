@@ -445,8 +445,8 @@ describe("planner chunk sub-lanes fuse natively (#112)", () => {
 				inputs.bridgeVector[0].$vectorSearch.limit,
 				inputs.text.at(-1).$limit,
 			]).toEqual(depth)
-			// The output cap is the sum of the sub-lanes' own caps.
-			expect(chunks[0]?.find((stage) => stage.$limit != null)?.$limit).toBe(13)
+			// Both sub-lanes share one read, deep enough to pass over near-copies.
+			expect(chunks[0]?.find((stage) => stage.$limit != null)?.$limit).toBe(80)
 			expect(result.metadata.outcomeStatus).toBe("complete")
 			expect(
 				result.metadata.laneOutcomes?.filter(

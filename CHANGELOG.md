@@ -2,6 +2,17 @@
 
 All notable changes to Memongo will be documented in this file.
 
+## Unreleased
+
+Nothing to do for stored data, and no index changes. Search results can change; see
+[Unreleased changes](BEHAVIOR-CHANGES.md#unreleased-changes).
+
+- Changed: a search moves near-copies of a long message behind the other results, so
+  messages that say something else take their places. It applies to messages with 100 or more
+  distinct words that share at least 70% of their words with one ranked above them. A second
+  version of a long text can therefore drop out of a short list. To turn the rule off, set
+  `MEMONGO_SCORING_ABLATION=near-copies`.
+
 ## 4.5.3 — 2026-12-27
 
 Nothing to do for stored data, and no index changes. If you read the lists of recall traces,

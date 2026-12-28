@@ -7,6 +7,8 @@ import {
 	createSubsystemLogger,
 } from "@memongo/lib"
 import {
+	nearCopiesLast,
+	nearCopyReadLimit,
 	rrfScore,
 	SCORED_BY_MEANING,
 	SCORED_BY_WORDS,
@@ -1033,9 +1035,10 @@ async function chunkFusionSearch(
 						...scoreDetails,
 					},
 				}
+	const places = subLanes.reduce((sum, subLane) => sum + subLane.maxResults, 0)
 	const pipeline: Document[] = [
 		fusionStage,
-		{ $limit: subLanes.reduce((sum, subLane) => sum + subLane.maxResults, 0) },
+		{ $limit: nearCopyReadLimit(places) },
 		...(includeScoreDetails
 			? [{ $addFields: { scoreDetails: { $meta: "scoreDetails" } } }]
 			: []),
@@ -1092,14 +1095,16 @@ async function chunkFusionSearch(
 	})
 	const results = docs.map((doc) => toSearchResult(doc, "memory"))
 	// The expression stays in [0,1]; raw rank-fusion output does not.
-	return kind === "scoreFusion"
-		? filterByScore(results, opts.minScore)
-		: normalizeAndFilterRankFusionResults(
-				results,
-				opts.minScore,
-				opts.vectorWeight,
-				opts.textWeight,
-			)
+	const scored =
+		kind === "scoreFusion"
+			? filterByScore(results, opts.minScore)
+			: normalizeAndFilterRankFusionResults(
+					results,
+					opts.minScore,
+					opts.vectorWeight,
+					opts.textWeight,
+				)
+	return nearCopiesLast(scored).slice(0, places)
 }
 
 export function hybridSearchScoreFusion(

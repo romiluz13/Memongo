@@ -2,12 +2,32 @@
 
 This file lists what each release removed or changed. Read the upgrade section for your version first:
 
+- After 4.5.3: [Unreleased changes](#unreleased-changes). Nothing you must do. Near-copies of a long message move down in search results.
 - From 4.5.2 to 4.5.3: [4.5.3 changes](#453-changes). A conversation import with a wrong scope now answers `400`.
 - From 4.5.1 to 4.5.2: [4.5.2 changes](#452-changes). Some calls that were accepted now answer `400`.
 - From 4.4 to 4.5: [4.5 changes](#45-changes). Someone has to review held procedures and documents.
 - From 4.3 to 4.4: [4.4 changes](#44-changes). Nothing you must do.
 - From 3.0.2 to 4.0: [Upgrading to 4.0](#upgrading-to-40). The changes themselves start at [4.0 changes](#40-changes).
 - From 2.x: [Upgrading to M2](#upgrading-to-m2), then [Upgrading to 4.0](#upgrading-to-40).
+
+## Unreleased changes
+
+- **Near-copies of a long message move to the back of a search.** A message with 100 or
+  more distinct words is a near-copy when it shares at least 70% of its words with a
+  message ranked above it, counted over the distinct words of both together. It moves
+  behind the other results, and messages that say something else take its place. Its score
+  does not change, so the list is not always in score order. A short message never moves.
+- **Risk: a second version of a long text moves down.** If two versions of a report or a page
+  are stored as messages, the one that ranks higher for the query stays, even if it is the
+  older one. The other can drop out of a short list. Ask for more results to see both, or
+  turn the rule off.
+- **To turn it off,** set the environment variable `MEMONGO_SCORING_ABLATION=near-copies`
+  and restart. It takes a list separated by commas. Search then returns the same results in
+  the same order as 4.5.3.
+- **What stays the same:** the order of facts, procedures and knowledge-base documents among
+  themselves, and the number of results. To fill the list, a search now reads up to 80
+  messages from the database instead of only as many as it returns. The `fast` recipe reads
+  no more than before, but near-copies among its results still move to the back.
 
 ## 4.5.3 changes
 

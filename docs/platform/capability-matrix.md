@@ -87,7 +87,8 @@ unavailable.
 Every search reads conversation memory, structured memory, procedures and the
 knowledge base, and orders the merged list by one score: raw vector similarity,
 with a bounded text bonus for conversation turns and documents. At most 3 of the
-top 10 results are not conversation turns. Graph and episodic lanes run only when
+top 10 results are not conversation turns, and near-copies of a long turn follow
+the other results. Graph and episodic lanes run only when
 the request names them. A lane without a similarity score that the request asked
 for keeps up to 3 places. Scores and `minScore` are described in
 [`BEHAVIOR-CHANGES.md`](../../BEHAVIOR-CHANGES.md#search-reads-four-kinds-and-orders-them-on-one-score).

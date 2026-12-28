@@ -8,8 +8,11 @@ import { isExactCapableDerivation } from "./memory-derivation.js"
 import { sharedDocumentOrigin, resolveScopeRef } from "./mongodb-scope.js"
 import { SearchLaneError } from "./search-outcomes.js"
 import {
+	isConversationTurn,
+	jaccardSimilarity,
 	keepRequestedPlaces,
 	limitNonTurns,
+	nearCopiesLast,
 	requestedLanesByResults,
 	type RequestedLanes,
 } from "./mongodb-hybrid.js"
@@ -1142,23 +1145,12 @@ function tokenize(text: string): Set<string> {
 	return new Set(text.toLowerCase().split(/\s+/).filter(Boolean))
 }
 
-function jaccardSimilarity(a: Set<string>, b: Set<string>): number {
-	let intersection = 0
-	for (const word of a) {
-		if (b.has(word)) {
-			intersection++
-		}
-	}
-	const union = a.size + b.size - intersection
-	return union === 0 ? 0 : intersection / union
-}
-
 // #40 ablation switches. Each named heuristic can be turned OFF through the
 // same shipped code path (never a parallel benchmark scorer), so on/off
 // recall deltas measure exactly what production would do. The env var is in
 // the benchmark run identity's environmentKeys, so an ablated run hashes
 // differently and can never masquerade as the shipped default.
-export type ScoringAblationName = "classification-mmr"
+export type ScoringAblationName = "classification-mmr" | "near-copies"
 
 export function isScoringHeuristicAblated(name: ScoringAblationName): boolean {
 	const raw = process.env.MEMONGO_SCORING_ABLATION
@@ -1741,8 +1733,11 @@ export async function executeMongoSearchPlan(params: {
 	// abstention on the pool implies abstention on the slice); the slice is
 	// what the caller receives, so trustSummary and evidenceCoverage
 	// describe the served results, not the internal pool.
-	// The trust rerank reorders across kinds, so the cap is applied again.
-	const ranked = limitNonTurns(trustRankedResults)
+	// The trust rerank reorders across kinds, so the near-copy rule and the cap
+	// are applied again.
+	const ranked = limitNonTurns(
+		nearCopiesLast(trustRankedResults, isConversationTurn),
+	)
 	const servedResults = keepRequestedPlaces({
 		served: ranked.slice(0, normalized.maxResults),
 		ranked,

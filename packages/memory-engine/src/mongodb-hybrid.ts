@@ -12,6 +12,7 @@
 
 import type { Collection, Document } from "mongodb"
 import { resolveUserSearchMaxTimeMs } from "./mongodb-search-budget.js"
+import { isScoringHeuristicAblated } from "./mongodb-search-executor.js"
 import { searchResultIdentityKey } from "./mongodb-search-ranking.js"
 import type { MemorySearchResult } from "./types.js"
 
@@ -126,7 +127,7 @@ export function rrfScore(rank: number, k: number = DEFAULT_RRF_K): number {
 const TOP_RESULTS = 10
 const MAX_TOP_NON_TURNS = 3
 
-function isConversationTurn(result: MemorySearchResult): boolean {
+export function isConversationTurn(result: MemorySearchResult): boolean {
 	// Graph relations and episode summaries carry source "conversation" but
 	// are not turns.
 	return (
@@ -157,6 +158,79 @@ export function limitNonTurns(
 		}
 	}
 	return [...top, ...deferred]
+}
+
+// ---------------------------------------------------------------------------
+// Near-copies of a long text
+// ---------------------------------------------------------------------------
+
+const NEAR_COPY_OVERLAP = 0.7
+// Short messages repeat each other's words without saying the same thing.
+const NEAR_COPY_MIN_WORDS = 100
+const NEAR_COPY_READ = 80
+
+/** Shared words as a share of the words of both sets together. */
+export function jaccardSimilarity(a: Set<string>, b: Set<string>): number {
+	let intersection = 0
+	for (const word of a) {
+		if (b.has(word)) {
+			intersection++
+		}
+	}
+	const union = a.size + b.size - intersection
+	return union === 0 ? 0 : intersection / union
+}
+
+function isNearCopy(words: Set<string>, kept: Set<string>): boolean {
+	// The overlap is at most the smaller set over the larger one.
+	const smaller = Math.min(words.size, kept.size)
+	const larger = Math.max(words.size, kept.size)
+	return (
+		smaller >= NEAR_COPY_OVERLAP * larger &&
+		jaccardSimilarity(words, kept) >= NEAR_COPY_OVERLAP
+	)
+}
+
+/** How many results to read so that distinct texts can fill `places`. */
+export function nearCopyReadLimit(places: number): number {
+	return isScoringHeuristicAblated("near-copies")
+		? places
+		: Math.max(NEAR_COPY_READ, places)
+}
+
+/**
+ * Moves each long text that is a near-copy of a text ranked above it behind all
+ * other results. Nothing is dropped and no score changes, so a later sort by
+ * score undoes the move. Results that `compared` refuses keep their order and
+ * push nothing back.
+ */
+export function nearCopiesLast(
+	results: MemorySearchResult[],
+	compared: (result: MemorySearchResult) => boolean = () => true,
+): MemorySearchResult[] {
+	if (isScoringHeuristicAblated("near-copies")) return results
+	const kept: MemorySearchResult[] = []
+	const keptWords: Set<string>[] = []
+	const nearCopies: MemorySearchResult[] = []
+	for (const result of results) {
+		if (!compared(result)) {
+			kept.push(result)
+			continue
+		}
+		// Recent events carry their whole text in the snippet.
+		const text = result.text ?? result.snippet
+		const words = new Set(text.toLowerCase().match(/[\p{L}\p{N}_]+/gu))
+		if (
+			words.size >= NEAR_COPY_MIN_WORDS &&
+			keptWords.some((other) => isNearCopy(words, other))
+		) {
+			nearCopies.push(result)
+		} else {
+			kept.push(result)
+			keptWords.push(words)
+		}
+	}
+	return [...kept, ...nearCopies]
 }
 
 const MAX_REQUESTED_PLACES = 3
