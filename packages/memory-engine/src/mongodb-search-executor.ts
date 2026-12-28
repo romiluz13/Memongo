@@ -9,6 +9,7 @@ import { sharedDocumentOrigin, resolveScopeRef } from "./mongodb-scope.js"
 import { SearchLaneError } from "./search-outcomes.js"
 import {
 	beforeNearCopiesByResults,
+	isConversationTurn,
 	jaccardSimilarity,
 	keepRequestedPlaces,
 	limitNonTurns,
@@ -1340,7 +1341,7 @@ export async function executeMongoSearchPlan(params: {
 		}
 		const before = beforeNearCopiesByResults.get(executed.results)
 		if (!before) return executed
-		nearCopyCandidates.push(...before.candidates)
+		nearCopyCandidates.push(...before.candidates.filter(isConversationTurn))
 		return { ...executed, results: before.served }
 	}
 
@@ -1739,7 +1740,8 @@ export async function executeMongoSearchPlan(params: {
 	// abstention check (trust rerank places high-trust results first, so
 	// abstention on the pool implies abstention on the slice); the slice is
 	// what the caller receives, so trustSummary and evidenceCoverage
-	// describe the served results, not the internal pool.
+	// describe the served results, not the internal pool. A turn that replaces a
+	// near-copy can come from outside that pool, and abstention does not see it.
 	// The trust rerank reorders across kinds, so the cap is applied again.
 	const capped = limitNonTurns(trustRankedResults)
 	// A filter can refuse the turn a near-copy resembles, so a filtered request

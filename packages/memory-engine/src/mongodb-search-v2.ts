@@ -1943,9 +1943,12 @@ async function searchV2WithBudget(
 			maxResults,
 		})
 		const candidates = [...capped, ...spareHits]
-		const normalized = normalizeFinalSearchScores(
-			replaceNearCopies({ served, candidates, lanes: requestedLanes }),
-		)
+		const replaced = replaceNearCopies({
+			served,
+			candidates,
+			lanes: requestedLanes,
+		})
+		const normalized = normalizeFinalSearchScores(replaced)
 		latencyByPath["phase:final-normalize"] =
 			Date.now() - finalNormalizeStartedAt
 
@@ -1960,8 +1963,12 @@ async function searchV2WithBudget(
 		latencyByPath["phase:projection"] = Date.now() - projectionStartedAt
 		requestedLanesByResults.set(projected, requestedLanes)
 		beforeNearCopiesByResults.set(projected, {
-			served: project(normalizeFinalSearchScores(served)),
-			candidates: project(candidates),
+			// The same array when nothing moved, so what a caller adds to it counts.
+			served:
+				replaced === served
+					? projected
+					: project(normalizeFinalSearchScores(served)),
+			candidates: project(normalizeFinalSearchScores(candidates)),
 		})
 
 		return {

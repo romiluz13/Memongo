@@ -258,8 +258,8 @@ export function replaceNearCopies(params: {
 }
 
 /**
- * What a search served before near-copies were replaced, and the turns it could
- * still use. Keyed by the results array of one search: the executor filters and
+ * What a search served before near-copies were replaced, and every hit a new
+ * turn can come from, served ones included. Keyed by the results array of one search: the executor filters and
  * reorders results, so it must replace near-copies itself, after that.
  */
 export const beforeNearCopiesByResults = new WeakMap<

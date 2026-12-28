@@ -147,11 +147,13 @@ const lastWeek = () => ({
 	start: new Date(Date.now() - 7 * 86_400_000),
 	end: new Date(),
 })
+// One time for all: a millisecond between two events would order them.
+const now = new Date()
 const recentEvent = (eventId: string, body: string) => ({
 	eventId,
 	body,
 	role: "user" as const,
-	timestamp: new Date(),
+	timestamp: now,
 	scope: "agent" as const,
 	scopeRef: "agent:agent-1",
 })
@@ -596,6 +598,78 @@ describe("search-detailed: the turns that stay", () => {
 
 		const order = ids(without.results).filter((id) => id !== "old-copy")
 		expect(ids(withRule.results)).toEqual([...order, "extra"])
+	})
+})
+
+describe("search-detailed: a turn that replaces a near-copy", () => {
+	const fact = (score: number) =>
+		vi.mocked(searchStructuredMemory).mockResolvedValue([
+			{
+				path: "structured:fact:total",
+				canonicalId: "structured:fact:total",
+				startLine: 0,
+				endLine: 0,
+				source: "structured" as const,
+				snippet: "a fact",
+				score,
+			},
+		])
+	const withFacts = (maxResults: number): SearchOptions => ({
+		maxResults,
+		paths: ["hybrid", "structured"],
+	})
+	const docs = [
+		...invoices(2),
+		chunk("other", "another one", 0.6),
+		chunk("last", "a last one", 0.4),
+	]
+
+	it("has its score on the same scale as the others", async () => {
+		fact(2)
+		const { results } = await detailed(docs, { maxResults: 3 }, withFacts(3))
+
+		// The fact's 2.0 becomes 1, so every score is halved.
+		expect(results.find((hit) => ids([hit])[0] === "other")?.score).toBe(0.3)
+	})
+
+	it("is not trusted more for a fact that was not served", async () => {
+		fact(0.5)
+		const { results } = await detailed(docs, { maxResults: 2 }, withFacts(2))
+
+		expect(
+			results.map((hit) => [ids([hit])[0], hit.trust?.sourceDiversity]),
+		).toEqual([
+			["invoice0", "single"],
+			["other", "single"],
+		])
+	})
+
+	it("can come from any pass", async () => {
+		const found = [
+			chunk("first-pass", "found first", 0.7),
+			chunk("second-pass", "found second", 0.6),
+		]
+		// A stale answer to a question about the current state gets a second pass.
+		const stale = (doc?: Document) => ({
+			...doc,
+			timestamp: new Date("2020-01-01"),
+		})
+		const { results, metadata } = await executeMongoSearchPlan({
+			request: {
+				query: "invoice status",
+				searchMode: "agentic",
+				maxPasses: 2,
+				maxResults: 3,
+			},
+			availablePaths: new Set(["hybrid", "structured"] as const),
+			executePass: ({ pass }) =>
+				search([...invoices(3), found[pass - 1]].map(stale), {
+					maxResults: 3,
+				}),
+		})
+
+		expect(metadata.passes).toHaveLength(2)
+		expect(ids(results)).toEqual(["invoice0", "first-pass", "second-pass"])
 	})
 })
 

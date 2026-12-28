@@ -33,9 +33,9 @@ This file lists what each release removed or changed. Read the upgrade section f
 - **Short messages never move.** A word is a run of letters, digits and underscores. Chinese,
   Japanese and Thai put no spaces between words, so a whole phrase counts as one word there,
   and the rule skips most messages in these languages.
-- **A search reads more.** To find replacements it reads at least 80 hits from the message
-  search, not only as many as it returns. The `fast` recipe reads no more than before, but
-  near-copies among its results still move behind the other messages.
+- **A search reads more.** To find replacements it reads up to 80 hits from the message
+  search, or as many as it returns if that is more. The `fast` recipe reads no more than
+  before, but near-copies among its results still move behind the other messages.
 
 ## 4.5.3 changes
 
