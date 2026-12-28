@@ -16,7 +16,6 @@ import { searchEntitiesAutocomplete, expandGraph } from "./mongodb-graph.js"
 import type { GraphExpansionResult } from "./mongodb-graph.js"
 import { derivationFromRole } from "./memory-derivation.js"
 import {
-	isConversationTurn,
 	keepRequestedPlaces,
 	limitNonTurns,
 	nearCopiesLast,
@@ -1933,9 +1932,7 @@ async function searchV2WithBudget(
 			Date.now() - precisionMergeStartedAt
 
 		// The sorts above put near-copies back at their score.
-		const capped = limitNonTurns(
-			nearCopiesLast(precisionScored, isConversationTurn),
-		)
+		const capped = limitNonTurns(nearCopiesLast(precisionScored))
 		const finalNormalizeStartedAt = Date.now()
 		const normalized = normalizeFinalSearchScores(
 			keepRequestedPlaces({

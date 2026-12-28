@@ -18,7 +18,7 @@ Memongo reads configuration from environment variables and an optional JSON conf
 | `MEMONGO_CONFIG_PATH` | Alternate JSON config file path | `~/.memongo/memongo.json` |
 | `MEMONGO_WORKSPACE_DIR` | Workspace directory used by the bridge | `~/.memongo/workspace` |
 | `MEMONGO_MONGODB_FUSION_METHOD` | Hybrid fusion stage: `scoreFusion` or `rankFusion`. Any other value, including the removed `js-merge`, fails boot | `scoreFusion` |
-| `MEMONGO_SCORING_ABLATION` | Turns off parts of the result order, separated by commas. `near-copies` keeps near-copies of a long message at their score instead of behind the other results | (none) |
+| `MEMONGO_SCORING_ABLATION` | Turns off parts of the result order, separated by commas. `near-copies` keeps near-copies of a long message at their score instead of behind the other messages | (none) |
 | `MEMONGO_QUERY_EMBEDDING_MODEL` | Compatible Voyage 4 query embedding model | `voyage-4-large` |
 | `VOYAGE_API_KEY` | Atlas Model API key for MongoDB auto-embed lanes | (none) |
 | `MEMONGO_ENRICHMENT_BASE_URL` | Optional OpenAI-compatible or Anthropic endpoint for LLM enrichment | (none) |

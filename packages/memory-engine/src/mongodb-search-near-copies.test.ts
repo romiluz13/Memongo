@@ -51,8 +51,9 @@ function chunksOf(docs: Document[]) {
 const lane = (
 	docs: Document[],
 	overrides: Partial<Parameters<typeof mongoSearch>[3]> = {},
+	{ collection } = chunksOf(docs),
 ) =>
-	mongoSearch(chunksOf(docs).collection, "invoice total", null, {
+	mongoSearch(collection, "invoice total", null, {
 		maxResults: 3,
 		minScore: 0,
 		fusionMethod: "scoreFusion",
@@ -95,18 +96,13 @@ describe("chunk lane: near-copies of a long text", () => {
 
 	it("keep their places when the rule is turned off", async () => {
 		vi.stubEnv("MEMONGO_SCORING_ABLATION", "classification-mmr, near-copies")
-		const { collection, pipelines } = chunksOf([...invoice, ...others])
+		const docs = [...invoice, ...others]
+		const stored = chunksOf(docs)
 
-		const results = await mongoSearch(collection, "invoice total", null, {
-			maxResults: 3,
-			minScore: 0,
-			fusionMethod: "scoreFusion",
-			vectorIndexName: "t_chunks_vector",
-			textIndexName: "t_chunks_text",
-		})
+		const results = await lane(docs, {}, stored)
 
 		expect(ids(results)).toEqual(["invoice", "invoice-v2", "invoice-v3"])
-		expect(pipelines[0]?.[1]).toEqual({ $limit: 3 })
+		expect(stored.pipelines[0]?.[1]).toEqual({ $limit: 3 })
 	})
 
 	it("fill the cut when too few distinct texts are left", async () => {
@@ -133,6 +129,16 @@ describe("chunk lane: near-copies of a long text", () => {
 		const results = await lane(ranked, { fusionMethod: "rankFusion" })
 
 		expect(ids(results)).toEqual(["invoice", "orders", "stock"])
+	})
+
+	it("do not include a memory file that repeats a turn", async () => {
+		const results = await lane([
+			chunk("invoice", page("invoice"), 0.9),
+			{ ...chunk("notes.md", page("invoice"), 0.89), source: "memory" },
+			...others,
+		])
+
+		expect(ids(results)).toEqual(["invoice", "notes.md", "orders"])
 	})
 
 	it("start at 100 distinct words", async () => {
@@ -189,7 +195,7 @@ describe("searchV2: near-copies when there is room for all", () => {
 		])
 	})
 
-	it("leave a document that repeats a turn in its place", async () => {
+	it("leave a memory file that repeats a turn in its place", async () => {
 		const { results } = await search([
 			chunk("invoice", page("invoice"), 0.9),
 			{ ...chunk("notes.md", page("invoice"), 0.89), source: "memory" },
@@ -213,7 +219,11 @@ describe("searchV2: near-copies when there is room for all", () => {
 })
 
 describe("search-detailed: near-copies when there is room for all", () => {
-	const detailed = (docs: Document[]) =>
+	type Pass = Awaited<ReturnType<typeof search>>
+	const detailed = (
+		docs: Document[],
+		change: (pass: Pass) => Pass = (pass) => pass,
+	) =>
 		executeMongoSearchPlan({
 			request: {
 				query: "invoice total",
@@ -221,7 +231,7 @@ describe("search-detailed: near-copies when there is room for all", () => {
 				maxResults: 10,
 			},
 			availablePaths: new Set(["hybrid"] as const),
-			executePass: () => search(docs),
+			executePass: async () => change(await search(docs)),
 		})
 
 	it("stay behind every distinct turn after the trust order", async () => {
@@ -247,23 +257,14 @@ describe("search-detailed: near-copies when there is room for all", () => {
 			snippet: body,
 			score,
 		})
-		const pass = await search([])
-		const { results } = await executeMongoSearchPlan({
-			request: {
-				query: "invoice total",
-				searchMode: "direct",
-				maxResults: 10,
-			},
-			availablePaths: new Set(["raw-window"] as const),
-			executePass: async () => ({
-				...pass,
-				results: [
-					event("invoice", page("invoice"), 0.9),
-					event("invoice-v2", page("invoice", 10, "b"), 0.89),
-					event("orders", page("orders"), 0.7),
-				],
-			}),
-		})
+		const { results } = await detailed([], (pass) => ({
+			...pass,
+			results: [
+				event("invoice", page("invoice"), 0.9),
+				event("invoice-v2", page("invoice", 10, "b"), 0.89),
+				event("orders", page("orders"), 0.7),
+			],
+		}))
 
 		expect(ids(results)).toEqual(["invoice", "orders", "invoice-v2"])
 	})

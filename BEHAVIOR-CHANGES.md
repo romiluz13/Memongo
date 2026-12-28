@@ -15,7 +15,7 @@ This file lists what each release removed or changed. Read the upgrade section f
 - **Near-copies of a long message move to the back of a search.** A message with 100 or
   more distinct words is a near-copy when it shares at least 70% of its words with a
   message ranked above it, counted over the distinct words of both together. It moves
-  behind the other results, and messages that say something else take its place. Its score
+  behind the other messages, and messages that say something else take its place. Its score
   does not change, so the list is not always in score order. A short message never moves.
 - **Risk: a second version of a long text moves down.** If two versions of a report or a page
   are stored as messages, the one that ranks higher for the query stays, even if it is the
@@ -24,9 +24,9 @@ This file lists what each release removed or changed. Read the upgrade section f
 - **To turn it off,** set the environment variable `MEMONGO_SCORING_ABLATION=near-copies`
   and restart. It takes a list separated by commas. Search then returns the same results in
   the same order as 4.5.3.
-- **What stays the same:** the order of facts, procedures and knowledge-base documents among
-  themselves, and the number of results. To fill the list, a search now reads up to 80
-  messages from the database instead of only as many as it returns. The `fast` recipe reads
+- **What stays the same:** the number of results. Facts, procedures, knowledge-base documents
+  and memory files are never treated as near-copies. To fill the list, a search now reads at
+  least 80 message hits from the database, not only as many as it returns. The `fast` recipe reads
   no more than before, but near-copies among its results still move to the back.
 
 ## 4.5.3 changes

@@ -8,7 +8,6 @@ import { isExactCapableDerivation } from "./memory-derivation.js"
 import { sharedDocumentOrigin, resolveScopeRef } from "./mongodb-scope.js"
 import { SearchLaneError } from "./search-outcomes.js"
 import {
-	isConversationTurn,
 	jaccardSimilarity,
 	keepRequestedPlaces,
 	limitNonTurns,
@@ -1735,9 +1734,7 @@ export async function executeMongoSearchPlan(params: {
 	// describe the served results, not the internal pool.
 	// The trust rerank reorders across kinds, so the near-copy rule and the cap
 	// are applied again.
-	const ranked = limitNonTurns(
-		nearCopiesLast(trustRankedResults, isConversationTurn),
-	)
+	const ranked = limitNonTurns(nearCopiesLast(trustRankedResults))
 	const servedResults = keepRequestedPlaces({
 		served: ranked.slice(0, normalized.maxResults),
 		ranked,
