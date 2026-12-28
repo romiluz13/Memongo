@@ -108,6 +108,12 @@ async function readRows<T>(file: string): Promise<T[]> {
 const rowKey = (row: { questionId: string; arm: Arm }) =>
 	`${row.questionId} ${row.arm}`
 
+/** Counted as wrong because the service refused the question or the grade. */
+const wasRefused = (row: AnswerRow) =>
+	row.correct !== undefined &&
+	(row.model === undefined ||
+		(row.answer !== null && row.judgeModel === undefined))
+
 /** The newest row of each question and arm; a graded row follows its answer. */
 export async function readAnswerRows(
 	file: string,
@@ -274,7 +280,13 @@ async function gradeRow(ask: Ask, row: AnswerRow): Promise<AnswerRow> {
 			reasoning_effort: "none",
 			temperature: 0,
 			max_tokens: 10,
+		}).catch((error) => {
+			if (error instanceof Refusal) return error
+			throw error
 		})
+		if (completion instanceof Refusal) {
+			return { ...row, judgeReply: completion.message, correct: false }
+		}
 		if (!completion.content.trim()) {
 			if (tries < CONTENT_TRIES) continue
 			throw new Error("the grader's reply stayed empty")
@@ -323,9 +335,10 @@ export async function runAnswers(params: {
 			: [context],
 	)
 	const rows = await readAnswerRows(params.outputPath)
-	const queue = contexts.filter(
-		(context) => rows.get(rowKey(context))?.correct === undefined,
-	)
+	const queue = contexts.filter((context) => {
+		const row = rows.get(rowKey(context))
+		return row?.correct === undefined || wasRefused(row)
+	})
 	const ask = createClient({
 		apiKey: params.apiKey,
 		baseUrl: params.baseUrl ?? OPENSCALE_BASE_URL,
@@ -354,11 +367,16 @@ export async function runAnswers(params: {
 								rendered: historyText(histories.get(next.questionId)!),
 							}
 						: next
-				const row =
-					rows.get(key) ?? (await save(await answerContext(ask, context)))
-				if (row.correct === undefined) await save(await gradeRow(ask, row))
-				else if (row.model === undefined && ++refusals > MAX_REFUSALS)
-					stop = new Error(`the service keeps refusing: ${row.reply}`)
+				const answered = rows.get(key)
+				const row = answered?.model
+					? answered
+					: await save(await answerContext(ask, context))
+				const graded =
+					row.answer === null ? row : await save(await gradeRow(ask, row))
+				if (wasRefused(graded) && ++refusals > MAX_REFUSALS)
+					stop = new Error(
+						`the service keeps refusing: ${graded.judgeReply ?? graded.reply}`,
+					)
 			} catch (error) {
 				if (error instanceof StopRun) stop = error
 				else failed.push(`${key}: ${(error as Error).message}`)

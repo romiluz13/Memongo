@@ -308,6 +308,38 @@ describe("answering saved LongMemEval texts", () => {
 		await rm(path.join(dir, "out.jsonl"))
 		reply = () => refusal
 		await expect(run()).rejects.toThrow("400")
+
+		sent = []
+		reply = (request) => completion(isJudge(request) ? "yes" : '{"answer":"a"}')
+		await run()
+		expect(answers()).toHaveLength(6)
+		expect((await rowsOnDisk()).every((row) => row.correct)).toBe(true)
+	})
+
+	it("counts a refused grade as wrong and grades it again on the next run", async () => {
+		const refusal = { status: 400, body: { error: { message: "say yes" } } }
+		reply = (request) => {
+			if (!isJudge(request))
+				return completion(
+					promptOf(request).includes("bundle text q1")
+						? '{"answer":"odd"}'
+						: '{"answer":"a"}',
+				)
+			return promptOf(request).includes("Response: odd")
+				? refusal
+				: completion("yes")
+		}
+		expect((await run()).done).toBe(6)
+		expect((await rowsOnDisk()).filter((row) => !row.correct)).toMatchObject([
+			{ questionId: "q1", arm: "bundle", answer: "odd", correct: false },
+		])
+
+		sent = []
+		reply = () => completion("yes")
+		await run()
+		expect(answers()).toHaveLength(0)
+		expect(judges()).toHaveLength(1)
+		expect((await rowsOnDisk()).every((row) => row.correct)).toBe(true)
 	})
 
 	it("saves what every call used, unreadable tries and grades too", async () => {
