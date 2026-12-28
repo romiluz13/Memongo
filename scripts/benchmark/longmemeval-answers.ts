@@ -11,7 +11,6 @@ import {
 	buildOfficialAnscheckPrompt,
 	isOfficialAbstentionQuestion,
 } from "./longmemeval-official-qa.js"
-import { parseOfficialJudgeVerdict } from "./longmemeval-official-scoring.js"
 
 export const OPENSCALE_BASE_URL = "https://api.openscale.so/v1"
 export const DEEPSEEK_MODEL = "deepseek/deepseek-v4.1-flash"
@@ -20,7 +19,10 @@ export type Arm = "bundle" | "vector" | "history"
 
 export const CONTENT_TRIES = 3
 const TRANSPORT_TRIES = 8
+// More refusals than this mean the request is wrong, not the questions.
+const MAX_REFUSALS = 5
 const REQUEST_TIMEOUT_MS = 600_000
+const REFUSED = new Set([400, 413, 422])
 const RETRYABLE = new Set([408, 429, 500, 502, 503, 504, 520, 522, 524])
 
 type SavedContext = {
@@ -35,13 +37,17 @@ type SavedContext = {
 
 type ChatResponse = {
 	model: string
-	choices?: Array<{ message?: { content?: string } }>
+	choices?: Array<{
+		finish_reason?: string
+		message?: { content?: string | null }
+	}>
 	usage?: Record<string, unknown>
 }
 
 type Completion = {
 	model: string
 	content: string
+	finishReason: string | undefined
 	usage: Record<string, unknown> | undefined
 	requestId: string | null
 	ms: number
@@ -53,16 +59,19 @@ export type AnswerRow = {
 	questionType: string
 	question: string
 	goldAnswer: string
-	/** Null when no try gave a readable answer. */
+	/** Null when no try gave a readable answer, or the service refused. */
 	answer: string | null
 	reply: string
 	tries: number
-	model: string
-	usage: Record<string, unknown> | undefined
-	requestId: string | null
-	ms: number
+	model?: string
+	finishReason?: string | undefined
+	/** One entry per try. */
+	usage: Array<Record<string, unknown> | undefined>
+	requestId?: string | null
+	ms?: number
 	judgeReply?: string
 	judgeModel?: string
+	judgeUsage?: Record<string, unknown> | undefined
 	/** Absent until graded. */
 	correct?: boolean
 }
@@ -141,20 +150,23 @@ function createClient(params: {
 				if (response.ok) {
 					const json = (await response.json()) as ChatResponse
 					const choice = json.choices?.[0]
+					if (!choice?.message) throw new Error("the reply has no completion")
 					return {
 						model: json.model,
-						content: choice?.message?.content ?? "",
+						content: choice.message.content ?? "",
+						finishReason: choice.finish_reason,
 						usage: json.usage,
 						requestId: response.headers.get("x-request-id"),
 						ms: Math.round(performance.now() - started),
 					}
 				}
-				failure = `HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`
+				failure = `HTTP ${response.status}: ${(await response.text()).slice(0, 300).replaceAll(params.apiKey, "[key]")}`
+				if (REFUSED.has(response.status)) throw new Refusal(failure)
 				if (!RETRYABLE.has(response.status)) throw new StopRun(failure)
 				const named = Number(response.headers.get("retry-after"))
 				if (named > 0) waitMs = Math.max(waitMs, named * 1000)
 			} catch (error) {
-				if (error instanceof StopRun) throw error
+				if (error instanceof StopRun || error instanceof Refusal) throw error
 				failure = (error as Error).message
 			}
 			if (attempt === TRANSPORT_TRIES) throw new Error(failure)
@@ -163,8 +175,11 @@ function createClient(params: {
 	}
 }
 
-/** A refusal that every later call would meet too. */
+/** A failure that every later call would meet too. */
 class StopRun extends Error {}
+
+/** A refusal of this one request, for example by a content filter. */
+class Refusal extends Error {}
 
 type Ask = ReturnType<typeof createClient>
 
@@ -183,6 +198,14 @@ async function answerContext(
 	ask: Ask,
 	context: SavedContext,
 ): Promise<AnswerRow> {
+	const asked = {
+		questionId: context.questionId,
+		arm: context.arm,
+		questionType: context.questionType,
+		question: context.question,
+		goldAnswer: context.goldAnswer,
+	}
+	const usage: AnswerRow["usage"] = []
 	for (let tries = 1; ; tries++) {
 		const completion = await ask({
 			messages: [
@@ -201,20 +224,31 @@ async function answerContext(
 			response_format: { type: "json_object" },
 			reasoning_effort: "high",
 			max_tokens: 32_768,
+		}).catch((error) => {
+			if (error instanceof Refusal) return error
+			throw error
 		})
+		if (completion instanceof Refusal) {
+			return {
+				...asked,
+				answer: null,
+				reply: completion.message,
+				tries,
+				usage,
+				correct: false,
+			}
+		}
+		usage.push(completion.usage)
 		const answer = readableAnswer(completion.content)
 		if (answer === null && tries < CONTENT_TRIES) continue
 		return {
-			questionId: context.questionId,
-			arm: context.arm,
-			questionType: context.questionType,
-			question: context.question,
-			goldAnswer: context.goldAnswer,
+			...asked,
 			answer,
 			reply: completion.content,
 			tries,
 			model: completion.model,
-			usage: completion.usage,
+			finishReason: completion.finishReason,
+			usage,
 			requestId: completion.requestId,
 			ms: completion.ms,
 			...(answer === null ? { correct: false } : {}),
@@ -241,13 +275,17 @@ async function gradeRow(ask: Ask, row: AnswerRow): Promise<AnswerRow> {
 			temperature: 0,
 			max_tokens: 10,
 		})
-		const verdict = parseOfficialJudgeVerdict(completion.content)
-		if (verdict === null && tries < CONTENT_TRIES) continue
+		if (!completion.content.trim()) {
+			if (tries < CONTENT_TRIES) continue
+			throw new Error("the grader's reply stayed empty")
+		}
 		return {
 			...row,
 			judgeReply: completion.content,
 			judgeModel: completion.model,
-			correct: verdict === "yes",
+			judgeUsage: completion.usage,
+			// The official evaluator's rule.
+			correct: completion.content.toLowerCase().includes("yes"),
 		}
 	}
 }
@@ -295,11 +333,16 @@ export async function runAnswers(params: {
 		retryDelayMs: params.retryDelayMs ?? 1000,
 	})
 	const save = async (row: AnswerRow) => {
-		await appendFile(params.outputPath, `${JSON.stringify(row)}\n`)
+		await appendFile(params.outputPath, `${JSON.stringify(row)}\n`).catch(
+			(error) => {
+				throw new StopRun(error.message)
+			},
+		)
 		return row
 	}
 	const failed: string[] = []
-	let stop: StopRun | undefined
+	let refusals = 0
+	let stop: Error | undefined
 	const work = async () => {
 		for (let next = queue.shift(); next && !stop; next = queue.shift()) {
 			const key = rowKey(next)
@@ -314,6 +357,8 @@ export async function runAnswers(params: {
 				const row =
 					rows.get(key) ?? (await save(await answerContext(ask, context)))
 				if (row.correct === undefined) await save(await gradeRow(ask, row))
+				else if (row.model === undefined && ++refusals > MAX_REFUSALS)
+					stop = new Error(`the service keeps refusing: ${row.reply}`)
 			} catch (error) {
 				if (error instanceof StopRun) stop = error
 				else failed.push(`${key}: ${(error as Error).message}`)

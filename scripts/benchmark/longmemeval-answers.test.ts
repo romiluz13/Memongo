@@ -132,7 +132,7 @@ describe("answering saved LongMemEval texts", () => {
 		expect(rows[0]).toMatchObject({
 			answer: "the answer",
 			model: "served-model",
-			usage: { prompt_tokens: 100 },
+			usage: [{ prompt_tokens: 100 }],
 		})
 		expect(answers()).toHaveLength(6)
 		expect(judges()).toHaveLength(6)
@@ -226,13 +226,15 @@ describe("answering saved LongMemEval texts", () => {
 				refused++
 				return {
 					status: refused === 1 ? 429 : 503,
-					headers: { "retry-after": "0" },
+					headers: { "retry-after": "1" },
 					body: { error: { message: "busy" } },
 				}
 			}
 			return completion(isJudge(request) ? "yes" : '{"answer":"a"}')
 		}
-		await run()
+		const started = performance.now()
+		await run({ concurrency: 1 })
+		expect(performance.now() - started).toBeGreaterThan(2000)
 		expect(await rowsOnDisk()).toHaveLength(6)
 
 		await rm(path.join(dir, "out.jsonl"))
@@ -256,6 +258,88 @@ describe("answering saved LongMemEval texts", () => {
 		)
 		expect(cut).toMatchObject({ answer: null, correct: false, tries: 3 })
 		expect(answers()).toHaveLength(3 + 5)
+	})
+
+	it("reads a grade by the official rule, and never takes an empty grader reply as a grade", async () => {
+		reply = (request) =>
+			completion(isJudge(request) ? "The answer is Yes." : '{"answer":"a"}')
+		await run()
+		expect((await rowsOnDisk()).every((row) => row.correct === true)).toBe(true)
+
+		await rm(path.join(dir, "out.jsonl"))
+		reply = (request) => completion(isJudge(request) ? "" : '{"answer":"a"}')
+		const { done, failed } = await run()
+		expect(done).toBe(0)
+		expect(failed).toHaveLength(6)
+		expect((await rowsOnDisk()).every((row) => row.correct === undefined)).toBe(
+			true,
+		)
+	})
+
+	it("retries a reply that holds no completion instead of counting it", async () => {
+		let broken = 0
+		reply = (request) =>
+			broken++ < 4
+				? { body: { error: { message: "upstream" } } }
+				: completion(isJudge(request) ? "yes" : '{"answer":"a"}')
+		await run({ concurrency: 1 })
+		const rows = await rowsOnDisk()
+		expect(rows.every((row) => row.correct && row.tries === 1)).toBe(true)
+	})
+
+	it("counts a refused question as wrong and goes on, but stops when refusals pile up", async () => {
+		const refusal = {
+			status: 400,
+			body: { error: { message: "content filter" } },
+		}
+		reply = (request) => {
+			if (isJudge(request)) return completion("yes")
+			return promptOf(request).includes("bundle text q1")
+				? refusal
+				: completion('{"answer":"a"}')
+		}
+		await run()
+		const rows = await rowsOnDisk()
+		expect(rows.filter((row) => row.correct === false)).toMatchObject([
+			{ questionId: "q1", arm: "bundle", answer: null },
+		])
+		expect(rows).toHaveLength(6)
+
+		await rm(path.join(dir, "out.jsonl"))
+		reply = () => refusal
+		await expect(run()).rejects.toThrow("400")
+	})
+
+	it("saves what every call used, unreadable tries and grades too", async () => {
+		reply = (request) =>
+			completion(isJudge(request) ? "yes" : "not json", "stop")
+		await run({ questionIds: ["q1"] })
+		expect((await rowsOnDisk())[0]).toMatchObject({
+			usage: [
+				{ prompt_tokens: 100 },
+				{ prompt_tokens: 100 },
+				{ prompt_tokens: 100 },
+			],
+			finishReason: "stop",
+		})
+		await rm(path.join(dir, "out.jsonl"))
+		reply = (request) => completion(isJudge(request) ? "yes" : '{"answer":"a"}')
+		await run({ questionIds: ["q1"] })
+		expect((await rowsOnDisk())[0]).toMatchObject({
+			judgeUsage: { prompt_tokens: 100 },
+		})
+	})
+
+	it("stops paying when an answer cannot be saved", async () => {
+		await expect(
+			run({ concurrency: 1, outputPath: path.join(dir, "missing", "o.jsonl") }),
+		).rejects.toThrow("ENOENT")
+		expect(sent).toHaveLength(1)
+	})
+
+	it("keeps the key out of error text", async () => {
+		reply = () => ({ status: 401, body: { error: "bad key test-key" } })
+		await expect(run({ concurrency: 1 })).rejects.toThrow("bad key [key]")
 	})
 
 	it("answers only the questions asked for", async () => {
@@ -314,6 +398,33 @@ describe("the report", () => {
 		expect(report(verdicts(20, 18, 10), winners)).toContain(
 			"Memongo ties with plain vector search",
 		)
+	})
+
+	it("says beside every score that one model answered and graded, and that grades are provisional", () => {
+		const text = buildAnswerReport({
+			rows: [
+				...verdicts(40, 40, 0).slice(3),
+				...verdicts(1, 1, 0).map((r) => ({ ...r, judgeReply: "Well, yes" })),
+			],
+			questions: 40,
+			usedIds: ["q0"],
+		})
+		expect(text.match(/same model answered and graded/g)).toHaveLength(3)
+		expect(text).toContain("before the blind regrade")
+		expect(text).toContain("p < 0.0001")
+		expect(text).toContain(
+			"Grades that were not a plain yes or no: Memongo 1, plain vector search 1, the whole history 1",
+		)
+	})
+
+	it("refuses a report with no unused questions", () => {
+		expect(() =>
+			buildAnswerReport({
+				rows: verdicts(2, 1, 1),
+				questions: 2,
+				usedIds: ["q0", "q1"],
+			}),
+		).toThrow("unused")
 	})
 
 	it("refuses to score an incomplete run", () => {

@@ -19,6 +19,9 @@ const ARM_NAMES: Record<Arm, string> = {
 	history: "the whole history",
 }
 
+const ONE_MODEL =
+	"The same model answered and graded. These are its grades, before the blind regrade."
+
 const percent = (value: number) => `${(100 * value).toFixed(1)}%`
 
 /** Wilson score interval, 95%. */
@@ -54,6 +57,8 @@ function section(title: string, verdicts: Verdicts): string[] {
 	return [
 		`## ${title} (${n})`,
 		"",
+		ONE_MODEL,
+		"",
 		"| Arm | Correct | Accuracy | 95% interval |",
 		"| --- | --- | --- | --- |",
 		...ARMS.map((arm) => {
@@ -66,13 +71,13 @@ function section(title: string, verdicts: Verdicts): string[] {
 				verdicts,
 				other,
 			)
-			return `- Memongo against ${ARM_NAMES[other]}: ${gains} wins, ${losses} losses, p = ${pTwoSided.toFixed(4)}; difference ${(100 * difference).toFixed(1)} points (95% ${(100 * (difference - half)).toFixed(1)} to ${(100 * (difference + half)).toFixed(1)})`
+			return `- Memongo against ${ARM_NAMES[other]}: ${gains} wins, ${losses} losses, p ${pTwoSided < 0.0001 ? "< 0.0001" : `= ${pTwoSided.toFixed(4)}`}; difference ${(100 * difference).toFixed(1)} points (95% ${(100 * (difference - half)).toFixed(1)} to ${(100 * (difference + half)).toFixed(1)})`
 		}),
 		"",
 	]
 }
 
-/** The rule fixed before the run: p < 0.05 on all, and the unused agree. */
+/** The rule fixed before the run: p < 0.05 on all; to beat, the unused must agree. */
 function conclusion(all: Verdicts, unused: Verdicts, other: Arm): string {
 	const whole = pair(all, other)
 	const fresh = pair(unused, other)
@@ -109,6 +114,7 @@ export function buildAnswerReport(params: {
 		new Map([...verdicts].filter(([id]) => keep(id)))
 	const used = new Set(params.usedIds)
 	const unused = only((id) => !used.has(id))
+	if (unused.size === 0) throw new Error("no unused questions to report")
 	const groups: Array<[string, Verdicts]> = [
 		...OFFICIAL_QA_QUESTION_TYPE_ORDER.map((type): [string, Verdicts] => [
 			type,
@@ -116,9 +122,21 @@ export function buildAnswerReport(params: {
 		]),
 		["no answer exists", only(isOfficialAbstentionQuestion)],
 	]
-	const unreadable = graded.filter((row) => row.answer === null)
+	const perArm = (rows: AnswerRow[]) =>
+		ARMS.map(
+			(arm) =>
+				`${ARM_NAMES[arm]} ${rows.filter((row) => row.arm === arm).length}`,
+		).join(", ")
+	const unanswered = graded.filter((row) => row.answer === null)
+	const unclear = graded.filter(
+		(row) =>
+			row.judgeReply !== undefined &&
+			!/^(yes|no)[.!]?$/i.test(row.judgeReply.trim()),
+	)
 	return [
 		"# Memongo on LongMemEval-S, answered and graded by DeepSeek",
+		"",
+		ONE_MODEL,
 		"",
 		...(["vector", "history"] as const).map(
 			(other) => `- ${conclusion(verdicts, unused, other)}`,
@@ -137,8 +155,8 @@ export function buildAnswerReport(params: {
 					`| ${name} | ${group.size} | ${ARMS.map((arm) => [...group.values()].filter((v) => v[arm]).length).join(" | ")} |`,
 			),
 		"",
-		`Replies that stayed unreadable after ${CONTENT_TRIES} tries, counted as wrong: ${ARMS.map((arm) => `${ARM_NAMES[arm]} ${unreadable.filter((row) => row.arm === arm).length}`).join(", ")}.`,
-		"The same model answered and graded.",
+		`Replies still unreadable after ${CONTENT_TRIES} tries, or refused by the service, counted as wrong: ${perArm(unanswered)}.`,
+		`Grades that were not a plain yes or no: ${perArm(unclear)}.`,
 		"",
 		DEEPSEEK_DISCLAIMER,
 		"",
