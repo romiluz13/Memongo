@@ -36,7 +36,8 @@ This hybrid approach finds results that are both semantically relevant and keywo
 A search reads conversation turns, facts, procedures, and documents, and orders
 them on one score. At most 3 of the top 10 results are not conversation turns,
 and the others follow. A long message that nearly repeats one that stays above it
-moves behind the other messages. Graph and episode results appear only when the request
+moves behind the other messages, except in a detailed search that filters by time,
+exact evidence or conversation. Graph and episode results appear only when the request
 names them. For the exact score and the `minScore` scale, see
 [search order](https://github.com/romiluz13/memongo/blob/main/BEHAVIOR-CHANGES.md#search-reads-four-kinds-and-orders-them-on-one-score).
 

@@ -1328,7 +1328,7 @@ export async function executeMongoSearchPlan(params: {
 		if (!kept || result.score > kept.score) acceptedById.set(key, result)
 	}
 	const requestedLanes: RequestedLanes = new Map()
-	const spareTurns: MemorySearchResult[] = []
+	const nearCopyCandidates: MemorySearchResult[] = []
 	const executePass: typeof params.executePass = async (input) => {
 		const executed = await params.executePass(input)
 		const lanes = requestedLanesByResults.get(executed.results) ?? []
@@ -1340,7 +1340,7 @@ export async function executeMongoSearchPlan(params: {
 		}
 		const before = beforeNearCopiesByResults.get(executed.results)
 		if (!before) return executed
-		spareTurns.push(...before.spare)
+		nearCopyCandidates.push(...before.candidates)
 		return { ...executed, results: before.served }
 	}
 
@@ -1709,12 +1709,13 @@ export async function executeMongoSearchPlan(params: {
 		results: acceptedResults,
 		classification,
 	})
-	const trustedMmrResults = annotateResultsWithTrust(mmr.results, {
+	const trustContext = {
 		now: params.trustContext?.now,
 		scope: params.trustContext?.scope,
 		scopeRef: params.trustContext?.scopeRef,
 		sessionKey: normalized.conversationScope?.sessionKey,
-	})
+	}
+	const trustedMmrResults = annotateResultsWithTrust(mmr.results, trustContext)
 	const trustRankedResults = rerankResultsByTrust(trustedMmrResults)
 	trustSummary = summarizeTrust(trustRankedResults)
 	const lowTrustAbstention = shouldAbstainForLowTrust({
@@ -1747,25 +1748,27 @@ export async function executeMongoSearchPlan(params: {
 		timeRange !== undefined ||
 		normalized.needExactEvidence === true ||
 		Boolean(normalized.conversationScope?.sessionKey)
-	const ranked = filtersResults
-		? capped
-		: replaceNearCopies({
-				ranked: capped,
-				spare: annotateResultsWithTrust([...acceptedResults, ...spareTurns], {
-					now: params.trustContext?.now,
-					scope: params.trustContext?.scope,
-					scopeRef: params.trustContext?.scopeRef,
-				})
-					.slice(acceptedResults.length)
-					.toSorted((a, b) => b.score - a.score),
-				order: rerankResultsByTrust,
-			})
-	const servedResults = keepRequestedPlaces({
-		served: ranked.slice(0, normalized.maxResults),
-		ranked,
+	const placed = keepRequestedPlaces({
+		served: capped.slice(0, normalized.maxResults),
+		ranked: capped,
 		lanes: requestedLanes,
-		maxResults: normalized.maxResults ?? ranked.length,
+		maxResults: normalized.maxResults ?? capped.length,
 	})
+	const servedResults = filtersResults
+		? placed
+		: replaceNearCopies({
+				served: placed,
+				candidates: [
+					...capped,
+					// Trust counts the sources in the whole list, so new turns are
+					// judged beside the accepted results.
+					...annotateResultsWithTrust(
+						[...acceptedResults, ...nearCopyCandidates],
+						trustContext,
+					).slice(acceptedResults.length),
+				],
+				lanes: requestedLanes,
+			})
 	trustSummary = summarizeTrust(servedResults)
 
 	return {

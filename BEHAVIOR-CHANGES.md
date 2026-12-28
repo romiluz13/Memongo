@@ -26,9 +26,10 @@ This file lists what each release removed or changed. Read the upgrade section f
   the same order as 4.5.3. A misspelled name has no effect and gives no warning.
 - **What stays the same:** scores and the number of results. Facts, procedures, documents
   and memory files keep the places they had, so a message with a low score can stand above
-  one of them. A detailed search with a time range, `needExactEvidence` or a
-  `conversationScope.sessionKey` does not use the rule, because its filter could refuse the
-  message that stays.
+  one of them. When a search asks for recent messages, the first recent message in the
+  results stays, near-copy or not. A detailed search with a time range,
+  `needExactEvidence` or a `conversationScope.sessionKey` does not use the rule, because its
+  filter could refuse the message that stays.
 - **Short messages never move.** A word is a run of letters, digits and underscores. Chinese,
   Japanese and Thai put no spaces between words, so a whole phrase counts as one word there,
   and the rule skips most messages in these languages.

@@ -17,7 +17,6 @@ import type { GraphExpansionResult } from "./mongodb-graph.js"
 import { derivationFromRole } from "./memory-derivation.js"
 import {
 	beforeNearCopiesByResults,
-	isConversationTurn,
 	keepRequestedPlaces,
 	limitNonTurns,
 	replaceNearCopies,
@@ -1937,24 +1936,16 @@ async function searchV2WithBudget(
 
 		const capped = limitNonTurns(precisionScored)
 		const finalNormalizeStartedAt = Date.now()
-		const byScore = (a: MemorySearchResult, b: MemorySearchResult) =>
-			b.score - a.score
-		const serve = (ranked: MemorySearchResult[]) =>
-			normalizeFinalSearchScores(
-				keepRequestedPlaces({
-					served: ranked.slice(0, maxResults),
-					ranked,
-					lanes: requestedLanes,
-					maxResults,
-				}),
-			)
-		const servedBefore = serve(capped)
-		const replaced = replaceNearCopies({
+		const served = keepRequestedPlaces({
+			served: capped.slice(0, maxResults),
 			ranked: capped,
-			spare: spareHits.filter(isConversationTurn),
-			order: (turns) => turns.toSorted(byScore),
+			lanes: requestedLanes,
+			maxResults,
 		})
-		const normalized = replaced === capped ? servedBefore : serve(replaced)
+		const candidates = [...capped, ...spareHits]
+		const normalized = normalizeFinalSearchScores(
+			replaceNearCopies({ served, candidates, lanes: requestedLanes }),
+		)
 		latencyByPath["phase:final-normalize"] =
 			Date.now() - finalNormalizeStartedAt
 
@@ -1969,12 +1960,8 @@ async function searchV2WithBudget(
 		latencyByPath["phase:projection"] = Date.now() - projectionStartedAt
 		requestedLanesByResults.set(projected, requestedLanes)
 		beforeNearCopiesByResults.set(projected, {
-			served: project(servedBefore),
-			spare: project(
-				[...capped.slice(maxResults), ...spareHits]
-					.filter(isConversationTurn)
-					.toSorted(byScore),
-			),
+			served: project(normalizeFinalSearchScores(served)),
+			candidates: project(candidates),
 		})
 
 		return {

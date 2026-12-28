@@ -143,17 +143,27 @@ describe("chunk lane: hits past the cut", () => {
 	})
 })
 
+const lastWeek = () => ({
+	start: new Date(Date.now() - 7 * 86_400_000),
+	end: new Date(),
+})
+const recentEvent = (eventId: string, body: string) => ({
+	eventId,
+	body,
+	role: "user" as const,
+	timestamp: new Date(),
+	scope: "agent" as const,
+	scopeRef: "agent:agent-1",
+})
+
+type SearchOptions = {
+	maxResults?: number
+	paths?: RetrievalPath[]
+	options?: SearchV2Context["searchOptions"]
+}
 const search = (
 	docs: Document[],
-	{
-		maxResults = 10,
-		paths = ["hybrid"],
-		options = {},
-	}: {
-		maxResults?: number
-		paths?: RetrievalPath[]
-		options?: SearchV2Context["searchOptions"]
-	} = {},
+	{ maxResults = 10, paths = ["hybrid"], options = {} }: SearchOptions = {},
 ) =>
 	searchV2(
 		{ collection: () => chunksOf(docs).collection } as unknown as Db,
@@ -295,11 +305,10 @@ const files = (count: number) =>
 const notes = (count: number) =>
 	many(count, (i) => chunk(`note${i}`, `note ${i}`, 0.3 - i * 0.001))
 
-type Pass = Awaited<ReturnType<typeof search>>
 const detailed = (
 	docs: Document[],
-	change: (pass: Pass) => Pass = (pass) => pass,
 	request: Partial<MemorySearchRequest> = {},
+	options: SearchOptions = { maxResults: request.maxResults },
 ) =>
 	executeMongoSearchPlan({
 		request: {
@@ -308,12 +317,11 @@ const detailed = (
 			maxResults: 10,
 			...request,
 		},
-		availablePaths: new Set(["hybrid"] as const),
-		executePass: async () =>
-			change(await search(docs, { maxResults: request.maxResults })),
+		availablePaths: new Set(options.paths ?? (["hybrid"] as const)),
+		executePass: () => search(docs, options),
 	})
 
-describe("results of other kinds keep the places they had without the rule", () => {
+describe("results of other kinds do not move when near-copies are replaced", () => {
 	it("in searchV2, when a low-scored turn takes a near-copy's place", async () => {
 		const { results } = await search(
 			[...invoices(2), ...files(1), ...notes(2)],
@@ -338,7 +346,7 @@ describe("results of other kinds keep the places they had without the rule", () 
 		])
 	})
 
-	it("in searchV2, for facts from another lane in a long list", async () => {
+	it("in searchV2, where lower-ranked facts do not climb into a long list", async () => {
 		vi.mocked(searchStructuredMemory).mockResolvedValue(
 			Array.from({ length: 10 }, (_, i) => ({
 				path: `structured:fact:f${i}`,
@@ -362,10 +370,9 @@ describe("results of other kinds keep the places they had without the rule", () 
 		expect(ids(results).slice(0, 3)).toEqual(["invoice0", "note0", "note1"])
 	})
 
-	it("in search-detailed", async () => {
+	it("in search-detailed, where lower-ranked files do not climb into a long list", async () => {
 		const { results } = await detailed(
 			[...invoices(20), ...files(10), ...notes(30)],
-			undefined,
 			{ maxResults: 20 },
 		)
 
@@ -375,54 +382,80 @@ describe("results of other kinds keep the places they had without the rule", () 
 	})
 })
 
-describe("any mix of near-copies, short turns and memory files", () => {
-	const mix = fc.array(fc.constantFrom("copy", "note", "file"), {
-		minLength: 1,
-		maxLength: 90,
-	})
-	const stored = (kinds: string[]) =>
-		kinds.map((kind, i) => {
-			const text =
-				kind === "copy" ? page("invoice", 5, `v${i}x`) : `${kind} ${i}`
-			return {
-				...chunk(`${kind}${i}`, text, 0.9 - i * 0.005),
-				source: kind === "file" ? "memory" : "conversation",
-			}
-		})
-	const placesOf = (results: MemorySearchResult[]) =>
-		results.map((hit) => (hit.source === "conversation" ? "turn" : hit.path))
-
-	it.each([
-		[
-			"searchV2",
-			(docs: Document[], n: number) => search(docs, { maxResults: n }),
-		],
-		[
-			"search-detailed",
-			(docs: Document[], n: number) =>
-				detailed(docs, undefined, { maxResults: n }),
-		],
-	])("%s puts files where they are without the rule", async (_name, run) => {
-		await fc.assert(
-			fc.asyncProperty(
-				mix,
-				fc.integer({ min: 1, max: 30 }),
-				async (kinds, n) => {
-					resetSearchAdmissionForTests(Date.now())
-					const docs = stored(kinds)
-					vi.stubEnv("MEMONGO_SCORING_ABLATION", "near-copies")
-					const without = await run(docs, n)
-					vi.stubEnv("MEMONGO_SCORING_ABLATION", "")
-					const withRule = await run(docs, n)
-
-					expect(placesOf(withRule.results)).toEqual(placesOf(without.results))
-					expect(new Set(ids(withRule.results)).size).toBe(
-						withRule.results.length,
-					)
-				},
+describe("any mix of near-copies, short turns, files and recent events", () => {
+	const kinds = fc.constantFrom("copy", "copy", "note", "file")
+	const mix = fc.oneof(
+		fc.array(kinds, { minLength: 1, maxLength: 12, size: "max" }),
+		fc.array(kinds, { minLength: 1, maxLength: 90, size: "max" }),
+	)
+	// Few, so that a requested lane often has one served hit or none.
+	const recent = fc.uniqueArray(fc.nat(11), { maxLength: 3 })
+	const textOf = (kind: string, i: number) =>
+		kind === "copy" ? page("invoice", 5, `v${i}x`) : `${kind} ${i}`
+	const store = (items: string[], recentAt: number[]) => {
+		vi.mocked(searchRawWindowEvents).mockResolvedValue(
+			items.flatMap((kind, i) =>
+				recentAt.includes(i) && kind !== "file"
+					? [recentEvent(`${kind}${i}`, textOf(kind, i))]
+					: [],
 			),
 		)
+		return items.map((kind, i) => ({
+			...chunk(`${kind}${i}`, textOf(kind, i), 0.9 - i * 0.005),
+			source: kind === "file" ? "memory" : "conversation",
+		}))
+	}
+	const compared = (results: MemorySearchResult[]) => ({
+		places: results.map((hit) =>
+			hit.source === "conversation" ? "turn" : hit.path,
+		),
+		notes: ids(results).filter((id) => id.startsWith("note")),
 	})
+
+	it.each([
+		["searchV2", search],
+		[
+			"search-detailed",
+			(docs: Document[], opts: SearchOptions) =>
+				detailed(docs, { maxResults: opts.maxResults }, opts),
+		],
+	])(
+		"%s keeps files in place and loses or reorders no distinct turn",
+		async (_name, run) => {
+			await fc.assert(
+				fc.asyncProperty(
+					mix,
+					fc.integer({ min: 1, max: 30 }),
+					recent,
+					async (items, maxResults, recentAt) => {
+						resetSearchAdmissionForTests(Date.now())
+						const docs = store(items, recentAt)
+						const opts: SearchOptions = {
+							maxResults,
+							...(recentAt.length > 0
+								? {
+										paths: ["hybrid", "raw-window"],
+										options: { timeRange: { preset: "last-7d" } },
+									}
+								: {}),
+						}
+						vi.stubEnv("MEMONGO_SCORING_ABLATION", "near-copies")
+						const without = compared((await run(docs, opts)).results)
+						vi.stubEnv("MEMONGO_SCORING_ABLATION", "")
+						const { results } = await run(docs, opts)
+						const withRule = compared(results)
+
+						expect(withRule.places).toEqual(without.places)
+						expect(withRule.notes.slice(0, without.notes.length)).toEqual(
+							without.notes,
+						)
+						expect(new Set(ids(results)).size).toBe(results.length)
+					},
+				),
+				{ numRuns: 300 },
+			)
+		},
+	)
 })
 
 describe("search-detailed: a request that filters results", () => {
@@ -436,7 +469,6 @@ describe("search-detailed: a request that filters results", () => {
 				{ ...original, role: "user" },
 				...plain.map((doc) => ({ ...doc, role: "assistant" })),
 			],
-			undefined,
 			{ needExactEvidence: true },
 		)
 
@@ -451,7 +483,6 @@ describe("search-detailed: a request that filters results", () => {
 				{ ...here, sessionId: "s2" },
 				...plain.map((doc) => ({ ...doc, sessionId: "s1" })),
 			],
-			undefined,
 			{ conversationScope: { sessionKey: "s2" } },
 		)
 
@@ -466,7 +497,6 @@ describe("search-detailed: a request that filters results", () => {
 				{ ...inRange, timestamp: new Date("2026-03-10") },
 				...plain.map((doc) => ({ ...doc, timestamp: new Date("2026-05-10") })),
 			],
-			undefined,
 			{ timeRange: { start: "2026-03-01", end: "2026-03-31" } },
 		)
 
@@ -479,9 +509,9 @@ describe("search-detailed: a request that filters results", () => {
 			role: "user",
 		}))
 		const request = { needExactEvidence: true, maxResults: 5 }
-		const withRule = await detailed(docs, undefined, request)
+		const withRule = await detailed(docs, request)
 		vi.stubEnv("MEMONGO_SCORING_ABLATION", "near-copies")
-		const without = await detailed(docs, undefined, request)
+		const without = await detailed(docs, request)
 
 		expect(ids(withRule.results).slice(0, 3)).toEqual([
 			"invoice0",
@@ -492,19 +522,88 @@ describe("search-detailed: a request that filters results", () => {
 	})
 })
 
+describe("near-copies among recent events a time range asks for", () => {
+	const timed: SearchOptions = {
+		maxResults: 6,
+		paths: ["hybrid", "raw-window"],
+		options: { timeRange: { preset: "last-7d" } },
+	}
+
+	it("do not come back in the place of a file or a distinct turn", async () => {
+		const [original, copy] = invoices(2)
+		const [n1, n2, n3, n4] = notes(4).map((doc, i) => ({
+			...doc,
+			score: 0.8 - i * 0.01,
+		}))
+		const [f1, f2] = files(2).map((doc, i) => ({
+			...doc,
+			score: 0.775 - i * 0.001,
+		}))
+		vi.mocked(searchRawWindowEvents).mockResolvedValue([
+			recentEvent("invoice1", copy?.text),
+		])
+		const docs = [original, copy, n1, n2, n3, f1, f2, n4] as Document[]
+
+		const { results } = await search(docs, timed)
+
+		// The only recent event asked for keeps its place, near-copy or not.
+		expect(ids(results)).toEqual([
+			"invoice0",
+			"invoice1",
+			"note0",
+			"note1",
+			"note2",
+			"file0",
+		])
+	})
+
+	it("are replaced by the best turn, also when it is a recent event itself", async () => {
+		vi.mocked(searchRawWindowEvents).mockResolvedValue([
+			recentEvent("invoice0", page("invoice", 5, "v0x")),
+			recentEvent("best", "best one"),
+		])
+
+		const { results } = await search(
+			[
+				...invoices(3),
+				chunk("best", "best one", 0.8),
+				chunk("mid", "mid one", 0.6),
+			],
+			{ ...timed, maxResults: 3 },
+		)
+
+		expect(results.map((hit) => [ids([hit])[0], hit.score])).toEqual([
+			["invoice0", 0.9],
+			["best", 0.8],
+			["mid", 0.6],
+		])
+	})
+})
+
+describe("search-detailed: the turns that stay", () => {
+	it("keep their order when a new turn joins them", async () => {
+		const old = { timestamp: new Date("2020-01-01") }
+		const fresh = { timestamp: new Date() }
+		const docs = [
+			{ ...chunk("old", page("invoice", 5, "a"), 0.8), ...old },
+			{ ...chunk("old-copy", page("invoice", 5, "b"), 0.795), ...old },
+			{ ...chunk("fresh", "a fresh one", 0.79), ...fresh },
+			{ ...chunk("extra", "an extra one", 0.6), ...fresh },
+		]
+		const withRule = await detailed(docs, { maxResults: 3 })
+		vi.stubEnv("MEMONGO_SCORING_ABLATION", "near-copies")
+		const without = await detailed(docs, { maxResults: 3 })
+
+		const order = ids(without.results).filter((id) => id !== "old-copy")
+		expect(ids(withRule.results)).toEqual([...order, "extra"])
+	})
+})
+
 describe("searchV2: a recent message found as a chunk and as an event", () => {
 	it("keeps the chunk's score when it is a near-copy", async () => {
-		const today = new Date()
 		vi.mocked(searchRawWindowEvents).mockResolvedValue([
-			{
-				eventId: "invoice1",
-				body: page("invoice", 5, "v1x"),
-				role: "user",
-				timestamp: today,
-				scope: "agent",
-				scopeRef: "agent:agent-1",
-			},
-		] as never)
+			recentEvent("invoice1", page("invoice", 5, "v1x")),
+		])
 
 		const { results } = await search([...invoices(2), ...notes(10)], {
 			maxResults: 4,
@@ -532,23 +631,19 @@ describe("search-detailed: near-copies when there is room for all", () => {
 	})
 
 	it("are found among recent events, whose whole text is in the snippet", async () => {
-		const event = (id: string, body: string, score: number) => ({
-			path: `events/${id}`,
-			canonicalId: `event:${id}`,
-			startLine: 0,
-			endLine: 0,
-			source: "conversation" as const,
-			snippet: body,
-			score,
-		})
-		const { results } = await detailed([], (pass) => ({
-			...pass,
-			results: [
-				event("invoice", page("invoice"), 0.9),
-				event("invoice-v2", page("invoice", 10, "b"), 0.89),
-				event("orders", page("orders"), 0.7),
-			],
-		}))
+		vi.mocked(searchRawWindowEvents).mockResolvedValue([
+			recentEvent("invoice", page("invoice")),
+			recentEvent("invoice-v2", page("invoice", 10, "b")),
+			recentEvent("orders", page("orders")),
+		])
+		const { results } = await detailed(
+			[],
+			{},
+			{
+				paths: ["raw-window"],
+				options: { resolvedTimeRange: lastWeek() },
+			},
+		)
 
 		expect(ids(results)).toEqual(["invoice", "orders", "invoice-v2"])
 	})
