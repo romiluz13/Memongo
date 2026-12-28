@@ -17,7 +17,7 @@ This file lists what each release removed or changed. Read the upgrade section f
   that stays above it, counted over the distinct words of both together. It is compared only
   with messages that stay, not with other near-copies. The best messages that say something
   else take the places, and near-copies follow the other messages if there is room. A
-  detailed search picks them in its own order, which also counts trust and age.
+  detailed search picks these replacements in its own order, which also counts trust and age.
 - **Risk: a second version of a long text moves down.** If two versions of a report or a page
   are stored as messages, the one that ranks higher for the query stays, even if it is the
   older one. The other can drop out of a short list. Ask for more results to see both, or
@@ -31,11 +31,11 @@ This file lists what each release removed or changed. Read the upgrade section f
   results stays, near-copy or not. A detailed search with a time range,
   `needExactEvidence` or a `conversationScope.sessionKey` does not use the rule, because its
   filter could refuse the message that stays.
-- **Short messages never move.** A word is a run of letters, digits and underscores. Chinese
-  and Japanese put no spaces between words, so a whole phrase counts as one word there, and
-  the rule skips most messages in these languages. In Thai and Hindi, some vowel and tone
-  marks end a run, so the count differs from the real number of words, and a message with
-  fewer than 100 words can move.
+- **Messages that count fewer than 100 distinct words never move.** A word is a run of
+  letters, digits and underscores. Chinese and Japanese put no spaces between words, so a
+  whole phrase counts as one word there, and the rule skips most messages in these
+  languages. In Thai and Hindi, some vowel and tone marks end a run, so the count differs
+  from the real number of words, and a shorter message can reach 100.
 - **A search reads more.** To find replacements it reads up to 80 hits from the message
   search, or as many as it returns if that is more. The `fast` recipe reads no more than
   before, but near-copies among its results still move behind the other messages.

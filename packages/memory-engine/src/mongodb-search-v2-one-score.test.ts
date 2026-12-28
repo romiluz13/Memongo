@@ -600,13 +600,15 @@ describe("searchV2: what a request asks for appears", () => {
 		expect(paths(result)).toEqual([...first(8), "events/t9", "episode:e1"])
 	})
 
-	it("gives a turn that two lanes found one place, so a third lane keeps its hit", async () => {
-		store({ turns: eventTurns.slice(0, 3) })
+	// Recent events and exact evidence both find `eventId`; the graph finds one
+	// relation, ranked after the turns, and episodes one that is not served.
+	const askFourLanes = (eventId: string, turns: number) => {
+		store({ turns: eventTurns.slice(0, turns) })
 		vi.mocked(searchRawWindowEvents).mockResolvedValue([
-			{ ...event, eventId: "t1" },
+			{ ...event, eventId },
 		] as never)
 		vi.mocked(searchConversationEvidenceEvents).mockResolvedValue([
-			{ ...turn("t1", 0.5), canonicalId: "event:t1" },
+			{ ...turn(eventId, 0.5), canonicalId: `event:${eventId}` },
 		])
 		const alice = { entityId: "alice", name: "Alice", type: "person" }
 		vi.mocked(searchEntitiesAutocomplete).mockResolvedValueOnce([
@@ -627,20 +629,30 @@ describe("searchV2: what a request asks for appears", () => {
 			],
 		} as never)
 		vi.mocked(searchEpisodes).mockResolvedValue(episodes(1) as never)
-
-		const result = await search("what did Alice deploy yesterday", {
-			maxResults: 4,
+		return search("what did Alice deploy yesterday", {
+			maxResults: turns + 1,
 			searchOptions: {
 				conversationEvidenceMode: "parallel",
 				needExactEvidence: true,
 				sourcePreference: ["conversation", "graph", "episodic"],
 			},
 		})
+	}
 
-		expect(paths(result)).toEqual([
+	it("gives a turn that two lanes found one place, so a third lane keeps its hit", async () => {
+		expect(paths(await askFourLanes("t1", 3))).toEqual([
 			"events/t0",
 			"events/t1",
 			"relation:alice-billing-works_on",
+			"episode:e1",
+		])
+	})
+
+	// The order of 4.5.3, which BEHAVIOR-CHANGES.md promises with the rule off.
+	it("counts the best match twice when a lane found it too", async () => {
+		expect(paths(await askFourLanes("t0", 2))).toEqual([
+			"events/t0",
+			"events/t1",
 			"episode:e1",
 		])
 	})

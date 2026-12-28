@@ -330,14 +330,10 @@ export function keepRequestedPlaces(params: {
 	}
 	if (taken.size === 0) return params.served
 	const room = params.maxResults - taken.size
-	// The first served hit always stays, ahead of any lane's only hit.
-	const kept = new Set(
-		// One turn can be the first hit of two lanes, and takes one place.
-		[...new Set([...params.served.slice(0, 1), ...first.values()])].slice(
-			0,
-			room,
-		),
-	)
+	// The first served hit always stays, ahead of any lane's only hit. A turn that
+	// is the first hit of two lanes takes one place.
+	const only = new Set(first.values())
+	const kept = new Set([...params.served.slice(0, 1), ...only].slice(0, room))
 	for (const result of params.served) {
 		if (kept.size >= room) break
 		kept.add(result)

@@ -1761,7 +1761,8 @@ export async function executeMongoSearchPlan(params: {
 		? placed
 		: replaceNearCopies({
 				served: placed,
-				// Ranked as one list, as if the request had asked for more results.
+				// Ranked as one list by score and trust. Weak spare hits widen its score
+				// range, and trust then weighs more than it did in the served list.
 				candidates: rerankResultsByTrust(
 					deduplicateSearchResults([
 						...capped,
