@@ -47,7 +47,8 @@ This file lists what each release removed or changed. Read the upgrade section f
 - **Records about a search can appear a little later.** After the answer, an agent writes
   its telemetry, recall trace, access counts and sampled relevance runs one at a time, and
   for a plain search also the embedding spend. Of a document search it records only a
-  refusal, in the same order. Each record carries the time of its search. When more than
+  refusal, in the same order. Each record carries the time of its search, except
+  access counts, which carry the time they are written, as before. When more than
   1,000 wait, new ones are dropped and counted in the log; telemetry of refused searches and
   shortened queries is dropped from 500, and access counts and embedding spend are kept
   while the agent is open. Exceptions, where records can still make each other retry:
