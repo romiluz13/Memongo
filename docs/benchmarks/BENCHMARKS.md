@@ -14,11 +14,11 @@ leaderboard.
 All 500 LongMemEval-S questions, Memongo 4.5.3 (`f0d3f9d6e9`) with default
 settings. The same model answered and graded every row.
 
-| Memory given to the model    |     Correct | 95% interval   | Prompt tokens (mean) |
-| ---------------------------- | ----------: | -------------- | -------------------: |
-| Whole chat history           | 467 (93.4%) | 90.9% to 95.3% |              104,949 |
-| Memongo                      | 456 (91.2%) | 88.4% to 93.4% |                4,650 |
-| Plain vector search          | 456 (91.2%) | 88.4% to 93.4% |                4,043 |
+| Memory given to the model |     Correct | 95% interval   | Prompt tokens (mean) |
+| ------------------------- | ----------: | -------------- | -------------------: |
+| Whole chat history        | 467 (93.4%) | 90.9% to 95.3% |              104,949 |
+| Memongo                   | 456 (91.2%) | 88.4% to 93.4% |                4,650 |
+| Plain vector search       | 456 (91.2%) | 88.4% to 93.4% |                4,043 |
 
 - **Against plain vector search: a tie.** 14 questions better, 14 worse (exact
   McNemar test, p = 1.00). A gap of about 2 points either way is not ruled out.

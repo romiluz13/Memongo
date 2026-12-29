@@ -123,9 +123,9 @@ We gave the same model three kinds of memory and asked it all 500 LongMemEval-S 
 
 | Memory given to the model              | Correct answers | Prompt tokens per question |
 | -------------------------------------- | --------------: | -------------------------: |
-| The whole chat history                 | 467 (93.4%)     |                    104,949 |
+| The whole chat history                 |     467 (93.4%) |                    104,949 |
 | **Memongo**                            | **456 (91.2%)** |                  **4,650** |
-| Plain vector search over the same text | 456 (91.2%)     |                      4,043 |
+| Plain vector search over the same text |     456 (91.2%) |                      4,043 |
 
 What that shows, and what it does not:
 
