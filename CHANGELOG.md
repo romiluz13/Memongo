@@ -19,14 +19,9 @@ Nothing to do for stored data, and no index changes. Search results can change; 
   it stays 10, and a value you set in `MEMONGO_MONGODB_MAX_POOL_SIZE` or `maxPoolSize` still
   wins. If several Memongo processes share a small Atlas cluster, check the
   [connection budget](docs/platform/self-host.md#configuration).
-- Changed: what a search records about itself (telemetry, the recall trace, access counts,
-  embedding spend and sampled relevance runs) is written one record at a time for each
-  agent, so these records no longer make each other retry. If more than 1,000 wait, new ones
-  are dropped with a warning; embedding spend and access counts are kept. Closing an agent
-  waits up to 5 seconds for the rest. Exceptions: the telemetry of a refused plain search and
-  of a `graph-expansion` is written at once, without order or limit, and two processes (or
-  two configurations in one process) that serve the same agent do not share an order. Other
-  calls, such as a context bundle, write their records as before.
+- Changed: an agent writes the records about its searches one at a time after the answer, so
+  they seldom make each other retry, and closing it waits up to 5 seconds for the rest. For the
+  limits and exceptions, see [Unreleased changes](BEHAVIOR-CHANGES.md#unreleased-changes).
 - Changed: a search no longer searches facts, procedures or documents, or embeds the query
   for them, when the agent has none stored. Results do not change; the outcome rows and
   the embedding count do. See

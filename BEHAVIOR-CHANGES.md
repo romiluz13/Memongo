@@ -44,18 +44,18 @@ This file lists what each release removed or changed. Read the upgrade section f
   and 1,500 on M10. With `MEMONGO_SHARED_CLIENT=0` the limit stays 10, and a value you set
   still wins. To go back, set `MEMONGO_MONGODB_MAX_POOL_SIZE=10`. See the
   [connection budget](docs/platform/self-host.md#configuration).
-- **Records about a search can appear a little later.** Telemetry, the recall trace, access
-  counts, embedding spend and sampled relevance runs are written one at a time for each
-  agent, after the answer. Each still carries the time of its search. When more than 1,000
-  wait, new ones are dropped, and telemetry of refused searches and shortened queries is
-  dropped from 500. The log says when dropping starts and how many were lost. Embedding
-  spend is not dropped while the agent is open. This covers search, detailed search and
-  document search. There are exceptions, where records can still make each other retry. Two
-  kinds of telemetry are written at once, with no order and no limit: that of a refused
-  plain search, and that of a search that follows the links of an entity
-  (`graph-expansion`). The records of other calls, such as a context bundle or a
-  conversation recall, are written as before. And two processes that serve the same agent,
-  or two configurations of it in one process, each keep their own order.
+- **Records about a search can appear a little later.** After the answer, an agent writes
+  its telemetry, recall trace, access counts and sampled relevance runs one at a time, and
+  for a plain search also the embedding spend. Of a document search it records only a
+  refusal, in the same order. Each record carries the time of its search. When more than
+  1,000 wait, new ones are dropped and counted in the log; telemetry of refused searches and
+  shortened queries is dropped from 500, and access counts and embedding spend are kept
+  while the agent is open. Exceptions, where records can still make each other retry:
+  - Telemetry of a refused plain search, and of a search that follows the links of an entity
+    (`graph-expansion`), is written immediately and has no limit.
+  - Other calls, such as a context bundle or a conversation recall, write as before.
+  - Two processes that serve the same agent, or two configurations of it in one process, each
+    keep their own order.
 - **Closing an agent takes up to 5 seconds longer** when such records still wait. What is
   left then is dropped and counted in the log.
 - **A search skips a kind of memory you have none of.** Before it searches facts, procedures
