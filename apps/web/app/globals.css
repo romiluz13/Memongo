@@ -489,6 +489,10 @@ textarea {
 	line-height: 1.58;
 }
 
+.proof-card a {
+	text-decoration: underline;
+}
+
 .capability-section {
 	display: grid;
 	gap: 2.2rem;

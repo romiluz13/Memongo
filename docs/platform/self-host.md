@@ -76,8 +76,8 @@ M2 boot creates Search indexes and updates their definitions. It drops no Search
 - `VOYAGE_API_KEY` - required, because every vector index uses Automated Embedding. Use an Atlas Model key with the `al-...` prefix.
 
 Connection budget defaults: all managers for the same MongoDB URI share one
-client and therefore one bounded pool (`MEMONGO_MONGODB_MAX_POOL_SIZE`,
-default 10), the manager cache is LRU-capped (`MEMONGO_MANAGER_CACHE_MAX`,
+client and therefore one bounded pool per server (`MEMONGO_MONGODB_MAX_POOL_SIZE`,
+default 50, or 10 with `MEMONGO_SHARED_CLIENT=0`), the manager cache is LRU-capped (`MEMONGO_MANAGER_CACHE_MAX`,
 default 50) with idle eviction (`MEMONGO_MANAGER_CACHE_IDLE_TTL_MS`, default
 10 minutes) in every mode, and the standing memory-job sweep runs every
 `MEMONGO_JOB_SWEEP_MS` (default 30 s) — writes still drain immediately.
@@ -89,6 +89,19 @@ that relied on per-manager client isolation must set
 re-bootstraps its manager (and reconnects) after the idle TTL, and pool
 options are honored per manager instead of per URI (first-resolved options
 win for a shared URI).
+
+What a pool of 50 means for your deployment:
+
+- The driver keeps one pool for each server. With a three-member replica set, one
+  Memongo process can open up to 150 connections, 50 to each member. The driver adds
+  up to two monitoring connections for each member.
+- Atlas allows 500 connections per node on Free and Flex, and 1,500 on M10. At 50 per
+  process that is fewer than 10 processes on Free or Flex, and fewer than 30 on M10.
+  With more, set `MEMONGO_MONGODB_MAX_POOL_SIZE` lower.
+- Connections opened in a burst stay open. To close idle ones, set
+  `MEMONGO_MONGODB_MAX_IDLE_TIME_MS`.
+- A pool opens two connections at a time, so the first burst of searches after a start
+  is slower than later ones. `MEMONGO_MONGODB_MAX_CONNECTING` changes this.
 
 Optional file config: `~/.memongo/memongo.json` or `MEMONGO_CONFIG_PATH`. See `apps/docs/guides/memory-config.mdx`.
 

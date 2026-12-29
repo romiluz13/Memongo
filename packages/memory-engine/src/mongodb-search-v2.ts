@@ -11,13 +11,16 @@ import { settledFailureMeta } from "./query-diagnostics.js"
 import type { ResolvedMongoDBConfig } from "./backend-config.js"
 import { resolveDefaultScope } from "./backend-config.js"
 import { resolveConversationEvidenceMode } from "./mongodb-conversation-evidence-mode.js"
+import { emptyLaneCheck } from "./mongodb-empty-lane.js"
 import { searchEpisodes } from "./mongodb-episodes.js"
 import { searchEntitiesAutocomplete, expandGraph } from "./mongodb-graph.js"
 import type { GraphExpansionResult } from "./mongodb-graph.js"
 import { derivationFromRole } from "./memory-derivation.js"
 import {
+	beforeNearCopiesByResults,
 	keepRequestedPlaces,
 	limitNonTurns,
+	replaceNearCopies,
 	requestedLanesByResults,
 	type RequestedLanes,
 	textBonusMidpoint,
@@ -845,6 +848,7 @@ async function searchV2WithBudget(
 		}
 
 		const results: MemorySearchResult[] = []
+		const spareHits: MemorySearchResult[] = []
 		const pathsExecuted: RetrievalPath[] = []
 		const resultsByPath: Record<string, number> = {}
 		// #101: the ONE failure policy used at every lane seam. Strict →
@@ -864,10 +868,19 @@ async function searchV2WithBudget(
 			(row) => {
 				laneOutcomes.push({ lane, ...row })
 			}
+		const isEmptyLane = emptyLaneCheck({
+			db,
+			prefix,
+			agentId,
+			scope,
+			scopeRef: agentScopeRef,
+			sharedScopeRef,
+		})
 		/**
 		 * Runs one lane with its tier sink. The lane row is ok/ok-empty when
 		 * the lane ran; a lane whose every tier was not applicable records only
-		 * those rows; a throw is the lane's failure (V3/V4).
+		 * those rows; a throw is the lane's failure (V3/V4). An empty lane is
+		 * not searched: it records one ok-empty row and no tier rows.
 		 */
 		const runLane = async (
 			lane: SearchLane,
@@ -884,7 +897,7 @@ async function searchV2WithBudget(
 					vectorOnly:
 						hybridMode === "vector-only" && lane.startsWith("hybrid:"),
 				})
-				const hits = await run(tierSink(lane))
+				const hits = (await isEmptyLane(lane)) ? [] : await run(tierSink(lane))
 				const own = laneOutcomes
 					.slice(firstRow)
 					.filter((row) => row.lane === lane && row.stage !== "explain")
@@ -1389,6 +1402,7 @@ async function searchV2WithBudget(
 											sessionKey: context.searchOptions?.sessionKey,
 											filter: chunkFilter,
 											sibling: chunkSibling,
+											onSpareHits: (hits) => spareHits.push(...hits),
 											fusionMethod,
 											vectorIndexName: `${prefix}chunks_vector`,
 											textIndexName: `${prefix}chunks_text`,
@@ -1932,26 +1946,43 @@ async function searchV2WithBudget(
 
 		const capped = limitNonTurns(precisionScored)
 		const finalNormalizeStartedAt = Date.now()
-		const normalized = normalizeFinalSearchScores(
-			keepRequestedPlaces({
-				served: capped.slice(0, maxResults),
-				ranked: capped,
-				lanes: requestedLanes,
-				maxResults,
-			}),
+		const served = keepRequestedPlaces({
+			served: capped.slice(0, maxResults),
+			ranked: capped,
+			lanes: requestedLanes,
+			maxResults,
+		})
+		const candidates = [...capped, ...spareHits].toSorted(
+			(a, b) => b.score - a.score,
 		)
+		const replaced = replaceNearCopies({
+			served,
+			candidates,
+			lanes: requestedLanes,
+		})
+		const normalized = normalizeFinalSearchScores(replaced)
 		latencyByPath["phase:final-normalize"] =
 			Date.now() - finalNormalizeStartedAt
 
 		// Phase 9: Tiered retrieval — strip text for ids-only projection mode
 		const projectionMode = context.searchOptions?.projection ?? "full"
 		const projectionStartedAt = Date.now()
-		const projected =
+		const project = (hits: MemorySearchResult[]) =>
 			projectionMode === "ids-only"
-				? normalized.map((r) => ({ ...r, snippet: "" }))
-				: normalized
+				? hits.map((r) => ({ ...r, snippet: "" }))
+				: hits
+		const projected = project(normalized)
 		latencyByPath["phase:projection"] = Date.now() - projectionStartedAt
 		requestedLanesByResults.set(projected, requestedLanes)
+		beforeNearCopiesByResults.set(projected, {
+			// The same array when nothing moved, so what a caller adds to it counts.
+			// When a near-copy moved, the executor does not see such additions.
+			served:
+				replaced === served
+					? projected
+					: project(normalizeFinalSearchScores(served)),
+			candidates: project(normalizeFinalSearchScores(candidates)),
+		})
 
 		return {
 			results: projected,

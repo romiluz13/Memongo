@@ -3,4 +3,4 @@
  * `/v1/status`). Must equal the root package.json `version`;
  * `scripts/check-publishability.ts` fails the release gate when they drift.
  */
-export const MEMONGO_API_VERSION = "4.5.3"
+export const MEMONGO_API_VERSION = "4.6.0"

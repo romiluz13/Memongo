@@ -25,6 +25,7 @@ import { kbLaneCost } from "./search-lane-cost.js"
 import { tryConsumeSearchAdmission } from "./mongodb-search-admission.js"
 import { recordRecallTrace } from "./mongodb-recall-traces.js"
 import { recordEmbeddingSpend } from "./mongodb-cost-ledger.js"
+import type { RelevanceRunPersistInput } from "./mongodb-relevance.js"
 import type { RetrievalPath } from "./mongodb-retrieval-planner.js"
 import { kbCollection, kbChunksCollection } from "./mongodb-schema.js"
 import { sharedKBScopeRef, resolveScopeIdentity } from "./mongodb-scope.js"
@@ -34,6 +35,7 @@ import {
 	mergeQueryClauses,
 } from "./mongodb-temporal.js"
 import { emitTelemetry } from "./mongodb-telemetry.js"
+import { AfterReplyNotes } from "./mongodb-after-reply-notes.js"
 import {
 	buildConstraintSummaries,
 	executeMongoSearchPlan,
@@ -85,7 +87,67 @@ const log = createSubsystemLogger("memory:mongodb")
  */
 
 export class MongoDBManagerSearchOps {
+	private readonly notes = new AfterReplyNotes()
+
 	constructor(private readonly host: MongoDBManagerHost) {}
+
+	/** Runs a flush of the access tracker in turn with the notes. */
+	queueAccessFlush(flush: () => Promise<unknown>): void {
+		this.notes.add("flush", flush)
+	}
+
+	closeNotes(): Promise<void> {
+		return this.notes.close()
+	}
+
+	// A note is built here, outside the search, so that a waiting note keeps
+	// only its own small record alive and not the whole response.
+	private noteTelemetry(
+		doc: Parameters<typeof emitTelemetry>[2],
+		admission: AdmissionToken,
+		kind: "note" | "minor" = "note",
+	): void {
+		const { db, prefix } = this.host
+		const at = new Date()
+		this.notes.add(
+			kind,
+			() => emitTelemetry(db, prefix, doc, { admission, at }),
+			() => log.warn("search telemetry emit failed"),
+		)
+	}
+
+	private noteRecallTrace(
+		trace: Parameters<typeof recordRecallTrace>[0]["trace"],
+		admission: AdmissionToken,
+		failure: string,
+	): void {
+		const { db, prefix } = this.host
+		const privacyMode =
+			this.host.config.mongodb!.relevance.telemetry.queryPrivacyMode
+		const dated = { ...trace, timestamp: new Date() }
+		this.notes.add(
+			"note",
+			() =>
+				recordRecallTrace({ admission, db, prefix, privacyMode, trace: dated }),
+			(err) => log.warn(failure, settledFailureMeta(err)),
+		)
+	}
+
+	private noteEmbeddingSpend(units: number, admission: AdmissionToken): void {
+		// A refused search embeds nothing; its note would only fill the queue.
+		if (units === 0) return
+		const { db, prefix, agentId } = this.host
+		const at = new Date()
+		this.notes.add(
+			"spend",
+			() =>
+				recordEmbeddingSpend(db, prefix, agentId, "search", units, {
+					admission,
+					at,
+				}),
+			() => log.warn("search cost ledger recording failed"),
+		)
+	}
 
 	/**
 	 * WS-16 (C-030): fire-and-forget telemetry when a public search entry
@@ -97,9 +159,7 @@ export class MongoDBManagerSearchOps {
 		originalLength: number,
 		readAdmission: AdmissionToken,
 	): void {
-		void emitTelemetry(
-			this.host.db,
-			this.host.prefix,
+		this.noteTelemetry(
 			{
 				meta: {
 					agentId: this.host.agentId,
@@ -109,10 +169,9 @@ export class MongoDBManagerSearchOps {
 				ok: true,
 				queryLength: originalLength,
 			},
-			{ admission: readAdmission },
-		).catch(() => {
-			log.warn("search telemetry emit failed")
-		})
+			readAdmission,
+			"minor",
+		)
 	}
 
 	/**
@@ -325,60 +384,62 @@ export class MongoDBManagerSearchOps {
 		if (!sampled) {
 			return
 		}
-		void relevance
-			.persistRun({
-				admission: params.admission,
-				query: params.query,
-				sourceScope: "all",
-				latencyMs: params.latencyMs,
-				topK: params.maxResults,
-				hitSources: Array.from(
-					new Set(params.results.map((result) => result.source)),
-				),
-				status: health,
-				sampled,
-				sampleRate: relevance.getSampleState().current,
-				artifacts: [
-					{
-						artifactType: "trace",
-						summary: {
-							pipeline: "v2",
-							...(params.metadata
-								? {
-										plan: params.metadata.plan?.paths ?? [],
-										planConfidence: params.metadata.plan?.confidence,
-										planConstraintCount: params.metadata.plan?.constraints
-											? Object.keys(
-													params.metadata.plan.constraints as Record<
-														string,
-														unknown
-													>,
-												).length
-											: 0,
-										pathsExecuted: params.metadata.pathsExecuted,
-										resultsByPath: params.metadata.resultsByPath,
-										...(params.metadata.laneOutcomes
-											? { laneOutcomes: params.metadata.laneOutcomes }
-											: {}),
-										...(params.metadata.latencyByPath
-											? { latencyByPath: params.metadata.latencyByPath }
-											: {}),
-										reranked: Boolean(params.metadata.reranked),
-										queryRewritten: Boolean(params.metadata.queryRewritten),
-									}
-								: {
-										outcome: "error",
-									}),
-							topScore: params.results[0]?.score ?? 0,
-							resultCount: params.results.length,
-						},
+		const run: RelevanceRunPersistInput = {
+			at: new Date(),
+			admission: params.admission,
+			query: params.query,
+			sourceScope: "all",
+			latencyMs: params.latencyMs,
+			topK: params.maxResults,
+			hitSources: Array.from(
+				new Set(params.results.map((result) => result.source)),
+			),
+			status: health,
+			sampled,
+			sampleRate: relevance.getSampleState().current,
+			artifacts: [
+				{
+					artifactType: "trace",
+					summary: {
+						pipeline: "v2",
+						...(params.metadata
+							? {
+									plan: params.metadata.plan?.paths ?? [],
+									planConfidence: params.metadata.plan?.confidence,
+									planConstraintCount: params.metadata.plan?.constraints
+										? Object.keys(
+												params.metadata.plan.constraints as Record<
+													string,
+													unknown
+												>,
+											).length
+										: 0,
+									pathsExecuted: params.metadata.pathsExecuted,
+									resultsByPath: params.metadata.resultsByPath,
+									...(params.metadata.laneOutcomes
+										? { laneOutcomes: params.metadata.laneOutcomes }
+										: {}),
+									...(params.metadata.latencyByPath
+										? { latencyByPath: params.metadata.latencyByPath }
+										: {}),
+									reranked: Boolean(params.metadata.reranked),
+									queryRewritten: Boolean(params.metadata.queryRewritten),
+								}
+							: {
+									outcome: "error",
+								}),
+						topScore: params.results[0]?.score ?? 0,
+						resultCount: params.results.length,
 					},
-				],
-				diagnosticMode: false,
-			})
-			.catch((err) => {
-				relevance.logTelemetryFailure(err)
-			})
+				},
+			],
+			diagnosticMode: false,
+		}
+		this.notes.add(
+			"note",
+			() => relevance.persistRun(run),
+			(err) => relevance.logTelemetryFailure(err),
+		)
 	}
 
 	async search(
@@ -586,9 +647,7 @@ export class MongoDBManagerSearchOps {
 			// "overloaded" back into "ran and found nothing", the exact
 			// confusion the throttle marker exists to prevent.
 			if (!v2.metadata.throttled) {
-				void emitTelemetry(
-					this.host.db,
-					this.host.prefix,
+				this.noteTelemetry(
 					{
 						meta: { agentId: this.host.agentId, operation: "search" },
 						durationMs: Date.now() - searchStart,
@@ -598,24 +657,13 @@ export class MongoDBManagerSearchOps {
 						topScore: v2.results[0]?.score ?? 0,
 						fusionMethod: mongoCfg.fusionMethod,
 					},
-					{ admission: readAdmission },
-				).catch(() => {
-					log.warn("search telemetry emit failed")
-				})
+					readAdmission,
+				)
 			}
 			// C-017: bill query-time server-side embeds from the search budget
 			// snapshot — one fire-and-forget ledger increment per request
 			// (zero when the budget was untouched).
-			void recordEmbeddingSpend(
-				this.host.db,
-				this.host.prefix,
-				this.host.agentId,
-				"search",
-				v2.metadata.budget?.embeds ?? 0,
-				{ admission: readAdmission },
-			).catch(() => {
-				log.warn("search cost ledger recording failed")
-			})
+			this.noteEmbeddingSpend(v2.metadata.budget?.embeds ?? 0, readAdmission)
 			const latencyMs = Date.now() - searchStart
 			const latencyByLane = v2.metadata.latencyByPath ?? {}
 			laneLatency = latencyByLane
@@ -630,12 +678,8 @@ export class MongoDBManagerSearchOps {
 
 			if (v2.results.length > 0) {
 				this.host.setLastSearchMode("v2", v2Details)
-				void recordRecallTrace({
-					admission: readAdmission,
-					db: this.host.db,
-					prefix: this.host.prefix,
-					privacyMode: mongoCfg.relevance.telemetry.queryPrivacyMode,
-					trace: {
+				this.noteRecallTrace(
+					{
 						agentId: this.host.agentId,
 						scope: searchScope,
 						scopeRef: searchScopeRef,
@@ -652,8 +696,8 @@ export class MongoDBManagerSearchOps {
 							.map((result) => result.canonicalId ?? result.path)
 							.slice(0, 5),
 					},
-				}).catch((err) =>
-					log.warn("search recall trace write failed", settledFailureMeta(err)),
+					readAdmission,
+					"search recall trace write failed",
 				)
 				this.host.recordSearchAccess(v2.results, readAdmission)
 				// RET-15: the returned V2 answer feeds the relevance runtime.
@@ -690,12 +734,8 @@ export class MongoDBManagerSearchOps {
 				return []
 			}
 
-			void recordRecallTrace({
-				admission: readAdmission,
-				db: this.host.db,
-				prefix: this.host.prefix,
-				privacyMode: mongoCfg.relevance.telemetry.queryPrivacyMode,
-				trace: {
+			this.noteRecallTrace(
+				{
 					agentId: this.host.agentId,
 					scope: searchScope,
 					scopeRef: searchScopeRef,
@@ -710,11 +750,8 @@ export class MongoDBManagerSearchOps {
 					latencyByLane,
 					topHitIds: [],
 				},
-			}).catch((err) =>
-				log.warn(
-					"empty search recall trace write failed",
-					settledFailureMeta(err),
-				),
+				readAdmission,
+				"empty search recall trace write failed",
 			)
 			if (isBenchmarkStrictMode()) {
 				throw new Error(
@@ -851,9 +888,7 @@ export class MongoDBManagerSearchOps {
 		// search paid 3 tokens and opened 3 fresh budgets.
 		const admission = tryConsumeSearchAdmission()
 		if (!admission.ok) {
-			void emitTelemetry(
-				this.host.db,
-				this.host.prefix,
+			this.noteTelemetry(
 				{
 					meta: { agentId: this.host.agentId, operation: "search" },
 					durationMs: 0,
@@ -861,10 +896,9 @@ export class MongoDBManagerSearchOps {
 					throttled: true,
 					resultCount: 0,
 				},
-				{ admission: readAdmission },
-			).catch(() => {
-				log.warn("search telemetry emit failed")
-			})
+				readAdmission,
+				"minor",
+			)
 			this.host.setLastSearchMode("v2:throttled", {
 				resolvedSearchConfig,
 				constraintsApplied: buildConstraintSummaries(executorRequest),
@@ -994,9 +1028,7 @@ export class MongoDBManagerSearchOps {
 			return response
 		}
 
-		void emitTelemetry(
-			this.host.db,
-			this.host.prefix,
+		this.noteTelemetry(
 			{
 				meta: { agentId: this.host.agentId, operation: "search" },
 				durationMs: Date.now() - searchStart,
@@ -1006,17 +1038,11 @@ export class MongoDBManagerSearchOps {
 				topScore: response.results[0]?.score ?? 0,
 				fusionMethod: resolvedSearchConfig.fusionMethod,
 			},
-			{ admission: readAdmission },
-		).catch(() => {
-			log.warn("search telemetry emit failed")
-		})
+			readAdmission,
+		)
 		const latencyMs = Date.now() - searchStart
-		void recordRecallTrace({
-			admission: readAdmission,
-			db: this.host.db,
-			prefix: this.host.prefix,
-			privacyMode: mongoCfg.relevance.telemetry.queryPrivacyMode,
-			trace: {
+		this.noteRecallTrace(
+			{
 				agentId: this.host.agentId,
 				scope: searchScope,
 				scopeRef: searchScopeRef,
@@ -1032,11 +1058,8 @@ export class MongoDBManagerSearchOps {
 					.map((result) => result.canonicalId ?? result.path)
 					.slice(0, 5),
 			},
-		}).catch((err) =>
-			log.warn(
-				"searchDetailed recall trace write failed",
-				settledFailureMeta(err),
-			),
+			readAdmission,
+			"searchDetailed recall trace write failed",
 		)
 
 		const v2Details = {
@@ -1216,9 +1239,7 @@ export class MongoDBManagerSearchOps {
 			// the search never runs; no text-only replacement answers instead.
 			const kbAdmission = tryConsumeSearchAdmission()
 			if (!kbAdmission.ok) {
-				void emitTelemetry(
-					this.host.db,
-					this.host.prefix,
+				this.noteTelemetry(
 					{
 						meta: { agentId: this.host.agentId, operation: "search" },
 						durationMs: 0,
@@ -1226,10 +1247,9 @@ export class MongoDBManagerSearchOps {
 						throttled: true,
 						resultCount: 0,
 					},
-					{ admission: readAdmission },
-				).catch(() => {
-					log.warn("search telemetry emit failed")
-				})
+					readAdmission,
+					"minor",
+				)
 				this.host.setLastSearchMode("kb:throttled", {
 					retryAfterMs: kbAdmission.retryAfterMs,
 				})

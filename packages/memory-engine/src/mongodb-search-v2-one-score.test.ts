@@ -1,4 +1,5 @@
 import type { Db } from "mongodb"
+import { dbHoldingData, holdsData } from "./test-helpers/holds-data.js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("./mongodb-telemetry.js", () => ({
@@ -11,12 +12,14 @@ vi.mock("./mongodb-schema.js", async (original) => ({
 	...(await original<typeof import("./mongodb-schema.js")>()),
 	chunksCollection: vi.fn(() => ({})),
 	structuredMemCollection: vi.fn(() => ({
+		...holdsData,
 		estimatedDocumentCount: async () => 12_000,
 	})),
 	proceduresCollection: vi.fn(() => ({
+		...holdsData,
 		estimatedDocumentCount: async () => 12_000,
 	})),
-	kbChunksCollection: vi.fn(() => ({})),
+	kbChunksCollection: vi.fn(() => holdsData),
 	kbCollection: vi.fn(() => ({})),
 	memoryEvidenceCollection: vi.fn(() => ({})),
 }))
@@ -53,7 +56,7 @@ vi.mock("./mongodb-search-lanes.js", async (original) => ({
 }))
 
 import { searchEpisodes } from "./mongodb-episodes.js"
-import { searchEntitiesAutocomplete } from "./mongodb-graph.js"
+import { expandGraph, searchEntitiesAutocomplete } from "./mongodb-graph.js"
 import { searchKB } from "./mongodb-kb-search.js"
 import { getLaneCoverage } from "./mongodb-lane-coverage.js"
 import { searchProcedures } from "./mongodb-procedures.js"
@@ -147,7 +150,7 @@ function search(
 		searchOptions?: SearchV2Context["searchOptions"]
 	} = {},
 ) {
-	return searchV2({} as Db, "test_", query, "agent-1", {
+	return searchV2(dbHoldingData, "test_", query, "agent-1", {
 		availablePaths: new Set(overrides.paths ?? EVERY_PATH),
 		hasGraphData: true,
 		hasEpisodes: true,
@@ -598,6 +601,63 @@ describe("searchV2: what a request asks for appears", () => {
 		})
 
 		expect(paths(result)).toEqual([...first(8), "events/t9", "episode:e1"])
+	})
+
+	// Recent events and exact evidence both find `eventId`; the graph finds one
+	// relation, ranked after the turns, and episodes one that is not served.
+	const askFourLanes = (eventId: string, turns: number) => {
+		store({ turns: eventTurns.slice(0, turns) })
+		vi.mocked(searchRawWindowEvents).mockResolvedValue([
+			{ ...event, eventId },
+		] as never)
+		vi.mocked(searchConversationEvidenceEvents).mockResolvedValue([
+			{ ...turn(eventId, 0.5), canonicalId: `event:${eventId}` },
+		])
+		const alice = { entityId: "alice", name: "Alice", type: "person" }
+		vi.mocked(searchEntitiesAutocomplete).mockResolvedValueOnce([
+			alice,
+		] as never)
+		vi.mocked(expandGraph).mockResolvedValueOnce({
+			rootEntity: alice,
+			connections: [
+				{
+					entity: { entityId: "billing", name: "Billing", type: "project" },
+					relation: {
+						fromEntityId: "alice",
+						toEntityId: "billing",
+						type: "works_on",
+					},
+					depth: 0,
+				},
+			],
+		} as never)
+		vi.mocked(searchEpisodes).mockResolvedValue(episodes(1) as never)
+		return search("what did Alice deploy yesterday", {
+			maxResults: turns + 1,
+			searchOptions: {
+				conversationEvidenceMode: "parallel",
+				needExactEvidence: true,
+				sourcePreference: ["conversation", "graph", "episodic"],
+			},
+		})
+	}
+
+	it("gives a turn that two lanes found one place, so a third lane keeps its hit", async () => {
+		expect(paths(await askFourLanes("t1", 3))).toEqual([
+			"events/t0",
+			"events/t1",
+			"relation:alice-billing-works_on",
+			"episode:e1",
+		])
+	})
+
+	// The order of 4.5.3, which BEHAVIOR-CHANGES.md promises with the rule off.
+	it("counts the best match twice when a lane found it too", async () => {
+		expect(paths(await askFourLanes("t0", 2))).toEqual([
+			"events/t0",
+			"events/t1",
+			"episode:e1",
+		])
 	})
 
 	it("keeps the best match when requested lanes need the other place", async () => {

@@ -2,6 +2,35 @@
 
 All notable changes to Memongo will be documented in this file.
 
+## 4.6.0 — 2026-12-29
+
+Nothing to do for stored data, and no index changes. Search results can change; see
+[4.6 changes](BEHAVIOR-CHANGES.md#46-changes).
+
+Searches that run at once wait less. With ten at a time, 95% finished within 0.94 seconds, and
+1.55 seconds before the last three changes below. That is one undisturbed run on one 12-core
+machine, not a promise: on the same machine under other load, some runs took more than 1 second.
+
+- Changed: a search moves near-copies of a long message behind the other messages, so
+  messages that say something else take their places. It applies to messages with 100 or more
+  distinct words that share at least 70% of their words with one that stays above them. A
+  second version of a long text can therefore drop out of a short list. Results of other
+  kinds keep their places, the first recent message a search asks for stays, and a detailed
+  search that filters by time, exact evidence or conversation is unchanged. To turn the
+  rule off, set `MEMONGO_SCORING_ABLATION=near-copies`.
+- Changed: the MongoDB connection pool holds up to 50 connections per server, not 10, so
+  searches that run at once no longer wait for a connection. With `MEMONGO_SHARED_CLIENT=0`
+  it stays 10, and a value you set in `MEMONGO_MONGODB_MAX_POOL_SIZE` or `maxPoolSize` still
+  wins. If several Memongo processes share a small Atlas cluster, check the
+  [connection budget](docs/platform/self-host.md#configuration).
+- Changed: an agent writes the records about its searches one at a time after the answer, so
+  they seldom make each other retry, and closing it waits up to 5 seconds for the rest. For the
+  limits and exceptions, see [4.6 changes](BEHAVIOR-CHANGES.md#46-changes).
+- Changed: a search no longer searches facts, procedures or documents, or embeds the query
+  for them, when the agent has none stored. Results do not change; the outcome rows and
+  the embedding count do. See
+  [4.6 changes](BEHAVIOR-CHANGES.md#46-changes).
+
 ## 4.5.3 — 2026-12-27
 
 Nothing to do for stored data, and no index changes. If you read the lists of recall traces,

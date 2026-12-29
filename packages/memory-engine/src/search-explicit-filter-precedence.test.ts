@@ -1,4 +1,5 @@
 import type { Db } from "mongodb"
+import { dbHoldingData, holdsData } from "./test-helpers/holds-data.js"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { HEALTHY_TEST_CAPABILITIES } from "./test-helpers/search-capabilities.js"
 vi.mock("./mongodb-telemetry.js", () => ({
@@ -17,8 +18,8 @@ vi.mock("./mongodb-kb-search.js", async (original) => ({
 }))
 vi.mock("./mongodb-schema.js", async (original) => ({
 	...(await original<typeof import("./mongodb-schema.js")>()),
-	structuredMemCollection: vi.fn(() => ({})),
-	kbChunksCollection: vi.fn(() => ({})),
+	structuredMemCollection: vi.fn(() => holdsData),
+	kbChunksCollection: vi.fn(() => holdsData),
 	kbCollection: vi.fn(() => ({})),
 }))
 import { searchV2 } from "./mongodb-search-v2.js"
@@ -74,7 +75,7 @@ it.each([
 ])(
 	"caller KB scope $scope with '$query' resolves to $expected",
 	async ({ query, scope, expected }) => {
-		await searchV2({} as Db, "test_", query, "agent-1", {
+		await searchV2(dbHoldingData, "test_", query, "agent-1", {
 			availablePaths: new Set(["kb"]),
 			searchOptions: {
 				referenceScope: scope as MemoryReferenceScope,
@@ -94,7 +95,7 @@ it.each([
 ])(
 	"structured caller scope $scope is the only type restriction",
 	async ({ scope, expected }) => {
-		await searchV2({} as Db, "test_", "preference notes", "agent-1", {
+		await searchV2(dbHoldingData, "test_", "preference notes", "agent-1", {
 			availablePaths: new Set(["structured"]),
 			searchOptions: {
 				structuredScope: scope as MemoryStructuredScope,

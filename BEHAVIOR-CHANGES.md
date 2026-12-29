@@ -2,12 +2,72 @@
 
 This file lists what each release removed or changed. Read the upgrade section for your version first:
 
+- From 4.5 to 4.6: [4.6 changes](#46-changes). Near-copies of a long message move down in search results. If several processes share a small Atlas cluster, check its connection limit.
 - From 4.5.2 to 4.5.3: [4.5.3 changes](#453-changes). A conversation import with a wrong scope now answers `400`.
 - From 4.5.1 to 4.5.2: [4.5.2 changes](#452-changes). Some calls that were accepted now answer `400`.
 - From 4.4 to 4.5: [4.5 changes](#45-changes). Someone has to review held procedures and documents.
 - From 4.3 to 4.4: [4.4 changes](#44-changes). Nothing you must do.
 - From 3.0.2 to 4.0: [Upgrading to 4.0](#upgrading-to-40). The changes themselves start at [4.0 changes](#40-changes).
 - From 2.x: [Upgrading to M2](#upgrading-to-m2), then [Upgrading to 4.0](#upgrading-to-40).
+
+## 4.6 changes
+
+- **Near-copies of a long message give up their place in a search.** A message with 100 or
+  more distinct words is a near-copy when it shares at least 70% of its words with a message
+  that stays above it, counted over the distinct words of both together. It is compared only
+  with messages that stay, not with other near-copies. The best messages that say something
+  else take the places, and near-copies follow the other messages if there is room. A
+  detailed search picks these replacements in its own order, which also counts trust and age.
+- **Risk: a second version of a long text moves down.** If two versions of a report or a page
+  are stored as messages, the one that ranks higher for the query stays, even if it is the
+  older one. The other can drop out of a short list. Ask for more results to see both, or
+  turn the rule off.
+- **To turn it off,** set the environment variable `MEMONGO_SCORING_ABLATION=near-copies`
+  and restart. It takes a list separated by commas. Search then returns the same results in
+  the same order as 4.5.3. A misspelled name has no effect and gives no warning.
+- **What stays the same:** scores and the number of results. Facts, procedures, documents
+  and memory files keep the places they had, so a message with a low score can stand above
+  one of them. When a search asks for recent messages, the first recent message in the
+  results stays, near-copy or not. A detailed search with a time range,
+  `needExactEvidence` or a `conversationScope.sessionKey` does not use the rule, because its
+  filter could refuse the message that stays.
+- **Messages that count fewer than 100 distinct words never move.** A word is a run of
+  letters, digits and underscores. Chinese and Japanese put no spaces between words, so a
+  whole phrase counts as one word there, and the rule skips most messages in these
+  languages. In Thai and Hindi, some vowel and tone marks end a run, so the count differs
+  from the real number of words, and a shorter message can reach 100.
+- **A search reads more.** To find replacements it reads up to 80 hits from the message
+  search, or as many as it returns if that is more. The `fast` recipe reads no more than
+  before, but near-copies among its results still move behind the other messages.
+- **One process can open more connections.** The pool limit is 50 for each server, not 10,
+  so up to 150 for a three-member replica set. Atlas allows 500 per node on Free and Flex,
+  and 1,500 on M10. With `MEMONGO_SHARED_CLIENT=0` the limit stays 10, and a value you set
+  still wins. To go back, set `MEMONGO_MONGODB_MAX_POOL_SIZE=10`. See the
+  [connection budget](docs/platform/self-host.md#configuration).
+- **Records about a search can appear a little later.** After the answer, an agent writes
+  its telemetry, recall trace, access counts and sampled relevance runs one at a time, and
+  for a plain search also the embedding spend. Of a document search it records only a
+  refusal, in the same order. Each record carries the time of its search, except
+  access counts, which carry the time they are written, as before. When more than
+  1,000 wait, new ones are dropped and counted in the log; telemetry of refused searches and
+  shortened queries is dropped from 500, and access counts and embedding spend are kept
+  while the agent is open. Exceptions, where records can still make each other retry:
+  - Telemetry of a refused plain search, and of a search that follows the links of an entity
+    (`graph-expansion`), is written immediately and has no limit.
+  - Other calls, such as a context bundle or a conversation recall, write as before.
+  - Two processes that serve the same agent, or two configurations of it in one process, each
+    keep their own order.
+- **Closing an agent takes up to 5 seconds longer** when such records still wait. What is
+  left then is dropped and counted in the log.
+- **A search skips a kind of memory you have none of.** Before it searches facts, procedures
+  or documents, it reads one record to see if this agent, scope and scope reference have any.
+  Results, their order and their scores do not change. Three other things do:
+  - In `laneOutcomes`, a skipped kind has one row, `ok-empty` with reason `zero-hits`, and no
+    rows for the steps inside it.
+  - A search whose empty kind would have failed, for example when its embedding was
+    refused, now reports `complete`. The check for exact procedure names, which runs only
+    when nothing failed, may then run.
+  - Fewer query embeddings are made and counted.
 
 ## 4.5.3 changes
 

@@ -1,4 +1,5 @@
 import type { Db } from "mongodb"
+import { dbHoldingData, holdsData } from "./test-helpers/holds-data.js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("./mongodb-telemetry.js", () => ({
@@ -13,8 +14,8 @@ vi.mock("./mongodb-retrieval-planner.js", async (original) => ({
 }))
 vi.mock("./mongodb-schema.js", async (original) => ({
 	...(await original<typeof import("./mongodb-schema.js")>()),
-	structuredMemCollection: vi.fn(() => ({})),
-	proceduresCollection: vi.fn(() => ({})),
+	structuredMemCollection: vi.fn(() => holdsData),
+	proceduresCollection: vi.fn(() => holdsData),
 	chunksCollection: vi.fn(() => ({})),
 }))
 vi.mock("./mongodb-structured-memory.js", async (original) => ({
@@ -71,7 +72,7 @@ import { searchV2 } from "./mongodb-search-v2.js"
 import type { SearchLaneOutcome } from "./search-outcomes.js"
 import { HEALTHY_TEST_CAPABILITIES } from "./test-helpers/search-capabilities.js"
 
-const db = {} as Db
+const db = dbHoldingData
 const noCapabilities = {
 	vectorSearch: false,
 	textSearch: false,

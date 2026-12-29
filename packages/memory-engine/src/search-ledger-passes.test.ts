@@ -10,6 +10,7 @@
 // are equivalent retrievals and are reused, and the corrective pass's
 // optional hybrid backstop (new work) is the work that is denied.
 import type { Db } from "mongodb"
+import { dbHoldingData, holdsData } from "./test-helpers/holds-data.js"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 vi.mock("./mongodb-telemetry.js", () => ({
@@ -24,11 +25,11 @@ vi.mock("./mongodb-retrieval-planner.js", async (original) => ({
 }))
 vi.mock("./mongodb-schema.js", async (original) => ({
 	...(await original<typeof import("./mongodb-schema.js")>()),
-	structuredMemCollection: vi.fn(() => ({})),
-	proceduresCollection: vi.fn(() => ({})),
+	structuredMemCollection: vi.fn(() => holdsData),
+	proceduresCollection: vi.fn(() => holdsData),
 	chunksCollection: vi.fn(() => ({})),
 	kbCollection: vi.fn(() => ({})),
-	kbChunksCollection: vi.fn(() => ({})),
+	kbChunksCollection: vi.fn(() => holdsData),
 }))
 vi.mock("./mongodb-structured-memory.js", async (original) => ({
 	...(await original<typeof import("./mongodb-structured-memory.js")>()),
@@ -86,7 +87,7 @@ import { searchV2 } from "./mongodb-search-v2.js"
 import { searchStructuredMemory } from "./mongodb-structured-memory.js"
 import type { MemorySearchResult } from "./types.js"
 
-const db = {} as Db
+const db = dbHoldingData
 // Vector and text, merged in JS (each fused retrieval is a vector and a text
 // aggregate); only procedures_text is a queryable $search tier, so
 // structured and active-critical stop at their vector tier.

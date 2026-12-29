@@ -7,6 +7,7 @@ import {
 	createSubsystemLogger,
 } from "@memongo/lib"
 import {
+	nearCopyReadLimit,
 	rrfScore,
 	SCORED_BY_MEANING,
 	SCORED_BY_WORDS,
@@ -871,6 +872,7 @@ type FusionSearchOpts = {
 	explain?: SearchExplainOptions
 	onTierOutcome?: SearchTierOutcomeSink
 	sibling?: FusionSibling
+	onSpareHits?: (hits: MemorySearchResult[]) => void
 }
 
 export type NativeFusionMethod = "scoreFusion" | "rankFusion"
@@ -1033,9 +1035,10 @@ async function chunkFusionSearch(
 						...scoreDetails,
 					},
 				}
+	const places = subLanes.reduce((sum, subLane) => sum + subLane.maxResults, 0)
 	const pipeline: Document[] = [
 		fusionStage,
-		{ $limit: subLanes.reduce((sum, subLane) => sum + subLane.maxResults, 0) },
+		{ $limit: opts.onSpareHits ? nearCopyReadLimit(places) : places },
 		...(includeScoreDetails
 			? [{ $addFields: { scoreDetails: { $meta: "scoreDetails" } } }]
 			: []),
@@ -1092,14 +1095,17 @@ async function chunkFusionSearch(
 	})
 	const results = docs.map((doc) => toSearchResult(doc, "memory"))
 	// The expression stays in [0,1]; raw rank-fusion output does not.
-	return kind === "scoreFusion"
-		? filterByScore(results, opts.minScore)
-		: normalizeAndFilterRankFusionResults(
-				results,
-				opts.minScore,
-				opts.vectorWeight,
-				opts.textWeight,
-			)
+	const scored =
+		kind === "scoreFusion"
+			? filterByScore(results, opts.minScore)
+			: normalizeAndFilterRankFusionResults(
+					results,
+					opts.minScore,
+					opts.vectorWeight,
+					opts.textWeight,
+				)
+	opts.onSpareHits?.(scored.slice(places))
+	return scored.slice(0, places)
 }
 
 export function hybridSearchScoreFusion(
@@ -1135,6 +1141,8 @@ export async function mongoSearch(
 		explain?: SearchExplainOptions
 		/** A second sub-lane fused into this same aggregate. */
 		sibling?: FusionSibling
+		/** Asks for a deeper read, and receives the hits past the cut. */
+		onSpareHits?: (hits: MemorySearchResult[]) => void
 		/** #101: per-call sink for this lane's tier outcomes. */
 		onTierOutcome?: SearchTierOutcomeSink
 	},

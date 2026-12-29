@@ -214,7 +214,7 @@ export function recordEmbeddingSpend(
 	agentId: string,
 	kind: CostLedgerEmbeddingKind,
 	units: number,
-	options: { admission?: AdmissionToken },
+	options: { admission?: AdmissionToken; at?: Date },
 ): Promise<void>
 export function recordEmbeddingSpend(
 	db: Db,
@@ -222,7 +222,7 @@ export function recordEmbeddingSpend(
 	agentId: string,
 	kind: CostLedgerEmbeddingKind,
 	units: number,
-	options?: { admission?: AdmissionToken },
+	options?: { admission?: AdmissionToken; at?: Date },
 ): void | Promise<void> {
 	if (!Number.isFinite(units) || units <= 0) {
 		return options ? Promise.resolve() : undefined
@@ -231,7 +231,7 @@ export function recordEmbeddingSpend(
 		db,
 		prefix,
 		agentId,
-		day: costLedgerDay(),
+		day: costLedgerDay(options?.at),
 		kind,
 		admission: options?.admission,
 		inc: { embedUnits: Math.floor(units) },

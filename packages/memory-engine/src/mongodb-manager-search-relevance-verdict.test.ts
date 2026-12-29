@@ -187,6 +187,7 @@ describe("manager search feeds the V2 verdict into the relevance runtime (RET-15
 			{
 				admission: await vi.mocked(captureAdmissionToken).mock.results.at(-1)
 					?.value,
+				at: expect.any(Date),
 			},
 		)
 	})
@@ -217,7 +218,10 @@ describe("manager search feeds the V2 verdict into the relevance runtime (RET-15
 			expect.objectContaining({
 				meta: { agentId: "agent-1", operation: "search" },
 			}),
-			{ admission: { kind: "admission", agentId: "agent-1", epoch: 0 } },
+			{
+				admission: { kind: "admission", agentId: "agent-1", epoch: 0 },
+				at: expect.any(Date),
+			},
 		)
 		expect(recordRecallTrace).toHaveBeenCalledWith(
 			expect.objectContaining({
@@ -393,7 +397,10 @@ describe("manager searchDetailed feeds the V2 verdict into the relevance runtime
 			expect.objectContaining({
 				meta: { agentId: "agent-1", operation: "search" },
 			}),
-			{ admission: { kind: "admission", agentId: "agent-1", epoch: 0 } },
+			{
+				admission: { kind: "admission", agentId: "agent-1", epoch: 0 },
+				at: expect.any(Date),
+			},
 		)
 		expect(recordRecallTrace).toHaveBeenCalledWith(
 			expect.objectContaining({

@@ -34,6 +34,8 @@ export type RelevanceArtifact = {
 
 export type RelevanceRunPersistInput = {
 	admission?: AdmissionToken
+	/** When the search ran, for a run that is written later. */
+	at?: Date
 	query: string
 	sourceScope: RelevanceSourceScope
 	latencyMs: number
@@ -277,7 +279,7 @@ export class MongoDBRelevanceRuntime {
 			input.query,
 			this.cfg.relevance.telemetry.queryPrivacyMode,
 		)
-		const now = new Date()
+		const now = input.at ?? new Date()
 		const topScores = input.artifacts
 			.map((artifact) => artifact.summary?.topScore)
 			.filter(

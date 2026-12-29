@@ -305,21 +305,28 @@ export default function LandingPage() {
 					<p className="eyebrow">Not benchmark theater</p>
 					<h2>Built for audit before bragging.</h2>
 					<p>
-						Memongo keeps benchmark claims scoped. Retrieval evidence and judged
-						answer quality are separated. Source IDs, commands, metadata,
-						topology, cleanup proof, and model posture matter more than a
-						headline.
+						We publish the baselines next to our own number, also when they tie
+						with us or win. What Memongo adds to a vector index is the rest of a
+						memory system: scopes, fact history, sources, and forgetting, in one
+						database.
 					</p>
 				</div>
 				<div className="proof-card">
-					<span className="proof-card__status">Measured in 4.0</span>
+					<span className="proof-card__status">
+						500 LongMemEval-S questions
+					</span>
 					<strong>
-						In 2,000 tokens, the context held every message needed for 44 of 48
-						LongMemEval-S questions.
+						456 correct with 4,650 prompt tokens. The whole chat history got 467
+						with 104,949.
 					</strong>
 					<p>
-						It was 35 in 3.0.2. We used these questions while building, and they
-						measure retrieval, not the answers a model gives.
+						Plain vector search also got 456, so our search is not more accurate
+						on this test. Measured on 4.5.3; embedding cost is not included.
+						DeepSeek V4.1 Flash answered and graded, so these are not official
+						scores.{" "}
+						<a href="https://github.com/romiluz13/memongo/blob/main/docs/benchmarks/BENCHMARKS.md">
+							Method and limits
+						</a>
 					</p>
 				</div>
 			</section>

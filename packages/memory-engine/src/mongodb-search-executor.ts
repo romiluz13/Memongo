@@ -8,11 +8,16 @@ import { isExactCapableDerivation } from "./memory-derivation.js"
 import { sharedDocumentOrigin, resolveScopeRef } from "./mongodb-scope.js"
 import { SearchLaneError } from "./search-outcomes.js"
 import {
+	beforeNearCopiesByResults,
+	isConversationTurn,
+	jaccardSimilarity,
 	keepRequestedPlaces,
 	limitNonTurns,
+	replaceNearCopies,
 	requestedLanesByResults,
 	type RequestedLanes,
 } from "./mongodb-hybrid.js"
+import { deduplicateSearchResults } from "./mongodb-search-ranking.js"
 import {
 	annotateResultsWithTrust,
 	rerankResultsByTrust,
@@ -1142,23 +1147,14 @@ function tokenize(text: string): Set<string> {
 	return new Set(text.toLowerCase().split(/\s+/).filter(Boolean))
 }
 
-function jaccardSimilarity(a: Set<string>, b: Set<string>): number {
-	let intersection = 0
-	for (const word of a) {
-		if (b.has(word)) {
-			intersection++
-		}
-	}
-	const union = a.size + b.size - intersection
-	return union === 0 ? 0 : intersection / union
-}
-
 // #40 ablation switches. Each named heuristic can be turned OFF through the
 // same shipped code path (never a parallel benchmark scorer), so on/off
-// recall deltas measure exactly what production would do. The env var is in
+// recall deltas measure exactly what production would do. Operators use the
+// same list to turn a rule off; a name that is not in ScoringAblationName has
+// no effect and logs nothing. The env var is in
 // the benchmark run identity's environmentKeys, so an ablated run hashes
 // differently and can never masquerade as the shipped default.
-export type ScoringAblationName = "classification-mmr"
+export type ScoringAblationName = "classification-mmr" | "near-copies"
 
 export function isScoringHeuristicAblated(name: ScoringAblationName): boolean {
 	const raw = process.env.MEMONGO_SCORING_ABLATION
@@ -1334,6 +1330,7 @@ export async function executeMongoSearchPlan(params: {
 		if (!kept || result.score > kept.score) acceptedById.set(key, result)
 	}
 	const requestedLanes: RequestedLanes = new Map()
+	const nearCopyCandidates: MemorySearchResult[] = []
 	const executePass: typeof params.executePass = async (input) => {
 		const executed = await params.executePass(input)
 		const lanes = requestedLanesByResults.get(executed.results) ?? []
@@ -1343,7 +1340,10 @@ export async function executeMongoSearchPlan(params: {
 				new Set([...(requestedLanes.get(key) ?? []), ...names]),
 			)
 		}
-		return executed
+		const before = beforeNearCopiesByResults.get(executed.results)
+		if (!before) return executed
+		nearCopyCandidates.push(...before.candidates.filter(isConversationTurn))
+		return { ...executed, results: before.served }
 	}
 
 	for (let passIndex = 0; passIndex < passPlans.length; passIndex++) {
@@ -1711,12 +1711,13 @@ export async function executeMongoSearchPlan(params: {
 		results: acceptedResults,
 		classification,
 	})
-	const trustedMmrResults = annotateResultsWithTrust(mmr.results, {
+	const trustContext = {
 		now: params.trustContext?.now,
 		scope: params.trustContext?.scope,
 		scopeRef: params.trustContext?.scopeRef,
 		sessionKey: normalized.conversationScope?.sessionKey,
-	})
+	}
+	const trustedMmrResults = annotateResultsWithTrust(mmr.results, trustContext)
 	const trustRankedResults = rerankResultsByTrust(trustedMmrResults)
 	trustSummary = summarizeTrust(trustRankedResults)
 	const lowTrustAbstention = shouldAbstainForLowTrust({
@@ -1740,15 +1741,41 @@ export async function executeMongoSearchPlan(params: {
 	// abstention check (trust rerank places high-trust results first, so
 	// abstention on the pool implies abstention on the slice); the slice is
 	// what the caller receives, so trustSummary and evidenceCoverage
-	// describe the served results, not the internal pool.
+	// describe the served results, not the internal pool. A turn that replaces a
+	// near-copy can come from outside that pool, and abstention does not see it.
 	// The trust rerank reorders across kinds, so the cap is applied again.
-	const ranked = limitNonTurns(trustRankedResults)
-	const servedResults = keepRequestedPlaces({
-		served: ranked.slice(0, normalized.maxResults),
-		ranked,
+	const capped = limitNonTurns(trustRankedResults)
+	// A filter can refuse the turn a near-copy resembles, so a filtered request
+	// keeps its near-copies.
+	const filtersResults =
+		timeRange !== undefined ||
+		normalized.needExactEvidence === true ||
+		Boolean(normalized.conversationScope?.sessionKey)
+	const placed = keepRequestedPlaces({
+		served: capped.slice(0, normalized.maxResults),
+		ranked: capped,
 		lanes: requestedLanes,
-		maxResults: normalized.maxResults ?? ranked.length,
+		maxResults: normalized.maxResults ?? capped.length,
 	})
+	const servedResults = filtersResults
+		? placed
+		: replaceNearCopies({
+				served: placed,
+				// Ranked as one list by score and trust. Weak spare hits widen its score
+				// range, and trust then weighs more than it did in the served list.
+				candidates: rerankResultsByTrust(
+					deduplicateSearchResults([
+						...capped,
+						// Trust counts the sources in the whole list, so new turns are
+						// judged beside the accepted results.
+						...annotateResultsWithTrust(
+							[...acceptedResults, ...nearCopyCandidates],
+							trustContext,
+						).slice(acceptedResults.length),
+					]),
+				),
+				lanes: requestedLanes,
+			})
 	trustSummary = summarizeTrust(servedResults)
 
 	return {

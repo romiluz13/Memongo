@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/unbound-method -- Vitest mock method assertions */
 import { describe, it, expect, vi, beforeEach } from "vitest"
+import { holdsData } from "./test-helpers/holds-data.js"
 import {
 	deduplicateSearchResults,
 	getActiveSources,
@@ -608,6 +609,7 @@ describe("searchV2", () => {
 			reasoning: "reference + episodic",
 		})
 		mocked(kbChunksCollection).mockReturnValue({
+			...holdsData,
 			estimatedDocumentCount: async () => 1000,
 			aggregate: vi.fn(() => ({
 				toArray: vi.fn(async () => {
@@ -674,6 +676,7 @@ describe("searchV2", () => {
 				reasoning: "reference + episodic",
 			})
 			mocked(kbChunksCollection).mockReturnValue({
+				...holdsData,
 				estimatedDocumentCount: async () => 1000,
 				aggregate: vi.fn(() => ({
 					toArray: vi.fn(async () => {

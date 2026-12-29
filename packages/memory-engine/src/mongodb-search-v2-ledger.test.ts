@@ -3,6 +3,7 @@
 // out. The mocked lanes charge the real ledger exactly what the cost table
 // says their real counterparts charge on zero hits.
 import type { Db } from "mongodb"
+import { dbHoldingData, holdsData } from "./test-helpers/holds-data.js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("./mongodb-telemetry.js", () => ({
@@ -17,10 +18,10 @@ vi.mock("./mongodb-retrieval-planner.js", async (original) => ({
 }))
 vi.mock("./mongodb-schema.js", async (original) => ({
 	...(await original<typeof import("./mongodb-schema.js")>()),
-	structuredMemCollection: vi.fn(() => ({})),
-	proceduresCollection: vi.fn(() => ({})),
+	structuredMemCollection: vi.fn(() => holdsData),
+	proceduresCollection: vi.fn(() => holdsData),
 	chunksCollection: vi.fn(() => ({})),
-	kbChunksCollection: vi.fn(() => ({})),
+	kbChunksCollection: vi.fn(() => holdsData),
 	kbCollection: vi.fn(() => ({})),
 }))
 vi.mock("./mongodb-search.js", async (original) => ({
@@ -69,7 +70,7 @@ import { searchStructuredMemory } from "./mongodb-structured-memory.js"
 import type { SearchLaneOutcome } from "./search-outcomes.js"
 import type { MemorySearchResult } from "./types.js"
 
-const db = {} as Db
+const db = dbHoldingData
 const capabilities = {
 	vectorSearch: true,
 	textSearch: true,

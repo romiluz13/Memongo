@@ -97,7 +97,8 @@ bun run benchmark --bundle --questions benchmarks/data/longmemeval_b2_frozen50_d
 - Reader and judge use `MEMONGO_BENCHMARK_ANSWER_*` and
   `MEMONGO_BENCHMARK_JUDGE_*` (Gemini through its OpenAI-compatible URL).
 - One row per question and arm (text, tokens, answer, judge reply) is saved as
-  `*.bundle-<time>.jsonl` beside the checkpoint. Bundle runs are not publishable.
+  `*.bundle-<time>.jsonl` beside the checkpoint. Bundle runs are not
+  official results; publish them only with their baselines, models and limits.
 
 ## Report envelope
 

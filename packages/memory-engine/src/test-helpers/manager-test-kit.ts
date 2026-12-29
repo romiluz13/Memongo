@@ -3,6 +3,7 @@
 // test file (Vitest hoists them per-file), but the mock factories and the
 // manager/collection scaffolding live here exactly once.
 import { vi } from "vitest"
+import { holdsData } from "./holds-data.js"
 import { createOperationRunContext } from "../mongodb-operation-accounting.js"
 import type { MongoDBMemoryManager } from "../mongodb-manager.js"
 
@@ -424,14 +425,14 @@ export function schemaModuleMock() {
 		entitiesCollection: vi.fn(),
 		relationsCollection: vi.fn(),
 		episodesCollection: vi.fn(),
-		proceduresCollection: vi.fn(),
+		proceduresCollection: vi.fn(() => holdsData),
 		chunksCollection: vi.fn(),
 		filesCollection: vi.fn(),
 		// The erasure-epoch read has no failure fallback: the default meta
 		// collection answers with no gate document (epoch 0).
 		metaCollection: vi.fn(() => ({ findOne: vi.fn(async () => null) })),
 		kbCollection: vi.fn(),
-		kbChunksCollection: vi.fn(),
+		kbChunksCollection: vi.fn(() => holdsData),
 		relevanceRunsCollection: vi.fn(),
 		// W17: create() constructs the real MongoDBRelevanceRuntime when
 		// relevance is enabled (the resolver default); its constructor reads
@@ -439,7 +440,7 @@ export function schemaModuleMock() {
 		relevanceArtifactsCollection: vi.fn(),
 		relevanceRegressionsCollection: vi.fn(),
 		recallTracesCollection: vi.fn(),
-		structuredMemCollection: vi.fn(),
+		structuredMemCollection: vi.fn(() => holdsData),
 		detectCapabilities: vi.fn(),
 		ensureCollections: vi.fn(),
 		ensureSchemaValidation: vi.fn(),
