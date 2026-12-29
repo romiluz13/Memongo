@@ -321,8 +321,9 @@ export default function LandingPage() {
 					</strong>
 					<p>
 						Plain vector search also got 456, so our search is not more accurate
-						on this test. Measured on 4.5.3. DeepSeek V4.1 Flash answered and
-						graded, so these are not official scores.{" "}
+						on this test. Measured on 4.5.3; embedding cost is not included.
+						DeepSeek V4.1 Flash answered and graded, so these are not official
+						scores.{" "}
 						<a href="https://github.com/romiluz13/memongo/blob/main/docs/benchmarks/BENCHMARKS.md">
 							Method and limits
 						</a>

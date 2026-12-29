@@ -129,10 +129,11 @@ We gave the same model three kinds of memory and asked it all 500 LongMemEval-S 
 
 What that shows, and what it does not:
 
-- Memongo keeps most of the accuracy of the whole history with 4.4% of its prompt tokens. Its search is **not more accurate than plain vector search** on this test: it ties.
+- Memongo **loses to the whole history** (456 against 467, p = 0.019) and uses 4.4% of its prompt tokens. Embedding the history costs extra: with one question per history, as in this test, we estimate that Memongo costs more in total.
+- Its search is **not more accurate than plain vector search** here: it ties.
 - What Memongo adds to a vector index is the rest of a memory system: scopes, fact history, sources, forgetting, and typed errors, in one database.
 - DeepSeek V4.1 Flash wrote the answers and graded them, so these are not official LongMemEval scores. Do not compare them with the numbers other products publish.
-- We have not run other memory frameworks under the same conditions, so we do not claim to beat them.
+- No other memory framework was part of this test, so it shows no win over them.
 
 Method, limits and other results: [Benchmark evidence](docs/benchmarks/BENCHMARKS.md).
 

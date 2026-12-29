@@ -37,15 +37,20 @@ settings. The same model answered and graded every row.
 - **Limits.** One run, one dataset, one answer model. 172 of the questions were
   used while building in December, and an August run touched all 500; on the other
   328 the result is the same tie (299 and 299). The rules were written before any
-  result, and four changes to them were made before any scored answer. Loading the
-  data has an embedding cost that the token column does not show.
+  result. Four changes came before any scored answer but after the evidence result
+  was known; one of them dropped the rule that the answer model differs from the
+  judge. Loading the data has an embedding cost that the token column does not show.
+  The full test was not repeated on 4.6, which changes search.
+- **Data.** The delivered texts, answers and grades for every question are attached
+  to the [4.6.0 release](https://github.com/romiluz13/Memongo/releases/tag/v4.6.0).
 - **Code.** `scripts/answer-benchmark.ts` answers and grades the contexts that
   `scripts/run-benchmark.ts --bundle` saves.
 
 A smaller development test used 150 questions about long web-agent histories
 (LongMemEval-V2, Small). The search in 4.6 led to 94 correct answers, and plain
 vector search over the same pages to 89 (p = 0.46, no proven difference). Memongo
-was built on these questions.
+was built on these questions. DeepSeek V4.1 Flash answered and judged; these are
+not official scores.
 
 ## December 25 Evidence Delivery
 
