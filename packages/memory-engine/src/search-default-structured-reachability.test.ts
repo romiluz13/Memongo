@@ -1,4 +1,5 @@
 import type { Db } from "mongodb"
+import { dbHoldingData } from "./test-helpers/holds-data.js"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 vi.mock("./mongodb-telemetry.js", () => ({ emitTelemetry: vi.fn() }))
@@ -95,13 +96,7 @@ function context(overrides: Partial<SearchV2Context> = {}): SearchV2Context {
 	}
 }
 function search(overrides: Partial<SearchV2Context> = {}) {
-	return searchV2(
-		{ collection: vi.fn(() => ({})) } as unknown as Db,
-		"test_",
-		query,
-		"agent-1",
-		context(overrides),
-	)
+	return searchV2(dbHoldingData, "test_", query, "agent-1", context(overrides))
 }
 beforeEach(() => {
 	vi.resetAllMocks()

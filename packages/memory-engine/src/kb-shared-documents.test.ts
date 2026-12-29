@@ -4,7 +4,10 @@ import { searchKB } from "./mongodb-kb-search.js"
 import { MongoDBMemoryManager } from "./mongodb-manager.js"
 import { createKbFusionDouble } from "./test-helpers/kb-fusion-double.js"
 import { kitMongoConfig } from "./test-helpers/manager-test-kit.js"
-import { createStatefulMongoFake } from "./test-helpers/stateful-mongo-fake.js"
+import {
+	createStatefulMongoFake,
+	matchesFilter,
+} from "./test-helpers/stateful-mongo-fake.js"
 
 function chunk(scope: string, scopeRef: string, text = scopeRef): Document {
 	return {
@@ -33,6 +36,9 @@ function fixture(chunks: Document[] = CORPUS) {
 	const double = createKbFusionDouble(chunks)
 	vi.spyOn(fake.collection("kb_chunks"), "aggregate").mockImplementation(
 		(pipeline) => double.collection.aggregate(pipeline) as never,
+	)
+	vi.spyOn(fake.collection("kb_chunks"), "findOne").mockImplementation(
+		async (filter) => chunks.find((row) => matchesFilter(row, filter)) ?? null,
 	)
 	const manager = Object.assign(Object.create(MongoDBMemoryManager.prototype), {
 		db: fake.db,

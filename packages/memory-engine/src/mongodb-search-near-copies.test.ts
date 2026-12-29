@@ -1,4 +1,5 @@
 import * as fc from "fast-check"
+import { holdsData } from "./test-helpers/holds-data.js"
 import type { Collection, Db, Document } from "mongodb"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -51,6 +52,7 @@ const chunk = (id: string, text: string, score: number): Document => ({
 function chunksOf(docs: Document[]) {
 	const pipelines: Document[][] = []
 	const collection = {
+		...holdsData,
 		estimatedDocumentCount: async () => 2000,
 		aggregate: (pipeline: Document[]) => {
 			pipelines.push(pipeline)

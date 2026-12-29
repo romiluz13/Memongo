@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/unbound-method -- Vitest mock method assertions */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
+import { holdsData } from "./test-helpers/holds-data.js"
 import type { Document } from "mongodb"
 import {
 	MongoDBMemoryManager,
@@ -344,7 +345,7 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 
 		expect(searchKB).toHaveBeenCalledOnce()
 		expect(searchKB).toHaveBeenCalledWith(
-			undefined,
+			holdsData,
 			"MongoDB index guide",
 			null,
 			expect.objectContaining({ fusionMethod: "rankFusion" }),
@@ -502,9 +503,11 @@ describe("searchV2 cost controls (P3.1/P3.2)", () => {
 			aggregate: chunksAggregate,
 		} as never)
 		mocked(structuredMemCollection).mockReturnValue({
+			...holdsData,
 			aggregate: structuredAggregate,
 		} as never)
 		mocked(proceduresCollection).mockReturnValue({
+			...holdsData,
 			aggregate: proceduresAggregate,
 		} as never)
 
@@ -607,6 +610,7 @@ describe("no legacy re-run (a complete empty answer is final)", () => {
 		// Facts and procedures are read on every search; healthy empties keep
 		// the v2 answer `complete`.
 		const emptyCollection = {
+			...holdsData,
 			aggregate: vi.fn().mockReturnValue({
 				toArray: vi.fn().mockResolvedValue([]),
 			}),
@@ -644,11 +648,13 @@ describe("no legacy re-run (a complete empty answer is final)", () => {
 				.mockReturnValue({ toArray: vi.fn().mockResolvedValue([]) }),
 		} as never)
 		mocked(structuredMemCollection).mockReturnValue({
+			...holdsData,
 			aggregate: vi.fn().mockReturnValue({
 				toArray: vi.fn().mockResolvedValue([]),
 			}),
 		} as never)
 		mocked(proceduresCollection).mockReturnValue({
+			...holdsData,
 			aggregate: vi.fn((pipeline: Document[]) => ({
 				toArray: async () => {
 					// Only the exact-match backstop's compound `should` fails.
@@ -667,6 +673,7 @@ describe("no legacy re-run (a complete empty answer is final)", () => {
 		})
 		// Later suites in this file rely on a healthy procedures mock.
 		mocked(proceduresCollection).mockReturnValue({
+			...holdsData,
 			aggregate: vi.fn().mockReturnValue({
 				toArray: vi.fn().mockResolvedValue([]),
 			}),

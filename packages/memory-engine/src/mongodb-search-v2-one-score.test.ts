@@ -1,4 +1,5 @@
 import type { Db } from "mongodb"
+import { dbHoldingData, holdsData } from "./test-helpers/holds-data.js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("./mongodb-telemetry.js", () => ({
@@ -11,12 +12,14 @@ vi.mock("./mongodb-schema.js", async (original) => ({
 	...(await original<typeof import("./mongodb-schema.js")>()),
 	chunksCollection: vi.fn(() => ({})),
 	structuredMemCollection: vi.fn(() => ({
+		...holdsData,
 		estimatedDocumentCount: async () => 12_000,
 	})),
 	proceduresCollection: vi.fn(() => ({
+		...holdsData,
 		estimatedDocumentCount: async () => 12_000,
 	})),
-	kbChunksCollection: vi.fn(() => ({})),
+	kbChunksCollection: vi.fn(() => holdsData),
 	kbCollection: vi.fn(() => ({})),
 	memoryEvidenceCollection: vi.fn(() => ({})),
 }))
@@ -147,7 +150,7 @@ function search(
 		searchOptions?: SearchV2Context["searchOptions"]
 	} = {},
 ) {
-	return searchV2({} as Db, "test_", query, "agent-1", {
+	return searchV2(dbHoldingData, "test_", query, "agent-1", {
 		availablePaths: new Set(overrides.paths ?? EVERY_PATH),
 		hasGraphData: true,
 		hasEpisodes: true,

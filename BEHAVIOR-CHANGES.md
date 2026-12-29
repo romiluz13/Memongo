@@ -52,6 +52,15 @@ This file lists what each release removed or changed. Read the upgrade section f
   the agent is open.
 - **Closing an agent takes up to 5 seconds longer** when such records still wait. What is
   left then is dropped and counted in the log.
+- **A search skips a kind of memory you have none of.** Before it searches facts, procedures
+  or documents, it reads one record to see if this agent, scope and scope reference have any.
+  Results, their order and their scores do not change. Three other things do:
+  - In `laneOutcomes`, a skipped kind has one row, `ok-empty` with reason `zero-hits`, and no
+    rows for the steps inside it.
+  - A search whose empty kind would have failed, for example when its embedding was
+    refused, now reports `complete`. The check for exact procedure names, which runs only
+    when nothing failed, may then run.
+  - Fewer query embeddings are made and counted.
 
 ## 4.5.3 changes
 

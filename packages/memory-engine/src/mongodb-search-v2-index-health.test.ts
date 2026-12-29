@@ -1,4 +1,5 @@
 import type { Db } from "mongodb"
+import { dbHoldingData, holdsData } from "./test-helpers/holds-data.js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("./mongodb-telemetry.js", () => ({
@@ -13,8 +14,8 @@ vi.mock("./mongodb-retrieval-planner.js", async (original) => ({
 }))
 vi.mock("./mongodb-schema.js", async (original) => ({
 	...(await original<typeof import("./mongodb-schema.js")>()),
-	structuredMemCollection: vi.fn(() => ({})),
-	proceduresCollection: vi.fn(() => ({})),
+	structuredMemCollection: vi.fn(() => holdsData),
+	proceduresCollection: vi.fn(() => holdsData),
 	chunksCollection: vi.fn(() => ({})),
 }))
 vi.mock("./mongodb-structured-memory.js", async (original) => ({
@@ -174,7 +175,7 @@ function request(
 	paths: RetrievalPath[],
 ) {
 	return runWithIndexHealth(source, () =>
-		searchV2({} as Db, PREFIX, "what did we decide", "agent-1", {
+		searchV2(dbHoldingData, PREFIX, "what did we decide", "agent-1", {
 			availablePaths: new Set(paths),
 			searchOptions: {
 				// Graph and episodes are read only for a caller that asks for them.
@@ -420,7 +421,7 @@ describe("searchV2 lane gate on the request's index snapshot (M2 decision 8)", (
 		const { calls } = harness()
 
 		const result = await searchV2(
-			{} as Db,
+			dbHoldingData,
 			PREFIX,
 			"what did we decide",
 			"agent-1",
@@ -440,7 +441,7 @@ describe("searchV2 lane gate on the request's index snapshot (M2 decision 8)", (
 		plan(["structured"])
 
 		await expect(
-			searchV2({} as Db, PREFIX, "what did we decide", "agent-1", {
+			searchV2(dbHoldingData, PREFIX, "what did we decide", "agent-1", {
 				availablePaths: new Set<RetrievalPath>(["structured"]),
 				searchOptions: {},
 			}),
@@ -464,7 +465,7 @@ describe("index metadata checks in the request ledger (M2 decision 8)", () => {
 		})
 
 		const result = await runWithIndexHealth(source, () =>
-			searchV2({} as Db, PREFIX, "what did we decide", "agent-1", {
+			searchV2(dbHoldingData, PREFIX, "what did we decide", "agent-1", {
 				availablePaths: new Set<RetrievalPath>(["structured"]),
 				searchOptions: {
 					budget: { maxAggregations: 8, maxEmbeds: 4 },

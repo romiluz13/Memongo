@@ -11,6 +11,7 @@ import { settledFailureMeta } from "./query-diagnostics.js"
 import type { ResolvedMongoDBConfig } from "./backend-config.js"
 import { resolveDefaultScope } from "./backend-config.js"
 import { resolveConversationEvidenceMode } from "./mongodb-conversation-evidence-mode.js"
+import { emptyLaneCheck } from "./mongodb-empty-lane.js"
 import { searchEpisodes } from "./mongodb-episodes.js"
 import { searchEntitiesAutocomplete, expandGraph } from "./mongodb-graph.js"
 import type { GraphExpansionResult } from "./mongodb-graph.js"
@@ -867,10 +868,19 @@ async function searchV2WithBudget(
 			(row) => {
 				laneOutcomes.push({ lane, ...row })
 			}
+		const isEmptyLane = emptyLaneCheck({
+			db,
+			prefix,
+			agentId,
+			scope,
+			scopeRef: agentScopeRef,
+			sharedScopeRef,
+		})
 		/**
 		 * Runs one lane with its tier sink. The lane row is ok/ok-empty when
 		 * the lane ran; a lane whose every tier was not applicable records only
-		 * those rows; a throw is the lane's failure (V3/V4).
+		 * those rows; a throw is the lane's failure (V3/V4). An empty lane is
+		 * not searched: it records one ok-empty row and no tier rows.
 		 */
 		const runLane = async (
 			lane: SearchLane,
@@ -887,7 +897,7 @@ async function searchV2WithBudget(
 					vectorOnly:
 						hybridMode === "vector-only" && lane.startsWith("hybrid:"),
 				})
-				const hits = await run(tierSink(lane))
+				const hits = (await isEmptyLane(lane)) ? [] : await run(tierSink(lane))
 				const own = laneOutcomes
 					.slice(firstRow)
 					.filter((row) => row.lane === lane && row.stage !== "explain")

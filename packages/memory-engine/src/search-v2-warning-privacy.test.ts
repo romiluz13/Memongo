@@ -1,4 +1,5 @@
 import type { Db } from "mongodb"
+import { dbHoldingData, holdsData } from "./test-helpers/holds-data.js"
 import { MongoServerError } from "mongodb"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 vi.mock("./mongodb-telemetry.js", () => ({
@@ -17,8 +18,8 @@ vi.mock("./mongodb-retrieval-planner.js", async (original) => ({
 }))
 vi.mock("./mongodb-schema.js", async (original) => ({
 	...(await original<typeof import("./mongodb-schema.js")>()),
-	structuredMemCollection: vi.fn(() => ({})),
-	proceduresCollection: vi.fn(() => ({})),
+	structuredMemCollection: vi.fn(() => holdsData),
+	proceduresCollection: vi.fn(() => holdsData),
 }))
 vi.mock("./mongodb-structured-memory.js", async (original) => ({
 	...(await original<typeof import("./mongodb-structured-memory.js")>()),
@@ -75,7 +76,7 @@ for (const seam of ["lane", "exact-backstop"] as const) {
 				vi.mocked(searchStructuredMemory).mockRejectedValue(err)
 			else vi.mocked(findExactProcedureMatches).mockRejectedValue(err)
 			const result = await searchV2(
-				{} as Db,
+				dbHoldingData,
 				"test_",
 				"ordinary question",
 				"agent-1",
@@ -118,7 +119,7 @@ for (const seam of ["lane", "exact-backstop"] as const) {
 		vi.spyOn(console, "warn").mockImplementation(() => {})
 		vi.spyOn(console, "error").mockImplementation(() => {})
 		const failure = await searchV2(
-			{} as Db,
+			dbHoldingData,
 			"test_",
 			"ordinary question",
 			"agent-1",

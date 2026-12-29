@@ -1,4 +1,5 @@
 import type { Collection, Db, Document } from "mongodb"
+import { dbHoldingData, holdsData } from "./test-helpers/holds-data.js"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { HEALTHY_TEST_CAPABILITIES } from "./test-helpers/search-capabilities.js"
 vi.mock("./mongodb-telemetry.js", () => ({
@@ -32,7 +33,10 @@ function collection() {
 				{ type: "fact", key: "choice", value: "selected", score: 0.9 },
 			]),
 	}))
-	return { aggregate, col: { aggregate } as unknown as Collection }
+	return {
+		aggregate,
+		col: { ...holdsData, aggregate } as unknown as Collection,
+	}
 }
 beforeEach(() => {
 	vi.clearAllMocks()
@@ -134,7 +138,7 @@ it.each([
 	async ({ state, expected, current }) => {
 		const { col, aggregate } = collection()
 		vi.mocked(structuredMemCollection).mockReturnValue(col)
-		await searchV2({} as Db, "test_", "preference choice", "agent-1", {
+		await searchV2(dbHoldingData, "test_", "preference choice", "agent-1", {
 			availablePaths: new Set(["structured"]),
 			searchOptions: {
 				capabilities: HEALTHY_TEST_CAPABILITIES,

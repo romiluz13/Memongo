@@ -24,6 +24,10 @@ Nothing to do for stored data, and no index changes. Search results can change; 
   agent. Searches that run at once no longer make each other's records retry. If more than
   1,000 records wait, new ones are dropped with a warning; embedding spend and access counts
   are kept. Closing an agent waits up to 5 seconds for the rest.
+- Changed: a search no longer searches facts, procedures or documents, or embeds the query
+  for them, when the agent has none stored. Results do not change; the outcome rows and
+  the embedding count do. See
+  [Unreleased changes](BEHAVIOR-CHANGES.md#unreleased-changes).
 
 ## 4.5.3 — 2026-12-27
 
