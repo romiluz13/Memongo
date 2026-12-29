@@ -78,9 +78,9 @@ export class AfterReplyNotes {
 	private async writeWaiting(): Promise<void> {
 		for (let note = this.waiting.shift(); note; note = this.waiting.shift()) {
 			try {
-				// Started in a promise: a write that throws at once must not end this
-				// function before add() has stored its promise.
-				await Promise.resolve().then(note.write)
+				// Started inside a promise: a write that throws at once must not end
+				// this function before add() has stored its promise.
+				await new Promise((resolve) => resolve(note.write()))
 			} catch (err) {
 				note.onError(err)
 			}
