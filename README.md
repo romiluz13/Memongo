@@ -119,15 +119,22 @@ flowchart LR
 
 ## Measured, not claimed
 
-What reaches the model decides the answer, so that is what we measure: for how many questions does the default context contain **every** turn needed for the answer, in full?
+We gave the same model three kinds of memory and asked it all 500 LongMemEval-S questions, with Memongo 4.5.3 at its default settings:
 
-| 30 LongMemEval-S questions, default settings | All evidence delivered | Context size |
-| -------------------------------------------- | ---------------------: | -----------: |
-| Build before this work (`3f36a8cec3`)        |                   6.7% |   432 tokens |
-| **3.0**                                      |              **83.3%** | 3,962 tokens |
-| 3.0 with `tokenBudget: 8000`                 |              **90.0%** | 7,528 tokens |
+| Memory given to the model              | Correct answers | Prompt tokens per question |
+| -------------------------------------- | --------------: | -------------------------: |
+| The whole chat history                 | 467 (93.4%)     |                    104,949 |
+| **Memongo**                            | **456 (91.2%)** |                  **4,650** |
+| Plain vector search over the same text | 456 (91.2%)     |                      4,043 |
 
-The old build does better with its best settings (60.0% at 2,452 tokens); 3.0 still leads, with 7 questions better and none worse (exact test, p = 0.016). The questions were set aside before the work started on them and run once. This is evidence delivery, **not answer accuracy**, on a small sample, and we have not yet run other frameworks under the same conditions. Method, limits and older results: [Benchmark evidence](docs/benchmarks/BENCHMARKS.md).
+What that shows, and what it does not:
+
+- Memongo keeps most of the accuracy of the whole history with 4.4% of its prompt tokens. Its search is **not more accurate than plain vector search** on this test: it ties.
+- What Memongo adds to a vector index is the rest of a memory system: scopes, fact history, sources, forgetting, and typed errors, in one database.
+- DeepSeek V4.1 Flash wrote the answers and graded them, so these are not official LongMemEval scores. Do not compare them with the numbers other products publish.
+- We have not run other memory frameworks under the same conditions, so we do not claim to beat them.
+
+Method, limits and other results: [Benchmark evidence](docs/benchmarks/BENCHMARKS.md).
 
 ## Requirements and status
 

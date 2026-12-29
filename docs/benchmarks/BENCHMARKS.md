@@ -1,13 +1,51 @@
 # Memongo Benchmark Evidence
 
-Status: scoped retrieval evidence, including a transparent non-reportable
-LongMemEval candidate run.
+Status: one full LongMemEval-S answer run against two baselines, and scoped
+retrieval evidence, including a transparent non-reportable candidate run.
 
-Last reviewed: 2026-12-25.
+Last reviewed: 2026-12-29.
 
 Memongo benchmark claims are intentionally narrow. Retrieval recall and judged
 answer quality are different metrics and must not be presented as one
 leaderboard.
+
+## December 28 Answer Accuracy
+
+All 500 LongMemEval-S questions, Memongo 4.5.3 (`f0d3f9d6e9`) with default
+settings. The same model answered and graded every row.
+
+| Memory given to the model    |     Correct | 95% interval   | Prompt tokens (mean) |
+| ---------------------------- | ----------: | -------------- | -------------------: |
+| Whole chat history           | 467 (93.4%) | 90.9% to 95.3% |              104,949 |
+| Memongo                      | 456 (91.2%) | 88.4% to 93.4% |                4,650 |
+| Plain vector search          | 456 (91.2%) | 88.4% to 93.4% |                4,043 |
+
+- **Against plain vector search: a tie.** 14 questions better, 14 worse (exact
+  McNemar test, p = 1.00). A gap of about 2 points either way is not ruled out.
+- **Against the whole history: worse.** 4 better, 15 worse (p = 0.019).
+- **Evidence delivered,** no answer model involved: every marked turn arrived for
+  460 of the 479 questions that have one, against 457 for plain search. Also a tie
+  (p = 0.58).
+- **Setup.** MongoDB Atlas Local 9.0.9, `voyage-4-large` Automated Embedding, no
+  model when writing, no reranker. Plain search is exact cosine search over the
+  same turns with the same 4,000-token budget. The budget is an estimate, so
+  Memongo got about 15% more real tokens.
+- **Grading.** DeepSeek V4.1 Flash answered, and graded with the official
+  LongMemEval prompt. The official grader is a different model, so these are **not
+  official LongMemEval scores**. Claude Opus regraded 217 answers without knowing
+  which method wrote them and agreed on 213; the verdicts did not change.
+- **Limits.** One run, one dataset, one answer model. 172 of the questions were
+  used while building in December, and an August run touched all 500; on the other
+  328 the result is the same tie (299 and 299). The rules were written before any
+  result, and four changes to them were made before any scored answer. Loading the
+  data has an embedding cost that the token column does not show.
+- **Code.** `scripts/answer-benchmark.ts` answers and grades the contexts that
+  `scripts/run-benchmark.ts --bundle` saves.
+
+A smaller development test used 150 questions about long web-agent histories
+(LongMemEval-V2, Small). The search in 4.6 led to 94 correct answers, and plain
+vector search over the same pages to 89 (p = 0.46, no proven difference). Memongo
+was built on these questions.
 
 ## December 25 Evidence Delivery
 
@@ -46,6 +84,8 @@ top 50 from 78.3% to 96.7% (6 / 0, p = 0.03); evidence sessions in the top 10 fr
 Allowed:
 
 - Memongo has scoped MemPalace P0 retrieval-lane evidence.
+- The December 28 answer result may be quoted with its baselines, its answer and
+  grading model, and the statement that Memongo ties with plain vector search.
 - The December 25 evidence-delivery result may be quoted with its sample size,
   its unit (all evidence turns delivered in full) and the token counts.
 - The August 14 full LongMemEval result may be described as non-reportable

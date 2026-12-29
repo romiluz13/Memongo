@@ -2,7 +2,7 @@
 
 This file lists what each release removed or changed. Read the upgrade section for your version first:
 
-- After 4.5.3: [Unreleased changes](#unreleased-changes). Near-copies of a long message move down in search results. If several processes share a small Atlas cluster, check its connection limit.
+- From 4.5 to 4.6: [4.6 changes](#46-changes). Near-copies of a long message move down in search results. If several processes share a small Atlas cluster, check its connection limit.
 - From 4.5.2 to 4.5.3: [4.5.3 changes](#453-changes). A conversation import with a wrong scope now answers `400`.
 - From 4.5.1 to 4.5.2: [4.5.2 changes](#452-changes). Some calls that were accepted now answer `400`.
 - From 4.4 to 4.5: [4.5 changes](#45-changes). Someone has to review held procedures and documents.
@@ -10,7 +10,7 @@ This file lists what each release removed or changed. Read the upgrade section f
 - From 3.0.2 to 4.0: [Upgrading to 4.0](#upgrading-to-40). The changes themselves start at [4.0 changes](#40-changes).
 - From 2.x: [Upgrading to M2](#upgrading-to-m2), then [Upgrading to 4.0](#upgrading-to-40).
 
-## Unreleased changes
+## 4.6 changes
 
 - **Near-copies of a long message give up their place in a search.** A message with 100 or
   more distinct words is a near-copy when it shares at least 70% of its words with a message

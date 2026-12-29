@@ -2,10 +2,10 @@
 
 All notable changes to Memongo will be documented in this file.
 
-## Unreleased
+## 4.6.0 — 2026-12-29
 
 Nothing to do for stored data, and no index changes. Search results can change; see
-[Unreleased changes](BEHAVIOR-CHANGES.md#unreleased-changes).
+[4.6 changes](BEHAVIOR-CHANGES.md#46-changes).
 
 - Changed: a search moves near-copies of a long message behind the other messages, so
   messages that say something else take their places. It applies to messages with 100 or more
@@ -21,11 +21,11 @@ Nothing to do for stored data, and no index changes. Search results can change; 
   [connection budget](docs/platform/self-host.md#configuration).
 - Changed: an agent writes the records about its searches one at a time after the answer, so
   they seldom make each other retry, and closing it waits up to 5 seconds for the rest. For the
-  limits and exceptions, see [Unreleased changes](BEHAVIOR-CHANGES.md#unreleased-changes).
+  limits and exceptions, see [4.6 changes](BEHAVIOR-CHANGES.md#46-changes).
 - Changed: a search no longer searches facts, procedures or documents, or embeds the query
   for them, when the agent has none stored. Results do not change; the outcome rows and
   the embedding count do. See
-  [Unreleased changes](BEHAVIOR-CHANGES.md#unreleased-changes).
+  [4.6 changes](BEHAVIOR-CHANGES.md#46-changes).
 
 ## 4.5.3 — 2026-12-27
 
