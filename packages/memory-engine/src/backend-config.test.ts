@@ -571,7 +571,7 @@ describe("resolveMemoryBackendConfig", () => {
 		)
 	})
 
-	it("resolves maxPoolSize with default 10", () => {
+	it("resolves maxPoolSize with default 50 for the shared client", () => {
 		const cfg = {
 			agents: { defaults: { workspace: "/tmp/memory-test" } },
 			memory: {
@@ -580,6 +580,20 @@ describe("resolveMemoryBackendConfig", () => {
 			},
 		} as unknown as MemongoConfig
 		const resolved = resolveMemoryBackendConfig({ cfg, agentId: "main" })
+		expect(resolved.mongodb?.maxPoolSize).toBe(50)
+	})
+
+	it("keeps the default of 10 when every manager opens its own client", () => {
+		vi.stubEnv("MEMONGO_SHARED_CLIENT", "0")
+		const cfg = {
+			agents: { defaults: { workspace: "/tmp/memory-test" } },
+			memory: {
+				backend: "mongodb",
+				mongodb: { uri: "mongodb://localhost:27017" },
+			},
+		} as unknown as MemongoConfig
+		const resolved = resolveMemoryBackendConfig({ cfg, agentId: "main" })
+		vi.unstubAllEnvs()
 		expect(resolved.mongodb?.maxPoolSize).toBe(10)
 	})
 
@@ -598,21 +612,26 @@ describe("resolveMemoryBackendConfig", () => {
 			},
 		} as unknown as MemongoConfig
 		const resolved = resolveMemoryBackendConfig({ cfg, agentId: "main" })
-		expect(resolved.mongodb?.maxPoolSize).toBe(10)
+		expect(resolved.mongodb?.maxPoolSize).toBe(50)
 		expect(resolved.mongodb?.minPoolSize).toBe(2)
 	})
 
-	it("resolves custom maxPoolSize", () => {
-		const cfg = {
-			agents: { defaults: { workspace: "/tmp/memory-test" } },
-			memory: {
-				backend: "mongodb",
-				mongodb: { uri: "mongodb://localhost:27017", maxPoolSize: 20 },
-			},
-		} as unknown as MemongoConfig
-		const resolved = resolveMemoryBackendConfig({ cfg, agentId: "main" })
-		expect(resolved.mongodb?.maxPoolSize).toBe(20)
-	})
+	it.each(["1", "0"])(
+		"resolves custom maxPoolSize with MEMONGO_SHARED_CLIENT=%s",
+		(shared) => {
+			vi.stubEnv("MEMONGO_SHARED_CLIENT", shared)
+			const cfg = {
+				agents: { defaults: { workspace: "/tmp/memory-test" } },
+				memory: {
+					backend: "mongodb",
+					mongodb: { uri: "mongodb://localhost:27017", maxPoolSize: 20 },
+				},
+			} as unknown as MemongoConfig
+			const resolved = resolveMemoryBackendConfig({ cfg, agentId: "main" })
+			vi.unstubAllEnvs()
+			expect(resolved.mongodb?.maxPoolSize).toBe(20)
+		},
+	)
 
 	it("resolves MongoDB connection pool overrides from env", () => {
 		vi.stubEnv("MEMONGO_MONGODB_MAX_POOL_SIZE", "6")

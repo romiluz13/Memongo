@@ -18,6 +18,7 @@ import {
 } from "./mongodb-conversation-evidence-mode.js"
 import { INDEX_AUTOEMBED_MODEL } from "./mongodb-schema-search-definitions.js"
 import { bootConfigError } from "./mongodb-boot-errors.js"
+import { isSharedMongoClientEnabled } from "./mongodb-client-registry.js"
 import type { DiagnosticQueryPrivacyMode } from "./mongodb-diagnostic-privacy.js"
 
 // Known embedding model dimensions for numDimensions validation (F22)
@@ -384,14 +385,15 @@ export function resolveMemoryBackendConfig(params: {
 						: 1024,
 				// C-009 (EL-009 R1/B1): these pool bounds are the process-wide
 				// connection budget in the default shared-client runtime — one
-				// pool per URI, so maxPoolSize 10 caps total driver connections
-				// regardless of agent count (legacy per-agent mode multiplied
-				// this by N: ~150 agents x 10 connections exhausted an M10
-				// node's 1,500-connection budget before any query ran).
+				// pool per URI and server, whatever the agent count. One search
+				// runs many reads at once, so ten searches wait for each other
+				// in a pool of 10. Per-agent mode keeps 10, because there every
+				// agent has its own pool: 50 cached agents at 50 would exceed
+				// an M10 node's 1,500 connections.
 				maxPoolSize: resolvePositiveIntegerSetting(
 					mongoCfg?.maxPoolSize,
 					"MEMONGO_MONGODB_MAX_POOL_SIZE",
-					10,
+					isSharedMongoClientEnabled() ? 50 : 10,
 				),
 				minPoolSize: resolveNonNegativeIntegerSetting(
 					mongoCfg?.minPoolSize,

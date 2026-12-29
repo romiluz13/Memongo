@@ -14,6 +14,11 @@ Nothing to do for stored data, and no index changes. Search results can change; 
   kinds keep their places, the first recent message a search asks for stays, and a detailed
   search that filters by time, exact evidence or conversation is unchanged. To turn the
   rule off, set `MEMONGO_SCORING_ABLATION=near-copies`.
+- Changed: the MongoDB connection pool holds up to 50 connections per server, not 10, so
+  searches that run at once no longer wait for a connection. With `MEMONGO_SHARED_CLIENT=0`
+  it stays 10, and a value you set in `MEMONGO_MONGODB_MAX_POOL_SIZE` or `maxPoolSize` still
+  wins. If several Memongo processes share a small Atlas cluster, check the
+  [connection budget](docs/platform/self-host.md#configuration).
 
 ## 4.5.3 — 2026-12-27
 

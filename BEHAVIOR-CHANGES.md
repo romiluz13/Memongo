@@ -2,7 +2,7 @@
 
 This file lists what each release removed or changed. Read the upgrade section for your version first:
 
-- After 4.5.3: [Unreleased changes](#unreleased-changes). Nothing you must do. Near-copies of a long message move down in search results.
+- After 4.5.3: [Unreleased changes](#unreleased-changes). Near-copies of a long message move down in search results. If several processes share a small Atlas cluster, check its connection limit.
 - From 4.5.2 to 4.5.3: [4.5.3 changes](#453-changes). A conversation import with a wrong scope now answers `400`.
 - From 4.5.1 to 4.5.2: [4.5.2 changes](#452-changes). Some calls that were accepted now answer `400`.
 - From 4.4 to 4.5: [4.5 changes](#45-changes). Someone has to review held procedures and documents.
@@ -39,6 +39,11 @@ This file lists what each release removed or changed. Read the upgrade section f
 - **A search reads more.** To find replacements it reads up to 80 hits from the message
   search, or as many as it returns if that is more. The `fast` recipe reads no more than
   before, but near-copies among its results still move behind the other messages.
+- **One process can open more connections.** The pool limit is 50 for each server, not 10,
+  so up to 150 for a three-member replica set. Atlas allows 500 per node on Free and Flex,
+  and 1,500 on M10. With `MEMONGO_SHARED_CLIENT=0` the limit stays 10, and a value you set
+  still wins. To go back, set `MEMONGO_MONGODB_MAX_POOL_SIZE=10`. See the
+  [connection budget](docs/platform/self-host.md#configuration).
 
 ## 4.5.3 changes
 
