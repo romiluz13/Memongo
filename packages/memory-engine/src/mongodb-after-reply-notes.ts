@@ -3,14 +3,15 @@ import { createSubsystemLogger } from "@memongo/lib"
 const log = createSubsystemLogger("memory:mongodb")
 
 /**
- * How many notes may wait before a new one of this kind is dropped. Denials
- * stop at half, so a flood of refused searches leaves room for recall traces.
+ * How many notes may wait before a new one of this kind is dropped. Minor ones
+ * are what a refused search can write, a denial or a shortened query. They stop
+ * at half, so a flood of refused searches leaves room for recall traces.
  * Spend is billing data. A flush only starts the access tracker, which queues
  * one at a time and keeps its counts.
  */
 const MAX_WAITING = {
 	note: 1000,
-	denial: 500,
+	minor: 500,
 	spend: Number.POSITIVE_INFINITY,
 	flush: Number.POSITIVE_INFINITY,
 }
@@ -44,7 +45,7 @@ export class AfterReplyNotes {
 		if (this.closed) {
 			if (kind === "flush") return
 			this.dropped++
-			log.warn(`dropped ${this.dropped} after-reply notes after close`)
+			this.reportDropped()
 			return
 		}
 		if (this.waiting.length >= MAX_WAITING[kind]) {
@@ -77,7 +78,9 @@ export class AfterReplyNotes {
 	private async writeWaiting(): Promise<void> {
 		for (let note = this.waiting.shift(); note; note = this.waiting.shift()) {
 			try {
-				await note.write()
+				// Started in a promise: a write that throws at once must not end this
+				// function before add() has stored its promise.
+				await Promise.resolve().then(note.write)
 			} catch (err) {
 				note.onError(err)
 			}

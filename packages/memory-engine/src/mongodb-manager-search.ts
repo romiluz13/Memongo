@@ -105,7 +105,7 @@ export class MongoDBManagerSearchOps {
 	private noteTelemetry(
 		doc: Parameters<typeof emitTelemetry>[2],
 		admission: AdmissionToken,
-		kind: "note" | "denial" = "note",
+		kind: "note" | "minor" = "note",
 	): void {
 		const { db, prefix } = this.host
 		const at = new Date()
@@ -134,6 +134,8 @@ export class MongoDBManagerSearchOps {
 	}
 
 	private noteEmbeddingSpend(units: number, admission: AdmissionToken): void {
+		// A refused search embeds nothing; its note would only fill the queue.
+		if (units === 0) return
 		const { db, prefix, agentId } = this.host
 		const at = new Date()
 		this.notes.add(
@@ -168,6 +170,7 @@ export class MongoDBManagerSearchOps {
 				queryLength: originalLength,
 			},
 			readAdmission,
+			"minor",
 		)
 	}
 
@@ -894,7 +897,7 @@ export class MongoDBManagerSearchOps {
 					resultCount: 0,
 				},
 				readAdmission,
-				"denial",
+				"minor",
 			)
 			this.host.setLastSearchMode("v2:throttled", {
 				resolvedSearchConfig,
@@ -1245,7 +1248,7 @@ export class MongoDBManagerSearchOps {
 						resultCount: 0,
 					},
 					readAdmission,
-					"denial",
+					"minor",
 				)
 				this.host.setLastSearchMode("kb:throttled", {
 					retryAfterMs: kbAdmission.retryAfterMs,
