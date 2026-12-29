@@ -7,6 +7,10 @@ All notable changes to Memongo will be documented in this file.
 Nothing to do for stored data, and no index changes. Search results can change; see
 [4.6 changes](BEHAVIOR-CHANGES.md#46-changes).
 
+Searches that run at once wait less. With ten at a time, 95% finished within 0.94 seconds, and
+1.55 seconds before the last three changes below. That is one undisturbed run on one 12-core
+machine, not a promise: on the same machine under other load, some runs took more than 1 second.
+
 - Changed: a search moves near-copies of a long message behind the other messages, so
   messages that say something else take their places. It applies to messages with 100 or more
   distinct words that share at least 70% of their words with one that stays above them. A
