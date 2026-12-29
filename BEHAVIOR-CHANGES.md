@@ -44,6 +44,14 @@ This file lists what each release removed or changed. Read the upgrade section f
   and 1,500 on M10. With `MEMONGO_SHARED_CLIENT=0` the limit stays 10, and a value you set
   still wins. To go back, set `MEMONGO_MONGODB_MAX_POOL_SIZE=10`. See the
   [connection budget](docs/platform/self-host.md#configuration).
+- **Records about a search can appear a little later.** Telemetry, the recall trace, access
+  counts, embedding spend and sampled relevance runs are written one at a time for each
+  agent, after the answer. Each still carries the time of its search. When more than 1,000
+  wait, new ones are dropped, and telemetry of refused searches is dropped from 500. The log
+  says when dropping starts and how many were lost. Embedding spend is not dropped while
+  the agent is open.
+- **Closing an agent takes up to 5 seconds longer** when such records still wait. What is
+  left then is dropped and counted in the log.
 
 ## 4.5.3 changes
 

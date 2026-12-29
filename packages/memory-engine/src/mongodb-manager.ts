@@ -547,10 +547,13 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 			managerRef = manager
 
 			// Buffered access writes carry the search admission through erasure fencing.
-			manager.accessTracker = new AccessTracker(db, prefix, params.agentId, {
-				flushThreshold: 50,
-				flushIntervalMs: 5_000,
-			})
+			manager.accessTracker = new AccessTracker(
+				db,
+				prefix,
+				params.agentId,
+				{ flushThreshold: 50, flushIntervalMs: 5_000 },
+				(flush) => manager.queueAccessFlush(flush),
+			)
 
 			try {
 				await manager.sync({ reason: "startup" })
@@ -753,6 +756,10 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 		admission?: AdmissionToken,
 	): void {
 		searchOpsOf(this).recordSearchAccess(results, admission)
+	}
+
+	private queueAccessFlush(flush: () => Promise<unknown>): void {
+		searchOpsOf(this).queueAccessFlush(flush)
 	}
 
 	private setLastSearchMode(mode: string, details?: Record<string, unknown>) {
@@ -1728,6 +1735,8 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 			}
 			this.changeStreamWatcher = null
 		}
+
+		await searchOpsOf(this).closeNotes()
 
 		// Flush and close access tracker. Never swallow failures silently
 		// (Bridge close durability): closing can lose buffered access events.

@@ -143,7 +143,7 @@ export function emitTelemetry(
 	db: Db,
 	prefix: string,
 	doc: Omit<TelemetryDocument, "ts">,
-	options: { admission: AdmissionToken },
+	options: { admission: AdmissionToken; at?: Date },
 ): Promise<void>
 export function emitTelemetry(
 	db: Db,
@@ -154,7 +154,7 @@ export function emitTelemetry(
 	db: Db,
 	prefix: string,
 	doc: Omit<TelemetryDocument, "ts">,
-	options?: { admission: AdmissionToken },
+	options?: { admission: AdmissionToken; at?: Date },
 ): void | Promise<void> {
 	const { enabled, sampleRate } = resolveTelemetrySampling(process.env)
 	if (
@@ -164,7 +164,7 @@ export function emitTelemetry(
 	) {
 		return options ? Promise.resolve() : undefined
 	}
-	const entry: TelemetryDocument = { ...doc, ts: new Date() }
+	const entry: TelemetryDocument = { ...doc, ts: options?.at ?? new Date() }
 	const emission = emitAdmittedTelemetry(db, prefix, entry, options?.admission)
 	if (options) return emission
 	void emission.catch(() => {

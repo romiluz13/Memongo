@@ -303,6 +303,7 @@ export class AccessTracker {
 	private timer: ReturnType<typeof setInterval> | null = null
 	private totalBuffered = 0
 	private pendingFlush: Promise<number> | null = null
+	private flushQueued = false
 	private readonly pendingAdmissions = new Set<Promise<void>>()
 
 	constructor(
@@ -310,6 +311,10 @@ export class AccessTracker {
 		private readonly prefix: string,
 		private readonly agentId: string,
 		config?: AccessTrackerConfig,
+		/** Runs a timer or threshold flush in turn with the search's notes. */
+		private readonly runInTurn: (flush: () => Promise<unknown>) => void = (
+			flush,
+		) => void flush(),
 	) {
 		this.buffer = new Map()
 		this.config = {
@@ -320,7 +325,7 @@ export class AccessTracker {
 			if (this.buffer.size === 0 || this.pendingFlush) {
 				return
 			}
-			void this.startBackgroundFlush("interval")
+			this.queueFlush("interval")
 		}, this.config.flushIntervalMs)
 		// P2.5(e): a periodic flush must never hold the event loop open on
 		// shutdown — the manager's close() flushes deterministically.
@@ -384,7 +389,7 @@ export class AccessTracker {
 			this.totalBuffered >= this.config.flushThreshold &&
 			!this.pendingFlush
 		) {
-			void this.startBackgroundFlush("threshold")
+			this.queueFlush("threshold")
 		}
 	}
 
@@ -399,6 +404,19 @@ export class AccessTracker {
 		}
 		updated += await this.startBackgroundFlush("explicit")
 		return updated
+	}
+
+	/**
+	 * Only the start is queued. pendingFlush is set when the job runs, so an
+	 * explicit flush never waits for the queue.
+	 */
+	private queueFlush(reason: "interval" | "threshold"): void {
+		if (this.flushQueued) return
+		this.flushQueued = true
+		this.runInTurn(() => {
+			this.flushQueued = false
+			return this.startBackgroundFlush(reason)
+		})
 	}
 
 	private startBackgroundFlush(reason: "interval" | "threshold" | "explicit") {

@@ -1232,7 +1232,10 @@ describe("search admission envelope at the manager boundary (WS-11)", () => {
 			fakeDb,
 			fakePrefix,
 			expect.objectContaining({ throttled: true }),
-			{ admission: { kind: "admission", agentId: "agent-1", epoch: 0 } },
+			{
+				admission: { kind: "admission", agentId: "agent-1", epoch: 0 },
+				at: expect.any(Date),
+			},
 		)
 		expect(
 			vi.mocked(captureAdmissionToken).mock.invocationCallOrder[0],
@@ -1433,6 +1436,7 @@ describe("search query clamp (C-030)", () => {
 			)
 		expect(clampCall?.[3]).toEqual({
 			admission: { kind: "admission", agentId: "agent-1", epoch: 0 },
+			at: expect.any(Date),
 		})
 		expect(
 			vi.mocked(captureAdmissionToken).mock.invocationCallOrder[0],
