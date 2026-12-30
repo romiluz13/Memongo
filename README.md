@@ -155,6 +155,12 @@ Method, limits and other results: [Benchmark evidence](docs/benchmarks/BENCHMARK
 
 More: [Configuration](apps/docs/guides/memory-config.mdx) · [Self-hosting](docs/platform/self-host.md) · [Memory taxonomy](apps/docs/concepts/memory-taxonomy.mdx) · [Company Brain guide](apps/docs/guides/company-brain.mdx) · [Release gate](docs/platform/PRODUCTION-READY.md)
 
+## Also by me
+
+- [Hybrid-Search-RAG](https://github.com/romiluz13/Hybrid-Search-RAG): hybrid search, knowledge bases and agent memory on MongoDB.
+- [agent_with_memory](https://github.com/romiluz13/agent_with_memory): memory for LangChain agents that users can see, correct and delete.
+- [jevmory](https://github.com/romiluz13/jevmory): coding-agent memory made of verbatim quotes, plus an audit of your memory file.
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
