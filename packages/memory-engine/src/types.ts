@@ -267,6 +267,21 @@ export type MemoryLifecycleItem =
 			updatedAt?: Date
 	  }
 
+/**
+ * A fact the model read in one message that nothing has repeated or confirmed.
+ * Writing it as a structured entry stores it.
+ */
+export type MemoryUnconfirmedFact = {
+	agentId: string
+	scope: MemoryScope
+	scopeRef: string
+	type: "fact"
+	key: string
+	value: string
+	validFrom: Date
+	sourceEventIds: string[]
+}
+
 export type MemoryLifecycleHistoryEntry = MemoryLifecycleItem & {
 	historyKind: MemoryLifecycleHistoryKind
 	supersededAt?: Date

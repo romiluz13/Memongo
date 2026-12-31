@@ -125,6 +125,15 @@ export async function ensureGraphStandardIndexes(
 		{ name: "idx_events_agent_scope_scoperef_validAt_invalidAt" },
 	)
 	applied++
+	// The unconfirmed-fact list reads an owner's newest messages that hold one.
+	await events.createIndex(
+		{ agentId: 1, scope: 1, scopeRef: 1, timestamp: -1 },
+		{
+			name: "idx_events_unconfirmed_facts",
+			partialFilterExpression: { unconfirmedFacts: { $exists: true } },
+		},
+	)
+	applied++
 
 	// Entities indexes
 	const entities = entitiesCollection(db, prefix)

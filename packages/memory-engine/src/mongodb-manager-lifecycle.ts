@@ -82,6 +82,7 @@ import type {
 	MemorySelfEditAction,
 	MemorySelfEditBlock,
 	MemoryStableHandle,
+	MemoryUnconfirmedFact,
 } from "./types.js"
 import { createSubsystemLogger } from "@memongo/lib"
 import type { MemoryScope } from "@memongo/lib"
@@ -383,6 +384,31 @@ export class MongoDBManagerLifecycleOps {
 			agentId: this.host.agentId,
 			workspaceDir: this.host.workspaceDir,
 		})
+	}
+
+	/** The stored facts of one owner, or those still unconfirmed. */
+	async listLifecycleItems(params: {
+		scope?: MemoryScope
+		scopeRef?: string
+		state?: "active" | "unconfirmed"
+		limit?: number
+		offset?: number
+	}): Promise<{ items: MemoryLifecycleItem[] | MemoryUnconfirmedFact[] }> {
+		const owner = this.ownerOfIds(params)
+		const { listFacts, listUnconfirmedFacts } = await import(
+			"./mongodb-fact-list.js"
+		)
+		const list =
+			params.state === "unconfirmed" ? listUnconfirmedFacts : listFacts
+		return {
+			items: await list({
+				db: this.host.db,
+				prefix: this.host.prefix,
+				partition: { agentId: this.host.agentId, ...owner },
+				limit: params.limit ?? 50,
+				offset: params.offset ?? 0,
+			}),
+		}
 	}
 
 	/** Without a token a preview; with its token, deletion. */

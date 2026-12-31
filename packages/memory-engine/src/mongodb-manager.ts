@@ -1240,6 +1240,13 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 		return lifecycleOpsOf(this).forget(params)
 	}
 
+	/** The stored facts of one owner, or those still unconfirmed. */
+	async listLifecycleItems(
+		params: Parameters<MongoDBManagerLifecycleOps["listLifecycleItems"]>[0],
+	) {
+		return lifecycleOpsOf(this).listLifecycleItems(params)
+	}
+
 	/** The ids stop being true; their history stays. */
 	async retract(params: {
 		scope?: MemoryScope
