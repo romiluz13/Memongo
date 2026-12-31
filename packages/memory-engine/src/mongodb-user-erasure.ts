@@ -33,6 +33,7 @@ const NOT_REACHED = [
 	"rows the person wrote under a session, agent, workspace, tenant or global scope, or under any ref that is not user:<id>",
 	"knowledge-base documents stored for the same user id through another agent, which this agent's search can still find: erase the user under that agent too",
 	"search diagnostics that carry no scope, until they expire",
+	"the error of a consolidation run without a scope ref, which can name the user, until the next such run clears it",
 	"files on disk, which a sync or an import can bring back",
 	"backups",
 	"copies held by model and embedding providers",
