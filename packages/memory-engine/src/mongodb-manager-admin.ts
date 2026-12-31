@@ -7,6 +7,10 @@ import type { MemoryStats } from "./mongodb-analytics.js"
 import type { ChangeStreamLiveness } from "./mongodb-change-stream.js"
 import { deleteAllForAgent as runTenantErasure } from "./mongodb-erasure.js"
 import type { TenantErasureReceipt } from "./mongodb-erasure.js"
+import {
+	eraseUser as runUserErasure,
+	type UserErasureReceipt,
+} from "./mongodb-user-erasure.js"
 import { getLaneCoverage } from "./mongodb-lane-coverage.js"
 import { getDailyCostSums, type DailyCostSum } from "./mongodb-cost-ledger.js"
 import { resolveMemoryJobBacklogAlertThreshold } from "./mongodb-manager-jobs.js"
@@ -961,6 +965,21 @@ export class MongoDBManagerAdminOps {
 			agentId: this.host.agentId,
 			...(params?.recovery !== undefined ? { recovery: params.recovery } : {}),
 		})
+	}
+
+	/** Delete one user of this agent; the agent's other users keep working. */
+	async eraseUser(userId: string): Promise<UserErasureReceipt> {
+		await this.host.accessTracker?.flush()
+		const receipt = await runUserErasure({
+			db: this.host.db,
+			prefix: this.host.prefix,
+			agentId: this.host.agentId,
+			userId,
+		})
+		// The timer holds a token of the old epoch: a fresh wake continues the
+		// queue.
+		this.host.wakeMemoryJobWorker()
+		return receipt
 	}
 
 	/**

@@ -65,6 +65,7 @@ import { createSubsystemLogger } from "@memongo/lib"
 import {
 	beginErasure,
 	type ErasureToken,
+	type FenceToken,
 	isErasureGateConflictError,
 	takeoverErasure,
 } from "./mongodb-erasure-epoch.js"
@@ -247,7 +248,7 @@ function agentKeyedCollections(
 }
 
 /** Resolve the collection accessor for a suffix name (erasure-local map). */
-function accessorFor(
+export function accessorFor(
 	db: Db,
 	prefix: string,
 	suffix: string,
@@ -485,10 +486,10 @@ class FinalizeAuditWriteError extends Error {
  * transaction-illegal/time-series error is named with the fail-closed
  * migration reason (§3.6 backstop).
  */
-async function sweepCollectionFenced(params: {
+export async function sweepCollectionFenced(params: {
 	db: Db
 	prefix: string
-	token: ErasureToken
+	token: FenceToken
 	collection: string
 	filter: Document
 }): Promise<{

@@ -1696,11 +1696,13 @@ export class MongoDBManagerJobsOps {
 		if (admission && admission.agentId !== this.host.agentId) return
 		if (this.host.memoryJobWorkerActive) {
 			const pending = this.pendingWake
+			// A wake with no token takes the current one when it runs, so no
+			// token queued earlier or later replaces it.
 			if (
 				!pending ||
 				pending.generation !== generation ||
-				(admission &&
-					(!pending.admission || admission.epoch >= pending.admission.epoch))
+				!admission ||
+				(pending.admission && admission.epoch >= pending.admission.epoch)
 			)
 				this.pendingWake = { admission, generation }
 			this.host.memoryJobWakeRequested = true
