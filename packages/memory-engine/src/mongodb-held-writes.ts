@@ -194,8 +194,15 @@ export async function approveDocument(
 					(current?.hash ?? null) !== row.heldHash
 				)
 					throw new StaleApprovalError()
+				// Rolls back with a transaction that stores nothing. Another import
+				// can take the document later, so the document proves nothing.
+				await memoryQuarantineCollection(db, prefix).updateOne(
+					{ agentId: partition.agentId, quarantineId, status: "promoting" },
+					{ $set: { storageStarted: true } },
+					session ? { session } : undefined,
+				)
 			},
-			beforeComplete: params.requireClaim,
+			inEveryStep: params.requireClaim,
 		},
 	})
 	if (result.errors.length > 0) throw new Error(result.errors.join("; "))

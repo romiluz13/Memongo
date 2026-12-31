@@ -169,6 +169,21 @@ describe("a large document on the fenced path", () => {
 		expectStored(OTHER)
 	})
 
+	it("stores nothing over another import of a new path that finished first", async () => {
+		const { control, ingest, expectStored } = setup()
+		const theirs = text("other", 30)
+		control.before = async () => {
+			control.before = async () => {}
+			expect((await ingest("fenced", theirs)).errors).toEqual([])
+		}
+		expect(await ingest("fenced", text("new", 40))).toMatchObject({
+			errors: [`book.md: ${CHANGED}`],
+			documentsProcessed: 0,
+			chunksCreated: 0,
+		})
+		expectStored(theirs)
+	})
+
 	it("is repaired when its chunks are incomplete", async () => {
 		const { fake, ingest, seed, expectStored } = setup()
 		await seed(OLD)
@@ -306,6 +321,34 @@ describe("a large document that a reviewer approves", () => {
 		await stopApproval(3)
 		expect(fake.all("knowledge_base")).toEqual([])
 		expect(row().status).toBe("pending-review")
+		// The single transaction was rolled back, and its mark with it.
+		expect(row()).not.toHaveProperty("storageStarted")
+	})
+
+	it("says that text may remain after another import takes the document and stops", async () => {
+		const world = await setupHeld()
+		const { control, ingest, review, document, quarantineId } = world
+		control.reset()
+		control.before = async (number) => {
+			if (number !== 5) return
+			// The other import makes its single try and claim, then stops.
+			let theirs = 0
+			control.before = async () => {
+				if (++theirs === 3) throw new Error("stopped")
+			}
+			expect((await ingest("fenced", OTHER)).errors).toEqual([
+				"book.md: stopped",
+			])
+			control.before = async () => {}
+		}
+		await expect(
+			promoteQuarantined(await review(quarantineId)),
+		).rejects.toThrow(CHANGED)
+		expect(document()).not.toHaveProperty("quarantineId")
+		expect(world.storedLines()).toContain(ATTACK)
+		await expect(
+			rejectQuarantined(await review(quarantineId)),
+		).resolves.toMatchObject({ memoryMayRemain: true })
 	})
 
 	it("says that text may remain when it is rejected after a stop, and an import does not finish it", async () => {
@@ -340,9 +383,11 @@ describe("a large document that a reviewer approves", () => {
 		expect(document().tags).toEqual([])
 	})
 
-	it("is not completed when it is rejected while its steps run", async () => {
+	it("stores nothing more once it is rejected while its steps run", async () => {
 		const { fake, control, review, row, document, quarantineId } =
 			await setupHeld()
+		const chunks = () => JSON.stringify(fake.all("kb_chunks"))
+		let atRejection = ""
 		control.reset()
 		control.before = async (number) => {
 			if (number !== 5) return
@@ -352,12 +397,16 @@ describe("a large document that a reviewer approves", () => {
 				promoteLeaseExpiresAt: new Date(0),
 			})
 			await rejectQuarantined(await review(quarantineId))
+			atRejection = chunks()
 		}
 		await expect(
 			promoteQuarantined(await review(quarantineId)),
 		).rejects.toMatchObject({ reason: "not-found" })
 		expect(row().status).toBe("rejected")
 		expect(document().chunksComplete).toBe(false)
+		// The first batch landed before the rejection, and only that one.
+		expect(fake.all("kb_chunks")).toHaveLength(500)
+		expect(chunks()).toBe(atRejection)
 	})
 
 	it("leaves the claim of the next reviewer alone when it fails late", async () => {

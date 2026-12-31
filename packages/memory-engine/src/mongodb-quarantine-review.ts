@@ -31,7 +31,7 @@ import {
 	withFencedWrite,
 	type AdmissionToken,
 } from "./mongodb-write-fence.js"
-import { kbCollection, memoryQuarantineCollection } from "./mongodb-schema.js"
+import { memoryQuarantineCollection } from "./mongodb-schema.js"
 import { requireTenantIdentity } from "./mongodb-tenant-identity.js"
 import { DECIDED_DOCUMENT_UNSET } from "./mongodb-held-documents.js"
 import { KBForeignOwnerError } from "./mongodb-kb.js"
@@ -533,21 +533,15 @@ export async function promoteQuarantined(params: {
 		// expired-lease recovery above handles — W12.)
 		const revertClaim = async (session?: ClientSession) => {
 			const options = session ? { session } : undefined
-			const started =
-				isDocument &&
-				(await kbCollection(db, prefix).findOne(
-					{ agentId, quarantineId },
-					{ projection: { _id: 1 }, ...options },
-				))
-			// Part of the document is stored. The row stays claimed with its lease
-			// ended, so it can be approved again, and a rejection says that text
-			// may remain.
-			if (started)
-				return collection.updateOne(
-					claimedRow,
-					{ $set: { promoteLeaseExpiresAt: new Date(0) } },
-					options,
-				)
+			// Part of a document may be stored. The row stays claimed with its
+			// lease ended, so it can be approved again, and a rejection says that
+			// text may remain.
+			const kept = await collection.updateOne(
+				{ ...claimedRow, storageStarted: true },
+				{ $set: { promoteLeaseExpiresAt: new Date(0) } },
+				options,
+			)
+			if (kept.matchedCount > 0) return kept
 			return collection.updateOne(
 				claimedRow,
 				{

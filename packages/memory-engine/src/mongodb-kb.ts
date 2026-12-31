@@ -198,8 +198,9 @@ export type KBApproval = {
 	quarantineId: string
 	/** Runs in the writing transaction, before the first write. */
 	beforeWrite: (session?: ClientSession) => Promise<void>
-	/** Throws when the reviewer's claim is gone; runs before the last write. */
-	beforeComplete: (session?: ClientSession) => Promise<void>
+	/** Throws when the reviewer's claim is gone; runs in every later step of an
+	 * import in steps. */
+	inEveryStep: (session?: ClientSession) => Promise<void>
 }
 
 // ---------------------------------------------------------------------------
@@ -500,7 +501,7 @@ export async function ingestToKB(params: {
 				chunkOps,
 				stored,
 				repair: repaired !== null,
-				beforeComplete: approval?.beforeComplete,
+				inEveryStep: approval?.inEveryStep,
 			}
 
 			if (!admission) {
@@ -622,6 +623,13 @@ export async function ingestToKB(params: {
 				const checkPlan = async (session: ClientSession): Promise<void> => {
 					await approval?.beforeWrite(session)
 					if (stored) await revalidate(session, stored)
+					else if (!force) {
+						const appeared = await kb.findOne(
+							{ "source.path": doc.source.path ?? doc.title, scopeRef },
+							{ session, projection: { _id: 1 } },
+						)
+						if (appeared) throw new KBImportSupersededError()
+					}
 					if (replaced) {
 						await requireOwnedChildren(session, String(replaced._id))
 					}
@@ -708,15 +716,7 @@ export async function ingestToKB(params: {
 						...stepwise,
 						run: inFence,
 						owned,
-						beforeClaim: async (session) => {
-							await checkPlan(session)
-							if (stored || force) return
-							const appeared = await kb.findOne(
-								{ "source.path": doc.source.path ?? doc.title, scopeRef },
-								{ session, projection: { _id: 1 } },
-							)
-							if (appeared) throw new KBImportSupersededError()
-						},
+						beforeClaim: checkPlan,
 						onBatch: recordSpend,
 					})
 				}
