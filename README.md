@@ -12,6 +12,7 @@
   <a href="https://github.com/romiluz13/memongo/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/romiluz13/memongo/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="https://www.npmjs.com/package/@memongo/client"><img alt="npm version" src="https://img.shields.io/npm/v/%40memongo%2Fclient?label=npm"></a>
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
+  <a href="https://glama.ai/mcp/servers/romiluz13/Memongo"><img alt="Memongo MCP server on Glama" src="https://glama.ai/mcp/servers/romiluz13/Memongo/badges/score.svg"></a>
 </p>
 
 <p align="center">
