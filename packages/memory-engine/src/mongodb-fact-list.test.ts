@@ -205,6 +205,20 @@ describe("a fact the model read in one message only", () => {
 		expect(await unconfirmed()).toEqual([])
 	})
 
+	it("a repeat in another letter case keeps the stored spelling", async () => {
+		const { manager, say, unconfirmed, stored } = setup()
+		const first = await say()
+		const [entry] = await unconfirmed()
+		const value = "The user moved to BERLIN last month"
+		await manager.writeStructuredMemory({ ...entry, value })
+
+		const second = await say()
+
+		expect(await stored()).toEqual([
+			expect.objectContaining({ value, sourceEventIds: [first, second] }),
+		])
+	})
+
 	it("a rejected fact is not proposed again", async () => {
 		const { manager, say, unconfirmed, stored } = setup()
 		await say()

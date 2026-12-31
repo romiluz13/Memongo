@@ -801,7 +801,7 @@ async function prepareDerivedMemoryPromotionImpl(
 				continue
 			}
 			// The key is a hash of the proposed text, so another value under it
-			// was put there by a correction.
+			// was put there by a correction or an LLM dedup merge.
 			if (existing.value.toLowerCase() !== candidate.value.toLowerCase()) {
 				recordPromotionDecision(
 					params.event,
@@ -811,6 +811,9 @@ async function prepareDerivedMemoryPromotionImpl(
 				)
 				continue
 			}
+			// A repeat in another letter case is support, but the stored spelling
+			// stays: it may be the correction.
+			candidate.value = existing.value
 			promotionGuards[identity] = {
 				kind: "existing",
 				revision,
