@@ -7,8 +7,10 @@ This monorepo uses the `@memongo` npm scope. Publishing is maintainer-operated; 
 1. Complete [PRODUCTION-READY.md](PRODUCTION-READY.md).
 2. Confirm no secrets in the working tree.
 3. Bump semver in the package(s) you ship; tag releases in git to match.
-4. Configure `NPM_TOKEN` as a GitHub Actions secret with publish access to the
-   `@memongo` npm scope.
+4. No npm token is needed: the publish workflow uses npm
+   [trusted publishing](https://docs.npmjs.com/trusted-publishers). A new
+   package must first exist on npm, then be trusted with
+   `npm trust github <package> --file publish.yml --repo romiluz13/Memongo --allow-publish`.
 
 ## Which packages are intended for npm
 

@@ -145,8 +145,6 @@ jobs:
             echo "Publishing $name@$version..."
             (cd "$pkg" && npm publish --access public --provenance)
           done
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       # C-038: prove the published artifacts install and load from the public
       # registry before the release is called good. A broken exports map, a
