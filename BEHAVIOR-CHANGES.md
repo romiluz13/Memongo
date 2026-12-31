@@ -90,8 +90,9 @@ This file lists what each release removed or changed. Read the upgrade section f
   was forgotten before.
 - **It deletes what is stored under `user:<id>`.** Text the person wrote in session, agent,
   workspace, tenant or global memory does not say who wrote it, so it stays. So do files on
-  disk, backups, copies at model providers, search diagnostics until they expire, and
-  documents that another agent holds for the same user. The answer lists this in
+  disk, backups, copies at model providers, search diagnostics until they expire,
+  documents that another agent holds for the same user, and the stored error of a consolidation
+  without a user, which can name the user id. The answer lists this in
   `notReached`.
 - **`status: "partial"` or an error means: call it again.** Some rows can be deleted already. If
   `access_events` is still an old time-series collection, every call answers `partial` until you
