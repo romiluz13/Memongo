@@ -1185,7 +1185,10 @@ export class MemongoClient {
 		return this._listFacts("active", input)
 	}
 
-	/** Facts read in one message only. Nothing recalls them as facts. */
+	/**
+	 * Facts read in one message only. Nothing recalls them as facts. The list
+	 * reads the newest 1,000 messages that hold one.
+	 */
 	async listUnconfirmedFacts(
 		input: MemongoListFactsInput = {},
 	): Promise<{ items: MemongoUnconfirmedFact[] }> {
