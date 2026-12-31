@@ -77,6 +77,28 @@ export const adminTools: readonly McpToolDefinition[] = [
 		category: "admin",
 	},
 	{
+		name: "memongo_lifecycle_list",
+		description:
+			'List stored facts, newest first, each with its lifecycle handle. With state "unconfirmed", list facts read in one user message only: nothing confirms them, so never treat one as true. To keep one, pass it as the entry of memongo_write_structured; change value to correct it, or add state "invalidated" to reject it. A server pinned to one user takes the entry without agentId, scope and scopeRef.',
+		inputSchema: {
+			type: "object",
+			properties: {
+				agentId: { type: "string" },
+				scope: { type: "string", enum: memoryScopeEnum },
+				scopeRef: { type: "string" },
+				state: {
+					type: "string",
+					enum: ["active", "unconfirmed"],
+					description: "Default active.",
+				},
+				limit: { type: "number", description: "1 to 100. Default 50." },
+				offset: { type: "number" },
+			},
+		},
+		annotations: { readOnlyHint: true, openWorldHint: false },
+		category: "admin",
+	},
+	{
 		name: "memongo_lifecycle_get",
 		description:
 			"Get the current structured memory or procedure referenced by a stable lifecycle handle.",

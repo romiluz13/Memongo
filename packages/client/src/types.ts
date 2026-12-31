@@ -263,6 +263,32 @@ export type MemongoProcedureLifecyclePatch = Partial<
 	>
 >
 
+export type MemongoListFactsInput = {
+	agentId?: string
+	userId?: MemongoUserId
+	scope?: MemongoScope
+	scopeRef?: string
+	/** 1 to 100; 50 when omitted. */
+	limit?: number
+	offset?: number
+}
+
+/**
+ * A fact read in one user message that nothing has repeated or confirmed. Pass
+ * it to `writeStructured` to keep it, with another value to correct it, or
+ * with `state: "invalidated"` to reject it.
+ */
+export type MemongoUnconfirmedFact = {
+	agentId: string
+	scope: MemongoScope
+	scopeRef: string
+	type: "fact"
+	key: string
+	value: string
+	validFrom: string
+	sourceEventIds: string[]
+}
+
 export type MemongoLifecycleGetInput = {
 	handle: MemongoStableHandle
 	userId?: MemongoUserId

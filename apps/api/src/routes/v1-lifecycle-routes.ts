@@ -5,6 +5,7 @@ import {
 	memongoBridgeForget,
 	memongoBridgeGetLifecycleHistory,
 	memongoBridgeGetLifecycleItem,
+	memongoBridgeListLifecycleItems,
 	memongoBridgeUpdateLifecycleItem,
 	memongoBridgeReportProcedureOutcome,
 	memongoBridgeRetract,
@@ -18,12 +19,14 @@ import {
 	readJsonBody,
 	lifecycleHandleIdentityError,
 	isRecord,
+	MAX_LIST_LIMIT,
 	readActorRole,
 	readLifecycleHandle,
 	readStructuredLifecyclePatch,
 	readProcedureLifecyclePatch,
 	isErasureGateConflictError,
 	readAgentId,
+	readCompleteScope,
 	readScope,
 	readScopeInputError,
 	readScopeRef,
@@ -79,7 +82,75 @@ function memoryIdsError(c: Context, err: unknown, fallbackCode: string) {
 	return internalError(c, err, fallbackCode)
 }
 
+function isWholeNumber(
+	value: unknown,
+	min: number,
+	max = Number.MAX_SAFE_INTEGER,
+): value is number {
+	return Number.isInteger(value) && Number(value) >= min && Number(value) <= max
+}
+
 export function registerLifecycleRoutes(v1: Hono<V1RouterEnv>): void {
+	v1.post("/lifecycle/list", async (c) => {
+		const body = (await readJsonBody(c)) as Record<string, unknown>
+		const { state = "active", limit = 50, offset = 0 } = body
+		if (state !== "active" && state !== "unconfirmed") {
+			return jsonError(
+				c,
+				400,
+				"VALIDATION_ERROR",
+				"state must be active|unconfirmed",
+			)
+		}
+		if (typeof limit !== "number" || !isWholeNumber(limit, 1, MAX_LIST_LIMIT)) {
+			return jsonError(
+				c,
+				400,
+				"VALIDATION_ERROR",
+				`limit must be a whole number from 1 to ${MAX_LIST_LIMIT}`,
+			)
+		}
+		if (typeof offset !== "number" || !isWholeNumber(offset, 0)) {
+			return jsonError(
+				c,
+				400,
+				"VALIDATION_ERROR",
+				"offset must be a whole number from 0",
+			)
+		}
+		const target = await readCompleteScope(c)
+		if (!target.ok) {
+			return jsonError(c, 400, "VALIDATION_ERROR", target.message)
+		}
+		const { scope, scopeRef } = target
+		// Deriving a workspace from the server's own directory would guess it.
+		if (scope === "workspace" && !scopeRef) {
+			return jsonError(
+				c,
+				400,
+				"VALIDATION_ERROR",
+				"workspace scope requires scopeRef",
+			)
+		}
+		try {
+			return c.json(
+				await memongoBridgeListLifecycleItems({
+					agentId: await readAgentId(c),
+					scope,
+					scopeRef,
+					state,
+					limit,
+					offset,
+				}),
+			)
+		} catch (err) {
+			if (err instanceof Error && err.name === "ScopeRefMissingError") {
+				return jsonError(c, 400, "VALIDATION_ERROR", err.message)
+			}
+			return internalError(c, err, "LIFECYCLE_LIST_FAILED")
+		}
+	})
+
 	v1.post("/lifecycle/get", async (c) => {
 		const body = (await readJsonBody(c)) as Record<string, unknown>
 		const handle = readLifecycleHandle(body.handle)

@@ -445,6 +445,12 @@ export const writePaths = {
 									description:
 										"Structured memory entry to upsert (type, key, value, plus optional fields such as context, confidence, tags, salience, temporalScope).",
 									properties: {
+										state: {
+											type: "string",
+											enum: ["active", "invalidated", "conflicted"],
+											description:
+												"Omit for a current value. invalidated stores the entry as not true, which also rejects an unconfirmed fact.",
+										},
 										validFrom: {
 											type: "string",
 											description:

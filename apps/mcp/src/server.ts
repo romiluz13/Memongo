@@ -823,6 +823,24 @@ export async function handleToolCall(
 			})
 			return jsonMemoryResult(out)
 		}
+		if (name === "memongo_lifecycle_list") {
+			const { state = "active" } = args
+			if (state !== "active" && state !== "unconfirmed") {
+				throw new Error("state must be active or unconfirmed")
+			}
+			const input = {
+				agentId: typeof args.agentId === "string" ? args.agentId : undefined,
+				scope: readScopeArg(args),
+				scopeRef: typeof args.scopeRef === "string" ? args.scopeRef : undefined,
+				limit: typeof args.limit === "number" ? args.limit : undefined,
+				offset: typeof args.offset === "number" ? args.offset : undefined,
+			}
+			return jsonMemoryResult(
+				state === "unconfirmed"
+					? await memongo.listUnconfirmedFacts(input)
+					: await memongo.listFacts(input),
+			)
+		}
 		if (LIFECYCLE_GET_TOOL_NAMES.has(name)) {
 			const out = await memongo.getLifecycleItem({
 				handle: readLifecycleHandleArg(args),

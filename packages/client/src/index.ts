@@ -35,6 +35,8 @@ export type {
 	MemongoLifecycleHistoryInput,
 	MemongoLifecycleHistoryKind,
 	MemongoLifecycleItem,
+	MemongoListFactsInput,
+	MemongoUnconfirmedFact,
 	MemongoLifecycleMutationResult,
 	MemongoLifecycleProcedureData,
 	MemongoLifecycleState,
