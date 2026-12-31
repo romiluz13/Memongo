@@ -97,6 +97,18 @@ function searchProposes(events: Document[]) {
 	}
 }
 
+function userEvent(eventId: string, body: string) {
+	return {
+		eventId,
+		agentId: "agent-1",
+		role: "user" as const,
+		body,
+		timestamp: new Date("2026-03-21T10:00:00Z"),
+		scope: "agent" as const,
+		scopeRef: "agent:agent-1",
+	}
+}
+
 function createMockDb(collections: Record<string, Collection>): Db {
 	return {
 		collection: vi.fn((name: string) => {
@@ -441,7 +453,7 @@ describe("mongodb-derived-memory", () => {
 			.fn()
 			.mockResolvedValueOnce({ key: "durable-preference" })
 			.mockResolvedValueOnce({
-				value: "Previously stored preference",
+				value: event.body.toUpperCase(),
 				revision: 4,
 			})
 		const prepared = await prepareDerivedMemoryPromotion({
@@ -461,7 +473,7 @@ describe("mongodb-derived-memory", () => {
 		).toEqual({
 			kind: "existing",
 			revision: 4,
-			value: "Previously stored preference",
+			value: event.body.toUpperCase(),
 		})
 	})
 
@@ -1088,5 +1100,54 @@ describe("extractLlmStructuredCandidates", () => {
 			model: "gpt-4o-mini",
 		})
 		expect(candidates).toEqual([])
+	})
+})
+
+describe("facts nothing repeats", () => {
+	it("an unconfirmed fact is never support for another message", async () => {
+		const claim = "The user moved to Berlin last month"
+		const prepared = await prepareDerivedMemoryPromotion({
+			db: createMockDb({
+				test_structured_mem: createMockCollection(),
+				// Search proposes a message that only carries the proposal.
+				test_events: createMockCollection(
+					searchProposes([
+						{
+							eventId: "evt-earlier",
+							body: "I moved to Berlin last month",
+							unconfirmedFacts: [{ key: "fact-x", value: claim }],
+						},
+					]),
+				),
+			}),
+			prefix: "test_",
+			event: userEvent("evt-now", claim),
+			prefetchedLlmFacts: [claim],
+		})
+
+		expect(prepared.structuredCandidates).toEqual([])
+		expect(prepared.unconfirmedFacts?.map((fact) => fact.value)).toEqual([
+			claim,
+		])
+	})
+
+	it("keeps at most 10 proposals per message", async () => {
+		const facts = Array.from(
+			{ length: 12 },
+			(_, index) => `The user owns item number ${index}`,
+		)
+		const prepared = await prepareDerivedMemoryPromotion({
+			db: createMockDb({
+				test_structured_mem: createMockCollection(),
+				test_events: createMockCollection(searchProposes([])),
+			}),
+			prefix: "test_",
+			event: userEvent("evt-many", "I own twelve items."),
+			prefetchedLlmFacts: facts,
+		})
+
+		expect(prepared.unconfirmedFacts?.map((fact) => fact.value)).toEqual(
+			facts.slice(0, 10),
+		)
 	})
 })

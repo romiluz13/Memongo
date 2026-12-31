@@ -38,6 +38,7 @@ export type {
 	MemoryLifecycleProcedureData,
 	MemoryLifecycleState,
 	MemoryLifecycleStructuredData,
+	MemoryUnconfirmedFact,
 	MemorySearchManager,
 	RejectedResultSummary,
 } from "./types.js"

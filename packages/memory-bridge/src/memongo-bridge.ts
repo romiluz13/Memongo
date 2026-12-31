@@ -675,6 +675,25 @@ export async function memongoBridgeRetract(params: {
 	})
 }
 
+/** The stored facts of one owner, or those still unconfirmed. */
+export async function memongoBridgeListLifecycleItems(params: {
+	agentId?: string
+	scope?: MemoryScope
+	scopeRef?: string
+	state?: "active" | "unconfirmed"
+	limit?: number
+	offset?: number
+}) {
+	const m = await memongoBridgeGetManager(params.agentId)
+	return m.listLifecycleItems({
+		scope: params.scope,
+		scopeRef: params.scopeRef,
+		state: params.state,
+		limit: params.limit,
+		offset: params.offset,
+	})
+}
+
 export async function memongoBridgeGetLifecycleItem(params: {
 	handle: MemoryStableHandle
 }): Promise<MemoryLifecycleItem | null> {

@@ -553,8 +553,9 @@ describe("ensureStandardIndexes", () => {
 		// C-017 (WS-10): +2 cost ledger (unique agent/day/kind + TTL)
 		// #101 R7: −2 structured/procedure $text indexes
 		// M2 T1: −4 $text creations (chunks, kb_chunks, entities, episodes)
-		// Total = 95
-		expect(count).toBe(90)
+		// + 1 partial index on messages that hold unconfirmed facts
+		// Total = 96
+		expect(count).toBe(91)
 		expect(chunks.createIndex).toHaveBeenCalledTimes(4)
 		// C-005: per-document chunk TTL, mirroring idx_events_ttl_expires_at.
 		expect(chunks.createIndex).toHaveBeenCalledWith(
@@ -592,7 +593,14 @@ describe("ensureStandardIndexes", () => {
 		const projectionRuns = db.collection("test_projection_runs") as unknown as {
 			createIndex: ReturnType<typeof vi.fn>
 		}
-		expect(events.createIndex).toHaveBeenCalledTimes(12)
+		expect(events.createIndex).toHaveBeenCalledTimes(13)
+		expect(events.createIndex).toHaveBeenCalledWith(
+			{ agentId: 1, scope: 1, scopeRef: 1, timestamp: -1 },
+			{
+				name: "idx_events_unconfirmed_facts",
+				partialFilterExpression: { unconfirmedFacts: { $exists: true } },
+			},
+		)
 		expect(events.createIndex).toHaveBeenCalledWith(
 			{ agentId: 1, extractionJobPendingAt: 1 },
 			{
@@ -766,8 +774,9 @@ describe("ensureStandardIndexes", () => {
 		// C-017 (WS-10): +2 cost ledger (unique agent/day/kind + TTL)
 		// #101 R7: −2 structured/procedure $text indexes
 		// M2 T1: −4 $text creations (chunks, kb_chunks, entities, episodes)
-		// Total = 95
-		expect(count).toBe(90)
+		// + 1 partial index on messages that hold unconfirmed facts
+		// Total = 96
+		expect(count).toBe(91)
 	})
 
 	it("creates relevance TTL indexes when relevanceRetentionDays is set", async () => {

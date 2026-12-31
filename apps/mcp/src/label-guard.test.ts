@@ -20,6 +20,7 @@ const RETURNS_STORED_TEXT = [
 	"memongo_lifecycle_delete",
 	"memongo_lifecycle_get",
 	"memongo_lifecycle_history",
+	"memongo_lifecycle_list",
 	"memongo_lifecycle_update",
 	"memongo_memory_feedback",
 	"memongo_list_jobs",

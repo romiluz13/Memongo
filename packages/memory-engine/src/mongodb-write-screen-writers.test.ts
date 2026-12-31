@@ -6,6 +6,7 @@ import { expect, it } from "vitest"
 
 const SCREENED = [
 	"mongodb-consolidator.ts",
+	"mongodb-derived-memory.ts",
 	"mongodb-events.ts",
 	"mongodb-kb.ts",
 	"mongodb-migration.ts",

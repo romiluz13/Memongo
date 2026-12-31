@@ -838,7 +838,7 @@ function structuredHandleFromDoc(doc: Document): MemoryStructuredStableHandle {
 	}
 }
 
-function structuredLifecycleItemFromDoc(
+export function structuredLifecycleItemFromDoc(
 	doc: Document,
 ): Extract<MemoryLifecycleItem, { family: "structured" }> {
 	return {

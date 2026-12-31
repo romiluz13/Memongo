@@ -4,12 +4,16 @@ All notable changes to Memongo will be documented in this file.
 
 ## 4.7.0 — 2026-12-31
 
-Nothing to do for stored data. If your app repeats model calls by itself, read
+Nothing to do for stored data. One new index is built at startup. If your app repeats model calls by itself, read
 [4.7 changes](BEHAVIOR-CHANGES.md#47-changes) first.
 
 - Fixed: without a `requestId`, the chat middlewares did not store a message that repeated an
   earlier one, such as a second "yes", or that ended with the same 200 characters. The Vercel
   middleware now also reads every text part of a message.
+- `POST /v1/lifecycle/list` shows the facts stored for a user, and those the model read only
+  once, which were dropped before. You can confirm, correct or reject them. Also `listFacts` and
+  `listUnconfirmedFacts` in the client and `memongo_lifecycle_list` in MCP.
+- A corrected fact is no longer replaced when the old statement comes up again.
 - `POST /v1/admin/erase-user` deletes everything an agent holds for one user, and says what it
   cannot reach. Also `eraseUser` in the client and `memongo_erase_user` in MCP.
 - A forget preview lists later replies that may repeat the forgotten text, for you to choose.

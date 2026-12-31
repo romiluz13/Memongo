@@ -134,11 +134,19 @@ function fixture(
 					}
 				},
 				async updateOne(query: Row, update: Row) {
-					if (Object.keys(update).some((key) => key !== "$setOnInsert")) {
+					const operators = Object.keys(update)
+					if (
+						operators.some((key) => key !== "$setOnInsert" && key !== "$set")
+					) {
 						throw new Error("Unexpected update operator")
 					}
-					if (table(name).some((row) => matches(row, query))) {
+					const found = table(name).find((row) => matches(row, query))
+					if (found) {
+						Object.assign(found, update.$set)
 						return { upsertedCount: 0, matchedCount: 1, modifiedCount: 0 }
+					}
+					if (!update.$setOnInsert) {
+						return { upsertedCount: 0, matchedCount: 0, modifiedCount: 0 }
 					}
 					table(name).push({
 						...(update.$setOnInsert as Row),

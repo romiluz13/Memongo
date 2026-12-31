@@ -42,6 +42,30 @@ This file lists what each release removed or changed. Read the upgrade section f
   only mentions the same year, and it misses a paraphrase or a single short password. Only the
   newest 1,000 replies are read; `moreRelated` says when there are more.
 
+### Facts the model read once
+
+- **A fact said once can now be seen.** When an extraction model reads a fact in one user
+  message and nothing repeats it, Memongo used to drop it. It is now kept on that message as
+  unconfirmed. Search never returns it as a fact, and it never supports another fact.
+- **New: `POST /v1/lifecycle/list`** lists an owner's stored facts, or with
+  `state: "unconfirmed"` these ones. The client has `listFacts` and `listUnconfirmedFacts`, the
+  MCP server `memongo_lifecycle_list` among its admin tools.
+- **To answer one, send it to `POST /v1/write-structured` as the `entry`:** as it is to confirm
+  it, with another `value` to correct it, or with `state: "invalidated"` to reject it. A client
+  pinned to a user leaves out `agentId`; a pinned MCP server also leaves out `scope` and
+  `scopeRef`. Keep a rejected entry if you may want it back: neither list shows it, and sending
+  it again without `state` restores it.
+- **A stored fact does not prove that a person approved it.** Any caller that can write facts can
+  confirm one, an agent included.
+- **A correction stays.** Automatic extraction no longer replaces a stored value with a
+  different one under the same key. Before, the next message with the old statement could undo
+  a correction.
+- **Limits.** Only messages extracted after the upgrade have unconfirmed facts, at most 10 each,
+  and the list reads the newest 1,000 such messages. A paraphrase is a separate entry. When you
+  forget the message, its entries go too; when you forget only the fact, its message can list it
+  again.
+- **One new index** on messages, `idx_events_unconfirmed_facts`, is built at startup.
+
 ### Delete one user
 
 - **New: `POST /v1/admin/erase-user` deletes everything an agent holds for one user**, while

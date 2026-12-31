@@ -37,6 +37,7 @@ and MCP server.
 
 | Method | Path | Description |
 |--------|------|-------------|
+| POST | `/v1/lifecycle/list` | List stored facts, or with `state: "unconfirmed"` those read in one message only |
 | POST | `/v1/lifecycle/get` | Get a structured or procedure memory by stable handle |
 | POST | `/v1/lifecycle/update` | Update a structured or procedure memory by stable handle |
 | POST | `/v1/lifecycle/delete` | Delete or invalidate a structured or procedure memory by stable handle |

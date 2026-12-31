@@ -16,7 +16,7 @@ const SWITCHED_COUNT = 1
 // C-003 tenant erasure added memongo_erase_agent (admin category).
 // C-004 quarantine review added list/promote/reject (admin category).
 // User erasure added memongo_erase_user (admin category).
-const ADMIN_COUNT = 34
+const ADMIN_COUNT = 35
 const ALIAS_COUNT = 6
 
 const CORE_TOOL_NAMES = [

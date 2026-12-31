@@ -102,7 +102,7 @@ To work from source, or to use your own MongoDB, follow the [full quickstart](ap
 
 - **One database.** Turns, facts, procedures, knowledge-base chunks, episodes and graph links live in MongoDB with their text index, vector index, history and access scope. There is no second store to keep in sync, and writes are transactions.
 - **Evidence before summaries.** Raw turns are kept, and search returns them with their date and source. Facts are an extra layer that can be traced to the turn it came from.
-- **Facts have history.** Each fact carries the time it held. An older statement that is processed late goes to history and does not overwrite the current value.
+- **Facts have history.** Each fact carries the time it held. An older statement that is processed late goes to history and does not overwrite the current value. A fact the user said only once is listed as unconfirmed, for you to confirm, correct or reject.
 - **No silent fallback.** A search that cannot run fails with a typed error. An empty answer means nothing matched. A [source check](scripts/ci/check-no-fallbacks.ts) enforces this in CI.
 - **Built for many users.** Every memory has a scope: `session`, `user`, `agent`, `workspace`, `tenant` or `global`. A `userId` means that user's memory, and `forget` deletes a message with what was built from it. An operator can erase one user while the agent's other users keep working, and the answer lists what it could not reach. Erasing an agent's memory blocks the reads and writes that race with it.
 

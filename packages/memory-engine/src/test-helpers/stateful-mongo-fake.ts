@@ -1087,15 +1087,8 @@ class FakeCollection {
 
 	find(filter: Document = {}, options?: { projection?: Document }): FakeCursor {
 		this.gate("find")
-		return new FakeCursor(() => {
-			let docs = this.matchingDocs(filter)
-			if (options?.projection) {
-				docs = docs.map((doc) =>
-					projectDocument(doc, options.projection as Document),
-				)
-			}
-			return docs
-		})
+		const cursor = new FakeCursor(() => this.matchingDocs(filter))
+		return options?.projection ? cursor.project(options.projection) : cursor
 	}
 
 	async findOneAndUpdate(

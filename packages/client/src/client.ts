@@ -28,6 +28,8 @@ import type {
 	MemongoLifecycleHistoryEntry,
 	MemongoLifecycleHistoryInput,
 	MemongoLifecycleItem,
+	MemongoListFactsInput,
+	MemongoUnconfirmedFact,
 	MemongoLifecycleUpdateInput,
 	MemongoNoveltyResponse,
 	MemongoProbeEmbeddingResponse,
@@ -1173,6 +1175,41 @@ export class MemongoClient {
 					undefined,
 					true,
 				),
+		)
+	}
+
+	/** Stored facts, newest first, each with its lifecycle handle. */
+	async listFacts(input: MemongoListFactsInput = {}): Promise<{
+		items: Extract<MemongoLifecycleItem, { family: "structured" }>[]
+	}> {
+		return this._listFacts("active", input)
+	}
+
+	/** Facts read in one message only. Nothing recalls them as facts. */
+	async listUnconfirmedFacts(
+		input: MemongoListFactsInput = {},
+	): Promise<{ items: MemongoUnconfirmedFact[] }> {
+		return this._listFacts("unconfirmed", input)
+	}
+
+	private async _listFacts<T>(
+		state: "active" | "unconfirmed",
+		input: MemongoListFactsInput,
+	): Promise<T> {
+		return apiPost(
+			this._opts,
+			"/v1/lifecycle/list",
+			{
+				agentId: input.agentId,
+				userId: input.userId,
+				scope: input.scope,
+				scopeRef: input.scopeRef,
+				state,
+				limit: input.limit,
+				offset: input.offset,
+			},
+			undefined,
+			true,
 		)
 	}
 
