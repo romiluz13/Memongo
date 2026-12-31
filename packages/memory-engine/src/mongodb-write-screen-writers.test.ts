@@ -39,6 +39,7 @@ const EXEMPT: Record<string, string[]> = {
 		"mongodb-manager-sync.ts",
 		"mongodb-retract.ts",
 		"mongodb-search-index-repair-store.ts",
+		"mongodb-user-erasure.ts",
 	],
 	"writes operational records that no recall returns as memory": [
 		"mongodb-cost-ledger.ts",
