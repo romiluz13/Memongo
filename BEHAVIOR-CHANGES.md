@@ -57,14 +57,21 @@ This file lists what each release removed or changed. Read the upgrade section f
   `scopeRef`. Keep a rejected entry if you may want it back: neither list shows it, and sending
   it again without `state` restores it.
 - **A stored fact does not prove that a person approved it.** Any caller that can write facts can
-  confirm one, an agent included.
-- **A correction stays.** Automatic extraction no longer replaces a stored value with a
-  different one under the same key. Before, the next message with the old statement could undo
-  a correction.
-- **Limits.** Only messages extracted after the upgrade have unconfirmed facts, at most 10 each,
-  and the list reads the newest 1,000 such messages. A paraphrase is a separate entry. When you
-  forget the message, its entries go too; when you forget only the fact, its message can list it
-  again.
+  confirm one, an agent included. Text that a user pasted into a message can be listed too, so
+  show an entry to the user before you confirm it.
+- **A correction or a rejection stays.** Automatic extraction and consolidation no longer replace
+  a stored value with a different one under the same key, or bring back a rejected fact. Before,
+  the next message with the old statement could do that. The user can still do it by saying
+  "Remember that ...".
+- **Risk: a fact that becomes true again is not updated by itself.** If a user corrected "lives in
+  Berlin" to "lives in Bern" and later moves back, the same old wording is neither stored nor
+  listed. Write the fact again, or let the user say "Remember that I live in Berlin".
+- **Limits.** Only messages extracted after the upgrade have unconfirmed facts, at most 10 each.
+  The list reads the newest 1,000 such messages, so it can be empty while older ones have
+  entries. Answered entries leave the list: after you answer a page, ask again from `offset` 0.
+  A paraphrase is a separate entry. A confirmed fact that starts in the future is in neither
+  list until then. When you forget the message, its entries go too; when you forget only the
+  fact, its message can list it again.
 - **One new index** on messages, `idx_events_unconfirmed_facts`, is built at startup.
 
 ### Delete one user

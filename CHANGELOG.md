@@ -13,7 +13,8 @@ Nothing to do for stored data. One new index is built at startup. If your app re
 - `POST /v1/lifecycle/list` shows the facts stored for a user, and those the model read only
   once, which were dropped before. You can confirm, correct or reject them. Also `listFacts` and
   `listUnconfirmedFacts` in the client and `memongo_lifecycle_list` in MCP.
-- A corrected fact is no longer replaced when the old statement comes up again.
+- A fact you corrected or rejected is no longer brought back by a later message with the old
+  statement, or by consolidation, unless the user says "Remember that ...".
 - `POST /v1/admin/erase-user` deletes everything an agent holds for one user, and says what it
   cannot reach. Also `eraseUser` in the client and `memongo_erase_user` in MCP.
 - A forget preview lists later replies that may repeat the forgotten text, for you to choose.
