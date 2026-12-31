@@ -306,7 +306,7 @@ export const writePaths = {
 			responses: {
 				"200": {
 					description:
-						"kind 'preview' (items, related, moreRelated, unverified, missing, token) or kind 'forgotten' (forgotten, missing, related, moreRelated, unverified). An id of another scope is listed as missing",
+						"kind 'preview' (items, related, moreRelated, unverified, missing, token) or kind 'forgotten' (forgotten, missing, related, moreRelated, unverified). An id of another scope is listed as missing. A preview's related can also list later replies that use words of a forgotten message or fact and may repeat it",
 					content: {
 						"application/json": {
 							schema: {

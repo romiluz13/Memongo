@@ -470,7 +470,7 @@ function forgetTool(client: MemongoClient): MemongoToolSet {
 	return {
 		memongo_forget: tool({
 			description:
-				'Delete memories for good. Use only when the user asks to delete or erase ("delete that", "forget my address"); when something merely changed, use memongo_retract. Two calls: without token it deletes nothing and returns a preview (items, related, missing, token). Show it to the user, then call again with the ids to delete and the token. Name the scope and scopeRef you searched with, or the ids come back as missing. A fact can come back while its message stays, so check related for that message. Documents and memory files are not checked; remove the text at its source. Backups and files on disk are not touched.',
+				'Delete memories for good. Use only when the user asks to delete or erase ("delete that", "forget my address"); when something merely changed, use memongo_retract. Two calls: without token it deletes nothing and returns a preview (items, related, missing, token). Show it to the user, then call again with the ids to delete and the token. related can also list later replies that use words of a forgotten message or fact and may repeat it; to delete one, preview again with its id as well. Name the scope and scopeRef you searched with, or the ids come back as missing. A fact can come back while its message stays, so check related for that message. Documents and memory files are not checked; remove the text at its source. Backups and files on disk are not touched.',
 			inputSchema: forgetSchema,
 			execute: async (input) =>
 				withUntrustedMemoryProvenance(await client.forget(input)),

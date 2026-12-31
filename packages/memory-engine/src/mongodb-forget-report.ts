@@ -7,6 +7,7 @@ import {
 	planQuotes,
 	type Unverified,
 } from "./mongodb-forget-copies.js"
+import { findEchoes } from "./mongodb-forget-echoes.js"
 import {
 	derivedKinds,
 	elsewhereRows,
@@ -75,6 +76,8 @@ export async function reportForget(params: {
 	plan: ForgetPlan
 }): Promise<{
 	related: ForgetItem[]
+	/** Listed after `related`, and not under its cap. */
+	echoes: ForgetItem[]
 	moreRelated: boolean
 	unverified: Unverified[]
 }> {
@@ -311,9 +314,18 @@ export async function reportForget(params: {
 		}
 	}
 
+	const { echoes, more } = await findEchoes({
+		db,
+		prefix,
+		partition,
+		entries,
+		listed: new Set([...plan.items.keys(), ...related.keys()]),
+	})
+
 	return {
 		related: [...related.values()],
-		moreRelated,
+		echoes,
+		moreRelated: moreRelated || more,
 		unverified: [...unverified, ...elsewhereRows(elsewhere)],
 	}
 }
