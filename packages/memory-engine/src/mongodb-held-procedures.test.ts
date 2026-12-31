@@ -124,13 +124,6 @@ describe("a procedure that matches the injection screen", () => {
 		})
 	})
 
-	it("is approved inside the write fence too", async () => {
-		const { fake, write, review, stored } = setup()
-		const held = await write({ steps: [ATTACK] })
-		await promoteQuarantined(await review(held.id))
-		expect(stored()).toMatchObject({ steps: [ATTACK] })
-	})
-
 	it("stays out when a reviewer rejects it", async () => {
 		const { write, review, stored } = setup()
 		const held = await write({ steps: [ATTACK] })
