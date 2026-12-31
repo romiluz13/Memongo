@@ -60,3 +60,61 @@ describe("memongo_lifecycle_list", () => {
 		},
 	)
 })
+
+describe("sending a listed entry back through memongo_write_structured", () => {
+	const listed = {
+		agentId: "bot",
+		scope: "user",
+		scopeRef: "user:dana",
+		type: "fact",
+		key: "fact-0123456789ab",
+		value: "Dana is in Rome until Friday",
+		validFrom: "2026-01-01T09:00:00.000Z",
+		validTo: "2099-01-05T00:00:00.000Z",
+		sourceEventIds: ["e2", "e1"],
+	}
+
+	it("declares every field of the entry, so no host drops one", async () => {
+		const write = selectEnabledTools({}).find(
+			(tool) => tool.name === "memongo_write_structured",
+		)
+		const { entry } = write?.inputSchema.properties as {
+			entry: { properties: Record<string, { type: string; enum?: string[] }> }
+		}
+		const rejection = { ...listed, state: "invalidated" }
+
+		const declared = Object.fromEntries(
+			Object.keys(rejection).map((field) => [
+				field,
+				entry.properties[field]?.type,
+			]),
+		)
+
+		expect(declared).toEqual(
+			Object.fromEntries(
+				Object.entries(rejection).map(([field, value]) => [
+					field,
+					Array.isArray(value) ? "array" : typeof value,
+				]),
+			),
+		)
+		expect(entry.properties.state?.enum).toEqual([
+			"active",
+			"invalidated",
+			"conflicted",
+		])
+	})
+
+	it("passes the whole entry on", async () => {
+		const writeStructured = vi.fn(async () => ({ upserted: true, id: "m1" }))
+		const rejection = { ...listed, state: "invalidated" }
+
+		await handleToolCall("memongo_write_structured", { entry: rejection }, {
+			writeStructured,
+		} as unknown as MemongoClient)
+
+		expect(writeStructured).toHaveBeenCalledWith(
+			expect.objectContaining({ entry: rejection }),
+		)
+	})
+})

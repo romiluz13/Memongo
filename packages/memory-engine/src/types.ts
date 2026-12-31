@@ -279,6 +279,7 @@ export type MemoryUnconfirmedFact = {
 	key: string
 	value: string
 	validFrom: Date
+	validTo?: Date
 	sourceEventIds: string[]
 }
 

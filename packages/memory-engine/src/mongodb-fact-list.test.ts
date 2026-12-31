@@ -2,6 +2,11 @@
 // fact writer and lists run against the stateful Mongo fake; only the model
 // and the search index are stood in for.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { consolidateMemory } from "./mongodb-consolidator.js"
+import {
+	persistPreparedDerivedMemoryPromotion,
+	prepareDerivedMemoryPromotion,
+} from "./mongodb-derived-memory.js"
 import { MongoDBMemoryManager } from "./mongodb-manager.js"
 import {
 	buildMockManager,
@@ -12,6 +17,13 @@ import { createStatefulMongoFake } from "./test-helpers/stateful-mongo-fake.js"
 
 const model = vi.hoisted(() => ({
 	facts: [] as string[],
+	/** What consolidation deduces from the stored facts. */
+	inferred: [] as string[],
+	deductions: 0,
+	/** When the model says the fact stops holding. */
+	validTo: null as string | null,
+	/** The other messages that search finds to repeat one. */
+	matches: [] as Array<{ eventId: string; body: string }>,
 	/** Runs while the model reads the message. */
 	meanwhile: undefined as (() => Promise<void>) | undefined,
 }))
@@ -20,8 +32,24 @@ vi.mock("./mongodb-llm-enrichment.js", async (importOriginal) => ({
 	resolveEnrichmentProvider: () => ({
 		name: "test",
 		chatCompletion: async (params: { messages: unknown }) => {
-			if (JSON.stringify(params.messages).includes("validFrom"))
-				return { content: '{"validFrom":null,"validTo":null}' }
+			const prompt = JSON.stringify(params.messages)
+			if (prompt.includes("strict entailment")) {
+				model.deductions += 1
+				const facts = model.inferred.map((value) => ({
+					value,
+					rationale: "Both facts place the user there.",
+					from: [],
+				}))
+				return { content: JSON.stringify({ facts }) }
+			}
+			if (prompt.includes("probable GENERALIZATIONS"))
+				return { content: '{"facts":[]}' }
+			if (prompt.includes("validFrom")) {
+				const { validTo } = model
+				const validFrom = validTo && "2026-01-01T00:00:00.000Z"
+				const validity = { validFrom, validTo }
+				return { content: JSON.stringify(validity) }
+			}
 			await model.meanwhile?.()
 			return { content: JSON.stringify({ facts: model.facts }) }
 		},
@@ -31,10 +59,10 @@ vi.mock("./mongodb-index-health.js", async (importOriginal) => ({
 	...(await importOriginal<object>()),
 	assertCollectionIndexesHealthy: async () => {},
 }))
-// No other message repeats anything.
+// No other message repeats anything unless a test says so.
 vi.mock("./mongodb-search.js", async (importOriginal) => ({
 	...(await importOriginal<object>()),
-	runSearchAggregateWithRetry: async () => [],
+	runSearchAggregateWithRetry: async () => model.matches,
 }))
 
 captureManagerPrototype(MongoDBMemoryManager)
@@ -77,13 +105,15 @@ function setup() {
 			body?: string
 			facts?: string[]
 			role?: "user" | "assistant" | "system" | "tool"
+			timestamp?: Date
 		} = {},
 	) => {
 		model.facts = options.facts ?? [FACT]
 		const { eventId } = await manager.writeConversationEvent({
 			role: options.role ?? "user",
 			body: options.body ?? SAID,
-			timestamp: new Date(Date.UTC(2026, 0, 1, 9, minute++)),
+			timestamp:
+				options.timestamp ?? new Date(Date.UTC(2026, 0, 1, 9, minute++)),
 		})
 		await drain()
 		return eventId
@@ -104,6 +134,9 @@ beforeEach(() => {
 
 afterEach(() => {
 	model.meanwhile = undefined
+	model.inferred = []
+	model.matches = []
+	model.validTo = null
 	vi.unstubAllEnvs()
 })
 
@@ -181,6 +214,20 @@ describe("a fact the model read in one message only", () => {
 		expect(await unconfirmed()).toEqual([])
 	})
 
+	it("a repeat in another letter case keeps the stored spelling", async () => {
+		const { manager, say, unconfirmed, stored } = setup()
+		const first = await say()
+		const [entry] = await unconfirmed()
+		const value = "The user moved to BERLIN last month"
+		await manager.writeStructuredMemory({ ...entry, value })
+
+		const second = await say()
+
+		expect(await stored()).toEqual([
+			expect.objectContaining({ value, sourceEventIds: [first, second] }),
+		])
+	})
+
 	it("a rejected fact is not proposed again", async () => {
 		const { manager, say, unconfirmed, stored } = setup()
 		await say()
@@ -203,6 +250,35 @@ describe("a fact the model read in one message only", () => {
 		await manager.writeStructuredMemory(entry)
 
 		expect(await stored()).toEqual([expect.objectContaining({ value: FACT })])
+	})
+
+	it("keeps the day a fact stops holding, through confirming it", async () => {
+		const { fake, manager, say, unconfirmed } = setup()
+		model.validTo = "2099-01-05T00:00:00.000Z"
+		await say({ facts: ["The user is in Rome until Friday"] })
+
+		const [entry] = await unconfirmed()
+		await manager.writeStructuredMemory(entry)
+
+		const validTo = new Date("2099-01-05T00:00:00.000Z")
+		expect(entry).toMatchObject({ validTo })
+		expect(fake.all("structured_mem")).toEqual([
+			expect.objectContaining({ validTo }),
+		])
+	})
+
+	it("lists no fact whose last day has passed", async () => {
+		const { fake, say, unconfirmed } = setup()
+		model.validTo = "2026-01-05T00:00:00.000Z"
+		await say({ facts: ["The user is in Rome until Friday"] })
+		// It was proposed; only its day is over.
+		expect(fake.all("events")[0]?.unconfirmedFacts).toHaveLength(1)
+		model.validTo = null
+		await say()
+
+		expect(await unconfirmed()).toEqual([
+			expect.objectContaining({ value: FACT }),
+		])
 	})
 
 	it("assistant, tool and flagged messages propose nothing", async () => {
@@ -306,6 +382,53 @@ describe("a fact the model read in one message only", () => {
 				data: expect.objectContaining({ key: "second" }),
 			}),
 		])
+	})
+})
+
+describe("the order and reach of the unconfirmed list", () => {
+	it("pages messages of one instant newest stored first, each once", async () => {
+		const { manager, say } = setup()
+		const timestamp = new Date(Date.UTC(2026, 0, 1))
+		for (const city of ["Bern", "Oslo", "Lima"])
+			await say({ facts: [`The user visited ${city}`], timestamp })
+
+		const pages: unknown[] = []
+		for (const offset of [0, 1, 2]) {
+			const { items } = await manager.listLifecycleItems({
+				state: "unconfirmed",
+				limit: 1,
+				offset,
+			})
+			pages.push(...items.map((item) => "value" in item && item.value))
+		}
+
+		expect(pages).toEqual([
+			"The user visited Lima",
+			"The user visited Oslo",
+			"The user visited Bern",
+		])
+	})
+
+	it("reads only the newest 1,000 messages that hold a proposal", async () => {
+		const { fake, unconfirmed } = setup()
+		const message = (index: number, key: string) => ({
+			...OWNER,
+			eventId: `e${index}`,
+			role: "user",
+			timestamp: new Date(Date.UTC(2026, 0, 1, 0, 0, index)),
+			unconfirmedFacts: [{ key, value: key, validFrom: new Date(0) }],
+		})
+		const events = fake.collection("events")
+		await events.insertMany([
+			message(0, "older"),
+			...Array.from({ length: 999 }, (_, i) => message(i + 1, "repeated")),
+		])
+		const values = async () =>
+			(await unconfirmed()).map((fact) => "value" in fact && fact.value)
+
+		expect(await values()).toEqual(["repeated", "older"])
+		await events.insertOne(message(1000, "repeated"))
+		expect(await values()).toEqual(["repeated"])
 	})
 })
 
@@ -415,5 +538,170 @@ describe("the job that keeps the proposals", () => {
 			expect(sent).not.toContain("unconfirmedFacts")
 			expect(sent).not.toContain(FACT)
 		}
+	})
+})
+
+describe("consolidation that infers what the user already answered", () => {
+	const GERMANY = "The user lives in Germany"
+
+	/** A manager holding two facts that consolidation deduces GERMANY from. */
+	async function twoFacts() {
+		const world = setup()
+		for (const [key, value] of [
+			["tax", "The user pays income tax to the German state"],
+			["office", "The user works from an office in Berlin"],
+		] as const)
+			await world.manager.writeStructuredMemory({
+				agentId: "agent-1",
+				type: "fact",
+				key,
+				value,
+			})
+		const consolidate = async () => {
+			model.inferred = [GERMANY]
+			await world.say({ body: "See you tomorrow", facts: [] })
+			const before = model.deductions
+			// The fake keeps no server time, so it would pace out a second run.
+			await world.fake.collection("consolidation_runs").deleteMany({})
+			await consolidateMemory({
+				db: world.fake.db,
+				prefix: PREFIX,
+				agentId: "agent-1",
+				minCombinedScore: 0,
+				minIntervalMs: 0,
+			})
+			// Without this the tests below would pass on a run that inferred nothing.
+			expect(model.deductions).toBe(before + 1)
+		}
+		const inferred = async () =>
+			(await world.stored()).filter(
+				(row) => "tags" in row && row.tags?.includes("inferred"),
+			)
+		/** The stored row of the inference, whatever its state. */
+		const row = () =>
+			world.fake
+				.all("structured_mem")
+				.find((doc) => (doc.tags as string[] | undefined)?.includes("inferred"))
+		return { ...world, consolidate, inferred, row }
+	}
+
+	it("leaves a rejected inference rejected", async () => {
+		const { manager, consolidate, inferred, row } = await twoFacts()
+		await consolidate()
+		const [fact] = await inferred()
+		expect(fact).toMatchObject({ value: GERMANY })
+		await manager.writeStructuredMemory({
+			agentId: "agent-1",
+			type: "fact",
+			key: String(row()?.key),
+			value: GERMANY,
+			state: "invalidated",
+		})
+
+		await consolidate()
+
+		expect(row()).toMatchObject({ value: GERMANY, state: "invalidated" })
+	})
+
+	it("leaves a corrected inference corrected", async () => {
+		const { manager, consolidate, row } = await twoFacts()
+		await consolidate()
+		await manager.writeStructuredMemory({
+			agentId: "agent-1",
+			type: "fact",
+			key: String(row()?.key),
+			value: "The user lives in Austria",
+		})
+
+		await consolidate()
+
+		expect(row()).toMatchObject({
+			value: "The user lives in Austria",
+			state: "active",
+		})
+	})
+
+	it("keeps the stored letter case of a fact it infers again", async () => {
+		const { manager, consolidate, row } = await twoFacts()
+		await consolidate()
+		await manager.writeStructuredMemory({
+			agentId: "agent-1",
+			type: "fact",
+			key: String(row()?.key),
+			value: "the user lives in GERMANY",
+		})
+
+		await consolidate()
+
+		expect(row()).toMatchObject({ value: "the user lives in GERMANY" })
+	})
+})
+
+describe("a promotion prepared before the user answered", () => {
+	/**
+	 * The fact is listed from one message; a second repeats it and its promotion
+	 * is prepared. Returns the listed entry and the call that commits.
+	 */
+	async function prepared() {
+		const world = setup()
+		const first = await world.say({ body: FACT })
+		const [entry] = await world.unconfirmed()
+		model.matches = [{ eventId: first, body: FACT }]
+		const { eventId } = await world.manager.writeConversationEvent({
+			role: "user",
+			body: FACT,
+			timestamp: new Date(Date.UTC(2026, 0, 2)),
+		})
+		const event = world.fake.findDoc("events", {
+			eventId,
+		}) as unknown as Parameters<
+			typeof prepareDerivedMemoryPromotion
+		>[0]["event"]
+		const target = { db: world.fake.db, prefix: PREFIX }
+		const promotion = await prepareDerivedMemoryPromotion({
+			...target,
+			event,
+			prefetchedLlmFacts: [FACT],
+		})
+		expect(promotion.structuredCandidates).toHaveLength(1)
+		const commit = () =>
+			persistPreparedDerivedMemoryPromotion({
+				...target,
+				embeddingMode: "automated",
+				event,
+				prepared: promotion,
+			})
+		const rows = () =>
+			world.fake
+				.all("structured_mem")
+				.map(({ value, state }) => ({ value, state }))
+		return { ...world, entry, commit, rows }
+	}
+
+	it("stores the repeated fact when nobody answered", async () => {
+		const { commit, rows } = await prepared()
+
+		await commit()
+
+		expect(rows()).toEqual([{ value: FACT, state: "active" }])
+	})
+
+	it("leaves a rejection made meanwhile", async () => {
+		const { manager, entry, commit, rows } = await prepared()
+		await manager.writeStructuredMemory({ ...entry, state: "invalidated" })
+
+		await commit()
+
+		expect(rows()).toEqual([{ value: FACT, state: "invalidated" }])
+	})
+
+	it("leaves a correction made meanwhile", async () => {
+		const { manager, entry, commit, rows } = await prepared()
+		const value = "The user moved to Bern last month"
+		await manager.writeStructuredMemory({ ...entry, value })
+
+		await commit()
+
+		expect(rows()).toEqual([{ value, state: "active" }])
 	})
 })

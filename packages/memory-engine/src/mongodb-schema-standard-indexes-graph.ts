@@ -127,7 +127,7 @@ export async function ensureGraphStandardIndexes(
 	applied++
 	// The unconfirmed-fact list reads an owner's newest messages that hold one.
 	await events.createIndex(
-		{ agentId: 1, scope: 1, scopeRef: 1, timestamp: -1 },
+		{ agentId: 1, scope: 1, scopeRef: 1, timestamp: -1, _id: -1 },
 		{
 			name: "idx_events_unconfirmed_facts",
 			partialFilterExpression: { unconfirmedFacts: { $exists: true } },

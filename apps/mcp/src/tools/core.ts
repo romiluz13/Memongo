@@ -318,6 +318,31 @@ export const coreTools: readonly McpToolDefinition[] = [
 							description:
 								"Instant after which this entry expires (TTL). Must be in the future.",
 						},
+						agentId: {
+							type: "string",
+							description: "Agent of a listed entry; send it back unchanged.",
+						},
+						state: {
+							type: "string",
+							enum: ["active", "invalidated", "conflicted"],
+							description:
+								"Omit for a current value. invalidated stores the entry as not true.",
+						},
+						validFrom: {
+							type: "string",
+							format: "date-time",
+							description: "When the fact started to hold.",
+						},
+						validTo: {
+							type: "string",
+							format: "date-time",
+							description: "The last instant the fact holds.",
+						},
+						sourceEventIds: {
+							type: "array",
+							items: { type: "string" },
+							description: "Messages the fact came from.",
+						},
 					},
 					required: ["type", "key", "value"],
 				},

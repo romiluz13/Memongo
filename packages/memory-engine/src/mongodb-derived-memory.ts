@@ -59,6 +59,7 @@ type PromotionDecision =
 	| "started"
 	| "failed"
 	| "guard-invalid"
+	| "row-appeared"
 	| "receipt-exists"
 	| "write-upserted"
 	| "write-changed"
@@ -676,7 +677,12 @@ export async function resolveStructuredCandidatesForPromotion(params: {
 }
 
 /** A fact the model read in one user message that nothing has repeated. */
-export type UnconfirmedFact = { key: string; value: string; validFrom: Date }
+export type UnconfirmedFact = {
+	key: string
+	value: string
+	validFrom: Date
+	validTo?: Date
+}
 
 const MAX_UNCONFIRMED_FACTS = 10
 
@@ -735,7 +741,7 @@ async function prepareDerivedMemoryPromotionImpl(
 	const structuredCandidates = (
 		await resolveStructuredCandidatesForPromotion({
 			...params,
-			onUnsupported: ({ key, value, validFrom }) => {
+			onUnsupported: ({ key, value, validFrom, validTo }) => {
 				if (
 					params.event.role !== "user" ||
 					unconfirmedFacts.length >= MAX_UNCONFIRMED_FACTS ||
@@ -747,6 +753,7 @@ async function prepareDerivedMemoryPromotionImpl(
 					key,
 					value,
 					validFrom: validFrom ?? params.event.timestamp,
+					...(validTo ? { validTo } : {}),
 				})
 			},
 		})
@@ -800,7 +807,7 @@ async function prepareDerivedMemoryPromotionImpl(
 				continue
 			}
 			// The key is a hash of the proposed text, so another value under it
-			// was put there by a correction.
+			// was put there by a correction or an LLM dedup merge.
 			if (existing.value.toLowerCase() !== candidate.value.toLowerCase()) {
 				recordPromotionDecision(
 					params.event,
@@ -810,6 +817,9 @@ async function prepareDerivedMemoryPromotionImpl(
 				)
 				continue
 			}
+			// A repeat in another letter case is support, but the stored spelling
+			// stays: it may be the correction.
+			candidate.value = existing.value
 			promotionGuards[identity] = {
 				kind: "existing",
 				revision,
@@ -1005,6 +1015,8 @@ async function persistPreparedDerivedMemoryPromotionImpl(
 
 	let structuredFailed = false
 	for (const candidate of prepared.structuredCandidates) {
+		const guard =
+			prepared.promotionGuards[structuredCandidateIdentity(candidate)]
 		if (
 			!(await promotionGuardStillValid({
 				db,
@@ -1012,7 +1024,7 @@ async function persistPreparedDerivedMemoryPromotionImpl(
 				session,
 				event,
 				candidate,
-				guard: prepared.promotionGuards[structuredCandidateIdentity(candidate)],
+				guard,
 			}))
 		) {
 			recordPromotionDecision(event, "persist", "guard-invalid", candidate)
@@ -1035,6 +1047,25 @@ async function persistPreparedDerivedMemoryPromotionImpl(
 		if (receipt) {
 			recordPromotionDecision(event, "persist", "receipt-exists", candidate)
 			existingCandidateCount += 1
+			continue
+		}
+		// Evidence only creates a fact. A row under its key that appeared since
+		// prepare was written, corrected or rejected by someone else.
+		if (
+			guard?.kind === "evidence" &&
+			(await structuredCollection.findOne(
+				{
+					agentId: candidate.agentId,
+					scope: candidate.scope,
+					scopeRef: candidate.scopeRef,
+					type: candidate.type,
+					key: candidate.key,
+					...buildUnexpiredClause(),
+				},
+				{ projection: { _id: 1 }, ...(session ? { session } : {}) },
+			))
+		) {
+			recordPromotionDecision(event, "persist", "row-appeared", candidate)
 			continue
 		}
 		try {

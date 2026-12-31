@@ -59,7 +59,8 @@ export async function listUnconfirmedFacts({
 			),
 			{ projection: { _id: 0, eventId: 1, unconfirmedFacts: 1 } },
 		)
-		.sort({ timestamp: -1 })
+		// _id orders messages of one instant, so pages and the limit are stable.
+		.sort({ timestamp: -1, _id: -1 })
 		.limit(NEWEST_MESSAGES)
 		.toArray()
 	const found = new Map<
@@ -80,7 +81,9 @@ export async function listUnconfirmedFacts({
 		)
 		.toArray()
 	for (const { key } of settled) found.delete(String(key))
+	const now = new Date()
 	return [...found.values()]
+		.filter((fact) => !fact.validTo || fact.validTo > now)
 		.slice(offset, offset + limit)
 		.map((fact) => ({ ...partition, type: "fact" as const, ...fact }))
 }

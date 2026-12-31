@@ -554,7 +554,7 @@ describe("ensureStandardIndexes", () => {
 		// #101 R7: −2 structured/procedure $text indexes
 		// M2 T1: −4 $text creations (chunks, kb_chunks, entities, episodes)
 		// + 1 partial index on messages that hold unconfirmed facts
-		// Total = 96
+		// Total = 91
 		expect(count).toBe(91)
 		expect(chunks.createIndex).toHaveBeenCalledTimes(4)
 		// C-005: per-document chunk TTL, mirroring idx_events_ttl_expires_at.
@@ -595,7 +595,7 @@ describe("ensureStandardIndexes", () => {
 		}
 		expect(events.createIndex).toHaveBeenCalledTimes(13)
 		expect(events.createIndex).toHaveBeenCalledWith(
-			{ agentId: 1, scope: 1, scopeRef: 1, timestamp: -1 },
+			{ agentId: 1, scope: 1, scopeRef: 1, timestamp: -1, _id: -1 },
 			{
 				name: "idx_events_unconfirmed_facts",
 				partialFilterExpression: { unconfirmedFacts: { $exists: true } },
@@ -775,7 +775,7 @@ describe("ensureStandardIndexes", () => {
 		// #101 R7: −2 structured/procedure $text indexes
 		// M2 T1: −4 $text creations (chunks, kb_chunks, entities, episodes)
 		// + 1 partial index on messages that hold unconfirmed facts
-		// Total = 96
+		// Total = 91
 		expect(count).toBe(91)
 	})
 

@@ -1085,10 +1085,31 @@ async function runConsolidation(
 								session,
 							})
 							if (!present) return null
+							const stored = await structuredCol.findOne(
+								{
+									agentId,
+									scope: entry.scope,
+									scopeRef: entry.scopeRef,
+									type: entry.type,
+									key: entry.key,
+								},
+								{ session, projection: { value: 1, state: 1 } },
+							)
+							// The key is a hash of the inferred text: a rejected row, or
+							// another value under it, is an answer to this inference.
+							if (
+								stored &&
+								(stored.state === "invalidated" ||
+									String(stored.value).toLowerCase() !==
+										entry.value.toLowerCase())
+							)
+								return null
 							return writeStructuredMemory({
 								db,
 								prefix,
-								entry,
+								entry: stored
+									? { ...entry, value: String(stored.value) }
+									: entry,
 								embeddingMode: "automated",
 								session,
 								transactionalSideEffects: "inline",
