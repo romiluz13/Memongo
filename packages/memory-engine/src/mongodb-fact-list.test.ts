@@ -2,6 +2,7 @@
 // fact writer and lists run against the stateful Mongo fake; only the model
 // and the search index are stood in for.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { consolidateMemory } from "./mongodb-consolidator.js"
 import { MongoDBMemoryManager } from "./mongodb-manager.js"
 import {
 	buildMockManager,
@@ -12,6 +13,9 @@ import { createStatefulMongoFake } from "./test-helpers/stateful-mongo-fake.js"
 
 const model = vi.hoisted(() => ({
 	facts: [] as string[],
+	/** What consolidation deduces from the stored facts. */
+	inferred: [] as string[],
+	deductions: 0,
 	/** Runs while the model reads the message. */
 	meanwhile: undefined as (() => Promise<void>) | undefined,
 }))
@@ -20,7 +24,19 @@ vi.mock("./mongodb-llm-enrichment.js", async (importOriginal) => ({
 	resolveEnrichmentProvider: () => ({
 		name: "test",
 		chatCompletion: async (params: { messages: unknown }) => {
-			if (JSON.stringify(params.messages).includes("validFrom"))
+			const prompt = JSON.stringify(params.messages)
+			if (prompt.includes("strict entailment")) {
+				model.deductions += 1
+				const facts = model.inferred.map((value) => ({
+					value,
+					rationale: "Both facts place the user there.",
+					from: [],
+				}))
+				return { content: JSON.stringify({ facts }) }
+			}
+			if (prompt.includes("probable GENERALIZATIONS"))
+				return { content: '{"facts":[]}' }
+			if (prompt.includes("validFrom"))
 				return { content: '{"validFrom":null,"validTo":null}' }
 			await model.meanwhile?.()
 			return { content: JSON.stringify({ facts: model.facts }) }
@@ -104,6 +120,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	model.meanwhile = undefined
+	model.inferred = []
 	vi.unstubAllEnvs()
 })
 
@@ -415,5 +432,101 @@ describe("the job that keeps the proposals", () => {
 			expect(sent).not.toContain("unconfirmedFacts")
 			expect(sent).not.toContain(FACT)
 		}
+	})
+})
+
+describe("consolidation that infers what the user already answered", () => {
+	const GERMANY = "The user lives in Germany"
+
+	/** A manager holding two facts that consolidation deduces GERMANY from. */
+	async function twoFacts() {
+		const world = setup()
+		for (const [key, value] of [
+			["tax", "The user pays income tax to the German state"],
+			["office", "The user works from an office in Berlin"],
+		] as const)
+			await world.manager.writeStructuredMemory({
+				agentId: "agent-1",
+				type: "fact",
+				key,
+				value,
+			})
+		const consolidate = async () => {
+			model.inferred = [GERMANY]
+			await world.say({ body: "See you tomorrow", facts: [] })
+			const before = model.deductions
+			// The fake keeps no server time, so it would pace out a second run.
+			await world.fake.collection("consolidation_runs").deleteMany({})
+			await consolidateMemory({
+				db: world.fake.db,
+				prefix: PREFIX,
+				agentId: "agent-1",
+				minCombinedScore: 0,
+				minIntervalMs: 0,
+			})
+			// Without this the tests below would pass on a run that inferred nothing.
+			expect(model.deductions).toBe(before + 1)
+		}
+		const inferred = async () =>
+			(await world.stored()).filter(
+				(row) => "tags" in row && row.tags?.includes("inferred"),
+			)
+		/** The stored row of the inference, whatever its state. */
+		const row = () =>
+			world.fake
+				.all("structured_mem")
+				.find((doc) => (doc.tags as string[] | undefined)?.includes("inferred"))
+		return { ...world, consolidate, inferred, row }
+	}
+
+	it("leaves a rejected inference rejected", async () => {
+		const { manager, consolidate, inferred, row } = await twoFacts()
+		await consolidate()
+		const [fact] = await inferred()
+		expect(fact).toMatchObject({ value: GERMANY })
+		await manager.writeStructuredMemory({
+			agentId: "agent-1",
+			type: "fact",
+			key: String(row()?.key),
+			value: GERMANY,
+			state: "invalidated",
+		})
+
+		await consolidate()
+
+		expect(row()).toMatchObject({ value: GERMANY, state: "invalidated" })
+	})
+
+	it("leaves a corrected inference corrected", async () => {
+		const { manager, consolidate, row } = await twoFacts()
+		await consolidate()
+		await manager.writeStructuredMemory({
+			agentId: "agent-1",
+			type: "fact",
+			key: String(row()?.key),
+			value: "The user lives in Austria",
+		})
+
+		await consolidate()
+
+		expect(row()).toMatchObject({
+			value: "The user lives in Austria",
+			state: "active",
+		})
+	})
+
+	it("keeps the stored letter case of a fact it infers again", async () => {
+		const { manager, consolidate, row } = await twoFacts()
+		await consolidate()
+		await manager.writeStructuredMemory({
+			agentId: "agent-1",
+			type: "fact",
+			key: String(row()?.key),
+			value: "the user lives in GERMANY",
+		})
+
+		await consolidate()
+
+		expect(row()).toMatchObject({ value: "the user lives in GERMANY" })
 	})
 })
