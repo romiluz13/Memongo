@@ -226,12 +226,23 @@ export function internalError(c: Context, err: unknown, code: string) {
 	if (err instanceof Error && err.name === "TenantIdentityRequiredError") {
 		return jsonError(c, 400, "TENANT_IDENTITY_REQUIRED", err.message)
 	}
+	const commit = commitFieldsFromError(err)
+	// An erase holds or has moved the agent's gate, so the caller can retry.
+	// Matched by name: the class does not cross the bridge boundary reliably.
+	if (err instanceof Error && err.name === "ErasureGateConflictError") {
+		return jsonError(
+			c,
+			409,
+			"ERASURE_GATE_CONFLICT",
+			"write conflicts with active erasure",
+			commit,
+		)
+	}
 	const requestId = c.get("requestId") ?? "no-request-id"
 	const errorCode = ownValue(err, "code")
 	// #101 and M2 review D3: an operation that committed work, or whose commit
 	// outcome is unknown, says so on the error body; an uncertain outcome
 	// claims neither a commit nor a rollback.
-	const commit = commitFieldsFromError(err)
 	const respond = (status: 500 | 503, responseCode: string, message: string) =>
 		c.json(apiErrorJson(responseCode, message, commit), status)
 	console.error(

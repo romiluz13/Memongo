@@ -158,7 +158,7 @@ export const MEMONGO_API_ROUTES: readonly ApiRouteContract[] = [
 			"limitTurnsPerConversation",
 			"userId",
 		],
-		errorStatuses: [400, 422, 500],
+		errorStatuses: [400, 409, 422, 500],
 		tools: [
 			"memongo_import_conversations",
 			"memongo_import_conversation_history",
@@ -249,7 +249,7 @@ export const MEMONGO_API_ROUTES: readonly ApiRouteContract[] = [
 		summary: "Report a procedure execution outcome",
 		requiredFields: ["handle", "success"],
 		optionalFields: ["note", "actorRole", "userId"],
-		errorStatuses: [400, 404, 500],
+		errorStatuses: [400, 404, 409, 500],
 		tools: ["memongo_procedure_outcome"],
 	},
 	{
@@ -411,7 +411,7 @@ export const MEMONGO_API_ROUTES: readonly ApiRouteContract[] = [
 		summary: "Schedule extraction for a conversation event",
 		requiredFields: ["eventId"],
 		optionalFields: ["agentId", "scope", "scopeRef", "userId"],
-		errorStatuses: [400, 500],
+		errorStatuses: [400, 409, 500],
 		tools: ["memongo_extract"],
 	},
 	{
@@ -431,7 +431,7 @@ export const MEMONGO_API_ROUTES: readonly ApiRouteContract[] = [
 		summary: "Write a procedure memory entry",
 		requiredFields: ["entry"],
 		optionalFields: ["agentId", "scope", "scopeRef", "searchBarrier", "userId"],
-		errorStatuses: [400, 500],
+		errorStatuses: [400, 409, 500],
 		tools: ["memongo_write_procedure"],
 	},
 	{
@@ -491,7 +491,7 @@ export const MEMONGO_API_ROUTES: readonly ApiRouteContract[] = [
 		summary: "Sync memory sources",
 		requiredFields: [],
 		optionalFields: ["agentId", "reason", "force"],
-		errorStatuses: [400, 500],
+		errorStatuses: [400, 409, 500],
 		tools: ["memongo_sync"],
 	},
 	{
@@ -705,7 +705,7 @@ export const MEMONGO_API_ROUTES: readonly ApiRouteContract[] = [
 			"scopeRef",
 			"userId",
 		],
-		errorStatuses: [400, 500],
+		errorStatuses: [400, 409, 500],
 		tools: ["memongo_consolidate"],
 	},
 	{
@@ -715,7 +715,7 @@ export const MEMONGO_API_ROUTES: readonly ApiRouteContract[] = [
 		summary: "Directly edit a core memory block (user/persona/instructions)",
 		requiredFields: ["block", "content"],
 		optionalFields: ["action", "agentId"],
-		errorStatuses: [400, 422, 500],
+		errorStatuses: [400, 409, 422, 500],
 		tools: ["memongo_self_edit"],
 	},
 ]
