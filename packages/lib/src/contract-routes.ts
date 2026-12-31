@@ -591,6 +591,16 @@ export const MEMONGO_API_ROUTES: readonly ApiRouteContract[] = [
 		tools: ["memongo_erase_agent"],
 	},
 	{
+		path: "/v1/admin/erase-user",
+		method: "post",
+		operationId: "eraseUser",
+		summary: "Irreversibly delete everything held for one user of an agent",
+		requiredFields: ["confirm", "agentId", "userId"],
+		optionalFields: [],
+		errorStatuses: [400, 409, 500],
+		tools: ["memongo_erase_user"],
+	},
+	{
 		path: "/v1/admin/quarantine",
 		method: "get",
 		operationId: "listQuarantinedMemories",

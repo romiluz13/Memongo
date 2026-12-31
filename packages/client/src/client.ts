@@ -16,6 +16,7 @@ import type {
 	MemongoDetailedStatusResponse,
 	MemongoDiscoveryProjectionInput,
 	MemongoEraseAgentResponse,
+	MemongoEraseUserResponse,
 	MemongoExtractInput,
 	MemongoExtractResponse,
 	MemongoQuarantinedMemory,
@@ -1604,6 +1605,26 @@ export class MemongoClient {
 			agentId: input.agentId,
 			userId: passedUserId(input),
 			...(input.recovery !== undefined ? { recovery: input.recovery } : {}),
+		})
+	}
+
+	/**
+	 * Delete everything the server holds for one user of an agent.
+	 * IRREVERSIBLE; the agent's other users keep their data. `userId` names
+	 * the user to delete, not the caller, so a client pinned to a user refuses
+	 * the call. A "partial" answer is finished by calling again, and
+	 * `notReached` says what no erase deletes. Stop the user's writes and
+	 * imports first.
+	 */
+	async eraseUser(input: {
+		confirm: "erase-user"
+		agentId: string
+		userId: MemongoUserId
+	}): Promise<MemongoEraseUserResponse> {
+		return apiPost(this._opts, "/v1/admin/erase-user", {
+			confirm: input.confirm,
+			agentId: input.agentId,
+			userId: input.userId,
 		})
 	}
 

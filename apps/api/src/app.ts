@@ -443,6 +443,7 @@ const ADMIN_ONLY_V1_PATHS = new Set([
 	// C-003: tenant erasure is irreversible; no scoped key (even an
 	// agent-scoped one) may trigger it, only the global admin token.
 	"/v1/admin/erase",
+	"/v1/admin/erase-user",
 	// C-004: quarantine review. Listing exposes injection-classified payloads,
 	// and promote/reject overrule the classifier — no agent credential (even
 	// an agent-scoped key) may do either, or the quarantine it enforces is

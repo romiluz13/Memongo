@@ -527,6 +527,44 @@ describe("memongo_extract (P1.2)", () => {
 	})
 })
 
+describe("memongo_erase_user", () => {
+	const valid = { confirm: "erase-user", agentId: "agent-42", userId: "dana" }
+
+	it("sends confirm, agentId and userId to the client", async () => {
+		const receipt = { status: "complete", notReached: ["backups"] }
+		const eraseUser = vi.fn().mockResolvedValue(receipt)
+
+		const out = await handleToolCall(
+			"memongo_erase_user",
+			{ ...valid, agentId: " agent-42 " },
+			{ eraseUser } as any,
+		)
+
+		expect(out.isError).toBeUndefined()
+		expect(eraseUser).toHaveBeenCalledExactlyOnceWith(valid)
+		expect(parseTextPayload(out)).toEqual(receipt)
+	})
+
+	it.each([
+		{ confirm: "erase" },
+		{ agentId: " " },
+		{ agentId: undefined },
+		{ userId: " " },
+		{ userId: undefined },
+	])("refuses %j before anything is sent", async (change) => {
+		const eraseUser = vi.fn()
+
+		const out = await handleToolCall(
+			"memongo_erase_user",
+			{ ...valid, ...change },
+			{ eraseUser } as any,
+		)
+
+		expect(out.isError).toBe(true)
+		expect(eraseUser).not.toHaveBeenCalled()
+	})
+})
+
 describe("memongo_erase_agent (C-003)", () => {
 	const receipt = {
 		agentId: "agent-42",
@@ -828,6 +866,11 @@ describe("structuredContent envelopes (P1.2)", () => {
 			scopeRef: "workspace:demo",
 		},
 		memongo_erase_agent: { confirm: "erase", agentId: "agent-42" },
+		memongo_erase_user: {
+			confirm: "erase-user",
+			agentId: "agent-42",
+			userId: "dana",
+		},
 		memongo_quarantine_list: {
 			scope: "workspace",
 			scopeRef: "workspace:demo",

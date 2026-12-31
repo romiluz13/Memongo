@@ -62,9 +62,11 @@ export function resolveUserIdentity(input: {
 	return shared ? { scope, scopeRef } : { scope: "user", scopeRef: own }
 }
 
-/** A route that reads no scope cannot be confined to one user. */
+/** A route that reads no `userId` cannot be confined to one user. */
 export function routeAcceptsUserId(path: string): boolean {
 	return MEMONGO_API_ROUTES.some(
-		(route) => route.path === path && route.optionalFields.includes("userId"),
+		(route) =>
+			route.path === path &&
+			[...route.requiredFields, ...route.optionalFields].includes("userId"),
 	)
 }

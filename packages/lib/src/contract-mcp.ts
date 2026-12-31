@@ -163,6 +163,7 @@ export const MEMONGO_MCP_TOOL_FIELDS: Readonly<
 	memongo_admin_list_traces: ["agentId", "limit"],
 	memongo_admin_get_trace: ["traceId", "agentId"],
 	memongo_erase_agent: ["confirm", "agentId", "recovery"],
+	memongo_erase_user: ["confirm", "agentId", "userId"],
 	memongo_quarantine_list: [
 		"scope",
 		"scopeRef",

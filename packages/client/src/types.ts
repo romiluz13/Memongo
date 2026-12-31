@@ -780,6 +780,25 @@ export type MemongoEraseAgentResponse = {
 	completedAt: string
 }
 
+export type MemongoEraseUserResponse = {
+	agentId: string
+	userId: string
+	/** "partial" means call it again; only "complete" is finished. */
+	status: "complete" | "partial"
+	receipts: Array<{
+		collection: string
+		deleted: number
+		error?: string
+	}>
+	/** Rows still there when they kept arriving through every pass. */
+	remaining?: Array<{ collection: string; count: number }>
+	/** The audit record; absent when the erase could not finish. */
+	mutationId?: string
+	/** What this erase cannot delete, in plain words. */
+	notReached: string[]
+	completedAt: string
+}
+
 // ---------------------------------------------------------------------------
 // C-004 quarantine review (JSON wire format — dates as strings)
 // ---------------------------------------------------------------------------

@@ -15,9 +15,11 @@ const deleteAllForAgent = vi.fn(async () => ({
 	completedAt: new Date("2026-08-15T00:00:00.000Z"),
 }))
 
+const eraseUser = vi.fn(async () => ({ status: "complete" }))
+
 vi.mock("@memongo/memory-engine", () => ({
 	getMemorySearchManager: vi.fn(async ({ agentId }: { agentId: string }) => ({
-		manager: { agentId, deleteAllForAgent },
+		manager: { agentId, deleteAllForAgent, eraseUser },
 		error: null,
 	})),
 	closeAllMemorySearchManagers: vi.fn(),
@@ -32,7 +34,10 @@ vi.mock("./memory-config.js", () => ({
 }))
 
 import { getMemorySearchManager } from "@memongo/memory-engine"
-import { memongoBridgeDeleteAllForAgent } from "./memongo-bridge.js"
+import {
+	memongoBridgeDeleteAllForAgent,
+	memongoBridgeEraseUser,
+} from "./memongo-bridge.js"
 
 describe("bridge tenant erasure (C-003)", () => {
 	const prevAgentId = process.env.MEMONGO_AGENT_ID
@@ -98,5 +103,23 @@ describe("bridge tenant erasure (C-003)", () => {
 
 	afterEach(() => {
 		process.env.MEMONGO_AGENT_ID = prevAgentId
+	})
+})
+
+describe("bridge user erasure", () => {
+	it("asks the authorized agent's manager to erase the one user", async () => {
+		vi.mocked(getMemorySearchManager).mockClear()
+
+		const receipt = await memongoBridgeEraseUser({
+			agentId: "agent-A",
+			userId: "dana",
+		})
+
+		expect(vi.mocked(getMemorySearchManager)).toHaveBeenCalledWith(
+			expect.objectContaining({ agentId: "agent-A" }),
+		)
+		expect(eraseUser).toHaveBeenCalledExactlyOnceWith("dana")
+		expect(deleteAllForAgent).not.toHaveBeenCalled()
+		expect(receipt.status).toBe("complete")
 	})
 })

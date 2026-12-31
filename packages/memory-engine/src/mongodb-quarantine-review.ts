@@ -332,6 +332,17 @@ function factPlanOf(entry: Document): PromotionPlan {
 }
 
 /**
+ * Whose memory a review decided on. Its audit row keeps it, so erasing that
+ * owner still finds the row after the held entry is gone.
+ */
+function ownerOf(entry: { scope?: unknown; scopeRef?: unknown }) {
+	return {
+		...(typeof entry.scope === "string" ? { scope: entry.scope } : {}),
+		...(typeof entry.scopeRef === "string" ? { scopeRef: entry.scopeRef } : {}),
+	}
+}
+
+/**
  * Promote a quarantined candidate: overrule the injection classifier and
  * store it as the fact, procedure or document it was sent as.
  *
@@ -626,6 +637,7 @@ export async function promoteQuarantined(params: {
 				agentId,
 				oldValue: null,
 				newValue: {
+					...ownerOf(entry),
 					status: finalizeError ? "promoting (finalize pending)" : "promoted",
 					memoryId: writeResult.id,
 					type: plan.match.type,
@@ -761,9 +773,10 @@ export async function rejectQuarantined(params: {
 			decision,
 			recoveringPromotion,
 			classification: entry.classification,
+			owner: ownerOf(entry),
 		}
 	}
-	const { decision, recoveringPromotion, classification } = admission
+	const { decision, recoveringPromotion, classification, owner } = admission
 		? await withFencedWrite({
 				db,
 				prefix,
@@ -794,7 +807,7 @@ export async function rejectQuarantined(params: {
 					operation: "update",
 					agentId,
 					oldValue: null,
-					newValue: { status: "rejected" },
+					newValue: { status: "rejected", ...owner },
 					changedFields: ["status", "reviewedAt"],
 					severity: "warning",
 					meta: {

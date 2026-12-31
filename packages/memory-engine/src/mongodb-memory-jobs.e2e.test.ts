@@ -49,10 +49,8 @@ import {
 } from "./test-helpers/preview-env.js"
 import { MAJORITY_TRANSACTION_OPTIONS } from "./mongodb-transactions.js"
 import { resolveMemoryBackendConfig } from "./backend-config.js"
-import {
-	bumpTenantErasureEpoch,
-	captureAdmissionToken,
-} from "./mongodb-erasure-epoch.js"
+import { beginErasure, captureAdmissionToken } from "./mongodb-erasure-epoch.js"
+import { finalizeErasure } from "./mongodb-write-fence.js"
 
 const TEST_URI = resolvePreviewMongoTestUri(
 	"mongodb://127.0.0.1:27019/?directConnection=true",
@@ -62,6 +60,12 @@ const PREFIX = "jobs_"
 const AGENT = `agent-${randomUUID().slice(0, 8)}`
 
 let client: MongoClient
+
+/** Moves the gate's epoch and leaves it open, as a finished erase does. */
+async function advanceEpoch(db: Db, agentId: string): Promise<void> {
+	const token = await beginErasure({ db, prefix: PREFIX, agentId })
+	await finalizeErasure({ db, prefix: PREFIX, token })
+}
 
 function proxyDbCollections(
 	db: Db,
@@ -474,7 +478,7 @@ describe("durable memory job leases (live MongoDB)", () => {
 							const doc = await target.findOne(...args)
 							if (!eventRead) {
 								eventRead = true
-								await bumpTenantErasureEpoch(db, PREFIX, agentId)
+								await advanceEpoch(db, agentId)
 							}
 							return doc
 						}
@@ -1389,7 +1393,7 @@ describe("durable memory job leases (live MongoDB)", () => {
 								const docs = await toArray()
 								if (!pendingReadIntercepted) {
 									pendingReadIntercepted = true
-									await bumpTenantErasureEpoch(db, PREFIX, agentId)
+									await advanceEpoch(db, agentId)
 								}
 								return docs
 							}
@@ -1453,7 +1457,7 @@ describe("durable memory job leases (live MongoDB)", () => {
 						return async (...args: Parameters<typeof target.findOne>) => {
 							gateReads += 1
 							if (gateReads === 2) {
-								await bumpTenantErasureEpoch(db, PREFIX, agentId)
+								await advanceEpoch(db, agentId)
 							}
 							return target.findOne(...args)
 						}
@@ -1518,7 +1522,7 @@ describe("durable memory job leases (live MongoDB)", () => {
 						return async (...args: Parameters<typeof target.findOne>) => {
 							gateReads += 1
 							if (gateReads === 3) {
-								await bumpTenantErasureEpoch(db, PREFIX, agentId)
+								await advanceEpoch(db, agentId)
 							}
 							return target.findOne(...args)
 						}
