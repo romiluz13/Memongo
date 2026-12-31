@@ -15,7 +15,7 @@ This file lists what each release removed or changed. Read the upgrade section f
 
 ### Chat middleware (`withMemongo`, `createOpenAIMiddleware`)
 
-- **Every turn is stored.** Before, a call without a `requestId` built its write key from the
+- **A repeated message is stored.** Before, a call without a `requestId` built its write key from the
   last 200 characters of the message. A second "yes" in a session, or two long messages with
   the same ending, looked like a retry and was not stored. Each call now has its own key.
 - **Risk: a call that your app repeats is stored twice.** If your app sends a whole model call
@@ -26,6 +26,9 @@ This file lists what each release removed or changed. Read the upgrade section f
   every prompt repeats the user message. It is stored only when no tool result comes after it.
   Without a `requestId`, the text of every step is now stored. A "continue" call that adds no
   new message stores the last user message again, unless it has the same `requestId`.
+- **Two limits that did not change.** With one `requestId` for a whole tool loop, only the first
+  step that returns text is stored, and the final answer can be refused; `onError` tells you.
+  And when an OpenAI answer is streamed, only the user message is stored, not the answer.
 - **The Vercel middleware reads every text part of the user message.** Before, it searched with
   and stored only the first.
 - **A sentence you forgot is stored again when the user says it again.** Before, it was refused
