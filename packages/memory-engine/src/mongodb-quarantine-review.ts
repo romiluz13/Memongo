@@ -693,19 +693,16 @@ export async function rejectQuarantined(params: {
 	quarantineId: string
 	reviewerId?: string
 	reviewNotes?: string
-	admission?: AdmissionToken
+	admission: AdmissionToken
 }): Promise<QuarantineReviewReceipt> {
 	const { db, prefix, agentId, quarantineId, admission } = params
-	if (
-		admission &&
-		(admission.kind !== "admission" || admission.agentId !== agentId)
-	)
+	if (admission.kind !== "admission" || admission.agentId !== agentId)
 		throw new ErasureGateConflictError(agentId)
 	const collection = memoryQuarantineCollection(db, prefix)
-	const rejectDecision = async (session?: ClientSession) => {
+	const rejectDecision = async (session: ClientSession) => {
 		const entry = await collection.findOne(
 			{ quarantineId, agentId },
-			session ? { session } : undefined,
+			{ session },
 		)
 		if (!entry) {
 			throw new QuarantineReviewError(
@@ -760,7 +757,7 @@ export async function rejectQuarantined(params: {
 						}
 					: {}),
 			},
-			session ? { session } : undefined,
+			{ session },
 		)
 		if (result.matchedCount === 0) {
 			throw new QuarantineReviewError(
@@ -776,14 +773,13 @@ export async function rejectQuarantined(params: {
 			owner: ownerOf(entry),
 		}
 	}
-	const { decision, recoveringPromotion, classification, owner } = admission
-		? await withFencedWrite({
-				db,
-				prefix,
-				token: admission,
-				fn: rejectDecision,
-			})
-		: await rejectDecision()
+	const { decision, recoveringPromotion, classification, owner } =
+		await withFencedWrite({
+			db,
+			prefix,
+			token: admission,
+			fn: rejectDecision,
+		})
 
 	const receipt: QuarantineReviewReceipt = {
 		quarantineId,
@@ -796,11 +792,11 @@ export async function rejectQuarantined(params: {
 	}
 
 	try {
-		const audit = (session?: ClientSession) =>
+		const audit = (session: ClientSession) =>
 			recordMutation({
 				db,
 				prefix,
-				...(session ? { session } : {}),
+				session,
 				mutation: {
 					collectionName: "memory_quarantine",
 					documentId: quarantineId,
@@ -826,12 +822,15 @@ export async function rejectQuarantined(params: {
 					},
 				},
 			})
-		const { mutationId } = admission
-			? await withFencedWrite({ db, prefix, token: admission, fn: audit })
-			: await audit()
+		const { mutationId } = await withFencedWrite({
+			db,
+			prefix,
+			token: admission,
+			fn: audit,
+		})
 		receipt.mutationId = mutationId
 	} catch (err) {
-		if (admission && isErasureGateConflictError(err)) throw err
+		if (isErasureGateConflictError(err)) throw err
 		// The decision is durable on the row; the ledger copy failed. Surface
 		// the gap on the receipt instead of swallowing it.
 		receipt.auditError = redactSensitiveText(

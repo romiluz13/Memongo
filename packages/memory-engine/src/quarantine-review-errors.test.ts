@@ -76,7 +76,10 @@ for (const operation of ["promote", "reject"] as const) {
 									embeddingMode: "automated",
 									admission: await captureAdmissionToken(params),
 								})
-							: rejectQuarantined(params)
+							: rejectQuarantined({
+									...params,
+									admission: await captureAdmissionToken(params),
+								})
 					await expect(promise).rejects.toMatchObject({
 						name: "QuarantineReviewError",
 						reason,
