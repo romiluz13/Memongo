@@ -7,6 +7,7 @@ import {
 	createMemongoMiddlewareCore,
 	type MemongoCoreOptions,
 	type MemongoRequestIdentity,
+	newUserMessage,
 } from "../middleware-core.js"
 import { _clearCache } from "../cache-identity.js"
 
@@ -68,14 +69,20 @@ function identityFromParams(params: CallOptions): MemongoRequestIdentity {
 /*  Helpers: extract user query, extract response text                */
 /* ------------------------------------------------------------------ */
 
+function userText(
+	message: CallOptions["prompt"][number] | undefined,
+): string | undefined {
+	if (message?.role !== "user") return undefined
+	const text = message.content
+		.flatMap((part) => (part.type === "text" && part.text ? [part.text] : []))
+		.join("\n")
+	return text || undefined
+}
+
 function extractUserQuery(prompt: CallOptions["prompt"]): string | undefined {
 	for (let i = prompt.length - 1; i >= 0; i--) {
-		const msg = prompt[i]
-		if (msg.role === "user") {
-			for (const part of msg.content) {
-				if (part.type === "text") return part.text
-			}
-		}
+		const text = userText(prompt[i])
+		if (text) return text
 	}
 	return undefined
 }
@@ -139,12 +146,12 @@ export function withMemongo(
 			// wrapStream — so capture runs here, after doGenerate resolves. It is
 			// awaited so a serverless invocation cannot be frozen before the write
 			// lands; captureTurn never throws (failures go to onError).
-			const userQuery = extractUserQuery(params.prompt)
+			const newText = userText(newUserMessage(params.prompt))
 			const responseText = extractResponseText(
 				result.content as Array<{ type: string; text?: string }>,
 			)
 			await core.captureTurn(identity, {
-				user: userQuery,
+				user: newText,
 				assistant: responseText,
 			})
 
@@ -156,16 +163,15 @@ export function withMemongo(
 			const result = await doStream()
 
 			// Awaited capture of the user message before streaming starts (P1.4).
-			const userQuery = extractUserQuery(params.prompt)
-			if (userQuery) {
-				await core.captureTurn(identity, { user: userQuery })
+			const newText = userText(newUserMessage(params.prompt))
+			if (newText) {
+				await core.captureTurn(identity, { user: newText })
 			}
 
 			// Collect streamed text chunks; the TransformStream flush() is the
 			// stream equivalent of an onEnd callback — it runs after the last
 			// chunk and may return a promise the stream waits for, so the
-			// assistant capture is awaited there too. The user query is passed as
-			// hashSource so both roles of this logical turn share one turn id.
+			// assistant capture is awaited there too.
 			const originalStream = result.stream
 			const chunks: string[] = []
 			const transformedStream = originalStream.pipeThrough(
@@ -179,11 +185,7 @@ export function withMemongo(
 					async flush() {
 						const fullText = chunks.join("")
 						if (fullText) {
-							await core.captureTurn(
-								identity,
-								{ assistant: fullText },
-								userQuery,
-							)
+							await core.captureTurn(identity, { assistant: fullText })
 						}
 					},
 				}),

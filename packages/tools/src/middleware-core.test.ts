@@ -240,24 +240,16 @@ describe("createMemongoMiddlewareCore fresh per-call retrieval (W7)", () => {
 		})
 	})
 
-	it("capture fingerprints are unchanged (stable per logical turn, unique across turns)", async () => {
+	it("sends each capture key as the header too, stable only under a requestId", async () => {
 		const { mockFetch } = stubMutableServer({ rendered: "ctx" })
 		const core = createMemongoMiddlewareCore(BASE_OPTIONS)
 
-		await core.captureTurn(
-			{ userId: "user-1" },
-			{ user: "dogs?", assistant: "woof" },
-		)
+		const turn = { user: "dogs?", assistant: "woof" }
+		await core.captureTurn({ userId: "user-1", requestId: "one" }, turn)
 		// Retry of the same logical turn: identical keys.
-		await core.captureTurn(
-			{ userId: "user-1" },
-			{ user: "dogs?", assistant: "woof" },
-		)
-		// A different turn: different keys.
-		await core.captureTurn(
-			{ userId: "user-1" },
-			{ user: "cats?", assistant: "meow" },
-		)
+		await core.captureTurn({ userId: "user-1", requestId: "one" }, turn)
+		// The same text without a requestId is a new turn: different keys.
+		await core.captureTurn({ userId: "user-1" }, turn)
 
 		const writes = mockFetch.mock.calls
 			.filter((call: unknown[]) => String(call[0]).includes("/v1/write-event"))
