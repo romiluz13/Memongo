@@ -59,10 +59,11 @@ This file lists what each release removed or changed. Read the upgrade section f
 - **An approval that stops part way can be approved again.** It stays in the review queue as
   `promoting`; choose that status, or all statuses, to see it. If the process was killed,
   wait two minutes before you approve it again. If you reject it instead, the answer says
-  that text may remain (`memoryMayRemain`), and a later import does not finish it.
+  that text may remain (`memoryMayRemain`), and a later import does not finish it. A
+  rejection while the steps still run stops the approval at its next step.
 - **Two imports of one document at the same time:** the one that finds the document changed
-  since it started now ends with an error and writes no more. Import again if you need its
-  version.
+  since it started now ends with an error and writes no more. This also holds when the path is
+  new and the document is small. Import again if you need its version.
 
 ## 4.6 changes
 
