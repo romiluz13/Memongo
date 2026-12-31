@@ -21,6 +21,9 @@ const REASON =
 // Marks stay inside their word; NFC makes both encodings of an accent equal.
 const SEPARATORS = /[^\p{L}\p{M}\p{N}]+/u
 
+// How people ask to have something kept or dropped, not what they asked about.
+const REQUEST_WORDS = new Set(["please", "remember", "forget", "forgot"])
+
 const wordsOf = (text: string) =>
 	new Set(text.normalize("NFC").toLowerCase().split(SEPARATORS))
 
@@ -30,7 +33,11 @@ function distinctive(text: string) {
 	return {
 		numbers: words.filter((word) => /\d/.test(word) && word.length >= 3),
 		long: words.filter(
-			(word) => !/\d/.test(word) && word.length >= 6 && !STOP_WORDS.has(word),
+			(word) =>
+				!/\d/.test(word) &&
+				word.length >= 6 &&
+				!STOP_WORDS.has(word) &&
+				!REQUEST_WORDS.has(word),
 		),
 	}
 }
@@ -45,20 +52,30 @@ export async function findEchoes(params: {
 }): Promise<{ echoes: ForgetItem[]; more: boolean }> {
 	const { db, prefix, partition, entries, listed } = params
 	const messages = entries.filter((entry) => entry.kind === "message")
-	if (messages.length === 0) return { echoes: [], more: false }
-	const since = new Date(
-		Math.min(...messages.map((entry) => Number(entry.doc.timestamp))),
-	)
+	// A fact with no stored source has no time to start from.
+	const since =
+		messages.length > 0
+			? {
+					timestamp: {
+						$gte: new Date(
+							Math.min(...messages.map((entry) => Number(entry.doc.timestamp))),
+						),
+					},
+				}
+			: {}
 	// An assistant's words are not used: each reply added would pull in more.
 	const sought = [
 		...messages
 			.filter((entry) => entry.doc.role === "user")
 			.map((entry) => textOf(entry.kind, entry.doc)),
 		...entries.flatMap((entry) => (entry.kind === "fact" ? entry.values : [])),
-	].map(distinctive)
+	]
+		.map(distinctive)
+		.filter(({ numbers, long }) => numbers.length > 0 || long.length >= 2)
+	if (sought.length === 0) return { echoes: [], more: false }
 	// One past the limit, to know whether the limit cut the scan.
 	const replies = await eventsCollection(db, prefix)
-		.find({ ...partition, timestamp: { $gte: since }, role: "assistant" })
+		.find({ ...partition, ...since, role: "assistant" })
 		.sort({ timestamp: -1 })
 		.limit(SCAN_LIMIT + 1)
 		.project({ _id: 0, eventId: 1, body: 1 })

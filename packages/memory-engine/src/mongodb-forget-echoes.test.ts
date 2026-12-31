@@ -348,4 +348,51 @@ describe("later replies in a forget preview", () => {
 		expect(receipt.forgotten.sort()).toEqual(chosen)
 		expect(stored(fake)).toEqual(["m2"])
 	})
+
+	it("reads the newest replies for a fact that no message is forgotten with", async () => {
+		const fake = await conversation(
+			"Hello there",
+			reply("m4", "Use 4417 at the side door", 21),
+		)
+		await fake
+			.collection("structured_mem")
+			.insertOne(fact("door", "Door code 4417"))
+
+		const result = await preview(fake, ["structured:fact:door"])
+
+		expect(result.items.map((row) => row.id)).toEqual(["structured:fact:door"])
+		expect(echoed(result)).toEqual(["events/m4"])
+	})
+
+	it("says nothing more exists when there is no word to look for", async () => {
+		const fake = await conversation(
+			"Hello there",
+			...many(1001, 30, reply, "Nothing to add.", "n"),
+		)
+		await fake.collection("structured_mem").insertOne(fact("color", "Blue"))
+
+		const result = await preview(fake, ["structured:fact:color"])
+
+		expect(result.related).toEqual([])
+		expect(result.moreRelated).toBe(false)
+	})
+
+	it("does not take please and remember for a repeat", async () => {
+		const fake = await conversation(
+			"Please remember my door code is 4417",
+			reply("m4", "Please remember to lock up", 21),
+			reply("m5", "Use 4417 at the side door", 22),
+		)
+
+		expect(echoed(await preview(fake))).toEqual(["events/m5"])
+	})
+
+	it.each([
+		["Do not forget the greenhouse", "Do not forget to see the greenhouse."],
+		["I forgot the greenhouse", "You forgot the greenhouse."],
+	])("does not count forget or forgot: %s", async (secret, answer) => {
+		const fake = await conversation(secret, reply("m4", answer, 21))
+
+		expect(echoed(await preview(fake))).toEqual([])
+	})
 })
