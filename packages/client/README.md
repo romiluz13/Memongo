@@ -82,7 +82,8 @@ const { items } = await memongo.listUnconfirmedFacts({ userId: "dana" })
 const [fact] = items // read in one message only; nothing recalls it as a fact
 
 await memongo.writeStructured({ entry: fact }) // confirm
-await memongo.writeStructured({ entry: { ...fact, value: "Dana lives in Bern" } }) // or correct
+const value = "Dana lives in Bern"
+await memongo.writeStructured({ entry: { ...fact, value } }) // or correct
 await memongo.writeStructured({ entry: { ...fact, state: "invalidated" } }) // or reject
 ```
 

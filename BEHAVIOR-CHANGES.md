@@ -37,8 +37,9 @@ This file lists what each release removed or changed. Read the upgrade section f
   door code is 4417", `related` can list the assistant's "Use 4417 at the side door". There can
   be up to 20 of these, after the 100 rows that `related` could hold before. Nothing more is
   deleted by itself: to delete such a reply, preview again with its id as well.
-- **It compares words, not meaning.** A reply is listed when it shares a word with a digit, such
-  as a code, or two long words with a forgotten user message or fact. It can list a reply that
+- **It compares words, not meaning.** A reply is listed when it shares a word of three or
+  more characters with a digit in it, such as a code, or two words of six or more letters with
+  a forgotten user message or fact. It can list a reply that
   only mentions the same year, and it misses a paraphrase or a single short password. Only the
   newest 1,000 replies are read; `moreRelated` says when there are more.
 
@@ -77,7 +78,7 @@ This file lists what each release removed or changed. Read the upgrade section f
 - **It deletes what is stored under `user:<id>`.** Text the person wrote in session, agent,
   workspace, tenant or global memory does not say who wrote it, so it stays. So do files on
   disk, backups, copies at model providers, search diagnostics until they expire, and
-  documents that another agent imported for the same user. The answer lists this in
+  documents that another agent holds for the same user. The answer lists this in
   `notReached`.
 - **`status: "partial"` or an error means: call it again.** Some rows can be deleted already.
 - **Risk for the agent's other users:** a request in flight when the erase finishes can get one
