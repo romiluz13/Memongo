@@ -12,6 +12,7 @@
   <a href="https://github.com/romiluz13/memongo/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/romiluz13/memongo/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="https://www.npmjs.com/package/@memongo/client"><img alt="npm version" src="https://img.shields.io/npm/v/%40memongo%2Fclient?label=npm"></a>
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
+  <a href="https://glama.ai/mcp/servers/romiluz13/Memongo"><img alt="Memongo MCP server on Glama" src="https://glama.ai/mcp/servers/romiluz13/Memongo/badges/score.svg"></a>
 </p>
 
 <p align="center">
@@ -154,6 +155,12 @@ Method, limits and other results: [Benchmark evidence](docs/benchmarks/BENCHMARK
 | [@memongo/memory](packages/memongo-memory/README.md)     | The engine in your own process, without the API |
 
 More: [Configuration](apps/docs/guides/memory-config.mdx) · [Self-hosting](docs/platform/self-host.md) · [Memory taxonomy](apps/docs/concepts/memory-taxonomy.mdx) · [Company Brain guide](apps/docs/guides/company-brain.mdx) · [Release gate](docs/platform/PRODUCTION-READY.md)
+
+## Also by me
+
+- [Hybrid-Search-RAG](https://github.com/romiluz13/Hybrid-Search-RAG): hybrid search, knowledge bases and agent memory on MongoDB.
+- [agent_with_memory](https://github.com/romiluz13/agent_with_memory): memory for LangChain agents that users can see, correct and delete.
+- [jevmory](https://github.com/romiluz13/jevmory): coding-agent memory made of verbatim quotes, plus an audit of your memory file.
 
 ## License
 
