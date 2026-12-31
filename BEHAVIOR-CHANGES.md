@@ -66,7 +66,7 @@ This file lists what each release removed or changed. Read the upgrade section f
   a stored value with a different one under the same key, or bring back a rejected fact. Before,
   the next message with the old statement could do that. The user can still do it by saying
   "Remember that ...". The optional merge of similar facts by a model, off by default, can still
-  reword a corrected fact, and a newer fact that contradicts it can end it.
+  reword a corrected fact, and a newer fact that contradicts it, or says nearly the same, can end it.
 - **Risk: a fact that becomes true again is not updated by itself.** If a user corrected "lives in
   Berlin" to "lives in Bern" and later moves back, the same old wording is neither stored nor
   listed. Write the fact again, or let the user say "Remember that I live in Berlin".
@@ -91,20 +91,23 @@ This file lists what each release removed or changed. Read the upgrade section f
 - **It deletes what is stored under `user:<id>`.** Text the person wrote in session, agent,
   workspace, tenant or global memory does not say who wrote it, so it stays. So do files on
   disk, backups, copies at model providers, search diagnostics until they expire,
-  documents that another agent holds for the same user, and the stored error of a consolidation
-  without a user, which can name the user id. The answer lists this in
+  documents that another agent holds for the same user, and errors stored on two kinds of
+  jobs: a consolidation without a user, which can name the user id, and a failed extraction
+  that a release before 4.7 retried without a scope, which can quote the user. The answer lists this in
   `notReached`.
 - **`status: "partial"` or an error means: call it again.** Some rows can be deleted already. If
   `access_events` is still an old time-series collection, every call answers `partial` until you
   migrate it; the receipt says how.
 - **Risk for the agent's other users, at the moment the erase finishes:**
   - A request in flight can get one 409 `ERASURE_GATE_CONFLICT`. If the chat middleware was
-    saving a turn, the turn is lost, and only `onError` tells you.
+    saving a turn, the turn or only its answer is lost, and only `onError` tells you.
   - A running conversation import from a file can lose the batch it is storing, up to 500 turns.
     It counts them as failed; import the file again.
   - A running consolidation or document import has to be started again.
   - An extraction job that is running loses one of its three attempts.
-  - An approval in flight stays `promoting` for two minutes, then you can approve it again.
+  - An approval or rejection in flight can answer 409 after the decision was stored, without its
+    audit row, so read the entry's status first. An entry that stays `promoting` can be approved
+    again after two minutes.
   - Access counts that other server processes have not saved yet are dropped.
 - **With several server processes,** the others continue waiting jobs at their next write.
 - **The audit row keeps a hash of the user id for 90 days.** Someone who can guess the id can
