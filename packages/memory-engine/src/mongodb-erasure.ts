@@ -138,9 +138,9 @@ export type TenantErasureReceipt = {
 	auditError?: string
 	/**
 	 * The erasure epoch this attempt fenced with — the gate epoch advanced
-	 * by beginErasure (or inherited by takeoverErasure). Same numeric
-	 * meaning as the legacy bump: every worker that claimed this tenant's
-	 * work at a lower epoch abandons at its next fence check; work claimed
+	 * by beginErasure (or inherited by takeoverErasure). Every worker that
+	 * claimed this tenant's work at a lower epoch abandons at its next fence
+	 * check; work claimed
 	 * at this epoch or later is legitimate post-erasure activity.
 	 */
 	epoch?: number

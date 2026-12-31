@@ -31,7 +31,6 @@ import type { ClientSession, Db, Document } from "mongodb"
 import { deleteAllForAgent } from "./mongodb-erasure.js"
 import type { TenantErasureReceipt } from "./mongodb-erasure.js"
 import {
-	bumpTenantErasureEpoch,
 	ErasureGateConflictError,
 	getTenantErasureEpoch,
 	takeoverErasure,
@@ -1246,12 +1245,14 @@ describe("deleteAllForAgent — S3: KB auto-refresh marker lifecycle (§4.4)", (
 })
 
 describe("tenant erasure epoch (W03 fence primitive)", () => {
-	it("starts at 0 and advances monotonically", async () => {
+	it("reads 0 without a gate and the gate's epoch with one", async () => {
 		const fake = createStatefulMongoFake({ prefix: PREFIX })
 		expect(await getTenantErasureEpoch(fake.db, PREFIX, AGENT)).toBe(0)
-		expect(await bumpTenantErasureEpoch(fake.db, PREFIX, AGENT)).toBe(1)
-		expect(await getTenantErasureEpoch(fake.db, PREFIX, AGENT)).toBe(1)
-		expect(await bumpTenantErasureEpoch(fake.db, PREFIX, AGENT)).toBe(2)
+		await fake.db.collection(`${PREFIX}meta`).insertOne({
+			_id: `tenant-erasure-epoch:${AGENT}`,
+			agentId: AGENT,
+			epoch: 2,
+		} as never)
 		expect(await getTenantErasureEpoch(fake.db, PREFIX, AGENT)).toBe(2)
 		// Per-agent: another tenant's epoch is untouched.
 		expect(await getTenantErasureEpoch(fake.db, PREFIX, OTHER)).toBe(0)
