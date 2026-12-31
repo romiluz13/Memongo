@@ -1,6 +1,7 @@
 // A fact the model read in one message only. The real write path, job runner,
 // fact writer and lists run against the stateful Mongo fake; only the model
 // and the search index are stood in for.
+import type { Document } from "mongodb"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { consolidateMemory } from "./mongodb-consolidator.js"
 import {
@@ -14,6 +15,7 @@ import {
 } from "./test-helpers/manager-test-kit.js"
 import { watchSessionlessWrites } from "./test-helpers/forget-fixtures.js"
 import { createStatefulMongoFake } from "./test-helpers/stateful-mongo-fake.js"
+import type { MemoryUnconfirmedFact } from "./types.js"
 
 const model = vi.hoisted(() => ({
 	facts: [] as string[],
@@ -119,7 +121,8 @@ function setup() {
 		return eventId
 	}
 	const unconfirmed = async () =>
-		(await manager.listLifecycleItems({ state: "unconfirmed" })).items
+		(await manager.listLifecycleItems({ state: "unconfirmed" }))
+			.items as MemoryUnconfirmedFact[]
 	const stored = async () =>
 		(await manager.listLifecycleItems({})).items.map((item) =>
 			"data" in item ? item.data : item,
@@ -441,9 +444,12 @@ describe("the job that keeps the proposals", () => {
 		// The fake rolls back every write, in the transaction or not.
 		const sessionless = watchSessionlessWrites(fake)
 		const runs = fake.collection("projection_runs")
-		const insertOne = runs.insertOne.bind(runs)
+		const insertOne = runs.insertOne.bind(runs) as (
+			doc: Document,
+			options?: Document,
+		) => ReturnType<typeof runs.insertOne>
 		let fail = true
-		runs.insertOne = async (doc, options) => {
+		runs.insertOne = async (doc: Document, options?: Document) => {
 			if (fail && doc.projectionType === "structured-promotion")
 				throw new Error("the promotion cannot commit")
 			return insertOne(doc, options)
@@ -567,8 +573,7 @@ describe("consolidation that infers what the user already answered", () => {
 				db: world.fake.db,
 				prefix: PREFIX,
 				agentId: "agent-1",
-				minCombinedScore: 0,
-				minIntervalMs: 0,
+				options: { minCombinedScore: 0, minIntervalMs: 0 },
 			})
 			// Without this the tests below would pass on a run that inferred nothing.
 			expect(model.deductions).toBe(before + 1)

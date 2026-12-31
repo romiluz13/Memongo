@@ -1,3 +1,4 @@
+import type { ClientSession } from "mongodb"
 import { describe, expect, it } from "vitest"
 import {
 	guardTransactionSize,
@@ -75,6 +76,8 @@ const CACHE_OVERFLOW =
 	"Caused by :: Rollback occurred while performing initial write to '9c79af71'. Reason: 'Cache capacity has overflown' :: Please retry your operation or multi-document transaction."
 const writeConflict = (message: string) =>
 	Object.assign(new Error(message), { code: 112 })
+/** The guard only passes the session on to the body, which ignores it. */
+const session = {} as ClientSession
 
 describe("needsSmallerTransactions", () => {
 	it.each([
@@ -101,9 +104,9 @@ describe("guardTransactionSize", () => {
 		const guarded = guardTransactionSize(async () => {
 			throw pressure
 		})
-		await expect(guarded()).rejects.toBe(pressure)
-		await expect(guarded()).rejects.toBe(pressure)
-		const last = await guarded().catch((error: unknown) => error)
+		await expect(guarded(session)).rejects.toBe(pressure)
+		await expect(guarded(session)).rejects.toBe(pressure)
+		const last = await guarded(session).catch((error: unknown) => error)
 		expect(last).toBeInstanceOf(TransactionTooLargeError)
 		expect(last).toMatchObject({ cause: pressure })
 		expect(last).not.toHaveProperty("code")
@@ -116,7 +119,8 @@ describe("guardTransactionSize", () => {
 			if (++calls < 6) throw other
 			return "stored"
 		})
-		for (let i = 0; i < 5; i++) await expect(guarded()).rejects.toBe(other)
-		await expect(guarded()).resolves.toBe("stored")
+		for (let i = 0; i < 5; i++)
+			await expect(guarded(session)).rejects.toBe(other)
+		await expect(guarded(session)).resolves.toBe("stored")
 	})
 })
