@@ -145,7 +145,12 @@ export async function approveDocument(
 		const doc = await documents.findOne(filter, { projection: { _id: 1 } })
 		return doc ? String(doc._id) : null
 	}
-	const applied = await idOf({ ...partition, quarantineId })
+	// Without the marker it is an approval that stopped, and is run again.
+	const applied = await idOf({
+		...partition,
+		quarantineId,
+		chunksComplete: true,
+	})
 	if (applied) return { upserted: false, id: applied }
 	if (content === undefined)
 		throw new Error(
@@ -179,11 +184,18 @@ export async function approveDocument(
 					)
 				const current = await documents.findOne(
 					{ "source.path": path, scopeRef: partition.scopeRef },
-					{ projection: { hash: 1 }, ...(session ? { session } : {}) },
+					{
+						projection: { hash: 1, quarantineId: 1 },
+						...(session ? { session } : {}),
+					},
 				)
-				if ((current?.hash ?? null) !== row.heldHash)
+				if (
+					current?.quarantineId !== quarantineId &&
+					(current?.hash ?? null) !== row.heldHash
+				)
 					throw new StaleApprovalError()
 			},
+			beforeComplete: params.requireClaim,
 		},
 	})
 	if (result.errors.length > 0) throw new Error(result.errors.join("; "))

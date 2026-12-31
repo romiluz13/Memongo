@@ -69,6 +69,64 @@ export function isTransactionTooLargeForCache(error: unknown): boolean {
 	return message.includes("TransactionTooLargeForCache")
 }
 
+/** What MongoDB says when it stops a transaction to free its cache. */
+const CACHE_PRESSURE_REASONS = [
+	"oldest pinned transaction ID",
+	"Cache capacity has overflown",
+]
+
+/** Two retries, because load from elsewhere can stop a small transaction too. */
+const CACHE_PRESSURE_ATTEMPTS = 3
+
+export class TransactionTooLargeError extends Error {
+	constructor(cause: unknown) {
+		super("the transaction is too large for the MongoDB cache", { cause })
+		this.name = "TransactionTooLargeError"
+	}
+}
+
+/**
+ * True when the same work can pass in smaller transactions. MongoDB often
+ * reports an oversized transaction as a write conflict (code 112) and not as
+ * code 388, and labels it as worth retrying unchanged.
+ */
+export function needsSmallerTransactions(error: unknown): boolean {
+	return (
+		error instanceof TransactionTooLargeError ||
+		isTransactionTooLargeForCache(error) ||
+		isCachePressure(error)
+	)
+}
+
+function isCachePressure(error: unknown): boolean {
+	return (
+		error instanceof Error &&
+		getMongoErrorCode(error) === 112 &&
+		CACHE_PRESSURE_REASONS.some((reason) => error.message.includes(reason))
+	)
+}
+
+/**
+ * Wraps the callback of one `withTransaction`. The driver retries cache
+ * pressure for 120 seconds; the last attempt here throws an error that it
+ * passes on at once.
+ */
+export function guardTransactionSize<A extends unknown[], T>(
+	body: (...args: A) => Promise<T>,
+): (...args: A) => Promise<T> {
+	let attempts = 0
+	return async (...args) => {
+		try {
+			return await body(...args)
+		} catch (error) {
+			if (isCachePressure(error) && ++attempts >= CACHE_PRESSURE_ATTEMPTS) {
+				throw new TransactionTooLargeError(error)
+			}
+			throw error
+		}
+	}
+}
+
 /**
  * Run `ops` inside a transaction via `session.withTransaction`. If the batch
  * throws `TransactionTooLargeForCache`, split it in half and retry each half in

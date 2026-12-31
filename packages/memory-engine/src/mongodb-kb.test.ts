@@ -993,12 +993,13 @@ describe("ingestToKB — C2 partial-chunk completeness", () => {
 		// …and is flipped complete exactly once all chunk writes succeed,
 		// stamping the current chunk identity scheme and final chunk count.
 		expect(vi.mocked(mockKB.updateOne)).toHaveBeenCalledWith(
-			{ _id: expect.any(String) },
+			{ _id: expect.any(String), importId: expect.any(String) },
 			{
 				$set: expect.objectContaining({
 					chunksComplete: true,
 					chunkScheme: 2,
 				}),
+				$unset: { importId: "", approving: "" },
 			},
 		)
 		const setOp = vi.mocked(mockKB.updateOne).mock.calls[0]?.[1] as {
@@ -1041,12 +1042,13 @@ describe("ingestToKB — C2 partial-chunk completeness", () => {
 		// …and the parent flips complete once the repair fully lands, with
 		// the current scheme stamped.
 		expect(vi.mocked(mockKB.updateOne)).toHaveBeenCalledWith(
-			{ _id: "existing-parent" },
+			{ _id: "existing-parent", importId: expect.any(String) },
 			{
 				$set: expect.objectContaining({
 					chunksComplete: true,
 					chunkScheme: 2,
 				}),
+				$unset: { importId: "", approving: "" },
 			},
 		)
 	})
@@ -1058,12 +1060,13 @@ describe("ingestToKB — C2 partial-chunk completeness", () => {
 
 		expect(result.skipped).toBe(0)
 		expect(vi.mocked(mockKB.updateOne)).toHaveBeenCalledWith(
-			{ _id: "legacy-parent" },
+			{ _id: "legacy-parent", importId: expect.any(String) },
 			{
 				$set: expect.objectContaining({
 					chunksComplete: true,
 					chunkScheme: 2,
 				}),
+				$unset: { importId: "", approving: "" },
 			},
 		)
 	})
@@ -1097,12 +1100,13 @@ describe("ingestToKB — C2 partial-chunk completeness", () => {
 			docId: "legacy-scheme-parent",
 		})
 		expect(vi.mocked(mockKB.updateOne)).toHaveBeenCalledWith(
-			{ _id: "legacy-scheme-parent" },
+			{ _id: "legacy-scheme-parent", importId: expect.any(String) },
 			{
 				$set: expect.objectContaining({
 					chunksComplete: true,
 					chunkScheme: 2,
 				}),
+				$unset: { importId: "", approving: "" },
 			},
 		)
 	})

@@ -2,6 +2,7 @@
 
 This file lists what each release removed or changed. Read the upgrade section for your version first:
 
+- After 4.6, not released yet: [Changes since 4.6](#changes-since-46). A very large document can be stored in steps.
 - From 4.5 to 4.6: [4.6 changes](#46-changes). Near-copies of a long message move down in search results. If several processes share a small Atlas cluster, check its connection limit.
 - From 4.5.2 to 4.5.3: [4.5.3 changes](#453-changes). A conversation import with a wrong scope now answers `400`.
 - From 4.5.1 to 4.5.2: [4.5.2 changes](#452-changes). Some calls that were accepted now answer `400`.
@@ -9,6 +10,26 @@ This file lists what each release removed or changed. Read the upgrade section f
 - From 4.3 to 4.4: [4.4 changes](#44-changes). Nothing you must do.
 - From 3.0.2 to 4.0: [Upgrading to 4.0](#upgrading-to-40). The changes themselves start at [4.0 changes](#40-changes).
 - From 2.x: [Upgrading to M2](#upgrading-to-m2), then [Upgrading to 4.0](#upgrading-to-40).
+
+## Changes since 4.6
+
+- **A very large document is stored in steps when one transaction is too large for the
+  MongoDB cache.** Memongo still tries one transaction first. Steps are possible only when
+  the new or the stored version has more than 500 chunks, or an earlier import of the
+  document did not finish. Other documents are replaced all at once, as before.
+- **While the steps run, a search can return old and new chunks of the document together.**
+- **Risk: if an import in steps stops, the old version is gone.** Before, a re-import that
+  failed kept it. The document stays marked as incomplete, and the next import of it, with
+  the same text or another, makes it whole. Auto-refresh does this by itself. If nobody
+  imports the document again, a search keeps returning the part that was stored.
+- **After a crash, the next import can take a minute or more longer.** MongoDB holds the
+  transaction of the process that died for up to 60 seconds.
+- **An approval that stops part way can be approved again.** It stays in the review queue as
+  `promoting`. If you reject it instead, the answer says that text may remain
+  (`memoryMayRemain`), and a later import does not finish it.
+- **Two imports of one document at the same time:** the one that finds the document changed
+  since it started now ends with an error and writes no more. Import again if you need its
+  version.
 
 ## 4.6 changes
 

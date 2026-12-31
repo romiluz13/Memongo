@@ -31,7 +31,7 @@ import {
 	withFencedWrite,
 	type AdmissionToken,
 } from "./mongodb-write-fence.js"
-import { memoryQuarantineCollection } from "./mongodb-schema.js"
+import { kbCollection, memoryQuarantineCollection } from "./mongodb-schema.js"
 import { requireTenantIdentity } from "./mongodb-tenant-identity.js"
 import { DECIDED_DOCUMENT_UNSET } from "./mongodb-held-documents.js"
 import { KBForeignOwnerError } from "./mongodb-kb.js"
@@ -446,9 +446,9 @@ export async function promoteQuarantined(params: {
 			)
 		}
 
-		return { decision, plan, entry }
+		return { decision, plan, entry, claimedAt: now }
 	}
-	const { decision, plan, entry } = admission
+	const { decision, plan, entry, claimedAt } = admission
 		? await withFencedWrite({
 				db,
 				prefix,
@@ -461,12 +461,20 @@ export async function promoteQuarantined(params: {
 
 	let writeResult: { upserted: boolean; id: string; historyOnly?: boolean }
 	const isDocument = entry.kind === "kb-document"
+	// This approval's claim: a slow one can outlive its lease, and the row then
+	// belongs to the next reviewer.
+	const claimedRow = {
+		quarantineId,
+		agentId,
+		status: "promoting" as const,
+		promoteClaimedAt: claimedAt,
+	}
 	const requireClaim = async (session?: ClientSession) => {
 		// A forget can take the claimed row before this write.
-		const claimed = await collection.findOne(
-			{ quarantineId, agentId, status: "promoting" },
-			session ? { session } : undefined,
-		)
+		const claimed = await collection.findOne(claimedRow, {
+			projection: { _id: 1 },
+			...(session ? { session } : {}),
+		})
 		if (!claimed)
 			throw new QuarantineReviewError(
 				"not-found",
@@ -523,9 +531,25 @@ export async function promoteQuarantined(params: {
 		// memory exists — put it back in the queue and surface the error.
 		// (A process that dies HERE leaves the leased claim, which the
 		// expired-lease recovery above handles — W12.)
-		const revertClaim = (session?: ClientSession) =>
-			collection.updateOne(
-				{ quarantineId, agentId, status: "promoting" },
+		const revertClaim = async (session?: ClientSession) => {
+			const options = session ? { session } : undefined
+			const started =
+				isDocument &&
+				(await kbCollection(db, prefix).findOne(
+					{ agentId, quarantineId },
+					{ projection: { _id: 1 }, ...options },
+				))
+			// Part of the document is stored. The row stays claimed with its lease
+			// ended, so it can be approved again, and a rejection says that text
+			// may remain.
+			if (started)
+				return collection.updateOne(
+					claimedRow,
+					{ $set: { promoteLeaseExpiresAt: new Date(0) } },
+					options,
+				)
+			return collection.updateOne(
+				claimedRow,
 				{
 					$set: {
 						status: "pending-review",
@@ -538,8 +562,9 @@ export async function promoteQuarantined(params: {
 						promoteLeaseExpiresAt: "",
 					},
 				},
-				session ? { session } : undefined,
+				options,
 			)
+		}
 		if (admission)
 			await withFencedWrite({ db, prefix, token: admission, fn: revertClaim })
 		else await revertClaim()
@@ -563,7 +588,7 @@ export async function promoteQuarantined(params: {
 	try {
 		const finalizePromotion = (session?: ClientSession) =>
 			collection.updateOne(
-				{ quarantineId, agentId, status: "promoting" },
+				claimedRow,
 				{
 					$set: {
 						...decision,

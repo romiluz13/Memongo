@@ -24,6 +24,9 @@ const EXEMPT: Record<string, string[]> = {
 	"builds each message with buildCanonicalEventDocument, which flags it": [
 		"mongodb-manager-write.ts",
 	],
+	"stores a document that mongodb-kb.ts has screened": [
+		"mongodb-kb-large-import.ts",
+	],
 	"writes the review queue itself": [
 		"mongodb-held-writes.ts",
 		"mongodb-quarantine-review.ts",
