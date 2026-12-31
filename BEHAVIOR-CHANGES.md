@@ -73,18 +73,27 @@ This file lists what each release removed or changed. Read the upgrade section f
   the agent's other users keep their data and keep working. It needs `agentId`, `userId` and
   `confirm: "erase-user"`, and the admin token. The client has `eraseUser`, the MCP server
   `memongo_erase_user` among its admin tools. A client or server pinned to a user refuses it.
-- **Stop the user's writes and imports first.** An import that is still running from a file is
-  not stopped and can store more after the erase.
+- **Stop the user's writes, retries and imports first.** An import that is still running from a
+  file is not stopped and can store more after the erase. An erase keeps no record of old keys,
+  so a call with a `requestId` that your app sends again is stored again, even if its message
+  was forgotten before.
 - **It deletes what is stored under `user:<id>`.** Text the person wrote in session, agent,
   workspace, tenant or global memory does not say who wrote it, so it stays. So do files on
   disk, backups, copies at model providers, search diagnostics until they expire, and
   documents that another agent holds for the same user. The answer lists this in
   `notReached`.
-- **`status: "partial"` or an error means: call it again.** Some rows can be deleted already.
-- **Risk for the agent's other users:** a request in flight when the erase finishes can get one
-  409 `ERASURE_GATE_CONFLICT`. If the chat middleware was saving a turn at that moment, the turn
-  is lost, and only `onError` tells you. A running consolidation or document import has to be
-  started again.
+- **`status: "partial"` or an error means: call it again.** Some rows can be deleted already. If
+  `access_events` is still an old time-series collection, every call answers `partial` until you
+  migrate it; the receipt says how.
+- **Risk for the agent's other users, at the moment the erase finishes:**
+  - A request in flight can get one 409 `ERASURE_GATE_CONFLICT`. If the chat middleware was
+    saving a turn, the turn is lost, and only `onError` tells you.
+  - A running conversation import from a file can lose the batch it is storing, up to 500 turns.
+    It counts them as failed; import the file again.
+  - A running consolidation or document import has to be started again.
+  - An extraction job that is running loses one of its three attempts.
+  - An approval in flight stays `promoting` for two minutes, then you can approve it again.
+  - Access counts that other server processes have not saved yet are dropped.
 - **With several server processes,** the others continue waiting jobs at their next write.
 - **The audit row keeps a hash of the user id for 90 days.** Someone who can guess the id can
   check it against the hash. Audit rows of reviewed entries that expired before the upgrade
