@@ -102,7 +102,7 @@ export function registerLifecycleRoutes(v1: Hono<V1RouterEnv>): void {
 				"state must be active|unconfirmed",
 			)
 		}
-		if (typeof limit !== "number" || !isWholeNumber(limit, 1, MAX_LIST_LIMIT)) {
+		if (!isWholeNumber(limit, 1, MAX_LIST_LIMIT)) {
 			return jsonError(
 				c,
 				400,
@@ -110,7 +110,7 @@ export function registerLifecycleRoutes(v1: Hono<V1RouterEnv>): void {
 				`limit must be a whole number from 1 to ${MAX_LIST_LIMIT}`,
 			)
 		}
-		if (typeof offset !== "number" || !isWholeNumber(offset, 0)) {
+		if (!isWholeNumber(offset, 0)) {
 			return jsonError(
 				c,
 				400,
