@@ -5,6 +5,7 @@ import {
 	type ForgetPreview,
 	type ForgetReceipt,
 } from "./mongodb-forget.js"
+import { writeStructuredMemory } from "./mongodb-structured-memory.js"
 import {
 	admit,
 	AGENT,
@@ -99,7 +100,81 @@ const echoed = (result: ForgetPreview) =>
 const reasonOf = (result: ForgetPreview, id: string) =>
 	result.related.find((row) => row.id === id)?.reason
 
+/** The fact "pin" takes each value in turn, citing a message or none. */
+async function writePin(
+	fake: StatefulMongoFake,
+	...versions: Array<[value: string, source?: string]>
+) {
+	for (const [index, [value, source]] of versions.entries()) {
+		await writeStructuredMemory({
+			db: fake.db,
+			prefix: PREFIX,
+			embeddingMode: "automated",
+			entry: {
+				type: "fact",
+				key: "pin",
+				value,
+				agentId: AGENT,
+				...PARTITION,
+				...(source ? { sourceEventIds: [source] } : {}),
+				validFrom: new Date(Date.UTC(2026, index, 1)),
+			},
+		})
+		// Audit rows are ordered by their time, which two fake writes can share.
+		await new Promise((resolve) => setTimeout(resolve, 2))
+	}
+}
+
+// Forgetting the fact, or a message that it cites, which takes the fact too.
+const ROUTES = [
+	["the fact", "structured:fact:pin"],
+	["a message it cites", "events/m5"],
+] as const
+
+/** A reply before every message the fact cites, and one between them. */
+const doorConversation = () =>
+	conversation(
+		"Remember how I get in",
+		reply("m0", "Room 4417 is booked, or try 9928.", 5),
+		reply("m3", "Use 4417 at the side door", 30),
+		user("m5", "It changed today", 500),
+	)
+
+describe.each(ROUTES)("a forget preview of %s", (_, id) => {
+	it("gives a fact no bound when an earlier value cited no message", async () => {
+		const fake = await doorConversation()
+		await writePin(fake, ["Door code 4417"], ["Door code 9928", "m5"])
+
+		const result = await preview(fake, [id])
+
+		expect(echoed(result)).toContain("events/m3")
+		expect(reasonOf(result, "events/m3")).toBe(UNDATED)
+	})
+
+	it("looks from the earliest message that any value cites", async () => {
+		const fake = await doorConversation()
+		await writePin(fake, ["Door code 4417", "m1"], ["Door code 9928", "m5"])
+
+		const result = await preview(fake, [id])
+
+		expect(echoed(result)).toEqual(["events/m3"])
+		expect(reasonOf(result, "events/m3")).toBe(ECHO)
+	})
+})
+
 describe("later replies in a forget preview", () => {
+	// The stored fact keeps the earlier citation; only the audit row of the
+	// write says that the new value had none.
+	it("gives a fact no bound when a later value cited no message", async () => {
+		const fake = await doorConversation()
+		await writePin(fake, ["Door code 4417", "m1"], ["Door code 9928"])
+
+		const result = await preview(fake, ["structured:fact:pin"])
+
+		expect(echoed(result)).toEqual(["events/m3", "events/m0"])
+		expect(reasonOf(result, "events/m0")).toBe(UNDATED)
+	})
+
 	it("lists a later reply that uses the forgotten door code", async () => {
 		const fake = await conversation(
 			SECRET,

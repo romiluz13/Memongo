@@ -336,7 +336,7 @@ export const coreTools: readonly McpToolDefinition[] = [
 						validTo: {
 							type: "string",
 							format: "date-time",
-							description: "The last instant the fact holds.",
+							description: "The instant the fact stops holding.",
 						},
 						sourceEventIds: {
 							type: "array",

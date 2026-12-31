@@ -56,7 +56,8 @@ export async function findEchoes(params: {
 	const { db, prefix, partition, entries, listed } = params
 	const times = await citedTimes(db, prefix, partition, entries)
 	// Each item starts at its own time: a reply cannot repeat what was not said
-	// yet. A fact that cites no message, or one that is gone, has no such time.
+	// yet. A fact with a value that cites no message, or one that is gone, has
+	// no such time.
 	// An assistant's words are not used: each reply added would pull in more.
 	const sought = entries
 		.flatMap((entry) => {
@@ -71,10 +72,10 @@ export async function findEchoes(params: {
 					: []
 			}
 			if (entry.kind !== "fact") return []
-			const cited = entry.cites.map((id) => times.get(id))
+			const said = (entry.saidIn ?? []).map((id) => times.get(id))
 			const since =
-				cited.length > 0 && cited.every((time) => time !== undefined)
-					? Math.min(...cited)
+				said.length > 0 && said.every((time) => time !== undefined)
+					? Math.min(...said)
 					: undefined
 			return entry.values.map((text) => ({ text, since }))
 		})
@@ -117,7 +118,7 @@ export async function findEchoes(params: {
 	}
 }
 
-/** When each message that a forgotten fact cites was said, if it is stored. */
+/** When each message that a forgotten value cites was said, if it is stored. */
 async function citedTimes(
 	db: Db,
 	prefix: string,
@@ -125,7 +126,7 @@ async function citedTimes(
 	entries: ForgetEntry[],
 ): Promise<Map<string, number>> {
 	const cited = entries.flatMap((entry) =>
-		entry.kind === "fact" ? entry.cites : [],
+		entry.kind === "fact" ? (entry.saidIn ?? []) : [],
 	)
 	if (cited.length === 0) return new Map()
 	const rows = await eventsCollection(db, prefix)

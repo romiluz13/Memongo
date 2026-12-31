@@ -1093,13 +1093,15 @@ async function runConsolidation(
 									type: entry.type,
 									key: entry.key,
 								},
-								{ session, projection: { value: 1, state: 1 } },
+								{ session, projection: { value: 1, state: 1, validTo: 1 } },
 							)
-							// The key is a hash of the inferred text: a rejected row, or
-							// another value under it, is an answer to this inference.
+							// The key is a hash of the inferred text: a rejected or ended
+							// row, or another value under it, is an answer to this inference.
 							if (
 								stored &&
 								(stored.state === "invalidated" ||
+									(stored.validTo instanceof Date &&
+										stored.validTo <= new Date()) ||
 									String(stored.value).toLowerCase() !==
 										entry.value.toLowerCase())
 							)

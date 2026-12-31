@@ -49,10 +49,10 @@ const log = createSubsystemLogger("memory:mongodb:kb")
 //
 // Two read semantics coexist by design (C-035/S-6):
 // - scopeRef-partitioned reads — listKBDocuments, getKBStats, and searchKB
-//   filter on scopeRef only. `agentId` is tagged but intentionally NOT filtered here: under scope "global" or
-//   "tenant" the corpus is shared, so any agent resolving that scopeRef may
-//   list, search, or stat documents in it. This is the documented
-//   shared-global KB semantic.
+//   filter on scopeRef only. `agentId` is tagged but intentionally NOT
+//   filtered here: under scope "global" or "tenant" the corpus is shared, so
+//   any agent resolving that scopeRef may list, search, or stat documents in
+//   it. This is the documented shared-global KB semantic.
 // - identity-strict reads — the readFile kb locator returns FULL document
 //   content, so it filters on all three tags {agentId, scope, scopeRef} of
 //   the caller's resolved identity (mongodb-manager-read.ts, C-035). A

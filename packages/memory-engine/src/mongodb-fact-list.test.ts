@@ -15,12 +15,14 @@ import {
 } from "./test-helpers/manager-test-kit.js"
 import { watchSessionlessWrites } from "./test-helpers/forget-fixtures.js"
 import { createStatefulMongoFake } from "./test-helpers/stateful-mongo-fake.js"
-import type { MemoryUnconfirmedFact } from "./types.js"
+import type { MemoryLifecycleItem, MemoryUnconfirmedFact } from "./types.js"
 
 const model = vi.hoisted(() => ({
 	facts: [] as string[],
 	/** What consolidation deduces from the stored facts. */
 	inferred: [] as string[],
+	/** How the model explains a deduction; no two real runs word it alike. */
+	rationale: "",
 	deductions: 0,
 	/** When the model says the fact stops holding. */
 	validTo: null as string | null,
@@ -39,7 +41,7 @@ vi.mock("./mongodb-llm-enrichment.js", async (importOriginal) => ({
 				model.deductions += 1
 				const facts = model.inferred.map((value) => ({
 					value,
-					rationale: "Both facts place the user there.",
+					rationale: model.rationale,
 					from: [],
 				}))
 				return { content: JSON.stringify({ facts }) }
@@ -133,6 +135,7 @@ function setup() {
 beforeEach(() => {
 	vi.stubEnv("MEMONGO_EXTRACTION_LLM", "")
 	vi.stubEnv("MEMONGO_AUTO_CONSOLIDATION_MS", "0")
+	model.rationale = "Both facts place the user there."
 })
 
 afterEach(() => {
@@ -624,6 +627,28 @@ describe("consolidation that infers what the user already answered", () => {
 			value: "The user lives in Austria",
 			state: "active",
 		})
+	})
+
+	it("leaves an inference the user ended as ended", async () => {
+		const { manager, consolidate, row } = await twoFacts()
+		await consolidate()
+		const { items } = await manager.listLifecycleItems({})
+		const [handle] = (items as MemoryLifecycleItem[]).flatMap((item) =>
+			item.handle.family === "structured" &&
+			item.handle.structured.key === row()?.key
+				? [item.handle]
+				: [],
+		)
+		// An end that is past by the next run, and after the fact's start.
+		await new Promise((resolve) => setTimeout(resolve, 2))
+		const ended = new Date()
+		await manager.updateLifecycleItem(handle, { validTo: ended })
+		await new Promise((resolve) => setTimeout(resolve, 2))
+		model.rationale = "The office and the tax both point to Germany."
+
+		await consolidate()
+
+		expect(row()).toMatchObject({ value: GERMANY, validTo: ended })
 	})
 
 	it("keeps the stored letter case of a fact it infers again", async () => {
