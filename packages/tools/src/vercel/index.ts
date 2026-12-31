@@ -7,8 +7,7 @@ import {
 	createMemongoMiddlewareCore,
 	type MemongoCoreOptions,
 	type MemongoRequestIdentity,
-	type MemongoUserText,
-	unansweredText,
+	newUserMessage,
 } from "../middleware-core.js"
 import { _clearCache } from "../cache-identity.js"
 
@@ -70,16 +69,20 @@ function identityFromParams(params: CallOptions): MemongoRequestIdentity {
 /*  Helpers: extract user query, extract response text                */
 /* ------------------------------------------------------------------ */
 
-function extractUserQuery(
-	prompt: CallOptions["prompt"],
-): MemongoUserText | undefined {
+function userText(
+	message: CallOptions["prompt"][number] | undefined,
+): string | undefined {
+	if (message?.role !== "user") return undefined
+	const text = message.content
+		.flatMap((part) => (part.type === "text" && part.text ? [part.text] : []))
+		.join("\n")
+	return text || undefined
+}
+
+function extractUserQuery(prompt: CallOptions["prompt"]): string | undefined {
 	for (let i = prompt.length - 1; i >= 0; i--) {
-		const msg = prompt[i]
-		if (msg.role !== "user") continue
-		const text = msg.content
-			.flatMap((part) => (part.type === "text" && part.text ? [part.text] : []))
-			.join("\n")
-		if (text) return { text, index: i }
+		const text = userText(prompt[i])
+		if (text) return text
 	}
 	return undefined
 }
@@ -119,7 +122,7 @@ export function withMemongo(
 	const middleware: LanguageModelMiddleware = {
 		transformParams: async ({ params }) => {
 			const identity = identityFromParams(params)
-			const userQuery = extractUserQuery(params.prompt)?.text
+			const userQuery = extractUserQuery(params.prompt)
 			const rendered = await core.getContextBundle(identity, userQuery)
 
 			if (!rendered) return params
@@ -143,15 +146,12 @@ export function withMemongo(
 			// wrapStream — so capture runs here, after doGenerate resolves. It is
 			// awaited so a serverless invocation cannot be frozen before the write
 			// lands; captureTurn never throws (failures go to onError).
-			const userText = unansweredText(
-				params.prompt,
-				extractUserQuery(params.prompt),
-			)
+			const newText = userText(newUserMessage(params.prompt))
 			const responseText = extractResponseText(
 				result.content as Array<{ type: string; text?: string }>,
 			)
 			await core.captureTurn(identity, {
-				user: userText,
+				user: newText,
 				assistant: responseText,
 			})
 
@@ -163,12 +163,9 @@ export function withMemongo(
 			const result = await doStream()
 
 			// Awaited capture of the user message before streaming starts (P1.4).
-			const userText = unansweredText(
-				params.prompt,
-				extractUserQuery(params.prompt),
-			)
-			if (userText) {
-				await core.captureTurn(identity, { user: userText })
+			const newText = userText(newUserMessage(params.prompt))
+			if (newText) {
+				await core.captureTurn(identity, { user: newText })
 			}
 
 			// Collect streamed text chunks; the TransformStream flush() is the

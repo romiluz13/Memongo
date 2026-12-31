@@ -96,25 +96,18 @@ export interface MemongoMiddlewareCore {
 	): Promise<void>
 }
 
-/** The text of the last user message, and where it sits in the prompt. */
-export interface MemongoUserText {
-	text: string
-	index: number
-}
-
 /**
- * A tool loop repeats the user message in the prompt of every step, so it is
- * captured only while no assistant or tool message comes after it.
+ * The last user message, unless this call is a later step of a tool loop, whose
+ * prompt repeats it. Only a tool result after it marks such a step: a trailing
+ * assistant message can be a prefill. "function" is OpenAI's older result role.
  */
-export function unansweredText(
-	messages: ReadonlyArray<{ role: string }>,
-	user: MemongoUserText | undefined,
-): string | undefined {
-	if (!user) return undefined
-	const answered = messages
-		.slice(user.index + 1)
-		.some(({ role }) => role === "assistant" || role === "tool")
-	return answered ? undefined : user.text
+export function newUserMessage<M extends { role: string }>(
+	messages: readonly M[],
+): M | undefined {
+	const last = messages.findLast(
+		({ role }) => role === "user" || role === "tool" || role === "function",
+	)
+	return last?.role === "user" ? last : undefined
 }
 
 function randomId(): string {

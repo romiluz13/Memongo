@@ -344,3 +344,62 @@ describe("Vercel multipart user text", () => {
 		])
 	})
 })
+
+describe("a trailing assistant prefill is not a tool loop", () => {
+	const turn = [
+		["user", "yes"],
+		["assistant", "answer"],
+	]
+	const prefilled: LanguageModelV2CallOptions = {
+		prompt: [
+			{ role: "user", content: [{ type: "text", text: "yes" }] },
+			{ role: "assistant", content: [{ type: "text", text: "{" }] },
+		],
+	}
+
+	it("stores the user message on Vercel generate", async () => {
+		await withMemongo(textModel(), options).doGenerate(prefilled)
+		expect(written()).toEqual(turn)
+	})
+
+	it("stores the user message on Vercel stream", async () => {
+		const wrapped = withMemongo(textModel(), options)
+		await drain((await wrapped.doStream(prefilled)).stream)
+		expect(written()).toEqual(turn)
+	})
+
+	it("stores the user message on OpenAI", async () => {
+		await openAI().chat.completions.create({
+			messages: [
+				{ role: "user", content: "yes" },
+				{ role: "assistant", content: "{" },
+			],
+		})
+		expect(written()).toEqual(turn)
+	})
+})
+
+describe("OpenAI latest user message", () => {
+	it("writes the user message once in a loop with function results", async () => {
+		const client = openAI()
+		const user = { role: "user", content: "yes" }
+		const call = { role: "assistant", content: null }
+		const found = { role: "function", content: "found" }
+		await client.chat.completions.create({ messages: [user] })
+		await client.chat.completions.create({ messages: [user, call, found] })
+		expect(written().filter(([role]) => role === "user")).toEqual([
+			["user", "yes"],
+		])
+	})
+
+	it("does not store an earlier message when the latest is empty", async () => {
+		await openAI().chat.completions.create({
+			messages: [
+				{ role: "user", content: "older" },
+				{ role: "user", content: "" },
+			],
+		})
+		expect(queries).toEqual(["older"])
+		expect(written()).toEqual([["assistant", "answer"]])
+	})
+})

@@ -65,7 +65,7 @@ With a `requestId`, the turn key includes the resolved refs. Adding a ref to an 
 
 Every turn is stored. The same message sent twice is two turns. If your app repeats a whole call itself, for example to retry after an error, pass the same `requestId`, or the turn is stored twice. Vercel accepts `providerOptions.memongo.requestId`; both middlewares accept a constructor `requestId`. A nonblank per-call ID wins, then a nonblank constructor ID. Whitespace-only values fall through, and nonblank IDs keep their exact bytes. Use one ID only for one turn and its retries, with the same content. The ID is hashed with the resolved memory coordinates and is not used for context retrieval. Stable keys need WebCrypto; without it a retry is stored again.
 
-In a tool loop, the model is called once per step, and each prompt repeats the user message. The middleware stores it only when no assistant or tool message comes after it, so it is stored once. This also means a prompt that ends with your own assistant message, such as a prefill, does not store the user message.
+In a tool loop, the model is called once per step, and each prompt repeats the user message. The middleware stores it only when no tool result comes after it, so it is stored once.
 
 Do not leave one fixed constructor ID on a middleware reused for distinct turns: later turns reuse the first turn's keys and are not stored. OpenAI currently has only the constructor channel, so use an instance for one turn and its retries. One ID covers a whole tool loop. If more than one step of the loop returns text, only the first text is stored under that ID, and the later ones are reported through `onError`. Only assistant text is captured; reasoning and tool-only output are omitted, and OpenAI streams capture the user message only.
 
@@ -81,9 +81,9 @@ The OpenAI Chat Completions middleware uses only nonempty `type: "text"`
 parts of the latest user content array, joined with newlines, for memory queries
 and user-turn capture. It forwards the original messages, including images,
 audio and file parts, to the provider. An empty or image-only latest array supplies
-no user query or user capture; plain empty strings and null retain the legacy
-fallback to an earlier user message. Assistant text may still be captured on a
+no user query or user capture. After a plain empty string or null, the query
+comes from an earlier user message, which is not stored. Assistant text may still be captured on a
 nonstreaming call. Responses API `input_text` parts are outside this wrapper's
 contract. The Vercel wrapper joins the text parts of the latest user message the
 same way. If that message has no text, it takes the query from an earlier user
-message, and does not store that message again once it was answered.
+message and stores no user message.
