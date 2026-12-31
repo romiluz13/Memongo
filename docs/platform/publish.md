@@ -11,6 +11,8 @@ This monorepo uses the `@memongo` npm scope. Publishing is maintainer-operated; 
    [trusted publishing](https://docs.npmjs.com/trusted-publishers). A new
    package must first exist on npm, then be trusted with
    `npm trust github <package> --file publish.yml --repo romiluz13/Memongo --allow-publish`.
+   npm expires a new trust setup that has not published successfully within 2
+   days.
 
 ## Which packages are intended for npm
 
