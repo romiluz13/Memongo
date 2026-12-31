@@ -39,6 +39,7 @@ const unconfirmedFactSchema = {
 		key: { type: "string" },
 		value: { type: "string" },
 		validFrom: { type: "string", format: "date-time" },
+		validTo: { type: "string", format: "date-time" },
 		sourceEventIds: { type: "array", items: { type: "string" } },
 	},
 }

@@ -80,7 +80,9 @@ export async function listUnconfirmedFacts({
 		)
 		.toArray()
 	for (const { key } of settled) found.delete(String(key))
+	const now = new Date()
 	return [...found.values()]
+		.filter((fact) => !fact.validTo || fact.validTo > now)
 		.slice(offset, offset + limit)
 		.map((fact) => ({ ...partition, type: "fact" as const, ...fact }))
 }

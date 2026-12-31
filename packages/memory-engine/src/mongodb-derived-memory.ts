@@ -677,7 +677,12 @@ export async function resolveStructuredCandidatesForPromotion(params: {
 }
 
 /** A fact the model read in one user message that nothing has repeated. */
-export type UnconfirmedFact = { key: string; value: string; validFrom: Date }
+export type UnconfirmedFact = {
+	key: string
+	value: string
+	validFrom: Date
+	validTo?: Date
+}
 
 const MAX_UNCONFIRMED_FACTS = 10
 
@@ -736,7 +741,7 @@ async function prepareDerivedMemoryPromotionImpl(
 	const structuredCandidates = (
 		await resolveStructuredCandidatesForPromotion({
 			...params,
-			onUnsupported: ({ key, value, validFrom }) => {
+			onUnsupported: ({ key, value, validFrom, validTo }) => {
 				if (
 					params.event.role !== "user" ||
 					unconfirmedFacts.length >= MAX_UNCONFIRMED_FACTS ||
@@ -748,6 +753,7 @@ async function prepareDerivedMemoryPromotionImpl(
 					key,
 					value,
 					validFrom: validFrom ?? params.event.timestamp,
+					...(validTo ? { validTo } : {}),
 				})
 			},
 		})

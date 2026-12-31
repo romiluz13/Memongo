@@ -20,6 +20,8 @@ const model = vi.hoisted(() => ({
 	/** What consolidation deduces from the stored facts. */
 	inferred: [] as string[],
 	deductions: 0,
+	/** When the model says the fact stops holding. */
+	validTo: null as string | null,
 	/** The other messages that search finds to repeat one. */
 	matches: [] as Array<{ eventId: string; body: string }>,
 	/** Runs while the model reads the message. */
@@ -42,8 +44,12 @@ vi.mock("./mongodb-llm-enrichment.js", async (importOriginal) => ({
 			}
 			if (prompt.includes("probable GENERALIZATIONS"))
 				return { content: '{"facts":[]}' }
-			if (prompt.includes("validFrom"))
-				return { content: '{"validFrom":null,"validTo":null}' }
+			if (prompt.includes("validFrom")) {
+				const { validTo } = model
+				const validFrom = validTo && "2026-01-01T00:00:00.000Z"
+				const validity = { validFrom, validTo }
+				return { content: JSON.stringify(validity) }
+			}
 			await model.meanwhile?.()
 			return { content: JSON.stringify({ facts: model.facts }) }
 		},
@@ -128,6 +134,7 @@ afterEach(() => {
 	model.meanwhile = undefined
 	model.inferred = []
 	model.matches = []
+	model.validTo = null
 	vi.unstubAllEnvs()
 })
 
@@ -241,6 +248,35 @@ describe("a fact the model read in one message only", () => {
 		await manager.writeStructuredMemory(entry)
 
 		expect(await stored()).toEqual([expect.objectContaining({ value: FACT })])
+	})
+
+	it("keeps the day a fact stops holding, through confirming it", async () => {
+		const { fake, manager, say, unconfirmed } = setup()
+		model.validTo = "2099-01-05T00:00:00.000Z"
+		await say({ facts: ["The user is in Rome until Friday"] })
+
+		const [entry] = await unconfirmed()
+		await manager.writeStructuredMemory(entry)
+
+		const validTo = new Date("2099-01-05T00:00:00.000Z")
+		expect(entry).toMatchObject({ validTo })
+		expect(fake.all("structured_mem")).toEqual([
+			expect.objectContaining({ validTo }),
+		])
+	})
+
+	it("lists no fact whose last day has passed", async () => {
+		const { fake, say, unconfirmed } = setup()
+		model.validTo = "2026-01-05T00:00:00.000Z"
+		await say({ facts: ["The user is in Rome until Friday"] })
+		// It was proposed; only its day is over.
+		expect(fake.all("events")[0]?.unconfirmedFacts).toHaveLength(1)
+		model.validTo = null
+		await say()
+
+		expect(await unconfirmed()).toEqual([
+			expect.objectContaining({ value: FACT }),
+		])
 	})
 
 	it("assistant, tool and flagged messages propose nothing", async () => {
