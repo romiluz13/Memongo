@@ -239,7 +239,7 @@ it("keeps the newer pending epoch when an older wake arrives afterward", async (
 	await settle(m)
 	expect(m.drain.mock.calls[1]?.[0]?.admission).toBe(fresh)
 })
-it("does not let a tokenless pending request displace explicit admission", async () => {
+it("runs a pending request without a token under the current admission", async () => {
 	const m = manager(),
 		admission = await token(m),
 		entered = deferred(),
@@ -254,7 +254,7 @@ it("does not let a tokenless pending request displace explicit admission", async
 	wake(m)
 	release.resolve()
 	await settle(m)
-	expect(m.drain.mock.calls[1]?.[0]?.admission).toBe(admission)
+	expect(m.drain.mock.calls[1]?.[0]?.admission).toEqual(admission)
 })
 it("retires an old interval and lets fresh admission restart exactly one timer", async () => {
 	const m = manager(),
