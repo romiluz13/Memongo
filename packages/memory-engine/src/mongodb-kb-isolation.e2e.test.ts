@@ -23,7 +23,6 @@ import {
 	type KBDocument,
 	ingestToKB,
 	listKBDocuments,
-	removeKBDocument,
 } from "./mongodb-kb.js"
 import {
 	ensureCollections,
@@ -100,23 +99,6 @@ describe("KB tenant isolation (shared collection)", () => {
 		})
 		expect(aDocs.map((d) => d.title)).toEqual(["A-secret"])
 		expect(bDocs.map((d) => d.title)).toEqual(["B-secret"])
-	})
-
-	it("prevents a tenant from removing another tenant's document", async () => {
-		const aDocs = await listKBDocuments(db, PREFIX, {
-			scope: { agentId: AGENT_A, scope: "agent" },
-		})
-		const aId = aDocs[0]?._id as string
-
-		const removed = await removeKBDocument(db, PREFIX, aId, {
-			scope: { agentId: AGENT_B, scope: "agent" },
-		})
-		expect(removed).toBe(false)
-
-		const aStill = await listKBDocuments(db, PREFIX, {
-			scope: { agentId: AGENT_A, scope: "agent" },
-		})
-		expect(aStill.map((d) => d.title)).toContain("A-secret")
 	})
 
 	it("reports stats only for the calling tenant", async () => {

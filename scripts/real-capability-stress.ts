@@ -30,7 +30,6 @@ import {
 	getKBStats,
 	ingestToKB,
 	listKBDocuments,
-	removeKBDocument,
 } from "../packages/memory-engine/src/mongodb-kb.ts"
 import { resolveScopeRef } from "../packages/memory-engine/src/mongodb-scope.ts"
 import { captureAdmissionToken } from "../packages/memory-engine/src/mongodb-write-fence.ts"
@@ -674,8 +673,7 @@ async function main() {
 				},
 				{
 					title: "Phoenix cleanup note",
-					content:
-						"Delete this KB document after the stress harness verifies removal.",
+					content: "The second document of the KB list and stats checks.",
 					source: {
 						type: "manual",
 						path: kbPathDisposable,
@@ -1252,16 +1250,6 @@ async function main() {
 				`p95=${latencyStats.p95}, ops=${opDist.map((entry) => entry.operation).join(",")}`,
 			),
 		)
-
-		const removedDoc = await removeKBDocument(
-			db,
-			mongoCfg.collectionPrefix,
-			kbDocs.find((doc) => doc.source?.path === kbPathDisposable)?._id ?? "",
-			kbScope,
-			mongo,
-		)
-		assert(removedDoc, "KB cleanup document was not removed")
-		checks.push(pass("kb-remove", `removed=${kbPathDisposable}`))
 
 		const laneCoverage = {
 			...emptyLaneCoverage(),

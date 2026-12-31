@@ -1,7 +1,7 @@
 import crypto from "node:crypto"
 import fs from "node:fs/promises"
 import path from "node:path"
-import type { Db, MongoClient, ClientSession } from "mongodb"
+import type { Db, ClientSession } from "mongodb"
 import {
 	type MemoryMongoDBEmbeddingMode,
 	type MemoryScope,
@@ -25,9 +25,7 @@ import { INDEX_AUTOEMBED_MODEL } from "./mongodb-schema-search-definitions.js"
 import { resolveScopeRef } from "./mongodb-scope.js"
 import {
 	guardTransactionSize,
-	MAJORITY_TRANSACTION_OPTIONS,
 	needsSmallerTransactions,
-	typedTransactionError,
 } from "./mongodb-transactions.js"
 import {
 	isErasureGateConflictError,
@@ -50,12 +48,11 @@ const log = createSubsystemLogger("memory:mongodb:kb")
 // or "tenant".
 //
 // Two read semantics coexist by design (C-035/S-6):
-// - scopeRef-partitioned reads — listKBDocuments, getKBStats,
-//   removeKBDocument, and searchKB filter on scopeRef only. `agentId` is
-//   tagged but intentionally NOT filtered here: under scope "global" or
+// - scopeRef-partitioned reads — listKBDocuments, getKBStats, and searchKB
+//   filter on scopeRef only. `agentId` is tagged but intentionally NOT filtered here: under scope "global" or
 //   "tenant" the corpus is shared, so any agent resolving that scopeRef may
-//   list, search, stat, or (for admins) remove documents in it. This is the
-//   documented shared-global KB semantic.
+//   list, search, or stat documents in it. This is the documented
+//   shared-global KB semantic.
 // - identity-strict reads — the readFile kb locator returns FULL document
 //   content, so it filters on all three tags {agentId, scope, scopeRef} of
 //   the caller's resolved identity (mongodb-manager-read.ts, C-035). A
@@ -812,75 +809,6 @@ export async function listKBDocuments(
 		chunkCount: (doc.chunkCount as number) ?? 0,
 		updatedAt: doc.updatedAt as Date,
 	}))
-}
-
-/**
- * F11: Remove a KB document and its chunks, wrapped in a transaction when a
- * client is provided. Uses withTransaction for automatic retry of
- * TransientTransactionError; a deployment without transactions fails with
- * TransactionUnsupportedError.
- */
-export async function removeKBDocument(
-	db: Db,
-	prefix: string,
-	docId: string,
-	scope: KBScope,
-	client?: MongoClient,
-): Promise<boolean> {
-	const kb = kbCollection(db, prefix)
-	const kbChunks = kbChunksCollection(db, prefix)
-	const { agentId, scope: memoryScope, scopeRef } = resolveKBScope(scope)
-	// scopeRef in every filter: a tenant can only delete its own KB documents.
-	const docFilter = { _id: docId, scopeRef } as Record<string, unknown>
-	const chunkFilter = { docId, scopeRef }
-
-	// Transaction-wrapped removal (requires replica set)
-	if (client) {
-		try {
-			const session = client.startSession()
-			let deleted = false
-			try {
-				await session.withTransaction(async () => {
-					// Delete the owned document first; if nothing matched the
-					// tenant filter, leave chunks untouched (cross-tenant guard).
-					const result = await kb.deleteOne(docFilter, { session })
-					deleted = result.deletedCount > 0
-					if (deleted) {
-						await kbChunks.deleteMany(chunkFilter, { session })
-					}
-				}, MAJORITY_TRANSACTION_OPTIONS)
-				if (deleted) {
-					await invalidateQueryCache({
-						db,
-						prefix,
-						agentId,
-						scope: memoryScope,
-						scopeRef,
-					})
-				}
-				return deleted
-			} finally {
-				await session.endSession()
-			}
-		} catch (err) {
-			throw typedTransactionError(err)
-		}
-	}
-
-	// No client was supplied, so there is no transaction to run.
-	const result = await kb.deleteOne(docFilter)
-	if (result.deletedCount > 0) {
-		await kbChunks.deleteMany(chunkFilter)
-		await invalidateQueryCache({
-			db,
-			prefix,
-			agentId,
-			scope: memoryScope,
-			scopeRef,
-		})
-		return true
-	}
-	return false
 }
 
 export async function getKBStats(
