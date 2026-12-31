@@ -335,7 +335,7 @@ function factPlanOf(entry: Document): PromotionPlan {
  * Whose memory a review decided on. Its audit row keeps it, so erasing that
  * owner still finds the row after the held entry is gone.
  */
-function ownerOf(entry: { scope?: unknown; scopeRef?: unknown }) {
+function ownerOf(entry: Document) {
 	return {
 		...(typeof entry.scope === "string" ? { scope: entry.scope } : {}),
 		...(typeof entry.scopeRef === "string" ? { scopeRef: entry.scopeRef } : {}),
