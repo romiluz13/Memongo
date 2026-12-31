@@ -2,11 +2,15 @@
 
 All notable changes to Memongo will be documented in this file.
 
-## Unreleased
+## 4.7.0 — 2026-12-31
 
-Nothing to do for stored data, and no index changes. If you import very large documents, see
-[Changes since 4.6](BEHAVIOR-CHANGES.md#changes-since-46).
+Nothing to do for stored data. If your app repeats model calls by itself, read
+[4.7 changes](BEHAVIOR-CHANGES.md#47-changes) first.
 
+- Fixed: without a `requestId`, the chat middlewares did not store a message that repeated an
+  earlier one, such as a second "yes", or that ended with the same 200 characters. The Vercel
+  middleware now also reads every text part of a message.
+- A forget preview lists later replies that may repeat the forgotten text, for you to choose.
 - Fixed: importing a very large document failed, mostly after two minutes, when the MongoDB
   cache was too small for one transaction. It could happen when a document was replaced, and
   also when one was imported for the first time, repaired, or approved after review. Such a
