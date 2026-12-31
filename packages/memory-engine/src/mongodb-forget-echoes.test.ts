@@ -18,6 +18,8 @@ import type { StatefulMongoFake } from "./test-helpers/stateful-mongo-fake.js"
 
 const ECHO =
 	"a later reply that uses words of a forgotten text and may repeat it"
+// For an item with no time to start from, "later" would not be true.
+const UNDATED = "a reply that uses words of a forgotten text and may repeat it"
 const SECRET = "My door code is 4417, keep it"
 
 const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 0, minute))
@@ -90,7 +92,12 @@ const stored = (fake: StatefulMongoFake) =>
 	fake.all("events").map((row) => row.eventId)
 
 const echoed = (result: ForgetPreview) =>
-	result.related.filter((row) => row.reason === ECHO).map((row) => row.id)
+	result.related
+		.filter((row) => row.reason === ECHO || row.reason === UNDATED)
+		.map((row) => row.id)
+
+const reasonOf = (result: ForgetPreview, id: string) =>
+	result.related.find((row) => row.id === id)?.reason
 
 describe("later replies in a forget preview", () => {
 	it("lists a later reply that uses the forgotten door code", async () => {
@@ -362,6 +369,58 @@ describe("later replies in a forget preview", () => {
 
 		expect(result.items.map((row) => row.id)).toEqual(["structured:fact:door"])
 		expect(echoed(result)).toEqual(["events/m4"])
+	})
+
+	it.each([
+		["has no source", undefined],
+		["cites a message that is gone", ["gone"]],
+	])(
+		"gives a fact that %s no bound, whatever else is forgotten",
+		async (_, sources) => {
+			const fake = await conversation(
+				"Hello there",
+				reply("m3", "Use 4417 at the side door", 30),
+				user("m5", "The alarm word is bluebird", 500),
+			)
+			await fake
+				.collection("structured_mem")
+				.insertOne(fact("door", "Door code 4417", sources))
+
+			const result = await preview(fake, ["structured:fact:door", "events/m5"])
+
+			expect(echoed(result)).toEqual(["events/m3"])
+			expect(reasonOf(result, "events/m3")).toBe(UNDATED)
+		},
+	)
+
+	it("looks for a fact's words from the message it cites", async () => {
+		const fake = await conversation(
+			"Remember how I get in",
+			reply("m0", "Room 4417 is booked.", 5),
+			reply("m3", "Use 4417 at the side door", 30),
+			user("m5", "The alarm word is bluebird", 500),
+		)
+		await fake
+			.collection("structured_mem")
+			.insertOne(fact("door", "Door code 4417", ["m1"]))
+
+		const result = await preview(fake, ["structured:fact:door", "events/m5"])
+
+		expect(echoed(result)).toEqual(["events/m3"])
+		expect(reasonOf(result, "events/m3")).toBe(ECHO)
+	})
+
+	// The bound of one forgotten item says nothing about another's words.
+	it("looks for a message's words only after that message", async () => {
+		const fake = await conversation(
+			SECRET,
+			reply("m3", "The bluebird sanctuary closes early.", 20),
+			user("m5", "Alarm phrase: bluebird sanctuary", 500),
+		)
+
+		const result = await preview(fake, ["events/m1", "events/m5"])
+
+		expect(echoed(result)).toEqual([])
 	})
 
 	it("says nothing more exists when there is no word to look for", async () => {
