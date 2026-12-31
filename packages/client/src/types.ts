@@ -286,7 +286,7 @@ export type MemongoUnconfirmedFact = {
 	key: string
 	value: string
 	validFrom: string
-	/** The last instant the statement holds, when the message gave one. */
+	/** The instant the statement stops holding, when the message gave one. */
 	validTo?: string
 	sourceEventIds: string[]
 }
