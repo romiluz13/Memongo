@@ -97,6 +97,10 @@ curl -s http://127.0.0.1:3847/v1/forget \
 | `preview` | `items`, `related`, `moreRelated`, `unverified`, `missing`, `token` |
 | `forgotten` | `forgotten`, `missing`, `related`, `moreRelated`, `unverified` |
 
+In a preview, `related` can also list later assistant replies that share a code or
+several long words with the forgotten text and may repeat it. They are deleted only
+if you preview again with their ids as well.
+
 If the memory changed between the two calls, the second answers 409
 `FORGET_PREVIEW_STALE`, and `error.ids` holds the ids to preview again. To learn
 what a forget also deletes and what it cannot reach, read
