@@ -145,38 +145,3 @@ export function guardTransactionSize<T>(
 		}
 	}
 }
-
-/**
- * Run `ops` inside a transaction via `session.withTransaction`. If the batch
- * throws `TransactionTooLargeForCache`, split it in half and retry each half in
- * its own transaction — until a batch fits or it shrinks below `minBatchSize`.
- * This is a retry, not a downgrade: every op still runs transactionally; we only
- * split the work so each transaction's cache footprint is smaller.
- */
-export async function withTransactionBatched<T>(
-	session: Pick<ClientSession, "withTransaction">,
-	ops: T[],
-	runBatch: (batch: T[]) => Promise<void>,
-	options?: { minBatchSize?: number },
-): Promise<void> {
-	const minBatchSize = options?.minBatchSize ?? 1
-	try {
-		await session.withTransaction(
-			async () => runBatch(ops),
-			MAJORITY_TRANSACTION_OPTIONS,
-		)
-	} catch (error) {
-		if (isTransactionTooLargeForCache(error) && ops.length > minBatchSize) {
-			const mid = Math.ceil(ops.length / 2)
-			await withTransactionBatched(
-				session,
-				ops.slice(0, mid),
-				runBatch,
-				options,
-			)
-			await withTransactionBatched(session, ops.slice(mid), runBatch, options)
-			return
-		}
-		throw error
-	}
-}
