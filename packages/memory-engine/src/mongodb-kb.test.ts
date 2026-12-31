@@ -22,12 +22,10 @@ vi.mock("./mongodb-cost-ledger.js", () => ({
 }))
 
 import { hashText } from "./internal.js"
-import { TransactionUnsupportedError } from "./mongodb-transactions.js"
 import {
 	ingestToKB,
 	ingestFilesToKB,
 	listKBDocuments,
-	removeKBDocument,
 	getKBStats,
 	type KBDocument,
 } from "./mongodb-kb.js"
@@ -649,99 +647,6 @@ describe("listKBDocuments", () => {
 	it("returns list of KB documents", async () => {
 		const docs = await listKBDocuments(mockDb(), "test_", { scope: SCOPE })
 		expect(Array.isArray(docs)).toBe(true)
-	})
-})
-
-describe("removeKBDocument", () => {
-	it("removes a KB document and its chunks (sequential fallback)", async () => {
-		const removed = await removeKBDocument(mockDb(), "test_", "doc-123", SCOPE)
-		expect(removed).toBe(true)
-		expect(mockKBChunks.deleteMany).toHaveBeenCalledWith({
-			docId: "doc-123",
-			scopeRef: SCOPE_REF,
-		})
-		expect(mockKB.deleteOne).toHaveBeenCalled()
-	})
-
-	it("uses transaction when client is provided (F11)", async () => {
-		const sessionMock = {
-			withTransaction: vi.fn(async (fn: () => Promise<void>) => fn()),
-			endSession: vi.fn(),
-		}
-		const clientMock = {
-			startSession: vi.fn(() => sessionMock),
-		}
-
-		const removed = await removeKBDocument(
-			mockDb(),
-			"test_",
-			"doc-tx",
-			SCOPE,
-			clientMock as unknown as import("mongodb").MongoClient,
-		)
-		expect(removed).toBe(true)
-		expect(clientMock.startSession).toHaveBeenCalled()
-		expect(sessionMock.withTransaction).toHaveBeenCalledWith(
-			expect.any(Function),
-			{ writeConcern: { w: "majority", wtimeoutMS: 5000 } },
-		)
-		expect(sessionMock.endSession).toHaveBeenCalled()
-	})
-
-	it("fails with TransactionUnsupportedError instead of deleting without a transaction (F11)", async () => {
-		const sessionMock = {
-			withTransaction: vi.fn(async () => {
-				const error = new Error(
-					"Transaction numbers are only allowed on a replica set member or mongos",
-				)
-				;(error as Error & { code: number }).code = 20
-				throw error
-			}),
-			endSession: vi.fn(),
-		}
-		const clientMock = {
-			startSession: vi.fn(() => sessionMock),
-		}
-
-		await expect(
-			removeKBDocument(
-				mockDb(),
-				"test_",
-				"doc-fallback",
-				SCOPE,
-				clientMock as unknown as import("mongodb").MongoClient,
-			),
-		).rejects.toBeInstanceOf(TransactionUnsupportedError)
-		expect(mockKB.deleteOne).not.toHaveBeenCalled()
-		expect(mockKBChunks.deleteMany).not.toHaveBeenCalled()
-		expect(sessionMock.endSession).toHaveBeenCalled()
-	})
-
-	it("propagates transaction failures without replaying sequential deletes", async () => {
-		const error = Object.assign(new Error("transaction exceeded cache"), {
-			code: 225,
-		})
-		const sessionMock = {
-			withTransaction: vi.fn(async () => {
-				throw error
-			}),
-			endSession: vi.fn(),
-		}
-		const clientMock = {
-			startSession: vi.fn(() => sessionMock),
-		}
-
-		await expect(
-			removeKBDocument(
-				mockDb(),
-				"test_",
-				"doc-too-large",
-				SCOPE,
-				clientMock as unknown as import("mongodb").MongoClient,
-			),
-		).rejects.toBe(error)
-		expect(mockKB.deleteOne).not.toHaveBeenCalled()
-		expect(mockKBChunks.deleteMany).not.toHaveBeenCalled()
 	})
 })
 

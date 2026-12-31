@@ -3,7 +3,7 @@
 // is stood in for. The database is disposable and dropped afterwards.
 
 import { randomUUID } from "node:crypto"
-import { type Db, MongoClient } from "mongodb"
+import { type Db, MongoClient, type Document } from "mongodb"
 import { afterAll, beforeAll, expect, it, vi } from "vitest"
 import {
 	persistPreparedDerivedMemoryPromotion,
@@ -146,7 +146,7 @@ it("a statement made once is listed, not returned as a fact by search, then conf
 	// index and the one with the same keys tie.
 	const events = db.collection(`${PREFIX}events`)
 	const { _id, unconfirmedFacts, ...message } =
-		(await events.findOne({ eventId })) ?? {}
+		(await events.findOne({ eventId })) ?? ({} as Document)
 	expect(unconfirmedFacts).toHaveLength(1)
 	await events.insertMany(
 		Array.from({ length: 500 }, (_, index) => ({
