@@ -40,7 +40,7 @@ const URI =
 const PREFIX = "test_"
 const TIMEOUT = 120_000
 const KB_LINE =
-	"knowledge-base documents imported for the same user id through another agent: erase the user under that agent too"
+	"knowledge-base documents stored for the same user id through another agent, which this agent's search can still find: erase the user under that agent too"
 
 /** Every collection the erase sweeps. */
 const SWEPT = [
