@@ -10,6 +10,8 @@ Nothing to do for stored data. If your app repeats model calls by itself, read
 - Fixed: without a `requestId`, the chat middlewares did not store a message that repeated an
   earlier one, such as a second "yes", or that ended with the same 200 characters. The Vercel
   middleware now also reads every text part of a message.
+- `POST /v1/admin/erase-user` deletes everything an agent holds for one user, and says what it
+  cannot reach. Also `eraseUser` in the client and `memongo_erase_user` in MCP.
 - A forget preview lists later replies that may repeat the forgotten text, for you to choose.
 - Fixed: importing a very large document failed, mostly after two minutes, when the MongoDB
   cache was too small for one transaction. It could happen when a document was replaced, and

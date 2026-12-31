@@ -42,6 +42,32 @@ This file lists what each release removed or changed. Read the upgrade section f
   only mentions the same year, and it misses a paraphrase or a single short password. Only the
   newest 1,000 replies are read; `moreRelated` says when there are more.
 
+### Delete one user
+
+- **New: `POST /v1/admin/erase-user` deletes everything an agent holds for one user**, while
+  the agent's other users keep their data and keep working. It needs `agentId`, `userId` and
+  `confirm: "erase-user"`, and the admin token. The client has `eraseUser`, the MCP server
+  `memongo_erase_user` among its admin tools. A client or server pinned to a user refuses it.
+- **Stop the user's writes and imports first.** An import that is still running from a file is
+  not stopped and can store more after the erase.
+- **It deletes what is stored under `user:<id>`.** Text the person wrote in session, agent,
+  workspace, tenant or global memory does not say who wrote it, so it stays. So do files on
+  disk, backups, copies at model providers, search diagnostics until they expire, and
+  documents that another agent imported for the same user. The answer lists this in
+  `notReached`.
+- **`status: "partial"` or an error means: call it again.** Some rows can be deleted already.
+- **Risk for the agent's other users:** a request in flight when the erase finishes can get one
+  409 `ERASURE_GATE_CONFLICT`. If the chat middleware was saving a turn at that moment, the turn
+  is lost, and only `onError` tells you. A running consolidation or document import has to be
+  started again.
+- **With several server processes,** the others continue waiting jobs at their next write.
+- **The audit row keeps a hash of the user id for 90 days.** Someone who can guess the id can
+  check it against the hash. Audit rows of reviewed entries that expired before the upgrade
+  also stay up to 90 days.
+- **An extract call for a finished job answers `scheduled: false`.** After an erase it could
+  answer 409.
+- **`bumpTenantErasureEpoch` is gone** from the engine's internal export. Nothing used it.
+
 ### Very large documents
 
 - **A very large document is stored in steps when one transaction is too large for the
