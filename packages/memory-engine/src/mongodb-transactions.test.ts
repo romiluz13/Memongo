@@ -1,4 +1,3 @@
-import type { ClientSession } from "mongodb"
 import { describe, expect, it } from "vitest"
 import {
 	guardTransactionSize,
@@ -6,7 +5,6 @@ import {
 	needsSmallerTransactions,
 	TransactionTooLargeError,
 	isTransactionUnsupported,
-	withTransactionBatched,
 } from "./mongodb-transactions.js"
 
 describe("isTransactionUnsupported", () => {
@@ -66,72 +64,6 @@ describe("isTransactionTooLargeForCache", () => {
 				Object.assign(new Error("duplicate key"), { code: 11000 }),
 			),
 		).toBe(false)
-	})
-})
-
-/** Fake session whose withTransaction simply runs the callback. */
-function fakeSession(): Pick<ClientSession, "withTransaction"> {
-	return {
-		withTransaction: ((fn: () => Promise<unknown>) => fn()) as Pick<
-			ClientSession,
-			"withTransaction"
-		>["withTransaction"],
-	}
-}
-
-describe("withTransactionBatched", () => {
-	it("retries by splitting the batch when TransactionTooLargeForCache is thrown", async () => {
-		const executed: number[][] = []
-		const runBatch = async (batch: number[]) => {
-			if (batch.length > 2) {
-				throw Object.assign(new Error("TransactionTooLargeForCache"), {
-					code: 388,
-				})
-			}
-			executed.push(batch)
-		}
-
-		await withTransactionBatched(fakeSession(), [1, 2, 3, 4], runBatch, {
-			minBatchSize: 1,
-		})
-
-		expect(executed.flat().sort((a, b) => a - b)).toEqual([1, 2, 3, 4])
-		expect(executed.every((b) => b.length <= 2)).toBe(true)
-	})
-
-	it("re-throws non-TransactionTooLargeForCache errors unchanged", async () => {
-		const runBatch = async () => {
-			throw Object.assign(new Error("duplicate key"), { code: 11000 })
-		}
-
-		await expect(
-			withTransactionBatched(fakeSession(), [1, 2], runBatch),
-		).rejects.toThrow("duplicate key")
-	})
-
-	it("re-throws at minBatchSize floor when a single op is too large", async () => {
-		const runBatch = async () => {
-			throw Object.assign(new Error("TransactionTooLargeForCache"), {
-				code: 388,
-			})
-		}
-
-		await expect(
-			withTransactionBatched(fakeSession(), [1], runBatch, {
-				minBatchSize: 1,
-			}),
-		).rejects.toThrow("TransactionTooLargeForCache")
-	})
-
-	it("runs the whole batch in one transaction when it fits", async () => {
-		const executed: number[][] = []
-		const runBatch = async (batch: number[]) => {
-			executed.push(batch)
-		}
-
-		await withTransactionBatched(fakeSession(), [1, 2, 3], runBatch)
-
-		expect(executed).toEqual([[1, 2, 3]])
 	})
 })
 

@@ -210,7 +210,7 @@ export type TenantErasureReceipt = {
  * The agentId-keyed collections erased for a tenant, in deterministic order.
  * `filter` is the deleteMany filter for the agent's documents.
  */
-function agentKeyedCollections(
+export function agentKeyedCollections(
 	agentId: string,
 ): Array<{ collection: string; filter: Document }> {
 	return [

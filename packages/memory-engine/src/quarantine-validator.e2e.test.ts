@@ -233,6 +233,11 @@ describe("quarantine validator on the owned real database", () => {
 			prefix: "test_",
 			agentId: "agent1",
 			quarantineId: "rollback-reject",
+			admission: await captureAdmissionToken({
+				db,
+				prefix: "test_",
+				agentId: "agent1",
+			}),
 		})
 		expect(receipt.status).toBe("rejected")
 		expect(receipt.auditError).toBeUndefined()

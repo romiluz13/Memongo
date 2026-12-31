@@ -262,10 +262,6 @@ export function registerAdminRoutes(v1: Hono<V1RouterEnv>): void {
 			})
 			return c.json(receipt)
 		} catch (err) {
-			// Typed 409 with NO observed gate snapshot (F7 deferred — a snapshot
-			// would imply a liveness claim on a state the route only saw at
-			// throw time). The body carries the typed conflict code and the
-			// agentId the request targeted, nothing else.
 			if (isErasureGateConflictError(err)) return eraseConflict(c, agentId)
 			return internalError(c, err, "ERASE_FAILED")
 		}

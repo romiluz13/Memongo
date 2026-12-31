@@ -977,8 +977,10 @@ export async function extractSessionEnrichment(
 			.replace(/\n?```\s*$/i, "")
 		parsed = JSON.parse(stripped)
 	} catch {
+		// The answer quotes what the model read, and this message is stored on
+		// the job: say its size, never its text.
 		throw new EnrichmentParseError(
-			`LLM enrichment JSON parse failed: ${response.content.slice(0, 200)}`,
+			`LLM enrichment JSON parse failed (provider=${provider.name}, answer of ${response.content.length} characters)`,
 		)
 	}
 

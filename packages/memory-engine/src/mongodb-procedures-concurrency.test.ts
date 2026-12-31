@@ -665,6 +665,8 @@ describe("procedure lifecycle revision concurrency", () => {
 
 		expect(thrown).toBeInstanceOf(Error)
 		expect(thrown).not.toBeInstanceOf(MongoServerError)
+		// A job or a consolidation run stores this message.
+		expect((thrown as Error).message).not.toContain("deploy")
 	})
 
 	it("uses a fresh semantic timestamp after a CAS retry", async () => {

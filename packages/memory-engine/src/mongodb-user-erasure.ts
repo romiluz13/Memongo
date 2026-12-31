@@ -31,7 +31,7 @@ const MAX_PASSES = 5
 
 const NOT_REACHED = [
 	"rows the person wrote under a session, agent, workspace, tenant or global scope, or under any ref that is not user:<id>",
-	"knowledge-base documents imported for the same user id through another agent: erase the user under that agent too",
+	"knowledge-base documents stored for the same user id through another agent, which this agent's search can still find: erase the user under that agent too",
 	"search diagnostics that carry no scope, until they expire",
 	"files on disk, which a sync or an import can bring back",
 	"backups",

@@ -174,8 +174,17 @@ it.each([cases[0], cases[4]])(
 )
 
 it("OpenAPI documents exactly the three lifecycle conflict operations", () => {
+	// Other 409s are the erasure gate's, which any write can answer.
 	const paths = Object.entries(lifecyclePaths)
-		.filter(([, operation]) => "409" in operation.post.responses)
+		.filter(([, operation]) => {
+			const responses = operation.post.responses as Record<
+				string,
+				{ description?: string }
+			>
+			return responses["409"]?.description?.includes(
+				"MEMORY_LIFECYCLE_CONFLICT",
+			)
+		})
 		.map(([path]) => path)
 		.sort()
 	expect(paths).toEqual([

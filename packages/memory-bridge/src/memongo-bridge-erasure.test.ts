@@ -107,6 +107,18 @@ describe("bridge tenant erasure (C-003)", () => {
 })
 
 describe("bridge user erasure", () => {
+	// A blank id would resolve to the default agent, and erase the user there.
+	it.each(["", "  ", undefined])(
+		"refuses the agentId %j before any manager is looked up",
+		async (agentId) => {
+			await expect(
+				memongoBridgeEraseUser({ agentId: agentId as string, userId: "dana" }),
+			).rejects.toThrow("agentId")
+			expect(vi.mocked(getMemorySearchManager)).not.toHaveBeenCalled()
+			expect(eraseUser).not.toHaveBeenCalled()
+		},
+	)
+
 	it("asks the authorized agent's manager to erase the one user", async () => {
 		vi.mocked(getMemorySearchManager).mockClear()
 

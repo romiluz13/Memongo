@@ -783,7 +783,8 @@ describe("extractSessionEnrichment", () => {
 		expect(result.hasPersonalContent).toBe(true)
 	})
 
-	it("carries the first 200 chars of the content in the parse error", async () => {
+	// The job stores this message, and the answer quotes the user's text.
+	it("says the size of the answer in the parse error and none of its text", async () => {
 		const provider = mockProvider("<html>Error page from gateway</html>")
 
 		const error = await extractSessionEnrichment(
@@ -799,7 +800,8 @@ describe("extractSessionEnrichment", () => {
 		expect((error as Error).message).toContain(
 			"LLM enrichment JSON parse failed",
 		)
-		expect((error as Error).message).toContain("<html>Error page")
+		expect((error as Error).message).toContain("answer of 36 characters")
+		expect((error as Error).message).not.toContain("gateway")
 	})
 
 	it("throws on JSON parse failure with no mode that downgrades it", async () => {

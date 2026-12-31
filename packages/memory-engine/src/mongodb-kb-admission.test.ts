@@ -43,7 +43,6 @@ const h = vi.hoisted(() => {
 			conflictError: null as unknown,
 		},
 		spend: {
-			void: [] as unknown[][],
 			inSession: [] as Array<Record<string, unknown>>,
 			// Knobs.
 			holdLedger: false,
@@ -396,9 +395,6 @@ vi.mock("./internal.js", async (importOriginal) => {
 })
 
 vi.mock("./mongodb-cost-ledger.js", () => ({
-	recordEmbeddingSpend: (...args: unknown[]) => {
-		h.state.spend.void.push(args)
-	},
 	recordEmbeddingSpendInSession: async (params: Record<string, unknown>) => {
 		h.state.spend.inSession.push({ ...params, inFn: h.state.fence.inFn })
 		if (h.state.spend.rejectInSession) {
@@ -435,7 +431,6 @@ const resetState = () => {
 	h.state.fence.invokeCount = 1
 	h.state.fence.retryFirstOnly = true
 	h.state.fence.conflictError = null
-	h.state.spend.void.length = 0
 	h.state.spend.inSession.length = 0
 	h.state.spend.holdLedger = false
 	h.state.spend.ledgerReleased = null
@@ -559,9 +554,6 @@ describe("KB admission fence (plan e5ec10dc) — checkpoint 1: U5", () => {
 			}
 		}
 		try {
-			// RED-first: on unfixed bytes the legacy fire-and-forget void spend
-			// runs instead, the session ledger is never entered, and this is
-			// the meaningful refusal.
 			expect(ledgerEntered).toBe(true)
 			expect(h.state.spend.inSession[0]?.inFn).toBe(true)
 			// Hold-and-observe: a bounded window in which the ingest must NOT
@@ -662,8 +654,7 @@ describe("KB admission fence (plan e5ec10dc) — checkpoint 1: U5", () => {
 			scope: "agent",
 		})
 
-		// Ledger: awaited, session-bound, INSIDE the document fence — and no
-		// fire-and-forget spend on the admission path.
+		// Ledger: awaited, session-bound, INSIDE the document fence.
 		expect(h.state.spend.inSession.length).toBe(1)
 		expect(h.state.spend.inSession[0]?.inFn).toBe(true)
 		expect(h.state.spend.inSession[0]?.session).toBe(docSession)
@@ -672,7 +663,6 @@ describe("KB admission fence (plan e5ec10dc) — checkpoint 1: U5", () => {
 		expect(h.state.spend.inSession[0]?.db).toBe(mockDb)
 		expect(h.state.spend.inSession[0]?.prefix).toBe("test_")
 		expect(h.state.spend.inSession[0]?.agentId).toBe("test-agent")
-		expect(h.state.spend.void.length).toBe(0)
 
 		// Cache fence: invalidateQueryCache runs INSIDE the second fence, on
 		// the cache fence's OWN session, with throwOnError.

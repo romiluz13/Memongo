@@ -24,7 +24,6 @@ import {
 	readLifecycleHandle,
 	readStructuredLifecyclePatch,
 	readProcedureLifecyclePatch,
-	isErasureGateConflictError,
 	readAgentId,
 	readCompleteScope,
 	readScope,
@@ -70,14 +69,6 @@ function memoryIdsError(c: Context, err: unknown, fallbackCode: string) {
 	}
 	if (name === "UnsupportedMemoryIdError" || name === "ScopeRefMissingError") {
 		return jsonError(c, 400, "VALIDATION_ERROR", message)
-	}
-	if (isErasureGateConflictError(err)) {
-		return jsonError(
-			c,
-			409,
-			"ERASURE_GATE_CONFLICT",
-			"write conflicts with active erasure",
-		)
 	}
 	return internalError(c, err, fallbackCode)
 }
