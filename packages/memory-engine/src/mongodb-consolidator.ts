@@ -1740,9 +1740,11 @@ async function runConsolidation(
 		// novelty-scan failure, a failed batch read or ack) left the run row
 		// "running". Record it failed, with the error, so the gate is reclaimable
 		// at once and the failure is durable; the error itself still propagates.
+		// A gate conflict is recorded too: an erase of another user stops the run,
+		// whose row stays. This write takes no gate token, and matches nothing
+		// when an erase removed the row.
 		if (
 			!runFinished &&
-			!isErasureGateConflictError(err) &&
 			!isMalformedGateError(err) &&
 			!(err instanceof ConsolidationLeaseLostError)
 		) {
