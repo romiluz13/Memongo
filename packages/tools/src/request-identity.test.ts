@@ -3,7 +3,6 @@ import type {
 	LanguageModelV2CallOptions,
 	LanguageModelV2StreamPart,
 } from "@ai-sdk/provider"
-import { createHash } from "node:crypto"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createMemongoMiddlewareCore } from "./middleware-core.js"
 import { createOpenAIMiddleware } from "./openai/index.js"
@@ -113,7 +112,7 @@ describe("caller stable logical request identity", () => {
 		const owner = { ...identity, requestId: "logical" }
 		await core.captureTurn(owner, parts)
 		await core.captureTurn(owner, { user: parts.user })
-		await core.captureTurn(owner, { assistant: parts.assistant }, parts.user)
+		await core.captureTurn(owner, { assistant: parts.assistant })
 		expect(writes).toHaveLength(4)
 		expect(writes[0].customId).toBe(writes[2].customId)
 		expect(writes[1].customId).toBe(writes[3].customId)
@@ -159,47 +158,26 @@ describe("caller stable logical request identity", () => {
 		expect(userKeys()[3]).toBe(userKeys()[0])
 		expect(new Set(userKeys()).size).toBe(2)
 	})
-	it("keys a turn without a request id by its owner and blank fallback", async () => {
-		const core = createMemongoMiddlewareCore(options)
+	it("gives every turn without a nonblank request ID its own keys", async () => {
+		const core = createMemongoMiddlewareCore({ ...options, requestId: "  " })
 		await core.captureTurn({}, parts)
 		await core.captureTurn({ requestId: "\t " }, parts)
-		const expected = createHash("sha256")
-			.update(
-				JSON.stringify([
-					options.apiUrl,
-					"agent",
-					"user",
-					"session",
-					"user",
-					"repeat",
-					"user:user",
-				]),
-			)
-			.digest("hex")
 		expect(writes).toHaveLength(4)
-		expect(userKeys()).toEqual([
-			`memongo-turn:${expected}:user`,
-			`memongo-turn:${expected}:user`,
-		])
+		expect(new Set(writes.map((write) => write.customId)).size).toBe(4)
 	})
-	it("preserves exact legacy scopeRef hash", async () => {
+	it("keeps the exact request-ID key across repeats", async () => {
 		const core = createMemongoMiddlewareCore(options)
-		await core.captureTurn(identity, parts)
-		const hash = createHash("sha256")
-			.update(
-				JSON.stringify([
-					options.apiUrl,
-					"agent",
-					"user",
-					"session",
-					"user",
-					"repeat",
-					"user:user",
-				]),
-			)
-			.digest("hex")
-		expect(writes).toHaveLength(2)
-		expect(userKeys()).toEqual([`memongo-turn:${hash}:user`])
+		const request = { ...identity, requestId: "logical" }
+		await core.captureTurn(request, parts)
+		await core.captureTurn(request, parts)
+		const key =
+			"memongo-turn:38b2923cda9ac894d371f594e7155e4d46279dd643c6ad08900f39c3eb214730"
+		expect(writes.map((write) => write.customId)).toEqual([
+			`${key}:user`,
+			`${key}:assistant`,
+			`${key}:user`,
+			`${key}:assistant`,
+		])
 	})
 	it("a fixed constructor ID deliberately reuses keys for changed turns", async () => {
 		const core = createMemongoMiddlewareCore({ ...options, requestId: "fixed" })

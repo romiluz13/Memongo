@@ -49,7 +49,7 @@ const tools = createMemongoTools(client, { userId: "dana", allowForget: true })
 
 The first `memongo_forget` call returns a preview and deletes nothing; the second sends its token. One model can make both calls, so the preview does not protect you from the model: turn it on only where a model may delete. Pinned tools reach only that user's memory. A write returns the bare event id: put `events/` in front of it. Documents, `conversation:` locators, graph ids and memory files are refused. A fact can come back while its message stays. Documents and memory files are not checked; remove the text at its source. Backups and files on disk are not touched.
 
-A forgotten message also affects the middleware. Without a `requestId`, the write key comes from the user, session, scope and the last 200 characters of the message, and the forget receipt keeps a hash of it for 90 days. In that time the same sentence in the same session gets 422 `IDEMPOTENCY_CONFLICT` and is not stored. Only `onError`, or one warning per middleware instance, tells you. The middleware still sends the reply, under the reply key of the first turn. The reply is therefore stored only if the first turn stored none. A different reply gets 422 while the first one exists, and any reply gets 422 if you forgot the first. To avoid this, pass a `requestId` for each model call, as described under [Middleware behavior](#middleware-behavior).
+The middleware gives every turn a new write key, so a sentence you forgot is stored again when the user says it again. A call with a `requestId` keeps the same key. If you repeat such a call after forgetting its message, the write gets 422 `IDEMPOTENCY_CONFLICT` for 90 days and the message is not stored.
 
 ## Middleware behavior
 
@@ -61,11 +61,13 @@ Middleware options accept `scope` and `scopeRef`. Vercel calls can override them
 
 These are trusted-host coordinates, not end-user authentication. An unrestricted API key accepts caller-chosen refs; hosts must assign distinct coordinates to their users and enforce authorization. Scoped API-key checks remain server-side. Missing user identity with explicit user scope and no ref remains an API error, reported through the existing middleware failure hook.
 
-Turn keys include resolved refs when present; legacy calls without a ref retain their keys. Adding a ref to an existing deployment changes turn keys, so a retry spanning that change can store a turn twice. The `user:<id>` derivation mirrors the engine and must evolve with its canonical identity format.
+With a `requestId`, the turn key includes the resolved refs. Adding a ref to an existing deployment changes that key, so a retry that spans the change can store a turn twice. The `user:<id>` derivation mirrors the engine and must evolve with its canonical identity format.
 
-For stable turn capture, supply a unique `requestId` for each logical model call and reuse it only when retrying that same call with the same captured content. Vercel accepts `providerOptions.memongo.requestId`; both middlewares accept a constructor `requestId`. A nonblank per-call ID wins, then a nonblank constructor ID; whitespace-only values fall through, while nonblank IDs preserve their exact bytes. The ID is hashed with the resolved memory coordinates and kept separate from context retrieval. Without an ID, legacy prompt-tail keys remain unchanged and cannot distinguish repeated prompts or prompts sharing their last 200 characters. Introducing IDs changes capture keys, so retries spanning that transition can store a turn twice. Stability requires WebCrypto; the existing random fallback cannot deduplicate retries.
+Every turn is stored. The same message sent twice is two turns. If your app repeats a whole call itself, for example to retry after an error, pass the same `requestId`, or the turn is stored twice. Vercel accepts `providerOptions.memongo.requestId`; both middlewares accept a constructor `requestId`. A nonblank per-call ID wins, then a nonblank constructor ID. Whitespace-only values fall through, and nonblank IDs keep their exact bytes. Use one ID only for one turn and its retries, with the same content. The ID is hashed with the resolved memory coordinates and is not used for context retrieval. Stable keys need WebCrypto; without it a retry is stored again.
 
-Do not leave one fixed constructor ID on a middleware reused for distinct calls: later captures reuse the first call's keys. OpenAI currently has only the constructor channel, so use an instance for one logical call and its retries. Multi-step AI SDK tool loops reuse provider options; this ID identifies a model call, not an entire multi-step loop. Reusing it for later steps with different content can produce capture conflicts, which are reported through `onError` rather than overwriting stored events. Only assistant text is captured; reasoning and tool-only output are omitted, and OpenAI streams capture the user message only.
+In a tool loop, the model is called once per step, and each prompt repeats the user message. The middleware stores it only when no assistant or tool message comes after it, so it is stored once. This also means a prompt that ends with your own assistant message, such as a prefill, does not store the user message.
+
+Do not leave one fixed constructor ID on a middleware reused for distinct turns: later turns reuse the first turn's keys and are not stored. OpenAI currently has only the constructor channel, so use an instance for one turn and its retries. One ID covers a whole tool loop. If more than one step of the loop returns text, only the first text is stored under that ID, and the later ones are reported through `onError`. Only assistant text is captured; reasoning and tool-only output are omitted, and OpenAI streams capture the user message only.
 
 ## Memory intelligence tools
 
@@ -82,4 +84,6 @@ audio and file parts, to the provider. An empty or image-only latest array suppl
 no user query or user capture; plain empty strings and null retain the legacy
 fallback to an earlier user message. Assistant text may still be captured on a
 nonstreaming call. Responses API `input_text` parts are outside this wrapper's
-contract. The Vercel wrapper's existing first-text-part extraction is unchanged.
+contract. The Vercel wrapper joins the text parts of the latest user message the
+same way. If that message has no text, it takes the query from an earlier user
+message, and does not store that message again once it was answered.

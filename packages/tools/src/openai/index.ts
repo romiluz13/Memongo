@@ -2,6 +2,8 @@ import { renderMemoryContextBlock } from "../memory-context.js"
 import {
 	createMemongoMiddlewareCore,
 	type MemongoCoreOptions,
+	type MemongoUserText,
+	unansweredText,
 } from "../middleware-core.js"
 
 /* ------------------------------------------------------------------ */
@@ -31,11 +33,15 @@ interface ChatCompletion {
 /*  Helpers                                                            */
 /* ------------------------------------------------------------------ */
 
-function extractUserQuery(messages: ChatMessage[]): string | undefined {
+function extractUserQuery(
+	messages: ChatMessage[],
+): MemongoUserText | undefined {
 	for (let i = messages.length - 1; i >= 0; i--) {
 		if (messages[i].role !== "user") continue
 		const content = messages[i].content
-		if (typeof content === "string" && content) return content
+		if (typeof content === "string" && content) {
+			return { text: content, index: i }
+		}
 		if (Array.isArray(content)) {
 			const text = content
 				.filter(
@@ -46,7 +52,7 @@ function extractUserQuery(messages: ChatMessage[]): string | undefined {
 				)
 				.map((part) => part.text)
 				.join("\n")
-			return text || undefined
+			return text ? { text, index: i } : undefined
 		}
 	}
 	return undefined
@@ -75,8 +81,9 @@ export function createOpenAIMiddleware<
 		get(target, prop, receiver) {
 			if (prop === "create") {
 				return async (params: ChatCreateParams, ...rest: unknown[]) => {
-					const userQuery = extractUserQuery(params.messages)
-					const rendered = await core.getContextBundle({}, userQuery)
+					const user = extractUserQuery(params.messages)
+					const userText = unansweredText(params.messages, user)
+					const rendered = await core.getContextBundle({}, user?.text)
 
 					const enrichedMessages = rendered
 						? [
@@ -103,10 +110,10 @@ export function createOpenAIMiddleware<
 							completion?.choices?.[0]?.message?.content ?? ""
 						await core.captureTurn(
 							{},
-							{ user: userQuery, assistant: assistantText },
+							{ user: userText, assistant: assistantText },
 						)
-					} else if (userQuery) {
-						await core.captureTurn({}, { user: userQuery })
+					} else if (userText) {
+						await core.captureTurn({}, { user: userText })
 					}
 
 					return result
