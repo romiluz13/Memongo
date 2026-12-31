@@ -285,6 +285,32 @@ describe("P2.5(a) writeStructuredMemory revision CAS", () => {
 		)
 	})
 
+	// A job or a consolidation run stores this message.
+	it("does not quote the fact's key when conflicts are exhausted", async () => {
+		const key = "allergic-to-peanuts"
+		const structured = new StatefulCollection([baseDoc({ key })])
+		const db = createStructuredDb(structured, new StatefulCollection())
+		// Another writer wins every time.
+		structured.updateOne = async () => ({
+			matchedCount: 0,
+			modifiedCount: 0,
+			upsertedCount: 0,
+		})
+
+		const thrown = await writeStructuredMemory({
+			db,
+			prefix: PREFIX,
+			entry: baseEntry("Use Atlas", { key }),
+			embeddingMode: "automated",
+		}).then(
+			() => undefined,
+			(error: unknown) => error as Error,
+		)
+
+		expect(thrown?.name).toBe("StructuredMemoryRevisionConflictError")
+		expect(thrown?.message).not.toContain(key)
+	})
+
 	it("a concurrent re-run carrying the same event receipt applies no side effect twice", async () => {
 		const structured = new StatefulCollection([baseDoc()])
 		const revisions = new StatefulCollection()
