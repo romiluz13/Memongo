@@ -73,7 +73,8 @@ export async function importInSteps(params: {
 	stored: Document | null
 	repair: boolean
 	beforeClaim?: (session: ClientSession) => Promise<void>
-	beforeComplete?: (session: ClientSession) => Promise<void>
+	/** Runs in the transaction of every step after the claim. */
+	inEveryStep?: (session: ClientSession) => Promise<void>
 	/** Runs in the transaction of each chunk batch, so it may run again. */
 	onBatch?: (session: ClientSession, chunks: number) => Promise<void>
 	onBatchCommitted?: (chunks: number) => void
@@ -95,6 +96,7 @@ export async function importInSteps(params: {
 			{ session },
 		)
 		if (claimed.matchedCount !== 1) throw new KBImportSupersededError()
+		await params.inEveryStep?.(session)
 	}
 
 	await run(async (session) => {
@@ -154,7 +156,6 @@ export async function importInSteps(params: {
 
 	await run(async (session) => {
 		await requireClaim(session)
-		await params.beforeComplete?.(session)
 		const mine = await kbChunks.countDocuments({ docId, importId }, { session })
 		const all = await kbChunks.countDocuments({ docId }, { session })
 		if (mine !== chunkOps.length || all !== mine)
