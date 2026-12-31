@@ -65,7 +65,8 @@ This file lists what each release removed or changed. Read the upgrade section f
 - **A correction or a rejection stays.** Automatic extraction and consolidation no longer replace
   a stored value with a different one under the same key, or bring back a rejected fact. Before,
   the next message with the old statement could do that. The user can still do it by saying
-  "Remember that ...".
+  "Remember that ...". The optional merge of similar facts by a model, off by default, can still
+  reword a corrected fact, and a newer fact that contradicts it can end it.
 - **Risk: a fact that becomes true again is not updated by itself.** If a user corrected "lives in
   Berlin" to "lives in Bern" and later moves back, the same old wording is neither stored nor
   listed. Write the fact again, or let the user say "Remember that I live in Berlin".
