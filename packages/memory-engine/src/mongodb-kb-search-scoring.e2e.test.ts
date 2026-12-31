@@ -30,6 +30,7 @@ import {
 	ensureStandardIndexes,
 	kbChunksCollection,
 } from "./mongodb-schema.js"
+import { captureAdmissionToken } from "./mongodb-write-fence.js"
 import { detectServerVersionArray } from "./mongodb-schema-search-readiness.js"
 import {
 	resolvePreviewMongoTestUri,
@@ -171,6 +172,11 @@ describe.skipIf(!resolvePreviewVoyageApiKey())(
 						source: { type: "manual", importedBy: "api" },
 						hash: hashText(content),
 					})),
+					admission: await captureAdmissionToken({
+						db,
+						prefix: PREFIX,
+						agentId,
+					}),
 				})
 				expect(ingested.errors).toEqual([])
 			}

@@ -61,11 +61,11 @@ export function ownedChunks(ops: ChunkUpsert[], owned: Document) {
  * later step ends with an error when another import has claimed it since.
  */
 export async function importInSteps(params: {
-	/** Runs one transaction; a fenced import runs each inside its fence. */
+	/** Runs one transaction; an import runs each inside its write fence. */
 	run: <T>(fn: (session: ClientSession) => Promise<T>) => Promise<T>
 	kb: Collection
 	kbChunks: Collection
-	owned?: Document
+	owned: Document
 	/** The new version, with its `importId`; `_id` is used when none is stored. */
 	document: Document
 	chunkOps: ChunkUpsert[]
@@ -77,9 +77,8 @@ export async function importInSteps(params: {
 	inEveryStep?: (session: ClientSession) => Promise<void>
 	/** Runs in the transaction of each chunk batch, so it may run again. */
 	onBatch?: (session: ClientSession, chunks: number) => Promise<void>
-	onBatchCommitted?: (chunks: number) => void
 }): Promise<number> {
-	const { run, kb, kbChunks, owned = {}, document, chunkOps, stored } = params
+	const { run, kb, kbChunks, owned, document, chunkOps, stored } = params
 	log.warn(
 		`${document.title}: too large for one transaction; importing ${chunkOps.length} chunks in steps`,
 	)
@@ -131,7 +130,6 @@ export async function importInSteps(params: {
 			await kbChunks.bulkWrite(batch, { ordered: false, session })
 			await params.onBatch?.(session, batch.length)
 		})
-		params.onBatchCommitted?.(batch.length)
 	}
 
 	// After the upserts, so that a stop leaves old text beside new, not a gap.

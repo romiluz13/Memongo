@@ -36,6 +36,7 @@ it("a document cannot be deleted while a step of its import is open", async () =
 		run: (fn) => runInTransaction(client, fn),
 		kb,
 		kbChunks,
+		owned: {},
 		document: {
 			_id: "book" as unknown,
 			title: "book.md",

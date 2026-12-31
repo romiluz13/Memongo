@@ -33,6 +33,7 @@ import {
 	removeKBDocument,
 } from "../packages/memory-engine/src/mongodb-kb.ts"
 import { resolveScopeRef } from "../packages/memory-engine/src/mongodb-scope.ts"
+import { captureAdmissionToken } from "../packages/memory-engine/src/mongodb-write-fence.ts"
 
 type SearchLikeResult = {
 	path?: string
@@ -688,7 +689,11 @@ async function main() {
 			embeddingMode: mongoCfg.embeddingMode,
 			chunking: mongoCfg.kb.chunking,
 			maxDocumentSize: mongoCfg.kb.maxDocumentSize,
-			client: mongo,
+			admission: await captureAdmissionToken({
+				db,
+				prefix: mongoCfg.collectionPrefix,
+				agentId,
+			}),
 		})
 		assert(
 			kbResult.documentsProcessed >= 2,

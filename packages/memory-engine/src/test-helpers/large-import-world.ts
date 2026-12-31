@@ -2,7 +2,7 @@
 // stateful Mongo fake with what matters here added: a transaction that writes
 // too much is refused with the error MongoDB 9.0.9 sends, the driver retries
 // it, and an abort takes everything back.
-import type { Document, MongoClient } from "mongodb"
+import type { Document } from "mongodb"
 import { expect } from "vitest"
 import { hashText } from "../internal.js"
 import { ingestToKB, type KBDocument } from "../mongodb-kb.js"
@@ -36,8 +36,6 @@ const bookOf = (content: string): KBDocument => ({
 	source: { type: "file", path: PATH, importedBy: "agent" },
 	hash: hashText(content),
 })
-
-export type ImportPath = "plain" | "fenced"
 
 export function setup() {
 	const fake = createStatefulMongoFake({ prefix: PREFIX, rollback: true })
@@ -118,9 +116,8 @@ export function setup() {
 		}
 	}
 	const databaseClient = fake.db.client as unknown as Client
-	const plainStart = databaseClient.startSession
-	const rollback = plainStart()
-	const startCounted = () => {
+	const rollback = databaseClient.startSession()
+	databaseClient.startSession = () => {
 		const session = {
 			inTransaction: () => false,
 			endSession: async () => {},
@@ -140,13 +137,6 @@ export function setup() {
 		}
 		return session
 	}
-	// A plain import is counted by the client it is given: its cost records
-	// run beside it, in transactions of their own on the database's client.
-	const plainClient = { startSession: startCounted }
-	const countFences = (on: boolean) => {
-		databaseClient.startSession = on ? startCounted : plainStart
-	}
-	countFences(true)
 
 	const common = {
 		db: fake.db,
@@ -157,29 +147,19 @@ export function setup() {
 	const admit = () =>
 		captureAdmissionToken({ db: fake.db, prefix: PREFIX, agentId: AGENT })
 	const ingest = async (
-		path: ImportPath,
 		content: string,
 		options: { force?: boolean; doc?: Partial<KBDocument> } = {},
-	) => {
-		countFences(path === "fenced")
-		return ingestToKB({
+	) =>
+		ingestToKB({
 			...common,
 			scope: { agentId: AGENT },
 			documents: [{ ...bookOf(content), ...options.doc }],
 			...(options.force ? { force: true } : {}),
-			...(path === "fenced"
-				? { admission: await admit() }
-				: { client: plainClient as unknown as MongoClient }),
+			admission: await admit(),
 		})
-	}
-	/** Stores a document without a transaction, so that its size is no matter. */
+	/** Stores a document before the part of a test that counts. */
 	const seed = async (content: string) => {
-		const result = await ingestToKB({
-			...common,
-			scope: { agentId: AGENT },
-			documents: [bookOf(content)],
-		})
-		expect(result.errors).toEqual([])
+		expect((await ingest(content)).errors).toEqual([])
 		control.reset()
 	}
 	const review = async (quarantineId: string) => ({

@@ -21,6 +21,7 @@ import {
 	structuredMemCollection,
 } from "./mongodb-schema.js"
 import { promoteQuarantined } from "./mongodb-quarantine-review.js"
+import { captureAdmissionToken } from "./mongodb-write-fence.js"
 import { resolvePreviewMongoTestUri } from "./test-helpers/preview-env.js"
 import type { MemoryStructuredStableHandle } from "./types.js"
 
@@ -549,6 +550,7 @@ describe("held statements and fact time (live MongoDB)", () => {
 			agentId,
 			quarantineId: held.id,
 			embeddingMode: "automated",
+			admission: await captureAdmissionToken({ db, prefix: PREFIX, agentId }),
 		})
 	}
 

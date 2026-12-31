@@ -30,6 +30,7 @@ import {
 	ensureStandardIndexes,
 	kbChunksCollection,
 } from "./mongodb-schema.js"
+import { captureAdmissionToken } from "./mongodb-write-fence.js"
 import { resolvePreviewMongoTestUri } from "./test-helpers/preview-env.js"
 
 const TEST_URI = resolvePreviewMongoTestUri(
@@ -68,6 +69,7 @@ beforeAll(async () => {
 		embeddingMode: "automated",
 		scope: { agentId: AGENT_A, scope: "agent" },
 		documents: [kbDoc("A-secret", "alpha private content")],
+		admission: await admit(AGENT_A),
 	})
 	await ingestToKB({
 		db,
@@ -75,8 +77,13 @@ beforeAll(async () => {
 		embeddingMode: "automated",
 		scope: { agentId: AGENT_B, scope: "agent" },
 		documents: [kbDoc("B-secret", "bravo private content")],
+		admission: await admit(AGENT_B),
 	})
 })
+
+function admit(agentId: string) {
+	return captureAdmissionToken({ db, prefix: PREFIX, agentId })
+}
 
 afterAll(async () => {
 	await db?.dropDatabase().catch(() => {})
@@ -131,6 +138,7 @@ describe("KB tenant isolation (shared collection)", () => {
 			embeddingMode: "automated",
 			scope: { agentId: AGENT_A, scope: "agent" },
 			documents: [shared],
+			admission: await admit(AGENT_A),
 		})
 		const rb = await ingestToKB({
 			db,
@@ -138,6 +146,7 @@ describe("KB tenant isolation (shared collection)", () => {
 			embeddingMode: "automated",
 			scope: { agentId: AGENT_B, scope: "agent" },
 			documents: [{ ...shared }],
+			admission: await admit(AGENT_B),
 		})
 		expect(rb.documentsProcessed).toBe(1)
 		expect(rb.errors).toHaveLength(0)

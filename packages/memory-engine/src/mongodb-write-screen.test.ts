@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { promoteQuarantined } from "./mongodb-quarantine-review.js"
+import { captureAdmissionToken } from "./mongodb-write-fence.js"
 import {
 	writeStructuredMemory,
 	type StructuredMemoryEntry,
@@ -26,8 +27,13 @@ function setup() {
 	}
 	const writeFact = (entry: Partial<StructuredMemoryEntry>) =>
 		writeStructuredMemory({ ...common, entry: { ...FACT, ...entry } })
-	const approve = (quarantineId: string) =>
-		promoteQuarantined({ ...common, agentId: AGENT, quarantineId })
+	const approve = async (quarantineId: string) =>
+		promoteQuarantined({
+			...common,
+			agentId: AGENT,
+			quarantineId,
+			admission: await captureAdmissionToken({ ...common, agentId: AGENT }),
+		})
 	return { fake, writeFact, approve }
 }
 

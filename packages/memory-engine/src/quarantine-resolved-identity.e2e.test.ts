@@ -6,6 +6,7 @@ import {
 	insertQuarantinedForReview,
 	promoteQuarantined,
 } from "./mongodb-quarantine-review.js"
+import { captureAdmissionToken } from "./mongodb-write-fence.js"
 import { MEMORY_QUARANTINE_SCHEMA } from "./mongodb-schema-validator-operations.js"
 import { resolveScopeRef } from "./mongodb-scope.js"
 import { writeStructuredMemory } from "./mongodb-structured-memory.js"
@@ -84,6 +85,7 @@ describe("resolved quarantine identity under real MongoDB validation", () => {
 			agentId,
 			quarantineId: result.id,
 			embeddingMode: "automated",
+			admission: await captureAdmissionToken({ db, prefix, agentId }),
 		})
 		expect(receipt.status).toBe("promoted")
 		expect(receipt.finalizeError).toBeUndefined()
@@ -144,6 +146,7 @@ describe("resolved quarantine identity under real MongoDB validation", () => {
 					agentId,
 					quarantineId,
 					embeddingMode: "automated",
+					admission: await captureAdmissionToken({ db, prefix, agentId }),
 				}),
 			).rejects.toMatchObject({
 				name: "QuarantineReviewError",

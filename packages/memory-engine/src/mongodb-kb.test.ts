@@ -10,6 +10,15 @@ vi.mock("./mongodb-schema.js", () => ({
 	kbCollection: vi.fn(),
 	kbChunksCollection: vi.fn(),
 	queryCacheCollection: vi.fn(),
+	// What the write fence touches: an open gate.
+	metaCollection: () => ({
+		findOne: async () => ({ agentId: "test-agent", epoch: 0, state: "open" }),
+		updateOne: async () => ({ matchedCount: 1 }),
+	}),
+}))
+
+vi.mock("./mongodb-cost-ledger.js", () => ({
+	recordEmbeddingSpendInSession: vi.fn(),
 }))
 
 import { hashText } from "./internal.js"
@@ -32,6 +41,13 @@ import {
 // yields "agent:test-agent" — the scopeRef the KB layer filters on.
 const SCOPE = { agentId: "test-agent", scope: "agent" } as const
 const SCOPE_REF = "agent:test-agent"
+/** The tags every stored row of this caller carries. */
+const OWNER = { agentId: "test-agent", scope: "agent", scopeRef: SCOPE_REF }
+const ADMISSION = {
+	kind: "admission",
+	agentId: "test-agent",
+	epoch: 0,
+} as const
 
 // ---------------------------------------------------------------------------
 // Mock collection factories
@@ -41,6 +57,8 @@ function createMockKBCol(): Collection {
 	const docs: Record<string, unknown>[] = []
 	return {
 		findOne: vi.fn(async (filter: Record<string, unknown>) => {
+			// The fence reads the planned version again by its id.
+			if (filter._id !== undefined) return { _id: filter._id }
 			return docs.find((d) => d.hash === filter.hash) ?? null
 		}),
 		insertOne: vi.fn(async (doc: Record<string, unknown>) => {
@@ -58,7 +76,7 @@ function createMockKBCol(): Collection {
 				if (doc && update.$set) {
 					Object.assign(doc, update.$set)
 				}
-				return { modifiedCount: doc ? 1 : 0 }
+				return { matchedCount: doc ? 1 : 0, modifiedCount: doc ? 1 : 0 }
 			},
 		),
 		deleteOne: vi.fn(async () => ({ deletedCount: 1 })),
@@ -81,11 +99,21 @@ function createMockKBChunksCol(): Collection {
 		})),
 		deleteMany: vi.fn(async () => ({ deletedCount: 0 })),
 		countDocuments: vi.fn(async () => 0),
+		findOne: vi.fn(async () => null),
 	} as unknown as Collection
 }
 
-function mockDb(): Db {
-	return {} as unknown as Db
+function mockSession(
+	withTransaction = async (fn: () => Promise<unknown>) => fn(),
+) {
+	return {
+		withTransaction: vi.fn(withTransaction),
+		endSession: vi.fn(),
+	}
+}
+
+function mockDb(session = mockSession()): Db {
+	return { client: { startSession: () => session } } as unknown as Db
 }
 
 // ---------------------------------------------------------------------------
@@ -138,6 +166,7 @@ describe("ingestToKB", () => {
 			documents: [doc],
 			embeddingMode: "automated",
 			scope: SCOPE,
+			admission: ADMISSION,
 		})
 
 		expect(result.documentsProcessed).toBe(1)
@@ -146,36 +175,9 @@ describe("ingestToKB", () => {
 		expect(result.errors).toHaveLength(0)
 		expect(mockKB.insertOne).toHaveBeenCalledTimes(1)
 		expect(mockKBChunks.bulkWrite).toHaveBeenCalledTimes(1)
-		expect(mockQueryCache.deleteMany).toHaveBeenCalledWith({
-			agentId: SCOPE.agentId,
-			scope: SCOPE.scope,
-			scopeRef: SCOPE_REF,
+		expect(mockQueryCache.deleteMany).toHaveBeenCalledWith(OWNER, {
+			session: expect.anything(),
 		})
-	})
-
-	it("treats a lost uq_kb_scope_hash insert race as dedup, not error (P1-2)", async () => {
-		const content = "Concurrent content"
-		const doc: KBDocument = {
-			title: "Race",
-			content,
-			source: { type: "manual", importedBy: "agent" },
-			hash: hashText(content),
-		}
-		;(mockKB.insertOne as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
-			Object.assign(new Error("E11000 duplicate key error"), { code: 11000 }),
-		)
-
-		const result = await ingestToKB({
-			db: mockDb(),
-			prefix: "test_",
-			documents: [doc],
-			embeddingMode: "automated",
-			scope: SCOPE,
-		})
-
-		expect(result.skipped).toBe(1)
-		expect(result.errors).toHaveLength(0)
-		expect(result.documentsProcessed).toBe(0)
 	})
 
 	it("measures the size guard in UTF-8 bytes, not UTF-16 code units", async () => {
@@ -196,7 +198,8 @@ describe("ingestToKB", () => {
 			documents: [doc],
 			embeddingMode: "automated",
 			scope: SCOPE,
-			maxDocumentSize: 1000, // 600 code units pass, 1800 bytes must not
+			maxDocumentSize: 1000, // 600 code units pass, 1800 bytes must not,
+			admission: ADMISSION,
 		})
 
 		expect(result.skipped).toBe(1)
@@ -221,6 +224,7 @@ describe("ingestToKB", () => {
 			embeddingMode: "automated",
 			scope: SCOPE,
 			maxDocumentSize: 64 * 1024 * 1024,
+			admission: ADMISSION,
 		})
 		expect(result.documentsProcessed).toBe(1)
 
@@ -239,6 +243,7 @@ describe("ingestToKB", () => {
 			embeddingMode: "automated",
 			scope: SCOPE,
 			maxDocumentSize: 64 * 1024 * 1024,
+			admission: ADMISSION,
 		})
 		expect(result2.skipped).toBe(1)
 	})
@@ -258,6 +263,7 @@ describe("ingestToKB", () => {
 		// current chunk scheme — an unmarked or legacy-scheme parent now
 		// triggers repair, not a skip.
 		vi.mocked(mockKB.findOne).mockResolvedValueOnce({
+			...OWNER,
 			_id: "existing-id",
 			hash,
 			chunksComplete: true,
@@ -270,6 +276,7 @@ describe("ingestToKB", () => {
 			documents: [doc],
 			embeddingMode: "automated",
 			scope: SCOPE,
+			admission: ADMISSION,
 		})
 
 		expect(result.documentsProcessed).toBe(0)
@@ -288,7 +295,11 @@ describe("ingestToKB", () => {
 		}
 
 		// findOne returns existing doc
-		vi.mocked(mockKB.findOne).mockResolvedValueOnce({ _id: "old-id", hash })
+		vi.mocked(mockKB.findOne).mockResolvedValueOnce({
+			...OWNER,
+			_id: "old-id",
+			hash,
+		})
 
 		const result = await ingestToKB({
 			db: mockDb(),
@@ -297,6 +308,7 @@ describe("ingestToKB", () => {
 			embeddingMode: "automated",
 			scope: SCOPE,
 			force: true,
+			admission: ADMISSION,
 		})
 
 		expect(result.documentsProcessed).toBe(1)
@@ -319,6 +331,7 @@ describe("ingestToKB", () => {
 		// Mock findOne to return existing doc by path with same hash
 		// (C2 + W07: complete and current-scheme, so the duplicate skips).
 		vi.mocked(mockKB.findOne).mockResolvedValueOnce({
+			...OWNER,
 			_id: "existing-id",
 			hash: doc.hash,
 			"source.path": "/docs/guide.md",
@@ -332,6 +345,7 @@ describe("ingestToKB", () => {
 			documents: [doc],
 			embeddingMode: "automated",
 			scope: SCOPE,
+			admission: ADMISSION,
 		})
 
 		expect(result.skipped).toBe(1)
@@ -350,6 +364,7 @@ describe("ingestToKB", () => {
 
 		// Mock findOne to return existing doc by path with DIFFERENT hash
 		vi.mocked(mockKB.findOne).mockResolvedValueOnce({
+			...OWNER,
 			_id: "old-id",
 			hash: oldHash,
 			"source.path": "/docs/guide.md",
@@ -361,16 +376,18 @@ describe("ingestToKB", () => {
 			documents: [doc],
 			embeddingMode: "automated",
 			scope: SCOPE,
+			admission: ADMISSION,
 		})
 
 		expect(result.documentsProcessed).toBe(1)
 		// Should delete old doc+chunks before inserting new
-		expect(mockKBChunks.deleteMany).toHaveBeenCalledWith({ docId: "old-id" })
+		expect(mockKBChunks.deleteMany).toHaveBeenCalledWith(
+			{ docId: "old-id", ...OWNER },
+			{ session: expect.anything() },
+		)
 		expect(mockKB.deleteOne).toHaveBeenCalled()
-		expect(mockQueryCache.deleteMany).toHaveBeenCalledWith({
-			agentId: SCOPE.agentId,
-			scope: SCOPE.scope,
-			scopeRef: SCOPE_REF,
+		expect(mockQueryCache.deleteMany).toHaveBeenCalledWith(OWNER, {
+			session: expect.anything(),
 		})
 	})
 
@@ -388,6 +405,7 @@ describe("ingestToKB", () => {
 			documents: [doc],
 			embeddingMode: "automated",
 			scope: SCOPE,
+			admission: ADMISSION,
 		})
 
 		expect(result.documentsProcessed).toBe(1)
@@ -422,6 +440,7 @@ describe("ingestToKB", () => {
 			embeddingMode: "automated",
 			scope: SCOPE,
 			progress: (update) => progressUpdates.push(update),
+			admission: ADMISSION,
 		})
 
 		// Should have progress updates for each doc + final "Done"
@@ -448,6 +467,7 @@ describe("ingestFilesToKB", () => {
 			importedBy: "cli",
 			embeddingMode: "automated",
 			scope: SCOPE,
+			admission: ADMISSION,
 		})
 
 		// Should process .md and .txt but skip .js
@@ -464,6 +484,7 @@ describe("ingestFilesToKB", () => {
 			importedBy: "cli",
 			embeddingMode: "automated",
 			scope: SCOPE,
+			admission: ADMISSION,
 		})
 
 		expect(result.documentsProcessed).toBe(0)
@@ -484,6 +505,7 @@ describe("ingestFilesToKB", () => {
 			importedBy: "cli",
 			embeddingMode: "automated",
 			scope: SCOPE,
+			admission: ADMISSION,
 		})
 
 		expect(result.documentsProcessed).toBe(1)
@@ -520,6 +542,7 @@ describe("ingestFilesToKB", () => {
 				importedBy: "cli",
 				embeddingMode: "automated",
 				scope: SCOPE,
+				admission: ADMISSION,
 			})
 
 			expect(result.documentsProcessed).toBe(0)
@@ -563,6 +586,7 @@ describe("ingestFilesToKB", () => {
 				importedBy: "cli",
 				embeddingMode: "automated",
 				scope: SCOPE,
+				admission: ADMISSION,
 			})
 
 			expect(result.documentsProcessed).toBe(1)
@@ -594,6 +618,7 @@ describe("ingestFilesToKB", () => {
 			importedBy: "cli",
 			embeddingMode: "automated",
 			scope: SCOPE,
+			admission: ADMISSION,
 		})
 
 		expect(result.documentsProcessed).toBe(1)
@@ -613,6 +638,7 @@ describe("ingestFilesToKB", () => {
 			scope: SCOPE,
 			tags: ["auto"],
 			category: "docs",
+			admission: ADMISSION,
 		})
 
 		expect(result.documentsProcessed).toBe(1)
@@ -736,7 +762,7 @@ describe("getKBStats", () => {
 // ---------------------------------------------------------------------------
 
 describe("ingestToKB — transaction wrapping for re-ingestion", () => {
-	it("wraps re-ingestion (delete old + insert new) in withTransaction when client provided", async () => {
+	it("wraps re-ingestion (delete old + insert new) in withTransaction", async () => {
 		const oldHash = hashText("Old content")
 		const newContent = "New updated content for transaction test"
 		const doc: KBDocument = {
@@ -748,30 +774,24 @@ describe("ingestToKB — transaction wrapping for re-ingestion", () => {
 
 		// Existing doc found by path with different hash -> triggers re-ingestion
 		vi.mocked(mockKB.findOne).mockResolvedValueOnce({
+			...OWNER,
 			_id: "old-id",
 			hash: oldHash,
 			"source.path": "/docs/txtest.md",
 		})
 
-		const sessionMock = {
-			withTransaction: vi.fn(async (fn: () => Promise<void>) => fn()),
-			endSession: vi.fn(),
-		}
-		const clientMock = {
-			startSession: vi.fn(() => sessionMock),
-		}
+		const sessionMock = mockSession()
 
 		const result = await ingestToKB({
-			db: mockDb(),
+			db: mockDb(sessionMock),
 			prefix: "test_",
 			documents: [doc],
 			embeddingMode: "automated",
 			scope: SCOPE,
-			client: clientMock as unknown as import("mongodb").MongoClient,
+			admission: ADMISSION,
 		})
 
 		expect(result.documentsProcessed).toBe(1)
-		expect(clientMock.startSession).toHaveBeenCalled()
 		expect(sessionMock.withTransaction).toHaveBeenCalledWith(
 			expect.any(Function),
 			{ writeConcern: { w: "majority", wtimeoutMS: 5000 } },
@@ -788,6 +808,7 @@ describe("ingestToKB — transaction wrapping for re-ingestion", () => {
 			hash: hashText(newContent),
 		}
 		vi.mocked(mockKB.findOne).mockResolvedValueOnce({
+			...OWNER,
 			_id: "old-atomic-id",
 			hash: hashText("Old atomic content"),
 			"source.path": "/docs/atomic.md",
@@ -795,21 +816,17 @@ describe("ingestToKB — transaction wrapping for re-ingestion", () => {
 		const error = Object.assign(new Error("duplicate key during transaction"), {
 			code: 11000,
 		})
-		const sessionMock = {
-			withTransaction: vi.fn(async () => {
-				throw error
-			}),
-			endSession: vi.fn(),
-		}
-		const clientMock = { startSession: vi.fn(() => sessionMock) }
+		const sessionMock = mockSession(async () => {
+			throw error
+		})
 
 		const result = await ingestToKB({
-			db: mockDb(),
+			db: mockDb(sessionMock),
 			prefix: "test_",
 			documents: [doc],
 			embeddingMode: "automated",
 			scope: SCOPE,
-			client: clientMock as unknown as import("mongodb").MongoClient,
+			admission: ADMISSION,
 		})
 
 		expect(result.documentsProcessed).toBe(0)
@@ -820,7 +837,7 @@ describe("ingestToKB — transaction wrapping for re-ingestion", () => {
 		expect(mockKBChunks.bulkWrite).not.toHaveBeenCalled()
 	})
 
-	it("fails with TransactionUnsupportedError instead of re-ingesting without a transaction (standalone)", async () => {
+	it("fails without writing when the deployment has no transactions", async () => {
 		const oldHash = hashText("Old content standalone")
 		const newContent = "Updated content standalone test"
 		const doc: KBDocument = {
@@ -831,37 +848,32 @@ describe("ingestToKB — transaction wrapping for re-ingestion", () => {
 		}
 
 		vi.mocked(mockKB.findOne).mockResolvedValueOnce({
+			...OWNER,
 			_id: "old-standalone-id",
 			hash: oldHash,
 			"source.path": "/docs/standalone.md",
 		})
 
-		const sessionMock = {
-			withTransaction: vi.fn(async () => {
-				const err = new Error(
-					"Transaction numbers are only allowed on a replica set",
-				)
-				;(err as unknown as { code: number }).code = 20
-				throw err
-			}),
-			endSession: vi.fn(),
-		}
-		const clientMock = {
-			startSession: vi.fn(() => sessionMock),
-		}
+		const sessionMock = mockSession(async () => {
+			const err = new Error(
+				"Transaction numbers are only allowed on a replica set",
+			)
+			;(err as unknown as { code: number }).code = 20
+			throw err
+		})
 
 		const result = await ingestToKB({
-			db: mockDb(),
+			db: mockDb(sessionMock),
 			prefix: "test_",
 			documents: [doc],
 			embeddingMode: "automated",
 			scope: SCOPE,
-			client: clientMock as unknown as import("mongodb").MongoClient,
+			admission: ADMISSION,
 		})
 
 		expect(result.documentsProcessed).toBe(0)
 		expect(result.errors).toHaveLength(1)
-		expect(result.errors[0]).toContain("transactions are required")
+		expect(result.errors[0]).toContain("Transaction numbers are only allowed")
 		expect(mockKBChunks.deleteMany).not.toHaveBeenCalled()
 		expect(mockKB.deleteOne).not.toHaveBeenCalled()
 		expect(mockKB.insertOne).not.toHaveBeenCalled()
@@ -879,28 +891,21 @@ describe("ingestToKB — transaction wrapping for re-ingestion", () => {
 		}
 
 		vi.mocked(mockKB.findOne).mockResolvedValueOnce({
+			...OWNER,
 			_id: "old-session-id",
 			hash: oldHash,
 			"source.path": "/docs/session.md",
 		})
 
-		const fakeSession = { id: "test-session" }
-		const sessionMock = {
-			withTransaction: vi.fn(async (fn: () => Promise<void>) => fn()),
-			endSession: vi.fn(),
-			...fakeSession,
-		}
-		const clientMock = {
-			startSession: vi.fn(() => sessionMock),
-		}
+		const sessionMock = mockSession()
 
 		await ingestToKB({
-			db: mockDb(),
+			db: mockDb(sessionMock),
 			prefix: "test_",
 			documents: [doc],
 			embeddingMode: "automated",
 			scope: SCOPE,
-			client: clientMock as unknown as import("mongodb").MongoClient,
+			admission: ADMISSION,
 		})
 
 		// Verify session was passed to delete and insert operations
@@ -915,36 +920,6 @@ describe("ingestToKB — transaction wrapping for re-ingestion", () => {
 
 		const bulkWriteCall = vi.mocked(mockKBChunks.bulkWrite).mock.calls[0]
 		expect(bulkWriteCall[1]).toMatchObject({ session: sessionMock })
-	})
-
-	it("does NOT use transaction for fresh ingestion (no re-ingestion path)", async () => {
-		const doc: KBDocument = {
-			title: "Fresh Doc",
-			content: "Fresh content that has no existing version",
-			source: { type: "manual", importedBy: "agent" },
-			hash: hashText("Fresh content that has no existing version"),
-		}
-
-		const sessionMock = {
-			withTransaction: vi.fn(async (fn: () => Promise<void>) => fn()),
-			endSession: vi.fn(),
-		}
-		const clientMock = {
-			startSession: vi.fn(() => sessionMock),
-		}
-
-		const result = await ingestToKB({
-			db: mockDb(),
-			prefix: "test_",
-			documents: [doc],
-			embeddingMode: "automated",
-			scope: SCOPE,
-			client: clientMock as unknown as import("mongodb").MongoClient,
-		})
-
-		expect(result.documentsProcessed).toBe(1)
-		// Transaction should NOT be used for fresh ingestion (no delete-old needed)
-		expect(clientMock.startSession).not.toHaveBeenCalled()
 	})
 })
 
@@ -961,6 +936,7 @@ describe("ingestToKB — C2 partial-chunk completeness", () => {
 		scope: SCOPE,
 		documents: [doc],
 		embeddingMode: "automated" as const,
+		admission: ADMISSION,
 	})
 	const bulkWriteFailure = (upsertedCount: number) => {
 		const err = new Error("bulk write failed") as Error & {
@@ -974,7 +950,7 @@ describe("ingestToKB — C2 partial-chunk completeness", () => {
 	const seedParent = (fields: Record<string, unknown>) =>
 		vi.mocked(mockKB.insertOne)({
 			hash: doc.hash,
-			scopeRef: SCOPE_REF,
+			...OWNER,
 			title: doc.title,
 			source: doc.source,
 			...fields,
@@ -993,7 +969,7 @@ describe("ingestToKB — C2 partial-chunk completeness", () => {
 		// …and is flipped complete exactly once all chunk writes succeed,
 		// stamping the current chunk identity scheme and final chunk count.
 		expect(vi.mocked(mockKB.updateOne)).toHaveBeenCalledWith(
-			{ _id: expect.any(String), importId: expect.any(String) },
+			{ _id: expect.any(String), ...OWNER },
 			{
 				$set: expect.objectContaining({
 					chunksComplete: true,
@@ -1001,6 +977,7 @@ describe("ingestToKB — C2 partial-chunk completeness", () => {
 				}),
 				$unset: { importId: "", importStep: "", approving: "" },
 			},
+			{ session: expect.anything() },
 		)
 		const setOp = vi.mocked(mockKB.updateOne).mock.calls[0]?.[1] as {
 			$set: Record<string, unknown>
@@ -1029,9 +1006,10 @@ describe("ingestToKB — C2 partial-chunk completeness", () => {
 		expect(result.skipped).toBe(0)
 		// W15 clean-replace: old chunks for the parent are deleted before the
 		// re-upsert, so a partial repair cannot leave mixed-scheme chunks.
-		expect(vi.mocked(mockKBChunks.deleteMany)).toHaveBeenCalledWith({
-			docId: "existing-parent",
-		})
+		expect(vi.mocked(mockKBChunks.deleteMany)).toHaveBeenCalledWith(
+			{ docId: "existing-parent", ...OWNER },
+			{ session: expect.anything() },
+		)
 		// Chunks are re-upserted, attached to the EXISTING parent id…
 		expect(vi.mocked(mockKBChunks.bulkWrite)).toHaveBeenCalled()
 		const ops = vi.mocked(mockKBChunks.bulkWrite).mock.calls[0]?.[0] as Array<{
@@ -1042,7 +1020,7 @@ describe("ingestToKB — C2 partial-chunk completeness", () => {
 		// …and the parent flips complete once the repair fully lands, with
 		// the current scheme stamped.
 		expect(vi.mocked(mockKB.updateOne)).toHaveBeenCalledWith(
-			{ _id: "existing-parent", importId: expect.any(String) },
+			{ _id: "existing-parent", ...OWNER },
 			{
 				$set: expect.objectContaining({
 					chunksComplete: true,
@@ -1050,6 +1028,7 @@ describe("ingestToKB — C2 partial-chunk completeness", () => {
 				}),
 				$unset: { importId: "", importStep: "", approving: "" },
 			},
+			{ session: expect.anything() },
 		)
 	})
 
@@ -1060,7 +1039,7 @@ describe("ingestToKB — C2 partial-chunk completeness", () => {
 
 		expect(result.skipped).toBe(0)
 		expect(vi.mocked(mockKB.updateOne)).toHaveBeenCalledWith(
-			{ _id: "legacy-parent", importId: expect.any(String) },
+			{ _id: "legacy-parent", ...OWNER },
 			{
 				$set: expect.objectContaining({
 					chunksComplete: true,
@@ -1068,6 +1047,7 @@ describe("ingestToKB — C2 partial-chunk completeness", () => {
 				}),
 				$unset: { importId: "", importStep: "", approving: "" },
 			},
+			{ session: expect.anything() },
 		)
 	})
 
@@ -1096,11 +1076,12 @@ describe("ingestToKB — C2 partial-chunk completeness", () => {
 		const result = await ingestToKB(params())
 
 		expect(result.skipped).toBe(0)
-		expect(vi.mocked(mockKBChunks.deleteMany)).toHaveBeenCalledWith({
-			docId: "legacy-scheme-parent",
-		})
+		expect(vi.mocked(mockKBChunks.deleteMany)).toHaveBeenCalledWith(
+			{ docId: "legacy-scheme-parent", ...OWNER },
+			{ session: expect.anything() },
+		)
 		expect(vi.mocked(mockKB.updateOne)).toHaveBeenCalledWith(
-			{ _id: "legacy-scheme-parent", importId: expect.any(String) },
+			{ _id: "legacy-scheme-parent", ...OWNER },
 			{
 				$set: expect.objectContaining({
 					chunksComplete: true,
@@ -1108,6 +1089,7 @@ describe("ingestToKB — C2 partial-chunk completeness", () => {
 				}),
 				$unset: { importId: "", importStep: "", approving: "" },
 			},
+			{ session: expect.anything() },
 		)
 	})
 })

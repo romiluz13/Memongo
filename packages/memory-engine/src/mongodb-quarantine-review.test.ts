@@ -16,6 +16,7 @@ import {
 	promoteQuarantined,
 	rejectQuarantined,
 } from "./mongodb-quarantine-review.js"
+import { captureAdmissionToken } from "./mongodb-write-fence.js"
 import { MongoDBMemoryManager } from "./mongodb-manager.js"
 import {
 	buildMockManager,
@@ -193,6 +194,11 @@ describe("promoteQuarantined — classifier overrule (C-004)", () => {
 			embeddingMode: "automated",
 			reviewerId: "reviewer-7",
 			reviewNotes: "false positive: legitimate preference",
+			admission: await captureAdmissionToken({
+				db: fake.db,
+				prefix: PREFIX,
+				agentId: AGENT,
+			}),
 		})
 
 		expect(receipt).toMatchObject({
@@ -267,6 +273,11 @@ describe("promoteQuarantined — classifier overrule (C-004)", () => {
 			agentId: AGENT,
 			quarantineId,
 			embeddingMode: "automated",
+			admission: await captureAdmissionToken({
+				db: fake.db,
+				prefix: PREFIX,
+				agentId: AGENT,
+			}),
 		})
 
 		expect(fake.all("structured_mem")).toMatchObject([
@@ -285,6 +296,11 @@ describe("promoteQuarantined — classifier overrule (C-004)", () => {
 				agentId: AGENT,
 				quarantineId,
 				embeddingMode: "automated",
+				admission: await captureAdmissionToken({
+					db: fake.db,
+					prefix: PREFIX,
+					agentId: AGENT,
+				}),
 			}),
 		).rejects.toThrow(/no content to promote/)
 
@@ -304,6 +320,11 @@ describe("promoteQuarantined — classifier overrule (C-004)", () => {
 				agentId: AGENT,
 				quarantineId: "no-such-entry",
 				embeddingMode: "automated",
+				admission: await captureAdmissionToken({
+					db: fake.db,
+					prefix: PREFIX,
+					agentId: AGENT,
+				}),
 			}),
 		).rejects.toThrow(/not found/)
 
@@ -315,6 +336,11 @@ describe("promoteQuarantined — classifier overrule (C-004)", () => {
 				agentId: OTHER,
 				quarantineId,
 				embeddingMode: "automated",
+				admission: await captureAdmissionToken({
+					db: fake.db,
+					prefix: PREFIX,
+					agentId: OTHER,
+				}),
 			}),
 		).rejects.toThrow(/not found/)
 
@@ -331,6 +357,11 @@ describe("promoteQuarantined — classifier overrule (C-004)", () => {
 				agentId: AGENT,
 				quarantineId,
 				embeddingMode: "automated",
+				admission: await captureAdmissionToken({
+					db: fake.db,
+					prefix: PREFIX,
+					agentId: AGENT,
+				}),
 			}),
 		).rejects.toThrow(/already reviewed/)
 	})
@@ -351,6 +382,11 @@ describe("promoteQuarantined — classifier overrule (C-004)", () => {
 				agentId: AGENT,
 				quarantineId,
 				embeddingMode: "automated",
+				admission: await captureAdmissionToken({
+					db: fake.db,
+					prefix: PREFIX,
+					agentId: AGENT,
+				}),
 			}),
 		).rejects.toThrow(/structured write failed/)
 
@@ -365,15 +401,14 @@ describe("promoteQuarantined — classifier overrule (C-004)", () => {
 	it("surfaces a failed audit write as auditError without undoing the promotion", async () => {
 		const fake = createStatefulMongoFake({ prefix: PREFIX })
 		const quarantineId = await seedPending(fake)
-		// The memory write succeeds; the audit ledger is down for the whole
-		// operation. times must cover writeStructuredMemory's own internal
-		// structured_mem audit (swallowed there via allSettled) so the
-		// failure also strikes the quarantine decision audit.
-		fake.injectFailure({
-			collection: "memory_mutations",
-			method: "insertOne",
-			error: new Error("audit insert failed"),
-			times: 99,
+		// The memory write succeeds and the decision audit fails. The fact's own
+		// audit commits with the fact, so only the decision's insert is failed.
+		const mutations = fake.collection("memory_mutations")
+		const insert = mutations.insertOne.bind(mutations)
+		vi.spyOn(mutations, "insertOne").mockImplementation(async (...args) => {
+			if (args[0].collectionName === "memory_quarantine")
+				throw new Error("audit insert failed")
+			return insert(...args)
 		})
 
 		const receipt = await promoteQuarantined({
@@ -383,6 +418,11 @@ describe("promoteQuarantined — classifier overrule (C-004)", () => {
 			quarantineId,
 			embeddingMode: "automated",
 			reviewerId: "reviewer-7",
+			admission: await captureAdmissionToken({
+				db: fake.db,
+				prefix: PREFIX,
+				agentId: AGENT,
+			}),
 		})
 
 		// The promotion stands (row + structured memory); the ledger copy
@@ -432,6 +472,11 @@ describe("promoteQuarantined — classifier overrule (C-004)", () => {
 			quarantineId,
 			embeddingMode: "automated",
 			reviewerId: "reviewer-7",
+			admission: await captureAdmissionToken({
+				db: fake.db,
+				prefix: PREFIX,
+				agentId: AGENT,
+			}),
 		})
 
 		expect(receipt.status).toBe("promoted")
@@ -468,6 +513,11 @@ describe("promoteQuarantined — classifier overrule (C-004)", () => {
 				agentId: AGENT,
 				quarantineId,
 				embeddingMode: "automated",
+				admission: await captureAdmissionToken({
+					db: fake.db,
+					prefix: PREFIX,
+					agentId: AGENT,
+				}),
 			}),
 		).rejects.toThrow(/promotion already in progress/)
 
@@ -510,6 +560,11 @@ describe("promoteQuarantined — classifier overrule (C-004)", () => {
 			agentId: AGENT,
 			quarantineId,
 			embeddingMode: "automated",
+			admission: await captureAdmissionToken({
+				db: fake.db,
+				prefix: PREFIX,
+				agentId: AGENT,
+			}),
 		})
 
 		expect(receipt.status).toBe("promoted")
@@ -565,6 +620,11 @@ describe("promoteQuarantined — classifier overrule (C-004)", () => {
 			agentId: AGENT,
 			quarantineId: "dated-1",
 			embeddingMode: "automated",
+			admission: await captureAdmissionToken({
+				db: fake.db,
+				prefix: PREFIX,
+				agentId: AGENT,
+			}),
 		})
 
 		const [memory] = fake.all("structured_mem")
@@ -760,6 +820,11 @@ describe("rejected recovery receipt", () => {
 				agentId: AGENT,
 				quarantineId,
 				embeddingMode: "automated",
+				admission: await captureAdmissionToken({
+					db: fake.db,
+					prefix: PREFIX,
+					agentId: AGENT,
+				}),
 			})
 			finalize.mockRestore()
 			expect(promoted.finalizeError).toBe("fixture finalize failed")
@@ -866,6 +931,7 @@ describe.each(["finalize", "promote-audit", "reject-audit"] as const)(
 						: await promoteQuarantined({
 								...params,
 								embeddingMode: "automated",
+								admission: await captureAdmissionToken(params),
 							})
 				const expectedStatus =
 					boundary === "reject-audit" ? "rejected" : "promoted"

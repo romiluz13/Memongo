@@ -554,6 +554,7 @@ describe("writes that wait for review", () => {
 			...common(fake),
 			agentId: AGENT,
 			quarantineId: again.id,
+			admission: await admit(fake),
 		})
 		const { shown } = await forgetAll(fake, [`quarantine:${again.id}`])
 		expect(shown.related.map((row) => row.id)).toContain(
