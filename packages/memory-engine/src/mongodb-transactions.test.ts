@@ -136,7 +136,7 @@ describe("withTransactionBatched", () => {
 })
 
 // The errors MongoDB 9.0.9 sent when one transaction outgrew a 256 MB cache
-// (#71). It never sent code 388; the driver retries these for 120 seconds.
+// (#71). It seldom sends code 388; the driver retries these for 120 seconds.
 const OLDEST_PINNED =
 	"Caused by :: WiredTigerRecordStore::insertRecord -31800: Transaction has the oldest pinned transaction ID :: Please retry your operation or multi-document transaction."
 const CACHE_OVERFLOW =

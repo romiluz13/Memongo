@@ -999,7 +999,7 @@ describe("ingestToKB — C2 partial-chunk completeness", () => {
 					chunksComplete: true,
 					chunkScheme: 2,
 				}),
-				$unset: { importId: "", approving: "" },
+				$unset: { importId: "", importStep: "", approving: "" },
 			},
 		)
 		const setOp = vi.mocked(mockKB.updateOne).mock.calls[0]?.[1] as {
@@ -1048,7 +1048,7 @@ describe("ingestToKB — C2 partial-chunk completeness", () => {
 					chunksComplete: true,
 					chunkScheme: 2,
 				}),
-				$unset: { importId: "", approving: "" },
+				$unset: { importId: "", importStep: "", approving: "" },
 			},
 		)
 	})
@@ -1066,7 +1066,7 @@ describe("ingestToKB — C2 partial-chunk completeness", () => {
 					chunksComplete: true,
 					chunkScheme: 2,
 				}),
-				$unset: { importId: "", approving: "" },
+				$unset: { importId: "", importStep: "", approving: "" },
 			},
 		)
 	})
@@ -1106,7 +1106,7 @@ describe("ingestToKB — C2 partial-chunk completeness", () => {
 					chunksComplete: true,
 					chunkScheme: 2,
 				}),
-				$unset: { importId: "", approving: "" },
+				$unset: { importId: "", importStep: "", approving: "" },
 			},
 		)
 	})

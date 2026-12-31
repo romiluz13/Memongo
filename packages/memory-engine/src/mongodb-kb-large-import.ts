@@ -1,7 +1,10 @@
 // Imports a document that is too large for one MongoDB transaction (#71).
 import type { ClientSession, Collection, Document } from "mongodb"
+import { createSubsystemLogger } from "@memongo/lib"
+import { CHUNK_SCHEME_VERSION } from "./internal.js"
 
-/** Above this many chunks, a document may be imported in steps. */
+const log = createSubsystemLogger("memory:mongodb:kb")
+
 export const LARGE_DOCUMENT_CHUNKS = 500
 
 const BATCH_SIZE = 500
@@ -14,10 +17,9 @@ export type ChunkUpsert = {
 	}
 }
 
-/** Another import changed the document after this one had planned its writes. */
 export class KBImportSupersededError extends Error {
-	constructor(title: string) {
-		super(`${title}: another import changed the document; import it again`)
+	constructor() {
+		super("the document changed since this import started; import it again")
 		this.name = "KBImportSupersededError"
 	}
 }
@@ -31,12 +33,25 @@ export function sameVersion(stored: Document): Document {
 	}
 }
 
-/** The write that ends an import, whichever path made it. */
-export function completedImport(chunkCount: number, chunkScheme: number) {
+export function completedImport(chunkCount: number) {
 	return {
-		$set: { chunksComplete: true, chunkScheme, chunkCount },
-		$unset: { importId: "", approving: "" },
+		$set: {
+			chunksComplete: true,
+			chunkScheme: CHUNK_SCHEME_VERSION,
+			chunkCount,
+		},
+		$unset: { importId: "", importStep: "", approving: "" },
 	}
+}
+
+/** Without the owner in its filter, an upsert could take another owner's chunk. */
+export function ownedChunks(ops: ChunkUpsert[], owned: Document) {
+	return ops.map(({ updateOne }) => ({
+		updateOne: {
+			...updateOne,
+			filter: { ...updateOne.filter, ...owned },
+		},
+	}))
 }
 
 /**
@@ -50,38 +65,40 @@ export async function importInSteps(params: {
 	run: <T>(fn: (session: ClientSession) => Promise<T>) => Promise<T>
 	kb: Collection
 	kbChunks: Collection
-	/** Owner fields that every filter must match; empty for a plain import. */
-	owned: Document
+	owned?: Document
 	/** The new version, with its `importId`; `_id` is used when none is stored. */
 	document: Document
 	chunkOps: ChunkUpsert[]
-	chunkScheme: number
 	/** What the import found stored, and whether only its chunks are missing. */
 	stored: Document | null
 	repair: boolean
-	beforeClaim: (session: ClientSession) => Promise<void>
-	beforeComplete: (session: ClientSession) => Promise<void>
-	/** Runs in the transaction of each chunk batch. */
-	onBatch: (session: ClientSession, chunks: number) => Promise<void>
-	/** Runs once each chunk batch is committed. */
-	onBatchCommitted: (chunks: number) => void
+	beforeClaim?: (session: ClientSession) => Promise<void>
+	beforeComplete?: (session: ClientSession) => Promise<void>
+	/** Runs in the transaction of each chunk batch, so it may run again. */
+	onBatch?: (session: ClientSession, chunks: number) => Promise<void>
+	onBatchCommitted?: (chunks: number) => void
 }): Promise<number> {
-	const { run, kb, kbChunks, owned, document, chunkOps, stored } = params
+	const { run, kb, kbChunks, owned = {}, document, chunkOps, stored } = params
+	log.warn(
+		`${document.title}: too large for one transaction; importing ${chunkOps.length} chunks in steps`,
+	)
 	const { _id: newId, ...content } = document
 	const importId = String(document.importId)
 	const docId = String(stored?._id ?? newId)
 	const parent = { _id: stored?._id ?? newId, ...owned }
-	const superseded = () => new KBImportSupersededError(String(document.title))
+	// A write and not a read: a read takes no lock, so a transaction that deletes
+	// the document could commit beside this step and miss the step's chunks.
 	const requireClaim = async (session: ClientSession) => {
-		const claimed = await kb.findOne(
+		const claimed = await kb.updateOne(
 			{ ...parent, importId, chunksComplete: false },
-			{ session, projection: { _id: 1 } },
+			{ $inc: { importStep: 1 } },
+			{ session },
 		)
-		if (!claimed) throw superseded()
+		if (claimed.matchedCount !== 1) throw new KBImportSupersededError()
 	}
 
 	await run(async (session) => {
-		await params.beforeClaim(session)
+		await params.beforeClaim?.(session)
 		if (!stored) {
 			await kb.insertOne(document, { session })
 			return
@@ -94,24 +111,25 @@ export async function importInSteps(params: {
 					{ session },
 				)
 			: await kb.replaceOne(version, content, { session })
-		if (claimed.matchedCount !== 1) throw superseded()
+		if (claimed.matchedCount !== 1) throw new KBImportSupersededError()
 	})
 
 	for (let start = 0; start < chunkOps.length; start += BATCH_SIZE) {
-		const batch = chunkOps
-			.slice(start, start + BATCH_SIZE)
-			.map(({ updateOne }) => ({
-				updateOne: {
-					...updateOne,
-					update: { $set: { ...updateOne.update.$set, docId, importId } },
-				},
-			}))
+		const batch = ownedChunks(
+			chunkOps.slice(start, start + BATCH_SIZE),
+			owned,
+		).map(({ updateOne }) => ({
+			updateOne: {
+				...updateOne,
+				update: { $set: { ...updateOne.update.$set, docId, importId } },
+			},
+		}))
 		await run(async (session) => {
 			await requireClaim(session)
 			await kbChunks.bulkWrite(batch, { ordered: false, session })
-			await params.onBatch(session, batch.length)
+			await params.onBatch?.(session, batch.length)
 		})
-		params.onBatchCommitted(batch.length)
+		params.onBatchCommitted?.(batch.length)
 	}
 
 	// After the upserts, so that a stop leaves old text beside new, not a gap.
@@ -136,15 +154,12 @@ export async function importInSteps(params: {
 
 	await run(async (session) => {
 		await requireClaim(session)
-		await params.beforeComplete(session)
+		await params.beforeComplete?.(session)
 		const mine = await kbChunks.countDocuments({ docId, importId }, { session })
 		const all = await kbChunks.countDocuments({ docId }, { session })
-		if (mine !== chunkOps.length || all !== mine) throw superseded()
-		await kb.updateOne(
-			parent,
-			completedImport(chunkOps.length, params.chunkScheme),
-			{ session },
-		)
+		if (mine !== chunkOps.length || all !== mine)
+			throw new KBImportSupersededError()
+		await kb.updateOne(parent, completedImport(chunkOps.length), { session })
 	})
 	return chunkOps.length
 }

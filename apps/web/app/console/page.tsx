@@ -170,7 +170,7 @@ export default function Home() {
 		"The user prefers concise release notes and Friday deploy windows.",
 	)
 	const [quarantineStatus, setQuarantineStatus] = useState<
-		"" | "pending-review" | "promoted" | "rejected"
+		"" | "pending-review" | "promoting" | "promoted" | "rejected"
 	>("pending-review")
 	const [quarantineLimit, setQuarantineLimit] = useState("20")
 	const [quarantineScope, setQuarantineScope] = useState<"" | MemongoScope>("")
@@ -622,6 +622,7 @@ export default function Home() {
 												e.target.value as
 													| ""
 													| "pending-review"
+													| "promoting"
 													| "promoted"
 													| "rejected",
 											)
@@ -629,6 +630,7 @@ export default function Home() {
 										style={fieldStyle}
 									>
 										<option value="pending-review">pending-review</option>
+										<option value="promoting">promoting</option>
 										<option value="promoted">promoted</option>
 										<option value="rejected">rejected</option>
 										<option value="">all statuses</option>

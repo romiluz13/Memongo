@@ -25,6 +25,7 @@ import {
 	importInSteps,
 	KBImportSupersededError,
 	LARGE_DOCUMENT_CHUNKS,
+	ownedChunks,
 	sameVersion,
 } from "./mongodb-kb-large-import.js"
 import { invalidateQueryCache } from "./mongodb-query-cache.js"
@@ -35,6 +36,7 @@ import {
 	guardTransactionSize,
 	MAJORITY_TRANSACTION_OPTIONS,
 	needsSmallerTransactions,
+	runInTransaction,
 	typedTransactionError,
 } from "./mongodb-transactions.js"
 import {
@@ -298,84 +300,43 @@ export async function ingestToKB(params: {
 				}
 				return hit
 			}
-			let reIngestionOldId: string | null = null
-			let reIngestionOldDocId: unknown = null
-			let repairExistingDocId: string | null = null
-			// The version this one replaces or repairs.
-			let stored: Record<string, unknown> | null = null
-			if (!force) {
-				const sourcePath = doc.source.path ?? doc.title
-				const existingByPath = requireOwned(
-					await kb.findOne({
-						"source.path": sourcePath,
-						scopeRef,
-					}),
-					"path dedup",
-				)
-				stored = existingByPath
-				if (existingByPath) {
-					// An approval that stopped is replaced, never repaired: a
-					// repair would keep its title, tags and category.
-					if (existingByPath.hash === doc.hash && !existingByPath.approving) {
-						// W07: a same-hash skip is only valid when the stored
-						// chunks were written by the current identity scheme.
-						// Legacy pre-ordinal rows fall through to the repair
-						// path (clean-replace chunks, re-flag the parent).
-						const schemeCurrent =
-							existingByPath.chunkScheme === CHUNK_SCHEME_VERSION
-						if (existingByPath.chunksComplete === true && schemeCurrent) {
-							// Same content, fully persisted — skip
-							result.skipped++
-							continue
-						}
-						repairExistingDocId = String(existingByPath._id)
-					} else {
-						// Hash changed — mark for re-ingestion (delete old + insert new)
-						reIngestionOldId = String(existingByPath._id)
-						reIngestionOldDocId = existingByPath._id
-					}
-				} else {
-					// No path match — check hash as fallback
-					const existingByHash = requireOwned(
-						await kb.findOne({ hash: doc.hash, scopeRef }),
-						"hash dedup",
+			const byPath = force
+				? null
+				: requireOwned(
+						await kb.findOne({
+							"source.path": doc.source.path ?? doc.title,
+							scopeRef,
+						}),
+						"path dedup",
 					)
-					stored = existingByHash
-					if (existingByHash?.approving) {
-						reIngestionOldId = String(existingByHash._id)
-						reIngestionOldDocId = existingByHash._id
-					} else if (existingByHash) {
-						const schemeCurrent =
-							existingByHash.chunkScheme === CHUNK_SCHEME_VERSION
-						if (existingByHash.chunksComplete === true && schemeCurrent) {
-							result.skipped++
-							continue
-						}
-						repairExistingDocId = String(existingByHash._id)
-					}
-				}
+			const stored =
+				byPath ??
+				requireOwned(
+					await kb.findOne({ hash: doc.hash, scopeRef }),
+					force ? "force dedup" : "hash dedup",
+				)
+			// An approval that stopped is replaced, never repaired: a repair
+			// would keep its title, tags and category.
+			const sameText = !force && stored?.hash === doc.hash && !stored?.approving
+			const repaired = sameText ? stored : null
+			const replaced = sameText ? null : stored
+			// W07: a same-hash skip is only valid when the stored chunks were
+			// written by the current identity scheme. Legacy pre-ordinal rows
+			// fall through to the repair path (clean-replace chunks, re-flag the
+			// parent).
+			if (
+				repaired?.chunksComplete === true &&
+				repaired.chunkScheme === CHUNK_SCHEME_VERSION
+			) {
+				result.skipped++
+				continue
 			}
 
 			// Generate a document ID — or reuse the incomplete parent's id on a
 			// C2 repair so the re-upserted chunks attach to the parent that
 			// already owns the hash.
-			const docId = repairExistingDocId ?? crypto.randomUUID()
+			const docId = repaired ? String(repaired._id) : crypto.randomUUID()
 			const importId = crypto.randomUUID()
-
-			// Prepare force-mode dedup lookup OUTSIDE transaction
-			let forceOldId: string | null = null
-			let forceOldDocId: unknown = null
-			if (force) {
-				const existingDoc = requireOwned(
-					await kb.findOne({ hash: doc.hash, scopeRef }),
-					"force dedup",
-				)
-				stored = existingDoc
-				if (existingDoc) {
-					forceOldId = String(existingDoc._id)
-					forceOldDocId = existingDoc._id
-				}
-			}
 
 			const { title, content, tags, category, source } = doc
 			const match = approval
@@ -432,6 +393,9 @@ export async function ingestToKB(params: {
 					model,
 					text: chunk.text,
 					updatedAt: new Date(),
+					// Outside a fence a late write can land on the chunks of a newer
+					// import in steps, which counts them by this mark.
+					...(admission ? {} : { importId }),
 				}
 				return {
 					updateOne: {
@@ -492,7 +456,7 @@ export async function ingestToKB(params: {
 				parentId: string,
 			): Promise<number> => {
 				const claimed = { _id: parentId, importId } as Record<string, unknown>
-				const completed = completedImport(chunkOps.length, CHUNK_SCHEME_VERSION)
+				const completed = completedImport(chunkOps.length)
 				if (chunkOps.length === 0) {
 					await kb.updateOne(claimed, completed)
 					return 0
@@ -515,39 +479,28 @@ export async function ingestToKB(params: {
 					return applied
 				}
 				const parent = await kb.updateOne(claimed, completed)
-				if (parent.matchedCount === 0) throw new KBImportSupersededError(title)
+				if (parent.matchedCount === 0) throw new KBImportSupersededError()
 				return applied
 			}
-
-			// Determine whether we need a transaction (re-ingestion involves delete + insert)
-			const needsTransaction = reIngestionOldId !== null || forceOldId !== null
-			const oldIdToDelete = reIngestionOldId ?? forceOldId
-			const oldDocIdToDelete = reIngestionOldDocId ?? forceOldDocId
 
 			// An unfinished import may have lowered the stored count.
 			const mayNeedSteps =
 				chunkOps.length > LARGE_DOCUMENT_CHUNKS ||
 				Number(stored?.chunkCount) > LARGE_DOCUMENT_CHUNKS ||
 				stored?.importId !== undefined
-			const guard = mayNeedSteps
+			const guard: typeof guardTransactionSize = mayNeedSteps
 				? guardTransactionSize
-				: <A extends unknown[], T>(body: (...args: A) => Promise<T>) => body
+				: (body) => body
+			const canUseSteps = (err: unknown): boolean =>
+				mayNeedSteps && needsSmallerTransactions(err)
 			const stepwise = {
 				kb,
 				kbChunks,
 				document: newKBDoc,
-				chunkScheme: CHUNK_SCHEME_VERSION,
+				chunkOps,
 				stored,
-				repair: repairExistingDocId !== null,
-				beforeComplete: async (session: ClientSession) =>
-					approval?.beforeComplete(session),
-			}
-			const canUseSteps = (err: unknown): boolean => {
-				if (!mayNeedSteps || !needsSmallerTransactions(err)) return false
-				log.warn(
-					`${title}: too large for one transaction; importing ${chunkOps.length} chunks in steps`,
-				)
-				return true
+				repair: repaired !== null,
+				beforeComplete: approval?.beforeComplete,
 			}
 
 			if (!admission) {
@@ -556,18 +509,18 @@ export async function ingestToKB(params: {
 				// dedup, or no-op repair re-upserts). Billed after the persist path
 				// returns — past the transaction commit on the re-ingest path.
 				let appliedChunks = 0
-				if (repairExistingDocId) {
+				if (repaired) {
 					// C2 repair: the parent already exists (incomplete) — do not
 					// re-insert it (its hash owns the unique index); re-upsert the
 					// chunks and flip complete when they all land.
-					const claimed = await kb.updateOne(sameVersion(stored ?? {}), {
+					const claimed = await kb.updateOne(sameVersion(repaired), {
 						$set: { chunksComplete: false, importId },
 					})
 					if (claimed.matchedCount === 0) {
-						throw new KBImportSupersededError(title)
+						throw new KBImportSupersededError()
 					}
-					appliedChunks = await persistChunksAndComplete(repairExistingDocId)
-				} else if (needsTransaction && oldIdToDelete && oldDocIdToDelete) {
+					appliedChunks = await persistChunksAndComplete(docId)
+				} else if (replaced) {
 					// Re-ingestion path: wrap delete-old + insert-new in withTransaction()
 					// for atomicity.
 					const { client } = params
@@ -576,7 +529,7 @@ export async function ingestToKB(params: {
 							client,
 							kb,
 							kbChunks,
-							stored: stored ?? {},
+							stored: replaced,
 							newKBDoc,
 							chunkOps,
 							guard,
@@ -587,10 +540,7 @@ export async function ingestToKB(params: {
 						result.chunksCreated += await importInSteps({
 							...stepwise,
 							run: (fn) => runInTransaction(client, fn),
-							owned: {},
-							chunkOps,
-							beforeClaim: async (session) => approval?.beforeWrite(session),
-							onBatch: async () => {},
+							beforeClaim: approval?.beforeWrite,
 							// Billed here per batch, so that a stop bills what landed.
 							onBatchCommitted: (units) => {
 								if (params.embeddingMode === "automated") {
@@ -635,29 +585,18 @@ export async function ingestToKB(params: {
 				// own session/withTransaction, which
 				// would nest transactions (C4).
 				const owned = { agentId, scope: memoryScope, scopeRef }
-				const ownedChunkOps = chunkOps.map(({ updateOne }) => ({
-					updateOne: {
-						...updateOne,
-						filter: { ...updateOne.filter, ...owned },
-					},
-				}))
 				// §2.3 in-fence identity+ownership revalidation — the pre-fence
 				// lookup is only a plan. It must still be the version read then:
 				// an import in steps keeps the parent's id under new text.
 				const revalidate = async (
 					session: ClientSession,
 					planned: Record<string, unknown>,
-					what: string,
 				): Promise<void> => {
 					const current = await kb.findOne(
 						{ ...sameVersion(planned), ...owned },
 						{ session },
 					)
-					if (!current) {
-						throw new KBParentVanishedError(
-							`${doc.title}: ${what} parent ${String(planned._id)} is missing, changed or no longer owned`,
-						)
-					}
+					if (!current) throw new KBImportSupersededError()
 				}
 				const requireOwnedChildren = async (
 					session: ClientSession,
@@ -682,12 +621,9 @@ export async function ingestToKB(params: {
 				}
 				const checkPlan = async (session: ClientSession): Promise<void> => {
 					await approval?.beforeWrite(session)
-					if (repairExistingDocId && stored) {
-						await revalidate(session, stored, "repair")
-					}
-					if (oldIdToDelete !== null && stored) {
-						await revalidate(session, stored, "replacement")
-						await requireOwnedChildren(session, oldIdToDelete)
+					if (stored) await revalidate(session, stored)
+					if (replaced) {
+						await requireOwnedChildren(session, String(replaced._id))
 					}
 					await requireOwnedChildren(session, docId)
 				}
@@ -713,16 +649,13 @@ export async function ingestToKB(params: {
 					appliedChunks = await inFence(
 						guard(async (session: ClientSession): Promise<number> => {
 							await checkPlan(session)
-							if (oldIdToDelete !== null) {
+							if (replaced) {
 								await kbChunks.deleteMany(
-									{ docId: oldIdToDelete, ...owned },
+									{ docId: String(replaced._id), ...owned },
 									{ session },
 								)
 								const removed = await kb.deleteOne(
-									{ _id: oldDocIdToDelete, ...owned } as Record<
-										string,
-										unknown
-									>,
+									{ _id: replaced._id, ...owned } as Record<string, unknown>,
 									{ session },
 								)
 								if (removed.deletedCount !== 1) {
@@ -731,7 +664,7 @@ export async function ingestToKB(params: {
 									)
 								}
 							}
-							if (!repairExistingDocId) {
+							if (!repaired) {
 								// §2.5: a raw duplicate error aborts — a foreign
 								// parent may hold uq_kb_scope_hash; this is NOT a
 								// skip on this branch.
@@ -746,16 +679,16 @@ export async function ingestToKB(params: {
 							// the exact chunk set.
 							await kbChunks.deleteMany({ docId, ...owned }, { session })
 							let applied = 0
-							if (ownedChunkOps.length > 0) {
-								const writeResult = await kbChunks.bulkWrite(ownedChunkOps, {
-									ordered: false,
-									session,
-								})
+							if (chunkOps.length > 0) {
+								const writeResult = await kbChunks.bulkWrite(
+									ownedChunks(chunkOps, owned),
+									{ ordered: false, session },
+								)
 								applied = writeResult.upsertedCount + writeResult.modifiedCount
 							}
 							const completed = await kb.updateOne(
 								{ _id: docId, ...owned } as Record<string, unknown>,
-								completedImport(chunkOps.length, CHUNK_SCHEME_VERSION),
+								completedImport(chunkOps.length),
 								{ session },
 							)
 							if (completed.matchedCount !== 1) {
@@ -775,7 +708,6 @@ export async function ingestToKB(params: {
 						...stepwise,
 						run: inFence,
 						owned,
-						chunkOps: ownedChunkOps,
 						beforeClaim: async (session) => {
 							await checkPlan(session)
 							if (stored || force) return
@@ -783,10 +715,9 @@ export async function ingestToKB(params: {
 								{ "source.path": doc.source.path ?? doc.title, scopeRef },
 								{ session, projection: { _id: 1 } },
 							)
-							if (appeared) throw new KBImportSupersededError(title)
+							if (appeared) throw new KBImportSupersededError()
 						},
 						onBatch: recordSpend,
-						onBatchCommitted: () => {},
 					})
 				}
 				// Acknowledged success — only now does the attempt claim work.
@@ -880,14 +811,10 @@ async function reIngestAtomically(params: {
 	client?: MongoClient
 	kb: import("mongodb").Collection
 	kbChunks: import("mongodb").Collection
-	/** The version that was read, and is replaced only while it is stored. */
 	stored: Record<string, unknown>
 	newKBDoc: Record<string, unknown>
 	chunkOps: ChunkUpsert[]
-	/** Wraps the transaction body; see guardTransactionSize. */
-	guard: <T>(
-		body: (session: ClientSession) => Promise<T>,
-	) => (session: ClientSession) => Promise<T>
+	guard: typeof guardTransactionSize
 }): Promise<number> {
 	const { client, kb, kbChunks, stored, newKBDoc, chunkOps } = params
 	const oldDocId = String(stored._id)
@@ -899,7 +826,7 @@ async function reIngestAtomically(params: {
 			await kbChunks.deleteMany({ docId: oldDocId }, { session })
 			const removed = await kb.deleteOne(sameVersion(stored), { session })
 			if (removed.deletedCount === 0) {
-				throw new KBImportSupersededError(String(newKBDoc.title))
+				throw new KBImportSupersededError()
 			}
 			await kb.insertOne(newKBDoc, { session })
 		} else {
@@ -934,7 +861,7 @@ async function reIngestAtomically(params: {
 					// inside the same transaction.
 					await kb.updateOne(
 						{ _id: newKBDoc._id } as Record<string, unknown>,
-						completedImport(chunkOps.length, CHUNK_SCHEME_VERSION),
+						completedImport(chunkOps.length),
 						{ session },
 					)
 					return chunksCreated
@@ -953,24 +880,9 @@ async function reIngestAtomically(params: {
 	// W07: stamp the completing write with the chunk identity scheme.
 	await kb.updateOne(
 		{ _id: newKBDoc._id } as Record<string, unknown>,
-		completedImport(chunkOps.length, CHUNK_SCHEME_VERSION),
+		completedImport(chunkOps.length),
 	)
 	return chunksCreated
-}
-
-async function runInTransaction<T>(
-	client: MongoClient,
-	fn: (session: ClientSession) => Promise<T>,
-): Promise<T> {
-	const session = client.startSession()
-	try {
-		return await session.withTransaction(
-			() => fn(session),
-			MAJORITY_TRANSACTION_OPTIONS,
-		)
-	} finally {
-		await session.endSession()
-	}
 }
 
 // ---------------------------------------------------------------------------

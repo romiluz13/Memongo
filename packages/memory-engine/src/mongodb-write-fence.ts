@@ -9,7 +9,10 @@ import {
 	readErasureGate,
 } from "./mongodb-erasure-epoch.js"
 import { metaCollection } from "./mongodb-schema.js"
-import { MAJORITY_TRANSACTION_OPTIONS } from "./mongodb-transactions.js"
+import {
+	MAJORITY_TRANSACTION_OPTIONS,
+	runInTransaction,
+} from "./mongodb-transactions.js"
 
 async function runInFenceSession<T>(params: {
 	db: Db
@@ -28,15 +31,7 @@ async function runInFenceSession<T>(params: {
 		)
 	}
 
-	const session = db.client.startSession()
-	try {
-		return await session.withTransaction(
-			() => body(session),
-			MAJORITY_TRANSACTION_OPTIONS,
-		)
-	} finally {
-		await session.endSession()
-	}
+	return runInTransaction(db.client, body)
 }
 
 async function applyGateFence(params: {

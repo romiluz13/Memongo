@@ -7,10 +7,11 @@ All notable changes to Memongo will be documented in this file.
 Nothing to do for stored data, and no index changes. If you import very large documents, see
 [Changes since 4.6](BEHAVIOR-CHANGES.md#changes-since-46).
 
-- Fixed: importing a very large document failed after two minutes when the MongoDB cache was
-  too small for one transaction. It could happen when a document was replaced, and also when
-  one was imported for the first time, repaired, or approved after review. Such a document is
-  now stored in steps (#71).
+- Fixed: importing a very large document failed, mostly after two minutes, when the MongoDB
+  cache was too small for one transaction. It could happen when a document was replaced, and
+  also when one was imported for the first time, repaired, or approved after review. Such a
+  document is now stored in steps (#71).
+- The review console can list entries with the status `promoting`.
 
 ## 4.6.0 — 2026-12-29
 

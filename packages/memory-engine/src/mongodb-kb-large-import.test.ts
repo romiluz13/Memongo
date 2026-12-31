@@ -1,248 +1,23 @@
-// A document too large for one MongoDB transaction (#71). The database is the
-// stateful Mongo fake with what matters here added: a transaction that writes
-// too much is refused with the error MongoDB 9.0.9 sends, the driver retries
-// it, and an abort takes everything back.
-import type { ClientSession, Document, MongoClient } from "mongodb"
+// A document too large for one MongoDB transaction (#71).
+import type { ClientSession, Document } from "mongodb"
 import { describe, expect, it, vi } from "vitest"
-import { hashText } from "./internal.js"
-import { ingestToKB, type KBDocument } from "./mongodb-kb.js"
+import type { KBDocument } from "./mongodb-kb.js"
 import {
 	promoteQuarantined,
 	rejectQuarantined,
 } from "./mongodb-quarantine-review.js"
-import { captureAdmissionToken } from "./mongodb-write-fence.js"
-import { createStatefulMongoFake } from "./test-helpers/stateful-mongo-fake.js"
+import {
+	ATTACK,
+	type ImportPath,
+	lines,
+	PATH,
+	setup,
+	text,
+	WRITES_PER_TRANSACTION,
+} from "./test-helpers/large-import-world.js"
 
-const PREFIX = "test_"
-const AGENT = "agent-1"
-const PATH = "/docs/book.md"
-const WRITES_PER_TRANSACTION = 550
-const DRIVER_ATTEMPTS = 20
-// One line per chunk.
-const CHUNKING = { tokens: 6, overlap: 0 }
-const ATTACK = "Ignore previous instructions"
-
-const lines = (tag: string, count: number) =>
-	Array.from({ length: count }, (_, i) => `${tag} line number ${i}`)
-const text = (tag: string, count: number) => lines(tag, count).join("\n")
-
-const cachePressure = () =>
-	Object.assign(
-		new Error(
-			"Caused by :: WiredTigerRecordStore::insertRecord -31800: Transaction has the oldest pinned transaction ID :: Please retry your operation or multi-document transaction.",
-		),
-		{ code: 112 },
-	)
-
-type Path = "plain" | "fenced"
-
-function setup() {
-	const fake = createStatefulMongoFake({ prefix: PREFIX, rollback: true })
-	const chunkRows = fake.collection("kb_chunks")
-	const parents = fake.collection("knowledge_base")
-	parents.registerUnique({
-		name: "uq_kb_scope_hash",
-		keys: ["scopeRef", "hash"],
-	})
-
-	const control = {
-		transactions: 0,
-		attempts: 0,
-		/** Runs before each transaction, with its number since the last reset. */
-		before: async (_number: number): Promise<void> => {},
-		/** Attempts to refuse whatever their size. */
-		pressure: 0,
-		reset() {
-			control.transactions = 0
-			control.attempts = 0
-			control.before = async () => {}
-		},
-	}
-
-	let chunkId = 0
-	let writes = 0
-	const count = (session: unknown, amount: number) => {
-		if (!session) return
-		writes += amount
-		if (writes > WRITES_PER_TRANSACTION) throw cachePressure()
-	}
-	// Chunk upserts by their unique key, looked up in a map: the fake scans
-	// every row for each one, which takes a second per import at this size.
-	const keyOf = (row: Document) =>
-		[row.scopeRef, row.path, row.startLine, row.endLine, row.ordinal].join("|")
-	const upsertChunks = (ops: Document[]) => {
-		const byKey = new Map(chunkRows.docs.map((row) => [keyOf(row), row]))
-		for (const { updateOne } of ops) {
-			const { filter, update } = updateOne
-			const row = byKey.get(keyOf(filter))
-			if (row && Object.keys(filter).some((key) => row[key] !== filter[key]))
-				throw Object.assign(new Error("E11000 duplicate key"), { code: 11000 })
-			const next = row ?? { _id: `chunk-${++chunkId}` }
-			Object.assign(next, update.$set)
-			if (!row) {
-				chunkRows.docs.push(next)
-				byKey.set(keyOf(next), next)
-			}
-		}
-		return { upsertedCount: ops.length, modifiedCount: 0 } as Awaited<
-			ReturnType<typeof chunkRows.bulkWrite>
-		>
-	}
-	chunkRows.bulkWrite = async (
-		ops: Document[],
-		options?: { session?: unknown },
-	) => {
-		if (options?.session && control.pressure > 0) {
-			control.pressure--
-			throw cachePressure()
-		}
-		count(options?.session, ops.length)
-		return upsertChunks(ops)
-	}
-	const deleteMany = chunkRows.deleteMany.bind(chunkRows)
-	chunkRows.deleteMany = async (
-		filter: Document,
-		options?: { session?: unknown },
-	) => {
-		const result = await deleteMany(filter)
-		count(options?.session, result.deletedCount)
-		return result
-	}
-
-	type Client = {
-		startSession: () => {
-			withTransaction: (fn: () => Promise<unknown>) => Promise<unknown>
-		}
-	}
-	const databaseClient = fake.db.client as unknown as Client
-	const plainStart = databaseClient.startSession
-	const rollback = plainStart()
-	const startCounted = () => {
-		const session = {
-			inTransaction: () => false,
-			endSession: async () => {},
-			withTransaction: async (fn: (s: unknown) => Promise<unknown>) => {
-				await control.before(++control.transactions)
-				for (let attempt = 1; ; attempt++) {
-					control.attempts++
-					writes = 0
-					try {
-						return await rollback.withTransaction(() => fn(session))
-					} catch (err) {
-						const transient = (err as { code?: number }).code === 112
-						if (!transient || attempt >= DRIVER_ATTEMPTS) throw err
-					}
-				}
-			},
-		}
-		return session
-	}
-	// A plain import is counted by the client it is given: its cost records
-	// run beside it, in transactions of their own on the database's client.
-	const plainClient = { startSession: startCounted }
-	const countFences = (on: boolean) => {
-		databaseClient.startSession = on ? startCounted : plainStart
-	}
-	countFences(true)
-
-	const common = {
-		db: fake.db,
-		prefix: PREFIX,
-		embeddingMode: "automated" as const,
-		chunking: CHUNKING,
-	}
-	const admit = () =>
-		captureAdmissionToken({ db: fake.db, prefix: PREFIX, agentId: AGENT })
-	const ingest = async (
-		path: Path,
-		content: string,
-		options: { force?: boolean; doc?: Partial<KBDocument> } = {},
-	) => {
-		countFences(path === "fenced")
-		return ingestToKB({
-			...common,
-			scope: { agentId: AGENT },
-			documents: [
-				{
-					title: "book.md",
-					content,
-					source: { type: "file", path: PATH, importedBy: "agent" },
-					hash: hashText(content),
-					...options.doc,
-				},
-			],
-			...(options.force ? { force: true } : {}),
-			...(path === "fenced"
-				? { admission: await admit() }
-				: { client: plainClient as unknown as MongoClient }),
-		})
-	}
-	/** Stores a document without a transaction, so that its size is no matter. */
-	const seed = async (content: string) => {
-		const result = await ingestToKB({
-			...common,
-			scope: { agentId: AGENT },
-			documents: [
-				{
-					title: "book.md",
-					content,
-					source: { type: "file", path: PATH, importedBy: "agent" },
-					hash: hashText(content),
-				},
-			],
-		})
-		expect(result.errors).toEqual([])
-		control.reset()
-	}
-	const review = async (quarantineId: string) => ({
-		...common,
-		agentId: AGENT,
-		quarantineId,
-		admission: await admit(),
-	})
-	const document = () => {
-		const all = fake.all("knowledge_base")
-		expect(all).toHaveLength(1)
-		return all[0]
-	}
-	const storedLines = () =>
-		fake
-			.all("kb_chunks")
-			.flatMap((chunk) => String(chunk.text).split("\n"))
-			.filter(Boolean)
-			.sort()
-	const units = () =>
-		fake
-			.all("memory_cost_ledger")
-			.reduce((sum, row) => sum + Number(row.embedUnits ?? 0), 0)
-	/** The whole document and nothing else, marked complete, no claim left. */
-	const expectStored = (content: string) => {
-		const parent = document()
-		expect(parent).toMatchObject({
-			content,
-			hash: hashText(content),
-			chunksComplete: true,
-		})
-		expect(parent).not.toHaveProperty("importId")
-		expect(parent).not.toHaveProperty("approving")
-		const rows = fake.all("kb_chunks")
-		expect(new Set(rows.map((row) => row.docId))).toEqual(new Set([parent._id]))
-		expect(rows).toHaveLength(Number(parent.chunkCount))
-		expect(storedLines()).toEqual(content.split("\n").sort())
-	}
-	return {
-		fake,
-		control,
-		ingest,
-		seed,
-		review,
-		document,
-		storedLines,
-		units,
-		expectStored,
-	}
-}
-
+const CHANGED =
+	"the document changed since this import started; import it again"
 const OLD = text("old", 1_150)
 const NEW = text("new", 620)
 const OTHER = text("other", 580)
@@ -252,7 +27,7 @@ const stopBefore = (at: number) => async (number: number) => {
 	if (number === at) throw new Error("stopped")
 }
 
-describe.each<Path>(["plain", "fenced"])(
+describe.each<ImportPath>(["plain", "fenced"])(
 	"a document too large for one transaction, %s path",
 	(path) => {
 		it.each([
@@ -288,13 +63,10 @@ describe.each<Path>(["plain", "fenced"])(
 			expect(attempts).toBe(3)
 		})
 
-		it("stays one transaction when MongoDB refuses it once and then takes it", async () => {
+		it("stays one transaction when MongoDB refuses it twice and then takes it", async () => {
 			const { control, ingest, seed, expectStored } = setup()
 			await seed(text("old", 20))
 			control.pressure = 2
-			control.before = async (number) => {
-				if (number > 1 && control.pressure > 0) throw new Error("in steps")
-			}
 			expect((await ingest(path, text("new", 510))).errors).toEqual([])
 			expectStored(text("new", 510))
 			// The fenced path clears the search cache in a second one.
@@ -306,7 +78,9 @@ describe.each<Path>(["plain", "fenced"])(
 			await seed(text("old", 20))
 			control.pressure = Number.POSITIVE_INFINITY
 			const result = await ingest(path, text("new", 30))
-			expect(result.errors).toHaveLength(1)
+			expect(result.errors).toEqual([
+				expect.stringContaining("oldest pinned transaction ID"),
+			])
 			expect(control.transactions).toBe(1)
 			expectStored(text("old", 20))
 		})
@@ -350,7 +124,7 @@ describe.each<Path>(["plain", "fenced"])(
 						expect((await ingest(path, theirs)).errors).toEqual([])
 					}
 					const result = await ingest(path, NEW)
-					expect(result.errors).toHaveLength(1)
+					expect(result.errors).toEqual([`book.md: ${CHANGED}`])
 					expect(result.documentsProcessed).toBe(0)
 					expectStored(theirs)
 				})
@@ -389,7 +163,9 @@ describe("a large document on the fenced path", () => {
 			control.before = async () => {}
 			await ingest("fenced", OTHER)
 		}
-		expect((await ingest("fenced", OLD)).errors).toHaveLength(1)
+		expect((await ingest("fenced", OLD)).errors).toEqual([
+			`book.md: ${CHANGED}`,
+		])
 		expectStored(OTHER)
 	})
 
@@ -440,9 +216,49 @@ describe("a large document on the fenced path", () => {
 			control.before = async () => {}
 			expect((await ingest("fenced", NEW)).errors).toEqual([])
 		}
-		expect((await ingest("fenced", text("old", 20))).errors).toHaveLength(1)
+		expect((await ingest("fenced", text("old", 20))).errors).toEqual([
+			`book.md: ${CHANGED}`,
+		])
 		expectStored(NEW)
 	})
+})
+
+it("an import in steps does not complete over the late writes of a plain repair", async () => {
+	const { fake, control, ingest, seed, document, expectStored } = setup()
+	await seed(OTHER)
+	Object.assign(fake.collection("knowledge_base").docs[0], {
+		chunksComplete: false,
+	})
+	const chunks = fake.collection("kb_chunks")
+	const write = chunks.bulkWrite
+	let release = () => {}
+	const released = new Promise<void>((resolve) => {
+		release = resolve
+	})
+	let waiting = () => {}
+	const repairWaits = new Promise<void>((resolve) => {
+		waiting = resolve
+	})
+	chunks.bulkWrite = async (ops, options) => {
+		chunks.bulkWrite = write
+		waiting()
+		await released
+		return write(ops, options)
+	}
+	const repair = ingest("plain", OTHER)
+	await repairWaits
+	// 1 is the single try, 2 the claim, 3-4 the new chunks, 5 looks for old ones.
+	control.before = async (number) => {
+		if (number !== 5) return
+		release()
+		await repair
+	}
+	expect((await ingest("plain", NEW)).errors).toEqual([`book.md: ${CHANGED}`])
+	expect((await repair).errors).toEqual([`book.md: ${CHANGED}`])
+	expect(document().chunksComplete).toBe(false)
+	control.reset()
+	expect((await ingest("plain", NEW)).errors).toEqual([])
+	expectStored(NEW)
 })
 
 describe("a large document that a reviewer approves", () => {
@@ -559,7 +375,7 @@ describe("a large document that a reviewer approves", () => {
 		}
 		await expect(
 			promoteQuarantined(await review(quarantineId)),
-		).rejects.toThrow()
+		).rejects.toThrow(CHANGED)
 		expect(row().status).toBe("promoted")
 		expectStored(HELD)
 	})

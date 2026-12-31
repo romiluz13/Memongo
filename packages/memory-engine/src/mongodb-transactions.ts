@@ -1,4 +1,4 @@
-import type { ClientSession, TransactionOptions } from "mongodb"
+import type { ClientSession, MongoClient, TransactionOptions } from "mongodb"
 
 export const MAJORITY_TRANSACTION_OPTIONS: TransactionOptions = {
 	// wtimeoutMS prevents indefinite blocking when majority is unachievable
@@ -8,6 +8,21 @@ export const MAJORITY_TRANSACTION_OPTIONS: TransactionOptions = {
 	// lag. The `wtimeout` spelling is deprecated in driver 7.x (removed next
 	// major).
 	writeConcern: { w: "majority", wtimeoutMS: 5000 },
+}
+
+export async function runInTransaction<T>(
+	client: MongoClient,
+	fn: (session: ClientSession) => Promise<T>,
+): Promise<T> {
+	const session = client.startSession()
+	try {
+		return await session.withTransaction(
+			() => fn(session),
+			MAJORITY_TRANSACTION_OPTIONS,
+		)
+	} finally {
+		await session.endSession()
+	}
 }
 
 /** Extract a MongoDB server error code from an error-like object. */
@@ -111,13 +126,13 @@ function isCachePressure(error: unknown): boolean {
  * pressure for 120 seconds; the last attempt here throws an error that it
  * passes on at once.
  */
-export function guardTransactionSize<A extends unknown[], T>(
-	body: (...args: A) => Promise<T>,
-): (...args: A) => Promise<T> {
+export function guardTransactionSize<T>(
+	body: (session: ClientSession) => Promise<T>,
+): (session: ClientSession) => Promise<T> {
 	let attempts = 0
-	return async (...args) => {
+	return async (session) => {
 		try {
-			return await body(...args)
+			return await body(session)
 		} catch (error) {
 			if (isCachePressure(error) && ++attempts >= CACHE_PRESSURE_ATTEMPTS) {
 				throw new TransactionTooLargeError(error)
