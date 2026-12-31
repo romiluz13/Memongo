@@ -11,7 +11,6 @@ import { AccessTracker } from "./mongodb-access-tracker.js"
 import { heuristicEpisodeSummarizer } from "./mongodb-derived-memory.js"
 import { materializeEpisode } from "./mongodb-episodes.js"
 import { upsertEntity, upsertRelation } from "./mongodb-graph.js"
-import { ingestToKB } from "./mongodb-kb.js"
 import { MongoDBMemoryManager } from "./mongodb-manager.js"
 import { recordRecallTrace } from "./mongodb-recall-traces.js"
 import {
@@ -32,6 +31,7 @@ import {
 	captureManagerPrototype,
 	kitMongoConfig,
 } from "./test-helpers/manager-test-kit.js"
+import { storeDocumentRows } from "./test-helpers/stored-document.js"
 
 const URI =
 	process.env.MEMONGO_TEST_MONGODB_URI ??
@@ -210,19 +210,17 @@ async function seed(db: Db, manager: MongoDBMemoryManager, who: Owner) {
 	await manager.promoteQuarantined({ quarantineId: held[0] as string })
 	await manager.rejectQuarantined({ quarantineId: held[1] as string })
 
-	await ingestToKB({
+	// A user's own document: no import writes a scope that is not the agent's.
+	await storeDocumentRows({
 		db,
 		prefix: PREFIX,
-		scope: { agentId, ...partition },
-		documents: [
-			{
-				title: `Manual of ${word}`,
-				content: `# ${word}\n\nThe locker of ${word} is blue.`,
-				source: { type: "manual", importedBy: "api" },
-				hash: createHash("sha256").update(word).digest("hex"),
-			},
-		],
-		embeddingMode: "automated",
+		...user,
+		document: {
+			title: `Manual of ${word}`,
+			content: `# ${word}\n\nThe locker of ${word} is blue.`,
+			source: { type: "manual", importedBy: "api" },
+			hash: createHash("sha256").update(word).digest("hex"),
+		},
 	})
 
 	for (const [entityId, name] of [
@@ -259,7 +257,6 @@ async function seed(db: Db, manager: MongoDBMemoryManager, who: Owner) {
 			start: new Date(Date.now() - 3_600_000),
 			end: new Date(Date.now() + 3_600_000),
 		},
-		minEvents: 1,
 		admission: await captureAdmissionToken({ db, prefix: PREFIX, agentId }),
 		...user,
 	})
