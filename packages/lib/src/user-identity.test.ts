@@ -78,6 +78,8 @@ describe("routeAcceptsUserId", () => {
 		"/v1/state",
 		"/v1/lifecycle/get",
 		"/v1/admin/quarantine",
+		// The userId it deletes is a required field.
+		"/v1/admin/erase-user",
 	])("%s reads one scope", (path) => {
 		expect(routeAcceptsUserId(path)).toBe(true)
 	})

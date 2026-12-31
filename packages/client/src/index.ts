@@ -50,6 +50,7 @@ export type {
 	MemongoDetailedStatusResponse,
 	MemongoDiscoveryProjectionInput,
 	MemongoEraseAgentResponse,
+	MemongoEraseUserResponse,
 	MemongoExtractInput,
 	MemongoExtractResponse,
 	MemongoQuarantineDisposition,

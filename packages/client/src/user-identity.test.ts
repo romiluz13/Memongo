@@ -77,6 +77,20 @@ describe("userId on one call", () => {
 		])
 	})
 
+	it("sends the userId of the user to erase as it is, not as an address", async () => {
+		await new MemongoClient().eraseUser({
+			confirm: "erase-user",
+			agentId: "main",
+			userId: 7,
+		})
+		expect(sent[0]?.url.pathname).toBe("/v1/admin/erase-user")
+		expect(sent[0]?.body).toEqual({
+			confirm: "erase-user",
+			agentId: "main",
+			userId: "7",
+		})
+	})
+
 	it("puts the address in a GET query", async () => {
 		await new MemongoClient().state({ userId: "dana" })
 		expect(Object.fromEntries(sent[0]?.url.searchParams ?? [])).toEqual(dana)
@@ -108,6 +122,10 @@ describe("userId on one call", () => {
 					agentId: "a",
 					userId: "bob",
 				} as never),
+		],
+		[
+			"erasing a user with a blank id",
+			(c) => c.eraseUser({ confirm: "erase-user", agentId: "a", userId: " " }),
 		],
 		[
 			"a self edit, which has no scope",
@@ -253,6 +271,15 @@ describe("a pinned client", () => {
 			(c) => c.selfEdit({ block: "user", action: "append", content: "x" }),
 		],
 		["erasure", (c) => c.eraseAgent({ confirm: "erase" })],
+		[
+			"erasing a user, its own included (a pinned user cannot erase a user)",
+			(c) =>
+				c.eraseUser({
+					confirm: "erase-user",
+					agentId: "main",
+					userId: "dana",
+				}),
+		],
 		[
 			"an import of a shared workspace file",
 			(c) => c.importConversations({ datasetPath: "bob.json" }),

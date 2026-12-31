@@ -530,6 +530,33 @@ export const adminTools: readonly McpToolDefinition[] = [
 		category: "admin",
 	},
 	{
+		name: "memongo_erase_user",
+		description:
+			"Irreversibly delete everything held for one user of an agent; the agent's other users keep their data. Requires confirm='erase-user', agentId and userId. status 'partial' means call again, and notReached lists what cannot be deleted. Stop that user's writes and imports first",
+		inputSchema: {
+			type: "object",
+			properties: {
+				confirm: {
+					type: "string",
+					enum: ["erase-user"],
+					description: "Typed confirmation; the call is refused without it",
+				},
+				agentId: {
+					type: "string",
+					minLength: 1,
+					description: "The agent that holds the user's memory",
+				},
+				userId: {
+					type: "string",
+					minLength: 1,
+					description: "The user to delete",
+				},
+			},
+			required: ["confirm", "agentId", "userId"],
+		},
+		category: "admin",
+	},
+	{
 		name: "memongo_quarantine_list",
 		description:
 			"List quarantined memories awaiting review (oldest first); unset status lists every stage including decided history. A long document is cut unless quarantineId selects it",

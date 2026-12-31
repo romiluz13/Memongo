@@ -32,6 +32,7 @@ const contractFixtures = {
 		"/v1/admin/traces",
 		"/v1/admin/traces/{traceId}",
 		"/v1/admin/erase",
+		"/v1/admin/erase-user",
 		"/v1/admin/quarantine",
 		"/v1/admin/quarantine/promote",
 		"/v1/admin/quarantine/reject",

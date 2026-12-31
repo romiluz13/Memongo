@@ -88,6 +88,14 @@ export function bindUser(
 	path: string,
 	body: Fields,
 ): Fields {
+	// The one route whose userId names whose rows to delete, not who is asking,
+	// so it is sent as a userId and never turned into an address.
+	if (path === "/v1/admin/erase-user") {
+		if (pin !== undefined) {
+			refuse("this client is pinned to one user and cannot erase a user")
+		}
+		return { ...body, userId: normalizeUserId(body.userId) }
+	}
 	const handle = asFields(body.handle)
 	const entry = asFields(body.entry)
 	const events = Array.isArray(body.events)

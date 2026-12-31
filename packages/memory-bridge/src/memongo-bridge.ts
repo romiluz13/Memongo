@@ -52,6 +52,7 @@ import type {
 	StructuredMemoryLifecyclePatch,
 	StructuredMemoryEntry,
 	TenantErasureReceipt,
+	UserErasureReceipt,
 	QuarantinedEntry,
 	QuarantineReviewReceipt,
 	QuarantineStatus,
@@ -909,6 +910,18 @@ export async function memongoBridgeDeleteAllForAgent(params: {
 	return m.deleteAllForAgent(
 		params.recovery !== undefined ? { recovery: params.recovery } : undefined,
 	)
+}
+
+/**
+ * Delete one user of an agent: every row under `user:<userId>`. The agent's
+ * other users keep their data. The agent is never defaulted.
+ */
+export async function memongoBridgeEraseUser(params: {
+	agentId: string
+	userId: string
+}): Promise<UserErasureReceipt> {
+	const m = await memongoBridgeGetManager(params.agentId)
+	return m.eraseUser(params.userId)
 }
 
 /**
