@@ -105,13 +105,15 @@ function setup() {
 			body?: string
 			facts?: string[]
 			role?: "user" | "assistant" | "system" | "tool"
+			timestamp?: Date
 		} = {},
 	) => {
 		model.facts = options.facts ?? [FACT]
 		const { eventId } = await manager.writeConversationEvent({
 			role: options.role ?? "user",
 			body: options.body ?? SAID,
-			timestamp: new Date(Date.UTC(2026, 0, 1, 9, minute++)),
+			timestamp:
+				options.timestamp ?? new Date(Date.UTC(2026, 0, 1, 9, minute++)),
 		})
 		await drain()
 		return eventId
@@ -380,6 +382,53 @@ describe("a fact the model read in one message only", () => {
 				data: expect.objectContaining({ key: "second" }),
 			}),
 		])
+	})
+})
+
+describe("the order and reach of the unconfirmed list", () => {
+	it("pages messages of one instant newest stored first, each once", async () => {
+		const { manager, say } = setup()
+		const timestamp = new Date(Date.UTC(2026, 0, 1))
+		for (const city of ["Bern", "Oslo", "Lima"])
+			await say({ facts: [`The user visited ${city}`], timestamp })
+
+		const pages: unknown[] = []
+		for (const offset of [0, 1, 2]) {
+			const { items } = await manager.listLifecycleItems({
+				state: "unconfirmed",
+				limit: 1,
+				offset,
+			})
+			pages.push(...items.map((item) => "value" in item && item.value))
+		}
+
+		expect(pages).toEqual([
+			"The user visited Lima",
+			"The user visited Oslo",
+			"The user visited Bern",
+		])
+	})
+
+	it("reads only the newest 1,000 messages that hold a proposal", async () => {
+		const { fake, unconfirmed } = setup()
+		const message = (index: number, key: string) => ({
+			...OWNER,
+			eventId: `e${index}`,
+			role: "user",
+			timestamp: new Date(Date.UTC(2026, 0, 1, 0, 0, index)),
+			unconfirmedFacts: [{ key, value: key, validFrom: new Date(0) }],
+		})
+		const events = fake.collection("events")
+		await events.insertMany([
+			message(0, "older"),
+			...Array.from({ length: 999 }, (_, i) => message(i + 1, "repeated")),
+		])
+		const values = async () =>
+			(await unconfirmed()).map((fact) => "value" in fact && fact.value)
+
+		expect(await values()).toEqual(["repeated", "older"])
+		await events.insertOne(message(1000, "repeated"))
+		expect(await values()).toEqual(["repeated"])
 	})
 })
 

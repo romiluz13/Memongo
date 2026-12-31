@@ -59,7 +59,8 @@ export async function listUnconfirmedFacts({
 			),
 			{ projection: { _id: 0, eventId: 1, unconfirmedFacts: 1 } },
 		)
-		.sort({ timestamp: -1 })
+		// _id orders messages of one instant, so pages and the limit are stable.
+		.sort({ timestamp: -1, _id: -1 })
 		.limit(NEWEST_MESSAGES)
 		.toArray()
 	const found = new Map<
