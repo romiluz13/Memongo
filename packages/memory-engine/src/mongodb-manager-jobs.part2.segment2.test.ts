@@ -98,7 +98,10 @@ describe("MongoDBMemoryManager background extraction", () => {
 		mocked(retryFailedMemoryJob).mockResolvedValue(true)
 		mocked(claimMemoryJob).mockResolvedValue(null)
 		mocked(eventsCollection).mockReturnValue({
-			findOne: vi.fn(async () => ({ _id: "owned-event" })),
+			findOne: vi.fn(async () => ({
+				scope: "agent",
+				scopeRef: "agent:agent-1",
+			})),
 		} as unknown as import("mongodb").Collection)
 
 		const manager = Object.assign(

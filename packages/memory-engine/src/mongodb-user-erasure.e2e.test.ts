@@ -11,6 +11,7 @@ import { AccessTracker } from "./mongodb-access-tracker.js"
 import { heuristicEpisodeSummarizer } from "./mongodb-derived-memory.js"
 import { materializeEpisode } from "./mongodb-episodes.js"
 import { upsertEntity, upsertRelation } from "./mongodb-graph.js"
+import * as enrichment from "./mongodb-llm-enrichment.js"
 import { MongoDBMemoryManager } from "./mongodb-manager.js"
 import { recordRecallTrace } from "./mongodb-recall-traces.js"
 import {
@@ -948,6 +949,50 @@ describe("erasing one user of an agent", () => {
 
 			expect(receipt.status).toBe("complete")
 			expect(comparable(await everyRow(db)).memory_mutations).toEqual([])
+		},
+		TIMEOUT,
+	)
+
+	it(
+		"a failed job that extract retried without a scope is erased with the user",
+		async () => {
+			const db = await disposableDb()
+			const manager = managerFor(db, "agent-a")
+			const dana = owner("agent-a", "dana")
+			const { eventId } = await writeMessage(manager, dana, `I am ${dana.word}`)
+			// A model that answers in prose, quoting what it read.
+			const provider = vi
+				.spyOn(enrichment, "resolveEnrichmentProvider")
+				.mockReturnValue({
+					name: "prose",
+					chatCompletion: async () => ({
+						content: `Sure! The user is ${dana.word}.`,
+					}),
+				} as never)
+			vi.stubEnv("MEMONGO_EXTRACTION_LLM", "")
+			try {
+				await manager.extractEvent({
+					eventId,
+					scope: "user",
+					scopeRef: dana.ref,
+				})
+				await drain(manager)
+				await manager.extractEvent({ eventId })
+				await drain(manager)
+			} finally {
+				provider.mockRestore()
+				vi.stubEnv("MEMONGO_EXTRACTION_LLM", "off")
+			}
+			const [job] = (await everyRow(db)).memory_jobs ?? []
+			expect(job?.status, "the model's answer failed the job").toBe("failed")
+
+			await eraseUser({ db, prefix: PREFIX, ...dana })
+
+			const rows = await everyRow(db)
+			for (const name of Object.keys(rows)) {
+				expect(rowsOf(rows, name, dana), name).toEqual([])
+			}
+			expect(rows.memory_jobs).toEqual([])
 		},
 		TIMEOUT,
 	)
