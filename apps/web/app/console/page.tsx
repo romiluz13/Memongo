@@ -1,6 +1,10 @@
 "use client"
 
-import { MemongoClient, type MemongoScope } from "@memongo/client"
+import {
+	MemongoClient,
+	type MemongoQuarantineStatus,
+	type MemongoScope,
+} from "@memongo/client"
 import type { ReactNode } from "react"
 import { useMemo, useState } from "react"
 
@@ -170,7 +174,7 @@ export default function Home() {
 		"The user prefers concise release notes and Friday deploy windows.",
 	)
 	const [quarantineStatus, setQuarantineStatus] = useState<
-		"" | "pending-review" | "promoting" | "promoted" | "rejected"
+		"" | MemongoQuarantineStatus
 	>("pending-review")
 	const [quarantineLimit, setQuarantineLimit] = useState("20")
 	const [quarantineScope, setQuarantineScope] = useState<"" | MemongoScope>("")
@@ -619,12 +623,7 @@ export default function Home() {
 										value={quarantineStatus}
 										onChange={(e) =>
 											setQuarantineStatus(
-												e.target.value as
-													| ""
-													| "pending-review"
-													| "promoting"
-													| "promoted"
-													| "rejected",
+												e.target.value as "" | MemongoQuarantineStatus,
 											)
 										}
 										style={fieldStyle}
