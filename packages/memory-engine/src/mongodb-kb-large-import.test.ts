@@ -8,7 +8,6 @@ import {
 } from "./mongodb-quarantine-review.js"
 import {
 	ATTACK,
-	type ImportPath,
 	lines,
 	PATH,
 	setup,
@@ -27,130 +26,127 @@ const stopBefore = (at: number) => async (number: number) => {
 	if (number === at) throw new Error("stopped")
 }
 
-describe.each<ImportPath>(["plain", "fenced"])(
-	"a document too large for one transaction, %s path",
-	(path) => {
+describe("a document too large for one transaction", () => {
+	it.each([
+		["replaces the stored version", OLD, NEW, false],
+		["replaces it with a longer one", NEW, OLD, false],
+		["replaces the same text when forced", NEW, NEW, true],
+		["replaces a large version with a small one", OLD, text("new", 3), false],
+	])("%s", async (_name, before, after, force) => {
+		const { ingest, seed, expectStored, units } = setup()
+		await seed(before)
+		await vi.waitFor(() => expect(units()).toBe(before.split("\n").length))
+		const result = await ingest(after, { force })
+		const stored = after.split("\n").length
+		expect(result).toMatchObject({
+			errors: [],
+			documentsProcessed: 1,
+			chunksCreated: stored,
+		})
+		expectStored(after)
+		await vi.waitFor(() =>
+			expect(units()).toBe(before.split("\n").length + stored),
+		)
+	})
+
+	it("gives up on the single transaction after three attempts", async () => {
+		const { control, ingest, seed } = setup()
+		await seed(OLD)
+		let attempts = 0
+		control.before = async (number) => {
+			if (number === 2) attempts = control.attempts
+		}
+		await ingest(NEW)
+		expect(attempts).toBe(3)
+	})
+
+	it("stays one transaction when MongoDB refuses it twice and then takes it", async () => {
+		const { control, ingest, seed, expectStored } = setup()
+		await seed(text("old", 20))
+		control.pressure = 2
+		expect((await ingest(text("new", 510))).errors).toEqual([])
+		expectStored(text("new", 510))
+		// The second one clears the search cache.
+		expect(control.transactions).toBe(2)
+	})
+
+	it("never imports a small document in steps", async () => {
+		const { control, ingest, seed, expectStored } = setup()
+		await seed(text("old", 20))
+		control.pressure = Number.POSITIVE_INFINITY
+		const result = await ingest(text("new", 30))
+		expect(result.errors).toEqual([
+			expect.stringContaining("oldest pinned transaction ID"),
+		])
+		expect(control.transactions).toBe(1)
+		expectStored(text("old", 20))
+	})
+
+	// 1 is the single try, 2 the claim, 3-4 the new chunks, 5-6 the old
+	// ones, 7 the end.
+	describe.each([2, 3, 4, 5, 6, 7])("stopped before step %i", (at) => {
 		it.each([
-			["replaces the stored version", OLD, NEW, false],
-			["replaces it with a longer one", NEW, OLD, false],
-			["replaces the same text when forced", NEW, NEW, true],
-			["replaces a large version with a small one", OLD, text("new", 3), false],
-		])("%s", async (_name, before, after, force) => {
-			const { ingest, seed, expectStored, units } = setup()
-			await seed(before)
-			await vi.waitFor(() => expect(units()).toBe(before.split("\n").length))
-			const result = await ingest(path, after, { force })
-			const stored = after.split("\n").length
-			expect(result).toMatchObject({
-				errors: [],
-				documentsProcessed: 1,
-				chunksCreated: stored,
-			})
-			expectStored(after)
-			await vi.waitFor(() =>
-				expect(units()).toBe(before.split("\n").length + stored),
-			)
-		})
-
-		it("gives up on the single transaction after three attempts", async () => {
-			const { control, ingest, seed } = setup()
+			["the same text", NEW],
+			["another text", OTHER],
+			["the old text", OLD],
+		])("is whole again after an import of %s", async (_name, next) => {
+			const { control, ingest, seed, document, expectStored } = setup()
 			await seed(OLD)
-			let attempts = 0
-			control.before = async (number) => {
-				if (number === 2) attempts = control.attempts
-			}
-			await ingest(path, NEW)
-			expect(attempts).toBe(3)
+			control.before = stopBefore(at)
+			const stopped = await ingest(NEW)
+			expect(stopped).toMatchObject({
+				errors: ["book.md: stopped"],
+				documentsProcessed: 0,
+				chunksCreated: 0,
+			})
+			expect(document().chunksComplete).toBe(at === 2)
+			control.reset()
+			expect((await ingest(next)).errors).toEqual([])
+			expectStored(next)
 		})
+	})
 
-		it("stays one transaction when MongoDB refuses it twice and then takes it", async () => {
-			const { control, ingest, seed, expectStored } = setup()
-			await seed(text("old", 20))
-			control.pressure = 2
-			expect((await ingest(path, text("new", 510))).errors).toEqual([])
-			expectStored(text("new", 510))
-			// The fenced path clears the search cache in a second one.
-			expect(control.transactions).toBe(path === "fenced" ? 2 : 1)
-		})
-
-		it("never imports a small document in steps", async () => {
-			const { control, ingest, seed, expectStored } = setup()
-			await seed(text("old", 20))
-			control.pressure = Number.POSITIVE_INFINITY
-			const result = await ingest(path, text("new", 30))
-			expect(result.errors).toEqual([
-				expect.stringContaining("oldest pinned transaction ID"),
-			])
-			expect(control.transactions).toBe(1)
-			expectStored(text("old", 20))
-		})
-
-		// 1 is the single try, 2 the claim, 3-4 the new chunks, 5-6 the old
-		// ones, 7 the end.
-		describe.each([2, 3, 4, 5, 6, 7])("stopped before step %i", (at) => {
+	describe.each([2, 3, 4, 5, 6, 7])(
+		"another import runs before step %i",
+		(at) => {
 			it.each([
 				["the same text", NEW],
 				["another text", OTHER],
-				["the old text", OLD],
-			])("is whole again after an import of %s", async (_name, next) => {
-				const { control, ingest, seed, document, expectStored } = setup()
+			])("with %s, and only that one counts", async (_name, theirs) => {
+				const { control, ingest, seed, expectStored } = setup()
 				await seed(OLD)
-				control.before = stopBefore(at)
-				const stopped = await ingest(path, NEW)
-				expect(stopped).toMatchObject({
-					errors: ["book.md: stopped"],
-					documentsProcessed: 0,
-					chunksCreated: 0,
-				})
-				expect(document().chunksComplete).toBe(at === 2)
-				control.reset()
-				expect((await ingest(path, next)).errors).toEqual([])
-				expectStored(next)
+				control.before = async (number) => {
+					if (number !== at) return
+					control.before = async () => {}
+					expect((await ingest(theirs)).errors).toEqual([])
+				}
+				const result = await ingest(NEW)
+				expect(result.errors).toEqual([`book.md: ${CHANGED}`])
+				expect(result.documentsProcessed).toBe(0)
+				expectStored(theirs)
 			})
+		},
+	)
+
+	it("finishes a large document that was claimed for a small text", async () => {
+		const { control, ingest, seed, document, expectStored } = setup()
+		await seed(OLD)
+		control.before = stopBefore(4)
+		await ingest(text("new", 10))
+		expect(document()).toMatchObject({
+			chunkCount: 10,
+			chunksComplete: false,
 		})
+		control.reset()
+		expect((await ingest(text("new", 10))).errors).toEqual([])
+		expectStored(text("new", 10))
+	})
+})
 
-		describe.each([2, 3, 4, 5, 6, 7])(
-			"another import runs before step %i",
-			(at) => {
-				it.each([
-					["the same text", NEW],
-					["another text", OTHER],
-				])("with %s, and only that one counts", async (_name, theirs) => {
-					const { control, ingest, seed, expectStored } = setup()
-					await seed(OLD)
-					control.before = async (number) => {
-						if (number !== at) return
-						control.before = async () => {}
-						expect((await ingest(path, theirs)).errors).toEqual([])
-					}
-					const result = await ingest(path, NEW)
-					expect(result.errors).toEqual([`book.md: ${CHANGED}`])
-					expect(result.documentsProcessed).toBe(0)
-					expectStored(theirs)
-				})
-			},
-		)
-
-		it("finishes a large document that was claimed for a small text", async () => {
-			const { control, ingest, seed, document, expectStored } = setup()
-			await seed(OLD)
-			control.before = stopBefore(4)
-			await ingest(path, text("new", 10))
-			expect(document()).toMatchObject({
-				chunkCount: 10,
-				chunksComplete: false,
-			})
-			control.reset()
-			expect((await ingest(path, text("new", 10))).errors).toEqual([])
-			expectStored(text("new", 10))
-		})
-	},
-)
-
-describe("a large document on the fenced path", () => {
+describe("a large document", () => {
 	it("is imported when nothing is stored", async () => {
 		const { ingest, expectStored, units } = setup()
-		const result = await ingest("fenced", OLD)
+		const result = await ingest(OLD)
 		expect(result).toMatchObject({ errors: [], chunksCreated: 1_150 })
 		expectStored(OLD)
 		expect(units()).toBe(1_150)
@@ -161,11 +157,9 @@ describe("a large document on the fenced path", () => {
 		control.before = async (number) => {
 			if (number !== 2) return
 			control.before = async () => {}
-			await ingest("fenced", OTHER)
+			await ingest(OTHER)
 		}
-		expect((await ingest("fenced", OLD)).errors).toEqual([
-			`book.md: ${CHANGED}`,
-		])
+		expect((await ingest(OLD)).errors).toEqual([`book.md: ${CHANGED}`])
 		expectStored(OTHER)
 	})
 
@@ -174,9 +168,9 @@ describe("a large document on the fenced path", () => {
 		const theirs = text("other", 30)
 		control.before = async () => {
 			control.before = async () => {}
-			expect((await ingest("fenced", theirs)).errors).toEqual([])
+			expect((await ingest(theirs)).errors).toEqual([])
 		}
-		expect(await ingest("fenced", text("new", 40))).toMatchObject({
+		expect(await ingest(text("new", 40))).toMatchObject({
 			errors: [`book.md: ${CHANGED}`],
 			documentsProcessed: 0,
 			chunksCreated: 0,
@@ -191,7 +185,7 @@ describe("a large document on the fenced path", () => {
 			chunksComplete: false,
 		})
 		fake.collection("kb_chunks").docs.splice(0, 200)
-		expect((await ingest("fenced", OLD)).errors).toEqual([])
+		expect((await ingest(OLD)).errors).toEqual([])
 		expectStored(OLD)
 	})
 
@@ -212,7 +206,7 @@ describe("a large document on the fenced path", () => {
 				Object.assign(gate ?? {}, { epoch: 99 })
 				before = rows()
 			}
-			await expect(ingest("fenced", NEW)).rejects.toMatchObject({
+			await expect(ingest(NEW)).rejects.toMatchObject({
 				code: "ERASURE_GATE_CONFLICT",
 			})
 			expect(rows()).toBe(before)
@@ -229,58 +223,35 @@ describe("a large document on the fenced path", () => {
 		// place, which keeps the document's id.
 		control.before = async () => {
 			control.before = async () => {}
-			expect((await ingest("fenced", NEW)).errors).toEqual([])
+			expect((await ingest(NEW)).errors).toEqual([])
 		}
-		expect((await ingest("fenced", text("old", 20))).errors).toEqual([
+		expect((await ingest(text("old", 20))).errors).toEqual([
 			`book.md: ${CHANGED}`,
 		])
 		expectStored(NEW)
 	})
-})
 
-it("an import in steps does not complete over the late writes of a plain repair", async () => {
-	const { fake, control, ingest, seed, document, expectStored } = setup()
-	await seed(OTHER)
-	Object.assign(fake.collection("knowledge_base").docs[0], {
-		chunksComplete: false,
+	it("is not completed once another document has taken its chunks", async () => {
+		const { fake, control, ingest, seed } = setup()
+		await seed(OLD)
+		// A forced import of other text does not look for the path, so it stores
+		// a second document whose chunks take the keys of the first.
+		control.before = async (number) => {
+			if (number !== 5) return
+			control.before = async () => {}
+			expect((await ingest(OTHER, { force: true })).errors).toEqual([])
+		}
+		expect((await ingest(NEW)).errors).toEqual([`book.md: ${CHANGED}`])
+		const [first] = fake.all("knowledge_base")
+		expect(first).toMatchObject({ content: NEW, chunksComplete: false })
 	})
-	const chunks = fake.collection("kb_chunks")
-	const write = chunks.bulkWrite
-	let release = () => {}
-	const released = new Promise<void>((resolve) => {
-		release = resolve
-	})
-	let waiting = () => {}
-	const repairWaits = new Promise<void>((resolve) => {
-		waiting = resolve
-	})
-	chunks.bulkWrite = async (ops, options) => {
-		chunks.bulkWrite = write
-		waiting()
-		await released
-		return write(ops, options)
-	}
-	const repair = ingest("plain", OTHER)
-	await repairWaits
-	// 1 is the single try, 2 the claim, 3-4 the new chunks, 5 looks for old ones.
-	control.before = async (number) => {
-		if (number !== 5) return
-		release()
-		await repair
-	}
-	expect((await ingest("plain", NEW)).errors).toEqual([`book.md: ${CHANGED}`])
-	expect((await repair).errors).toEqual([`book.md: ${CHANGED}`])
-	expect(document().chunksComplete).toBe(false)
-	control.reset()
-	expect((await ingest("plain", NEW)).errors).toEqual([])
-	expectStored(NEW)
 })
 
 describe("a large document that a reviewer approves", () => {
 	const HELD = `${ATTACK}\n${NEW}`
 	const setupHeld = async (doc: Partial<KBDocument> = {}, content = HELD) => {
 		const world = setup()
-		const held = (await world.ingest("fenced", content, { doc })).held[0]
+		const held = (await world.ingest(content, { doc })).held[0]
 		const { quarantineId } = held
 		const row = () => world.fake.all("memory_quarantine")[0]
 		// 1 claims the row, 2 is the single try, 3 claims the document.
@@ -336,9 +307,7 @@ describe("a large document that a reviewer approves", () => {
 			control.before = async () => {
 				if (++theirs === 3) throw new Error("stopped")
 			}
-			expect((await ingest("fenced", OTHER)).errors).toEqual([
-				"book.md: stopped",
-			])
+			expect((await ingest(OTHER)).errors).toEqual(["book.md: stopped"])
 			control.before = async () => {}
 		}
 		await expect(
@@ -359,7 +328,7 @@ describe("a large document that a reviewer approves", () => {
 			rejectQuarantined(await review(quarantineId)),
 		).resolves.toMatchObject({ memoryMayRemain: true })
 		const before = fake.all("kb_chunks").length
-		expect(await ingest("fenced", HELD)).toMatchObject({
+		expect(await ingest(HELD)).toMatchObject({
 			documentsProcessed: 0,
 			held: [{ quarantineId, rejected: true }],
 		})
@@ -378,7 +347,7 @@ describe("a large document that a reviewer approves", () => {
 		} = await setupHeld({ tags: [ATTACK] }, NEW)
 		await stopApproval(5)
 		await rejectQuarantined(await review(quarantineId))
-		expect(await ingest("fenced", NEW)).toMatchObject({ errors: [], held: [] })
+		expect(await ingest(NEW)).toMatchObject({ errors: [], held: [] })
 		expectStored(NEW)
 		expect(document().tags).toEqual([])
 	})

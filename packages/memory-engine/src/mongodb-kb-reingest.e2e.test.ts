@@ -1,12 +1,10 @@
 /**
  * KB re-ingestion against a real replica set.
  *
- * Re-ingesting an existing document (same path, changed content) takes the
- * `reIngestAtomically` path, which wraps delete-old + insert-new in
- * `session.withTransaction()`. That path is only exercised when a MongoClient
- * is supplied, and it can only fail on a real topology — the unit tests stub
- * `withTransaction` as a stateless pass-through, so nothing there can observe
- * a nested-transaction error.
+ * Re-ingesting an existing document (same path, changed content) wraps
+ * delete-old + insert-new in one fenced transaction. It can only fail on a
+ * real topology — the unit tests stub `withTransaction` as a stateless
+ * pass-through, so nothing there can observe a nested-transaction error.
  *
  * Run: bun run --filter @memongo/memory-engine test:e2e
  * (auto-discovers the running mongodb/mongodb-atlas-local container)
@@ -26,6 +24,7 @@ import {
 	ensureStandardIndexes,
 	kbCollection,
 } from "./mongodb-schema.js"
+import { captureAdmissionToken } from "./mongodb-write-fence.js"
 import { resolvePreviewMongoTestUri } from "./test-helpers/preview-env.js"
 
 const TEST_URI = resolvePreviewMongoTestUri(
@@ -53,8 +52,11 @@ async function ingest(content: string) {
 		embeddingMode: "automated",
 		scope: { agentId: AGENT, scope: "agent" },
 		documents: [kbDoc(content)],
-		// The transactional re-ingest path only runs when a client is supplied.
-		client,
+		admission: await captureAdmissionToken({
+			db,
+			prefix: PREFIX,
+			agentId: AGENT,
+		}),
 	})
 }
 

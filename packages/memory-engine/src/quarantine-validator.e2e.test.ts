@@ -8,6 +8,7 @@ import {
 	promoteQuarantined,
 	rejectQuarantined,
 } from "./mongodb-quarantine-review.js"
+import { captureAdmissionToken } from "./mongodb-write-fence.js"
 
 const uri = process.env.MEMONGO_TEST_MONGODB_URI
 if (
@@ -105,6 +106,11 @@ describe("quarantine validator on the owned real database", () => {
 			quarantineId: "review",
 			embeddingMode: "automated",
 			reviewerId: "fixture-reviewer",
+			admission: await captureAdmissionToken({
+				db,
+				prefix: "test_",
+				agentId: "agent1",
+			}),
 		})
 		expect(receipt.status).toBe("promoted")
 		expect(receipt.finalizeError).toBeUndefined()
@@ -159,6 +165,11 @@ describe("quarantine validator on the owned real database", () => {
 			agentId: "agent1",
 			quarantineId: "existing-validator",
 			embeddingMode: "automated",
+			admission: await captureAdmissionToken({
+				db,
+				prefix: "test_",
+				agentId: "agent1",
+			}),
 		})
 		expect(receipt.status).toBe("promoted")
 		expect(receipt.finalizeError).toBeUndefined()

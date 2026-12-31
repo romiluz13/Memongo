@@ -363,20 +363,17 @@ export async function promoteQuarantined(params: {
 	reviewNotes?: string
 	/** How an approved document is cut for search. */
 	chunking?: { tokens: number; overlap: number }
-	admission?: AdmissionToken
+	admission: AdmissionToken
 }): Promise<QuarantineReviewReceipt> {
 	const { db, prefix, agentId, quarantineId, embeddingMode, admission } = params
-	if (
-		admission &&
-		(admission.kind !== "admission" || admission.agentId !== agentId)
-	)
+	if (admission.kind !== "admission" || admission.agentId !== agentId)
 		throw new ErasureGateConflictError(agentId)
 	const collection = memoryQuarantineCollection(db, prefix)
 
-	const claimPromotion = async (session?: ClientSession) => {
+	const claimPromotion = async (session: ClientSession) => {
 		const entry = await collection.findOne(
 			{ quarantineId, agentId },
-			session ? { session } : undefined,
+			{ session },
 		)
 		if (!entry) {
 			throw new QuarantineReviewError(
@@ -437,7 +434,7 @@ export async function promoteQuarantined(params: {
 					promoteLeaseExpiresAt: new Date(now.getTime() + PROMOTE_LEASE_MS),
 				},
 			},
-			session ? { session } : undefined,
+			{ session },
 		)
 		if (claim.matchedCount === 0) {
 			throw new QuarantineReviewError(
@@ -448,14 +445,12 @@ export async function promoteQuarantined(params: {
 
 		return { decision, plan, entry, claimedAt: now }
 	}
-	const { decision, plan, entry, claimedAt } = admission
-		? await withFencedWrite({
-				db,
-				prefix,
-				token: admission,
-				fn: claimPromotion,
-			})
-		: await claimPromotion()
+	const { decision, plan, entry, claimedAt } = await withFencedWrite({
+		db,
+		prefix,
+		token: admission,
+		fn: claimPromotion,
+	})
 	const classification = entry.classification
 	const matchedPatterns = entry.matchedPatterns
 
@@ -469,11 +464,11 @@ export async function promoteQuarantined(params: {
 		status: "promoting" as const,
 		promoteClaimedAt: claimedAt,
 	}
-	const requireClaim = async (session?: ClientSession) => {
+	const requireClaim = async (session: ClientSession) => {
 		// A forget can take the claimed row before this write.
 		const claimed = await collection.findOne(claimedRow, {
 			projection: { _id: 1 },
-			...(session ? { session } : {}),
+			session,
 		})
 		if (!claimed)
 			throw new QuarantineReviewError(
@@ -481,17 +476,10 @@ export async function promoteQuarantined(params: {
 				`quarantine entry not found: ${quarantineId}`,
 			)
 	}
-	const write = async (session?: ClientSession) => {
-		const approval = { db, prefix, row: entry, embeddingMode }
-		if (isDocument)
-			return approveDocument({
-				...approval,
-				...(params.chunking ? { chunking: params.chunking } : {}),
-				...(admission ? { admission } : {}),
-				requireClaim,
-			})
+	const approval = { db, prefix, row: entry, embeddingMode }
+	const write = async (session: ClientSession) => {
 		if (entry.kind === "procedure")
-			return approveProcedure({ ...approval, ...(session ? { session } : {}) })
+			return approveProcedure({ ...approval, session })
 		if (!plan.fact)
 			throw new Error(`quarantine entry ${quarantineId} has an unknown kind`)
 		return writeStructuredMemory({
@@ -499,9 +487,8 @@ export async function promoteQuarantined(params: {
 			prefix,
 			entry: plan.fact,
 			embeddingMode,
-			...(session
-				? { session, transactionalSideEffects: "inline" as const }
-				: {}),
+			session,
+			transactionalSideEffects: "inline",
 			// C-008: the review IS the overrule. This write re-enters the
 			// write-structured path AFTER a human reviewed the flagged
 			// content (the row only reaches "promoting" through
@@ -513,26 +500,30 @@ export async function promoteQuarantined(params: {
 	}
 	try {
 		// A document opens its own fence and checks the claim inside it.
-		writeResult =
-			admission && !isDocument
-				? await withFencedWrite({
-						db,
-						prefix,
-						token: admission,
-						fn: async (session) => {
-							await requireClaim(session)
-							return write(session)
-						},
-					})
-				: await write()
+		writeResult = isDocument
+			? await approveDocument({
+					...approval,
+					...(params.chunking ? { chunking: params.chunking } : {}),
+					admission,
+					requireClaim,
+				})
+			: await withFencedWrite({
+					db,
+					prefix,
+					token: admission,
+					fn: async (session) => {
+						await requireClaim(session)
+						return write(session)
+					},
+				})
 	} catch (err) {
-		if (admission && isErasureGateConflictError(err)) throw err
+		if (isErasureGateConflictError(err)) throw err
 		// Compensating revert: the claim holds the row in "promoting", but no
 		// memory exists — put it back in the queue and surface the error.
 		// (A process that dies HERE leaves the leased claim, which the
 		// expired-lease recovery above handles — W12.)
-		const revertClaim = async (session?: ClientSession) => {
-			const options = session ? { session } : undefined
+		const revertClaim = async (session: ClientSession) => {
+			const options = { session }
 			// Part of a document may be stored. The row stays claimed with its
 			// lease ended, so it can be approved again, and a rejection says that
 			// text may remain.
@@ -559,9 +550,7 @@ export async function promoteQuarantined(params: {
 				options,
 			)
 		}
-		if (admission)
-			await withFencedWrite({ db, prefix, token: admission, fn: revertClaim })
-		else await revertClaim()
+		await withFencedWrite({ db, prefix, token: admission, fn: revertClaim })
 		if (isStaleApproval(err))
 			throw new QuarantineReviewError(
 				"conflict",
@@ -580,7 +569,7 @@ export async function promoteQuarantined(params: {
 	// claim keeps the row recoverable and the receipt surfaces the gap.
 	let finalizeError: string | undefined
 	try {
-		const finalizePromotion = (session?: ClientSession) =>
+		const finalizePromotion = (session: ClientSession) =>
 			collection.updateOne(
 				claimedRow,
 				{
@@ -591,22 +580,20 @@ export async function promoteQuarantined(params: {
 					},
 					...(isDocument ? { $unset: DECIDED_DOCUMENT_UNSET } : {}),
 				},
-				session ? { session } : undefined,
+				{ session },
 			)
-		const finalized = admission
-			? await withFencedWrite({
-					db,
-					prefix,
-					token: admission,
-					fn: finalizePromotion,
-				})
-			: await finalizePromotion()
+		const finalized = await withFencedWrite({
+			db,
+			prefix,
+			token: admission,
+			fn: finalizePromotion,
+		})
 		if (finalized.matchedCount === 0) {
 			finalizeError =
 				"quarantine row left in promoting: row changed state during promotion"
 		}
 	} catch (err) {
-		if (admission && isErasureGateConflictError(err)) throw err
+		if (isErasureGateConflictError(err)) throw err
 		finalizeError = redactSensitiveText(
 			err instanceof Error ? err.message : String(err),
 		)
@@ -627,11 +614,11 @@ export async function promoteQuarantined(params: {
 		...(finalizeError ? { finalizeError } : {}),
 	}
 
-	const auditPromotion = (session?: ClientSession) =>
+	const auditPromotion = (session: ClientSession) =>
 		recordMutation({
 			db,
 			prefix,
-			...(session ? { session } : {}),
+			session,
 			mutation: {
 				collectionName: "memory_quarantine",
 				documentId: quarantineId,
@@ -660,17 +647,15 @@ export async function promoteQuarantined(params: {
 			},
 		})
 	try {
-		const { mutationId } = admission
-			? await withFencedWrite({
-					db,
-					prefix,
-					token: admission,
-					fn: auditPromotion,
-				})
-			: await auditPromotion()
+		const { mutationId } = await withFencedWrite({
+			db,
+			prefix,
+			token: admission,
+			fn: auditPromotion,
+		})
 		receipt.mutationId = mutationId
 	} catch (err) {
-		if (admission && isErasureGateConflictError(err)) throw err
+		if (isErasureGateConflictError(err)) throw err
 		// The decision is durable on the row; the ledger copy failed. Surface
 		// the gap on the receipt instead of swallowing it.
 		receipt.auditError = redactSensitiveText(

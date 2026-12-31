@@ -71,7 +71,11 @@ for (const operation of ["promote", "reject"] as const) {
 				try {
 					const promise =
 						operation === "promote"
-							? promoteQuarantined({ ...params, embeddingMode: "automated" })
+							? promoteQuarantined({
+									...params,
+									embeddingMode: "automated",
+									admission: await captureAdmissionToken(params),
+								})
 							: rejectQuarantined(params)
 					await expect(promise).rejects.toMatchObject({
 						name: "QuarantineReviewError",
