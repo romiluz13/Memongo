@@ -59,6 +59,7 @@ type PromotionDecision =
 	| "started"
 	| "failed"
 	| "guard-invalid"
+	| "row-appeared"
 	| "receipt-exists"
 	| "write-upserted"
 	| "write-changed"
@@ -1005,6 +1006,8 @@ async function persistPreparedDerivedMemoryPromotionImpl(
 
 	let structuredFailed = false
 	for (const candidate of prepared.structuredCandidates) {
+		const guard =
+			prepared.promotionGuards[structuredCandidateIdentity(candidate)]
 		if (
 			!(await promotionGuardStillValid({
 				db,
@@ -1012,7 +1015,7 @@ async function persistPreparedDerivedMemoryPromotionImpl(
 				session,
 				event,
 				candidate,
-				guard: prepared.promotionGuards[structuredCandidateIdentity(candidate)],
+				guard,
 			}))
 		) {
 			recordPromotionDecision(event, "persist", "guard-invalid", candidate)
@@ -1035,6 +1038,25 @@ async function persistPreparedDerivedMemoryPromotionImpl(
 		if (receipt) {
 			recordPromotionDecision(event, "persist", "receipt-exists", candidate)
 			existingCandidateCount += 1
+			continue
+		}
+		// Evidence only creates a fact. A row under its key that appeared since
+		// prepare was written, corrected or rejected by someone else.
+		if (
+			guard?.kind === "evidence" &&
+			(await structuredCollection.findOne(
+				{
+					agentId: candidate.agentId,
+					scope: candidate.scope,
+					scopeRef: candidate.scopeRef,
+					type: candidate.type,
+					key: candidate.key,
+					...buildUnexpiredClause(),
+				},
+				{ projection: { _id: 1 }, ...(session ? { session } : {}) },
+			))
+		) {
+			recordPromotionDecision(event, "persist", "row-appeared", candidate)
 			continue
 		}
 		try {

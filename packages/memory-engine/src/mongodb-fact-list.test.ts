@@ -3,6 +3,10 @@
 // and the search index are stood in for.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { consolidateMemory } from "./mongodb-consolidator.js"
+import {
+	persistPreparedDerivedMemoryPromotion,
+	prepareDerivedMemoryPromotion,
+} from "./mongodb-derived-memory.js"
 import { MongoDBMemoryManager } from "./mongodb-manager.js"
 import {
 	buildMockManager,
@@ -16,6 +20,8 @@ const model = vi.hoisted(() => ({
 	/** What consolidation deduces from the stored facts. */
 	inferred: [] as string[],
 	deductions: 0,
+	/** The other messages that search finds to repeat one. */
+	matches: [] as Array<{ eventId: string; body: string }>,
 	/** Runs while the model reads the message. */
 	meanwhile: undefined as (() => Promise<void>) | undefined,
 }))
@@ -47,10 +53,10 @@ vi.mock("./mongodb-index-health.js", async (importOriginal) => ({
 	...(await importOriginal<object>()),
 	assertCollectionIndexesHealthy: async () => {},
 }))
-// No other message repeats anything.
+// No other message repeats anything unless a test says so.
 vi.mock("./mongodb-search.js", async (importOriginal) => ({
 	...(await importOriginal<object>()),
-	runSearchAggregateWithRetry: async () => [],
+	runSearchAggregateWithRetry: async () => model.matches,
 }))
 
 captureManagerPrototype(MongoDBMemoryManager)
@@ -121,6 +127,7 @@ beforeEach(() => {
 afterEach(() => {
 	model.meanwhile = undefined
 	model.inferred = []
+	model.matches = []
 	vi.unstubAllEnvs()
 })
 
@@ -528,5 +535,74 @@ describe("consolidation that infers what the user already answered", () => {
 		await consolidate()
 
 		expect(row()).toMatchObject({ value: "the user lives in GERMANY" })
+	})
+})
+
+describe("a promotion prepared before the user answered", () => {
+	/**
+	 * The fact is listed from one message; a second repeats it and its promotion
+	 * is prepared. Returns the listed entry and the call that commits.
+	 */
+	async function prepared() {
+		const world = setup()
+		const first = await world.say({ body: FACT })
+		const [entry] = await world.unconfirmed()
+		model.matches = [{ eventId: first, body: FACT }]
+		const { eventId } = await world.manager.writeConversationEvent({
+			role: "user",
+			body: FACT,
+			timestamp: new Date(Date.UTC(2026, 0, 2)),
+		})
+		const event = world.fake.findDoc("events", {
+			eventId,
+		}) as unknown as Parameters<
+			typeof prepareDerivedMemoryPromotion
+		>[0]["event"]
+		const target = { db: world.fake.db, prefix: PREFIX }
+		const promotion = await prepareDerivedMemoryPromotion({
+			...target,
+			event,
+			prefetchedLlmFacts: [FACT],
+		})
+		expect(promotion.structuredCandidates).toHaveLength(1)
+		const commit = () =>
+			persistPreparedDerivedMemoryPromotion({
+				...target,
+				embeddingMode: "automated",
+				event,
+				prepared: promotion,
+			})
+		const rows = () =>
+			world.fake
+				.all("structured_mem")
+				.map(({ value, state }) => ({ value, state }))
+		return { ...world, entry, commit, rows }
+	}
+
+	it("stores the repeated fact when nobody answered", async () => {
+		const { commit, rows } = await prepared()
+
+		await commit()
+
+		expect(rows()).toEqual([{ value: FACT, state: "active" }])
+	})
+
+	it("leaves a rejection made meanwhile", async () => {
+		const { manager, entry, commit, rows } = await prepared()
+		await manager.writeStructuredMemory({ ...entry, state: "invalidated" })
+
+		await commit()
+
+		expect(rows()).toEqual([{ value: FACT, state: "invalidated" }])
+	})
+
+	it("leaves a correction made meanwhile", async () => {
+		const { manager, entry, commit, rows } = await prepared()
+		const value = "The user moved to Bern last month"
+		await manager.writeStructuredMemory({ ...entry, value })
+
+		await commit()
+
+		expect(rows()).toEqual([{ value, state: "active" }])
 	})
 })

@@ -5,6 +5,10 @@
 import { randomUUID } from "node:crypto"
 import { type Db, MongoClient } from "mongodb"
 import { afterAll, beforeAll, expect, it, vi } from "vitest"
+import {
+	persistPreparedDerivedMemoryPromotion,
+	prepareDerivedMemoryPromotion,
+} from "./mongodb-derived-memory.js"
 import { MongoDBMemoryManager } from "./mongodb-manager.js"
 import { buildRequiredIndexManifest } from "./mongodb-required-index-manifest.js"
 import {
@@ -12,6 +16,7 @@ import {
 	ensureSchemaValidation,
 	ensureStandardIndexes,
 } from "./mongodb-schema.js"
+import { writeStructuredMemory } from "./mongodb-structured-memory.js"
 import {
 	buildMockManager,
 	captureManagerPrototype,
@@ -65,7 +70,9 @@ beforeAll(async () => {
 	await ensureSchemaValidation(db, PREFIX)
 	await ensureStandardIndexes(db, PREFIX)
 	// Text indexes only: the vector ones need an embedding key.
-	const names = [`${PREFIX}chunks_text`, `${PREFIX}structured_mem_text`]
+	const names = ["chunks_text", "events_text", "structured_mem_text"].map(
+		(name) => PREFIX + name,
+	)
 	manifest = buildRequiredIndexManifest({ prefix: PREFIX }).filter((index) =>
 		names.includes(index.name),
 	)
@@ -93,13 +100,13 @@ afterAll(async () => {
 	}
 }, 60_000)
 
-it("a statement made once is listed, not returned as a fact by search, then confirmed", async () => {
-	const manager = buildMockManager({
+function managerFor(agentId: string) {
+	return buildMockManager({
 		client,
 		db,
 		prefix: PREFIX,
 		agentId,
-		agentScopeRef: OWNER.scopeRef,
+		agentScopeRef: `agent:${agentId}`,
 		requiredManifest: manifest,
 		closed: false,
 		writeQueueDepth: 0,
@@ -112,6 +119,15 @@ it("a statement made once is listed, not returned as a fact by search, then conf
 		schedulePostWriteDerivations: async () => {},
 		scheduleQueryCacheInvalidation: () => {},
 	}) as MongoDBMemoryManager
+}
+
+const drain = (manager: MongoDBMemoryManager) =>
+	(Reflect.get(manager, "drainMemoryJobQueue") as () => Promise<void>).call(
+		manager,
+	)
+
+it("a statement made once is listed, not returned as a fact by search, then confirmed", async () => {
+	const manager = managerFor(agentId)
 	const search = () =>
 		manager.search("Where did the user move to? Berlin", {
 			scope: OWNER.scope,
@@ -124,9 +140,7 @@ it("a statement made once is listed, not returned as a fact by search, then conf
 		role: "user",
 		body: "I moved to Berlin last month",
 	})
-	await (
-		Reflect.get(manager, "drainMemoryJobQueue") as () => Promise<void>
-	).call(manager)
+	await drain(manager)
 
 	// The owner's other messages, newer and with no proposal. Without them this
 	// index and the one with the same keys tie.
@@ -169,6 +183,7 @@ it("a statement made once is listed, not returned as a fact by search, then conf
 	expect(JSON.stringify(plan.queryPlanner.winningPlan)).toContain(
 		"idx_events_unconfirmed_facts",
 	)
+	expect(JSON.stringify(plan.queryPlanner.winningPlan)).not.toContain('"SORT"')
 	expect(plan.executionStats.totalDocsExamined).toBe(1)
 
 	// The message itself is found, so search is working, and it says nothing new.
@@ -205,3 +220,109 @@ it("a statement made once is listed, not returned as a fact by search, then conf
 		}),
 	])
 }, 240_000)
+
+it("a rejection that commits while a prepared promotion commits wins", async () => {
+	const racer = "agent-race"
+	const owner = {
+		agentId: racer,
+		scope: "agent" as const,
+		scopeRef: `agent:${racer}`,
+	}
+	const manager = managerFor(racer)
+	const said = { role: "user" as const, body: FACT }
+	await manager.writeConversationEvent(said)
+	await drain(manager)
+	const [entry] = (await manager.listLifecycleItems({ state: "unconfirmed" }))
+		.items
+	const { eventId } = await manager.writeConversationEvent(said)
+	const event = (await db
+		.collection(`${PREFIX}events`)
+		.findOne({ eventId })) as unknown as Parameters<
+		typeof prepareDerivedMemoryPromotion
+	>[0]["event"]
+	const target = { db, prefix: PREFIX }
+	let prepared = await prepareDerivedMemoryPromotion({
+		...target,
+		event,
+		prefetchedLlmFacts: [FACT],
+	})
+	// The events index takes a moment to see the first message.
+	await expect
+		.poll(
+			async () => {
+				prepared = await prepareDerivedMemoryPromotion({
+					...target,
+					event,
+					prefetchedLlmFacts: [FACT],
+				})
+				return prepared.structuredCandidates.length
+			},
+			{ timeout: 60_000, interval: 1_000 },
+		)
+		.toBe(1)
+
+	// Reject right after the transaction first reads the fact and sees no row.
+	let rejected = false
+	const racing = new Proxy(db, {
+		get(on, property) {
+			if (property !== "collection") {
+				const value = Reflect.get(on, property, on)
+				return typeof value === "function" ? value.bind(on) : value
+			}
+			return (name: string) => {
+				const collection = on.collection(name)
+				if (name !== `${PREFIX}structured_mem`) return collection
+				return new Proxy(collection, {
+					get(rows, method) {
+						const value = Reflect.get(rows, method, rows)
+						if (typeof value !== "function") return value
+						if (method !== "findOne") return value.bind(rows)
+						return async (...args: Parameters<typeof rows.findOne>) => {
+							const found = await rows.findOne(...args)
+							if (!rejected) {
+								rejected = true
+								await writeStructuredMemory({
+									...target,
+									embeddingMode: "automated",
+									entry: {
+										...(entry as Parameters<
+											typeof writeStructuredMemory
+										>[0]["entry"]),
+										state: "invalidated",
+									},
+								})
+							}
+							return found
+						}
+					},
+				})
+			}
+		},
+	})
+	const session = client.startSession()
+	let attempts = 0
+	try {
+		await session.withTransaction(async () => {
+			attempts += 1
+			await persistPreparedDerivedMemoryPromotion({
+				db: racing,
+				prefix: PREFIX,
+				session,
+				embeddingMode: "automated",
+				event,
+				prepared,
+			})
+		})
+	} finally {
+		await session.endSession()
+	}
+
+	expect(
+		await db
+			.collection(`${PREFIX}structured_mem`)
+			.find(owner, { projection: { _id: 0, state: 1, revision: 1 } })
+			.toArray(),
+	).toEqual([{ state: "invalidated", revision: 1 }])
+	// The insert conflicted, and the second attempt saw the rejection.
+	expect(attempts).toBe(2)
+}, 180_000)
