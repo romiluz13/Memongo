@@ -838,7 +838,7 @@ function structuredHandleFromDoc(doc: Document): MemoryStructuredStableHandle {
 	}
 }
 
-function structuredLifecycleItemFromDoc(
+export function structuredLifecycleItemFromDoc(
 	doc: Document,
 ): Extract<MemoryLifecycleItem, { family: "structured" }> {
 	return {
@@ -1349,7 +1349,7 @@ export async function writeStructuredMemory(params: {
 			)
 			if (result.upsertedCount === 0) {
 				throw new StructuredMemoryRevisionConflictError(
-					`structured memory create raced on ${entry.type}:${entry.key}`,
+					`structured memory create raced on ${entry.type}`,
 				)
 			}
 			return {
@@ -1573,7 +1573,7 @@ export async function writeStructuredMemory(params: {
 			)
 			if (claimed.matchedCount === 0) {
 				throw new StructuredMemoryRevisionConflictError(
-					`structured memory late write raced on ${entry.type}:${entry.key} at revision ${currentRevision}`,
+					`structured memory late write raced on ${entry.type} at revision ${currentRevision}`,
 				)
 			}
 			await closeRevisionWindowsAt(
@@ -1680,7 +1680,7 @@ export async function writeStructuredMemory(params: {
 			)
 			if (reinforceResult === null) {
 				throw new StructuredMemoryRevisionConflictError(
-					`structured memory reinforcement raced on ${entry.type}:${entry.key} at revision ${currentRevision}`,
+					`structured memory reinforcement raced on ${entry.type} at revision ${currentRevision}`,
 				)
 			}
 			persistedSetDoc = {
@@ -1769,7 +1769,7 @@ export async function writeStructuredMemory(params: {
 		)
 		if (updateResult.matchedCount === 0) {
 			throw new StructuredMemoryRevisionConflictError(
-				`structured memory update raced on ${entry.type}:${entry.key} at revision ${currentRevision}`,
+				`structured memory update raced on ${entry.type} at revision ${currentRevision}`,
 			)
 		}
 		// After the swap, so a losing writer never rewrites history. New metadata
@@ -2139,7 +2139,7 @@ export async function invalidateStructuredMemoryByHandle(params: {
 		)
 		if (invalidateResult.matchedCount === 0) {
 			throw new StructuredMemoryRevisionConflictError(
-				`structured memory invalidation raced on ${params.handle.structured.type}:${params.handle.structured.key} at revision ${currentRevision}`,
+				`structured memory invalidation raced on ${params.handle.structured.type} at revision ${currentRevision}`,
 			)
 		}
 		newSnapshot = await collection.findOne(
@@ -2315,7 +2315,7 @@ export async function applyStructuredMemoryFeedbackByHandle(params: {
 			)
 			if (!oldSnapshot) {
 				throw new StructuredMemoryRevisionConflictError(
-					`structured memory confirmation raced on ${params.handle.structured.type}:${params.handle.structured.key} at revision ${currentRevision}`,
+					`structured memory confirmation raced on ${params.handle.structured.type} at revision ${currentRevision}`,
 				)
 			}
 			return oldSnapshot

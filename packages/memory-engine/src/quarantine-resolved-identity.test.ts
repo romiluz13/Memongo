@@ -4,6 +4,7 @@ import {
 	promoteQuarantined,
 	QuarantineReviewError,
 } from "./mongodb-quarantine-review.js"
+import { captureAdmissionToken } from "./mongodb-write-fence.js"
 import { resolveScopeRef } from "./mongodb-scope.js"
 import {
 	writeStructuredMemory,
@@ -50,6 +51,7 @@ describe("quarantine resolved identity", () => {
 			agentId,
 			quarantineId: held.id,
 			embeddingMode: "automated",
+			admission: await captureAdmissionToken({ db: fake.db, prefix, agentId }),
 		})
 		expect(receipt.status).toBe("promoted")
 		expect(
@@ -109,6 +111,7 @@ describe("quarantine resolved identity", () => {
 			agentId,
 			quarantineId: held.id,
 			embeddingMode: "automated",
+			admission: await captureAdmissionToken({ db: fake.db, prefix, agentId }),
 		})
 		expect(fake.findDoc("structured_mem", { key: base.key })).toMatchObject({
 			scopeRef: "user:explicit",
@@ -152,6 +155,11 @@ describe("quarantine resolved identity", () => {
 					agentId,
 					quarantineId,
 					embeddingMode: "automated",
+					admission: await captureAdmissionToken({
+						db: fake.db,
+						prefix,
+						agentId,
+					}),
 				}),
 			).rejects.toBeInstanceOf(QuarantineReviewError)
 			expect(fake.findDoc("memory_quarantine", { quarantineId })).toEqual(
@@ -187,6 +195,11 @@ describe("quarantine resolved identity", () => {
 				agentId,
 				quarantineId,
 				embeddingMode: "automated",
+				admission: await captureAdmissionToken({
+					db: fake.db,
+					prefix,
+					agentId,
+				}),
 			}),
 		).rejects.toMatchObject({ reason: "conflict" })
 		expect(fake.findDoc("memory_quarantine", { quarantineId })).toEqual(before)
@@ -210,6 +223,11 @@ describe("quarantine resolved identity", () => {
 				agentId,
 				quarantineId,
 				embeddingMode: "automated",
+				admission: await captureAdmissionToken({
+					db: fake.db,
+					prefix,
+					agentId,
+				}),
 			})
 			expect(fake.findDoc("structured_mem", { agentId })).toMatchObject({
 				scope: scope ?? "agent",

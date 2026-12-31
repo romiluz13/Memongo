@@ -938,7 +938,8 @@ describe("ensureStandardIndexes total count", () => {
 		// C-017 (WS-10): +2 cost ledger (unique agent/day/kind + TTL)
 		// #101 R7: −2 structured/procedure $text indexes
 		// M2 T1: −4 $text creations (chunks, kb_chunks, entities, episodes)
-		// = 90
-		expect(count).toBe(90)
+		// + 1 partial index on messages that hold unconfirmed facts
+		// = 91
+		expect(count).toBe(91)
 	})
 })

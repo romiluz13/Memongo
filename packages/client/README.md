@@ -75,6 +75,20 @@ if (preview.kind === "preview" && preview.items.length > 0) {
 
 To end one fact or procedure you hold a handle for, `deleteLifecycleItem` also works; `retract` does it by search id and `forget` erases.
 
+## See and correct facts
+
+```ts
+const { items } = await memongo.listUnconfirmedFacts({ userId: "dana" })
+const [fact] = items // read in one message only; nothing recalls it as a fact
+
+await memongo.writeStructured({ entry: fact }) // confirm
+const value = "Dana lives in Bern"
+await memongo.writeStructured({ entry: { ...fact, value } }) // or correct
+await memongo.writeStructured({ entry: { ...fact, state: "invalidated" } }) // or reject
+```
+
+`listFacts` lists the stored facts, each with the handle that `updateLifecycleItem` and `deleteLifecycleItem` take. A pinned client refuses the entry's `agentId`, so leave it out: `const { agentId, ...entry } = fact`. A stored fact does not prove that a person approved it: any caller that can write facts can confirm one. `listUnconfirmedFacts` reads the newest 1,000 messages that hold such a fact. Answered entries leave the list, so after you answer a page, ask again from `offset` 0.
+
 ## Memory intelligence methods
 
 - `client.traceChain()` -- reasoning chain traversal (`POST /v1/chain-trace`)

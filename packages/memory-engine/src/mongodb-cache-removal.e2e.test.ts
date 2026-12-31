@@ -12,7 +12,7 @@ import {
 } from "./backend-config.js"
 import { deleteAllForAgent } from "./mongodb-erasure.js"
 import { deploymentFactsOf } from "./mongodb-index-health.js"
-import { type KBDocument, ingestToKB, removeKBDocument } from "./mongodb-kb.js"
+import type { KBDocument } from "./mongodb-kb.js"
 import { MongoDBMemoryManager } from "./mongodb-manager.js"
 import { buildRequiredIndexManifest } from "./mongodb-required-index-manifest.js"
 import { detectCapabilities } from "./mongodb-schema-capabilities.js"
@@ -26,6 +26,7 @@ import {
 	queryCacheCollection,
 } from "./mongodb-schema.js"
 import { waitForSearchIndexesQueryable } from "./test-helpers/search-index-wait.js"
+import { storeDocumentRows } from "./test-helpers/stored-document.js"
 
 const URI =
 	process.env.MEMONGO_TEST_MONGODB_URI ??
@@ -165,18 +166,12 @@ describe("result-cache removal (live MongoDB, disposable database)", () => {
 				scope: "global" as const,
 				scopeRef: "global",
 			}
-			const ingest = await ingestToKB({
+			// No import writes to a shared scope; this is data already stored.
+			await storeDocumentRows({
 				db,
 				prefix: PREFIX,
-				scope: ownerScope,
-				documents: [document],
-				embeddingMode: "automated",
-				client,
-			})
-			expect(ingest).toMatchObject({
-				documentsProcessed: 1,
-				skipped: 0,
-				errors: [],
+				...ownerScope,
+				document,
 			})
 
 			const source = await kbCollection(db, PREFIX).findOne({
@@ -258,9 +253,10 @@ describe("result-cache removal (live MongoDB, disposable database)", () => {
 				lastHitAt: now,
 			})
 
-			expect(
-				await removeKBDocument(db, PREFIX, sourceId, ownerScope, client),
-			).toBe(true)
+			await kbCollection(db, PREFIX).deleteOne({
+				_id: sourceId,
+			} as Record<string, unknown>)
+			await kbChunksCollection(db, PREFIX).deleteMany({ docId: sourceId })
 			expect(
 				await kbCollection(db, PREFIX).countDocuments({ _id: sourceId }),
 			).toBe(0)

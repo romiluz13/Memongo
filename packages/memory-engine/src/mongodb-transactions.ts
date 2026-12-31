@@ -1,4 +1,4 @@
-import type { ClientSession, TransactionOptions } from "mongodb"
+import type { ClientSession, MongoClient, TransactionOptions } from "mongodb"
 
 export const MAJORITY_TRANSACTION_OPTIONS: TransactionOptions = {
 	// wtimeoutMS prevents indefinite blocking when majority is unachievable
@@ -8,6 +8,25 @@ export const MAJORITY_TRANSACTION_OPTIONS: TransactionOptions = {
 	// lag. The `wtimeout` spelling is deprecated in driver 7.x (removed next
 	// major).
 	writeConcern: { w: "majority", wtimeoutMS: 5000 },
+}
+
+export async function runInTransaction<T>(
+	client: MongoClient,
+	fn: (session: ClientSession) => Promise<T>,
+): Promise<T> {
+	const session = client.startSession()
+	try {
+		return await session.withTransaction(
+			() => fn(session),
+			MAJORITY_TRANSACTION_OPTIONS,
+		)
+	} catch (error) {
+		// Typed here, after the driver's retries: they read the driver's own
+		// error.
+		throw typedTransactionError(error)
+	} finally {
+		await session.endSession()
+	}
 }
 
 /** Extract a MongoDB server error code from an error-like object. */
@@ -69,37 +88,60 @@ export function isTransactionTooLargeForCache(error: unknown): boolean {
 	return message.includes("TransactionTooLargeForCache")
 }
 
+/** What MongoDB says when it stops a transaction to free its cache. */
+const CACHE_PRESSURE_REASONS = [
+	"oldest pinned transaction ID",
+	"Cache capacity has overflown",
+]
+
+/** Two retries, because load from elsewhere can stop a small transaction too. */
+const CACHE_PRESSURE_ATTEMPTS = 3
+
+export class TransactionTooLargeError extends Error {
+	constructor(cause: unknown) {
+		super("the transaction is too large for the MongoDB cache", { cause })
+		this.name = "TransactionTooLargeError"
+	}
+}
+
 /**
- * Run `ops` inside a transaction via `session.withTransaction`. If the batch
- * throws `TransactionTooLargeForCache`, split it in half and retry each half in
- * its own transaction — until a batch fits or it shrinks below `minBatchSize`.
- * This is a retry, not a downgrade: every op still runs transactionally; we only
- * split the work so each transaction's cache footprint is smaller.
+ * True when the same work can pass in smaller transactions. MongoDB often
+ * reports an oversized transaction as a write conflict (code 112) and not as
+ * code 388, and labels it as worth retrying unchanged.
  */
-export async function withTransactionBatched<T>(
-	session: Pick<ClientSession, "withTransaction">,
-	ops: T[],
-	runBatch: (batch: T[]) => Promise<void>,
-	options?: { minBatchSize?: number },
-): Promise<void> {
-	const minBatchSize = options?.minBatchSize ?? 1
-	try {
-		await session.withTransaction(
-			async () => runBatch(ops),
-			MAJORITY_TRANSACTION_OPTIONS,
-		)
-	} catch (error) {
-		if (isTransactionTooLargeForCache(error) && ops.length > minBatchSize) {
-			const mid = Math.ceil(ops.length / 2)
-			await withTransactionBatched(
-				session,
-				ops.slice(0, mid),
-				runBatch,
-				options,
-			)
-			await withTransactionBatched(session, ops.slice(mid), runBatch, options)
-			return
+export function needsSmallerTransactions(error: unknown): boolean {
+	return (
+		error instanceof TransactionTooLargeError ||
+		isTransactionTooLargeForCache(error) ||
+		isCachePressure(error)
+	)
+}
+
+function isCachePressure(error: unknown): boolean {
+	return (
+		error instanceof Error &&
+		getMongoErrorCode(error) === 112 &&
+		CACHE_PRESSURE_REASONS.some((reason) => error.message.includes(reason))
+	)
+}
+
+/**
+ * Wraps the callback of one `withTransaction`. The driver retries cache
+ * pressure for 120 seconds; the last attempt here throws an error that it
+ * passes on at once.
+ */
+export function guardTransactionSize<T>(
+	body: (session: ClientSession) => Promise<T>,
+): (session: ClientSession) => Promise<T> {
+	let attempts = 0
+	return async (session) => {
+		try {
+			return await body(session)
+		} catch (error) {
+			if (isCachePressure(error) && ++attempts >= CACHE_PRESSURE_ATTEMPTS) {
+				throw new TransactionTooLargeError(error)
+			}
+			throw error
 		}
-		throw error
 	}
 }

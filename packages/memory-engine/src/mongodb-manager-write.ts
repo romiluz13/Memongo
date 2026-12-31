@@ -1902,7 +1902,8 @@ export class MongoDBManagerWriteOps {
 		// M2 T13: the check runs for every caller and applies the event
 		// lifecycle, so an expired, invalidated or not-yet-valid event is never
 		// scheduled for extraction. A caller that names no scope is confined to
-		// the agent's own event; the job takes the event's tenant from the row.
+		// the agent's own event. The job takes the event's tenant from the row:
+		// erasing a user finds their jobs by it.
 		const owned = await eventsCollection(
 			this.host.db,
 			this.host.prefix,
@@ -1914,7 +1915,7 @@ export class MongoDBManagerWriteOps {
 				...(params.scopeRef !== undefined ? { scopeRef: params.scopeRef } : {}),
 				...buildEventLifecycleClause(),
 			},
-			{ projection: { _id: 1 } },
+			{ projection: { _id: 0, scope: 1, scopeRef: 1 } },
 		)
 		if (!owned) {
 			const err = new Error(`event not found: ${eventId}`)
@@ -1924,8 +1925,8 @@ export class MongoDBManagerWriteOps {
 		return this.host.scheduleBackgroundExtraction(
 			eventId,
 			{
-				scope: params.scope,
-				scopeRef: params.scopeRef,
+				scope: owned.scope as MemoryScope | undefined,
+				scopeRef: owned.scopeRef as string | undefined,
 			},
 			undefined,
 			{ admission, generation },

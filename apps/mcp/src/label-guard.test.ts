@@ -20,6 +20,7 @@ const RETURNS_STORED_TEXT = [
 	"memongo_lifecycle_delete",
 	"memongo_lifecycle_get",
 	"memongo_lifecycle_history",
+	"memongo_lifecycle_list",
 	"memongo_lifecycle_update",
 	"memongo_memory_feedback",
 	"memongo_list_jobs",
@@ -40,6 +41,7 @@ const RETURNS_NO_STORED_TEXT: Record<string, string[]> = {
 	"a receipt: ids, counts and states": [
 		"memongo_add",
 		"memongo_erase_agent",
+		"memongo_erase_user",
 		"memongo_extract",
 		"memongo_import_conversations",
 		"memongo_quarantine_promote",
@@ -101,6 +103,7 @@ const ARGS: Record<string, unknown> = {
 	quarantineId: "q1",
 }
 const SAMPLE: Record<string, Record<string, unknown>> = {
+	memongo_erase_user: { confirm: "erase-user", userId: "dana" },
 	memongo_discovery_projection: { query: "diet" },
 	memongo_write_procedure: {
 		entry: { procedureId: "p", name: "Deploy", steps: ["ship"] },

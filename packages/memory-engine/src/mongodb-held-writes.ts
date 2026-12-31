@@ -78,7 +78,7 @@ const partitionOf = (row: Document) => ({
 
 /** Stores an approved procedure, unless an earlier attempt did so already. */
 export async function approveProcedure(
-	params: Approval & { session?: ClientSession },
+	params: Approval & { session: ClientSession },
 ): Promise<{ upserted: boolean; id: string }> {
 	const { db, prefix, row, session, embeddingMode } = params
 	const candidate = row.procedureCandidate as ProcedureEntry
@@ -87,10 +87,7 @@ export async function approveProcedure(
 	const partition = partitionOf(row)
 	const current = await proceduresCollection(db, prefix).findOne(
 		{ ...partition, procedureId },
-		{
-			projection: { revision: 1 },
-			...(session ? { session } : {}),
-		},
+		{ projection: { revision: 1 }, session },
 	)
 	const revision = current ? procedureRevisionFromDoc(current) : 0
 	if (revision !== row.heldRevision) throw new StaleApprovalError()
@@ -112,7 +109,8 @@ export async function approveProcedure(
 			},
 		},
 		embeddingMode,
-		...(session ? { session, transactionalSideEffects: "inline" } : {}),
+		session,
+		transactionalSideEffects: "inline",
 		...(revision > 0 ? { expectedRevision: revision } : {}),
 		injectionClassification: "skip",
 	})
@@ -121,7 +119,7 @@ export async function approveProcedure(
 	await memoryQuarantineCollection(db, prefix).updateOne(
 		{ quarantineId: row.quarantineId, status: "promoting" },
 		{ $set: { memoryId: procedureId } },
-		session ? { session } : undefined,
+		{ session },
 	)
 	return { upserted, id: procedureId }
 }
@@ -130,9 +128,9 @@ export async function approveProcedure(
 export async function approveDocument(
 	params: Approval & {
 		chunking?: { tokens: number; overlap: number }
-		admission?: AdmissionToken
+		admission: AdmissionToken
 		/** Throws when the claim on the row is gone. */
-		requireClaim: (session?: ClientSession) => Promise<void>
+		requireClaim: (session: ClientSession) => Promise<void>
 	},
 ): Promise<{ upserted: boolean; id: string }> {
 	const { db, prefix, row, embeddingMode, chunking, admission } = params
@@ -145,7 +143,12 @@ export async function approveDocument(
 		const doc = await documents.findOne(filter, { projection: { _id: 1 } })
 		return doc ? String(doc._id) : null
 	}
-	const applied = await idOf({ ...partition, quarantineId })
+	// Without the marker it is an approval that stopped, and is run again.
+	const applied = await idOf({
+		...partition,
+		quarantineId,
+		chunksComplete: true,
+	})
 	if (applied) return { upserted: false, id: applied }
 	if (content === undefined)
 		throw new Error(
@@ -159,7 +162,7 @@ export async function approveDocument(
 		embeddingMode,
 		...(chunking ? { chunking } : {}),
 		...(force ? { force } : {}),
-		...(admission ? { admission } : {}),
+		admission,
 		approval: {
 			quarantineId,
 			beforeWrite: async (session) => {
@@ -171,7 +174,7 @@ export async function approveDocument(
 						agentId: { $ne: partition.agentId },
 						$or: [{ "source.path": path }, { hash: document.hash }],
 					},
-					{ projection: { _id: 1 }, ...(session ? { session } : {}) },
+					{ projection: { _id: 1 }, session },
 				)
 				if (foreign)
 					throw new KBForeignOwnerError(
@@ -179,11 +182,22 @@ export async function approveDocument(
 					)
 				const current = await documents.findOne(
 					{ "source.path": path, scopeRef: partition.scopeRef },
-					{ projection: { hash: 1 }, ...(session ? { session } : {}) },
+					{ projection: { hash: 1, quarantineId: 1 }, session },
 				)
-				if ((current?.hash ?? null) !== row.heldHash)
+				if (
+					current?.quarantineId !== quarantineId &&
+					(current?.hash ?? null) !== row.heldHash
+				)
 					throw new StaleApprovalError()
+				// Rolls back with a transaction that stores nothing. Another import
+				// can take the document later, so the document proves nothing.
+				await memoryQuarantineCollection(db, prefix).updateOne(
+					{ agentId: partition.agentId, quarantineId, status: "promoting" },
+					{ $set: { storageStarted: true } },
+					{ session },
+				)
 			},
+			inEveryStep: params.requireClaim,
 		},
 	})
 	if (result.errors.length > 0) throw new Error(result.errors.join("; "))

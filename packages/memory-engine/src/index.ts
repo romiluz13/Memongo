@@ -58,6 +58,7 @@ export {
 	type QuarantineStatus,
 	type RelevanceExplainResult,
 	type TenantErasureReceipt,
+	type UserErasureReceipt,
 	type V2Status,
 	type WriteConversationEventInput,
 	type WriteConversationEventReceipt,

@@ -82,6 +82,12 @@ describe("a server pinned with MEMONGO_USER_ID", () => {
 		["memongo_write_structured", { entry: { scopeRef: "user:bob" } }],
 		["memongo_self_edit", { block: "user", content: "x" }],
 		["memongo_erase_agent", { confirm: "erase", agentId: "main" }],
+		// A pinned user cannot erase a user, its own included.
+		[
+			"memongo_erase_user",
+			{ confirm: "erase-user", agentId: "main", userId: "dana" },
+		],
+		["memongo_erase_user", { confirm: "erase-user" }],
 		["memongo_import_conversations", { datasetPath: "bob.json" }],
 		["memongo_write_event", { ...event, userId: null }],
 	])("%s refuses %j", async (name, args) => {
@@ -100,6 +106,13 @@ describe("an unpinned server", () => {
 		const { tools } = await (await connect()).listTools()
 		const write = tools.find((tool) => tool.name === "memongo_write_event")
 		expect((write?.inputSchema as Schema).properties).toHaveProperty("agentId")
+	})
+
+	it("takes the userId of the user to erase and sends it unchanged", async () => {
+		const args = { confirm: "erase-user", agentId: "main", userId: "dana" }
+		const result = await call("memongo_erase_user", args)
+		expect(result.isError).not.toBe(true)
+		expect(sent).toEqual([args])
 	})
 
 	it("refuses a userId it would otherwise drop", async () => {

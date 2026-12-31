@@ -121,7 +121,7 @@ const EXPECTED_COLLECTION_SUFFIXES = [
 // indexes (uq_query_cache_hash_agent_scope_scoperef and
 // idx_query_cache_agent_hitcount): 103 − 2 = 101.
 // session_chunks (4) and the query_cache TTL index (1) are no longer created.
-const EXPECTED_STANDARD_INDEX_COUNT = 90
+const EXPECTED_STANDARD_INDEX_COUNT = 91
 
 let client: MongoClient
 let db: Db

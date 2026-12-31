@@ -2,6 +2,28 @@
 
 All notable changes to Memongo will be documented in this file.
 
+## 4.7.0 — 2026-12-31
+
+Nothing to do for stored data. One new index is built at startup. If your app repeats model calls by itself, read
+[4.7 changes](BEHAVIOR-CHANGES.md#47-changes) first.
+
+- Fixed: without a `requestId`, the chat middlewares did not store a message that repeated an
+  earlier one, such as a second "yes", or that ended with the same 200 characters. The Vercel
+  middleware now also reads every text part of a message.
+- `POST /v1/lifecycle/list` shows the facts stored for a user, and those the model read only
+  once, which were dropped before. You can confirm, correct or reject them. Also `listFacts` and
+  `listUnconfirmedFacts` in the client and `memongo_lifecycle_list` in MCP.
+- A fact you corrected or rejected is no longer brought back by a later message with the old
+  statement, or by consolidation, unless the user says "Remember that ...".
+- `POST /v1/admin/erase-user` deletes everything an agent holds for one user, and says what it
+  cannot reach. Also `eraseUser` in the client and `memongo_erase_user` in MCP.
+- A forget preview lists later replies that may repeat the forgotten text, for you to choose.
+- Fixed: importing a very large document failed, mostly after two minutes, when the MongoDB
+  cache was too small for one transaction. It could happen when a document was replaced, and
+  also when one was imported for the first time, repaired, or approved after review. Such a
+  document is now stored in steps (#71).
+- The review console can list entries with the status `promoting`.
+
 ## 4.6.0 — 2026-12-29
 
 Nothing to do for stored data, and no index changes. Search results can change; see

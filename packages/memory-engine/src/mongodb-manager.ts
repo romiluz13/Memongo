@@ -135,6 +135,7 @@ import type {
 } from "./mongodb-manager-write.js"
 import type { V2Status } from "./mongodb-manager-admin.js"
 import type { TenantErasureReceipt } from "./mongodb-erasure.js"
+import type { UserErasureReceipt } from "./mongodb-user-erasure.js"
 import type { MongoDBManagerHost } from "./mongodb-manager-host.js"
 import { MongoDBManagerLifecycleOps } from "./mongodb-manager-lifecycle.js"
 import {
@@ -190,6 +191,7 @@ export {
 } from "./mongodb-manager-admin.js"
 export type { V2Status } from "./mongodb-manager-admin.js"
 export type { TenantErasureReceipt } from "./mongodb-erasure.js"
+export type { UserErasureReceipt } from "./mongodb-user-erasure.js"
 export type {
 	QuarantinedEntry,
 	QuarantineReviewReceipt,
@@ -1240,6 +1242,13 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 		return lifecycleOpsOf(this).forget(params)
 	}
 
+	/** The stored facts of one owner, or those still unconfirmed. */
+	async listLifecycleItems(
+		params: Parameters<MongoDBManagerLifecycleOps["listLifecycleItems"]>[0],
+	) {
+		return lifecycleOpsOf(this).listLifecycleItems(params)
+	}
+
 	/** The ids stop being true; their history stays. */
 	async retract(params: {
 		scope?: MemoryScope
@@ -1313,6 +1322,16 @@ export class MongoDBMemoryManager implements MemorySearchManager {
 		recovery?: "takeover"
 	}): Promise<TenantErasureReceipt> {
 		return adminOpsOf(this).deleteAllForAgent(params)
+	}
+
+	/**
+	 * Delete everything this agent holds for one user (`user:<userId>`).
+	 * Irreversible. The gate stays open, so other users keep working; the
+	 * receipt says what could not be reached. A running import of this user
+	 * is not stopped.
+	 */
+	async eraseUser(userId: string): Promise<UserErasureReceipt> {
+		return adminOpsOf(this).eraseUser(userId)
 	}
 
 	/** C-004: list one tenant's quarantine review queue, oldest first. */

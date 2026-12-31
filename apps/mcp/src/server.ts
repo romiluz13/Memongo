@@ -90,14 +90,22 @@ export const MEMONGO_SERVER_INSTRUCTIONS = `Memongo memory policy — when to SA
 - Tool choice: memongo_search for quick semantic lookup; memongo_search_detailed when you need scores/provenance; memongo_recall_conversation for exact past messages with citations; memongo_build_context_bundle (mode wake-up) or memongo_profile at session start.`
 
 const OWNER_ARGS = ["agentId", "scope", "scopeRef", "containerTag"]
+/** A pinned server neither offers nor takes any of these. */
+const PINNED_ARGS = ["userId", ...OWNER_ARGS]
+/** Its `userId` names the user to delete, not who is asking. */
+const ERASE_USER_TOOL = "memongo_erase_user"
 
 /**
  * An argument the pinned server did not offer is refused, not dropped. Without
  * a pin, a `userId` argument would be dropped and reach the shared memory.
  */
-function refuseOwnerArgs(args: Record<string, unknown>, pinned: boolean): void {
+function refuseOwnerArgs(
+	name: string,
+	args: Record<string, unknown>,
+	pinned: boolean,
+): void {
 	if (!pinned) {
-		if (args.userId !== undefined) {
+		if (args.userId !== undefined && name !== ERASE_USER_TOOL) {
 			throw new Error(
 				"userId is not a tool argument; pin the server with MEMONGO_USER_ID",
 			)
@@ -105,8 +113,8 @@ function refuseOwnerArgs(args: Record<string, unknown>, pinned: boolean): void {
 		return
 	}
 	const containers = [args, args.entry].filter(isPlainRecord)
-	const field = ["userId", ...OWNER_ARGS].find((name) =>
-		containers.some((container) => container[name] !== undefined),
+	const field = PINNED_ARGS.find((arg) =>
+		containers.some((container) => container[arg] !== undefined),
 	)
 	if (field) {
 		throw new Error(
@@ -121,14 +129,14 @@ function withoutOwnerProperties(
 	const properties = {
 		...(schema.properties as Record<string, Record<string, unknown>>),
 	}
-	for (const name of OWNER_ARGS) {
+	for (const name of PINNED_ARGS) {
 		delete properties[name]
 	}
 	if (properties.entry?.properties) {
 		properties.entry = withoutOwnerProperties(properties.entry)
 	}
 	const required = (schema.required as string[] | undefined)?.filter(
-		(name) => !OWNER_ARGS.includes(name),
+		(name) => !PINNED_ARGS.includes(name),
 	)
 	return { ...schema, properties, ...(required ? { required } : {}) }
 }
@@ -584,7 +592,7 @@ export async function handleToolCall(
 	try {
 		const memongo = client
 		const pinned = typeof memongo.userId === "string"
-		refuseOwnerArgs(args, pinned)
+		refuseOwnerArgs(name, args, pinned)
 		if (name === "memongo_search") {
 			const out = await memongo.search({
 				query: typeof args.query === "string" ? args.query : "",
@@ -822,6 +830,24 @@ export async function handleToolCall(
 						: undefined,
 			})
 			return jsonMemoryResult(out)
+		}
+		if (name === "memongo_lifecycle_list") {
+			const { state = "active" } = args
+			if (state !== "active" && state !== "unconfirmed") {
+				throw new Error("state must be active or unconfirmed")
+			}
+			const input = {
+				agentId: typeof args.agentId === "string" ? args.agentId : undefined,
+				scope: readScopeArg(args),
+				scopeRef: typeof args.scopeRef === "string" ? args.scopeRef : undefined,
+				limit: typeof args.limit === "number" ? args.limit : undefined,
+				offset: typeof args.offset === "number" ? args.offset : undefined,
+			}
+			return jsonMemoryResult(
+				state === "unconfirmed"
+					? await memongo.listUnconfirmedFacts(input)
+					: await memongo.listFacts(input),
+			)
 		}
 		if (LIFECYCLE_GET_TOOL_NAMES.has(name)) {
 			const out = await memongo.getLifecycleItem({
@@ -1153,6 +1179,31 @@ export async function handleToolCall(
 				confirm: "erase",
 				agentId,
 				...(args.recovery === "takeover" ? { recovery: "takeover" } : {}),
+			})
+			return jsonResult(out)
+		}
+		if (name === ERASE_USER_TOOL) {
+			if (pinned) {
+				throw new Error(
+					"this server is pinned to one user (MEMONGO_USER_ID) and cannot erase a user",
+				)
+			}
+			if (args.confirm !== "erase-user") {
+				throw new Error("confirm must be the literal string 'erase-user'")
+			}
+			const agentId =
+				typeof args.agentId === "string" ? args.agentId.trim() : ""
+			if (!agentId) {
+				throw new Error("agentId must be explicitly provided for erasure")
+			}
+			const userId = typeof args.userId === "string" ? args.userId.trim() : ""
+			if (!userId) {
+				throw new Error("userId is required")
+			}
+			const out = await memongo.eraseUser({
+				confirm: "erase-user",
+				agentId,
+				userId,
 			})
 			return jsonResult(out)
 		}

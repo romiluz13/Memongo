@@ -332,6 +332,17 @@ function factPlanOf(entry: Document): PromotionPlan {
 }
 
 /**
+ * Whose memory a review decided on. Its audit row keeps it, so erasing that
+ * owner still finds the row after the held entry is gone.
+ */
+function ownerOf(entry: Document) {
+	return {
+		...(typeof entry.scope === "string" ? { scope: entry.scope } : {}),
+		...(typeof entry.scopeRef === "string" ? { scopeRef: entry.scopeRef } : {}),
+	}
+}
+
+/**
  * Promote a quarantined candidate: overrule the injection classifier and
  * store it as the fact, procedure or document it was sent as.
  *
@@ -363,20 +374,17 @@ export async function promoteQuarantined(params: {
 	reviewNotes?: string
 	/** How an approved document is cut for search. */
 	chunking?: { tokens: number; overlap: number }
-	admission?: AdmissionToken
+	admission: AdmissionToken
 }): Promise<QuarantineReviewReceipt> {
 	const { db, prefix, agentId, quarantineId, embeddingMode, admission } = params
-	if (
-		admission &&
-		(admission.kind !== "admission" || admission.agentId !== agentId)
-	)
+	if (admission.kind !== "admission" || admission.agentId !== agentId)
 		throw new ErasureGateConflictError(agentId)
 	const collection = memoryQuarantineCollection(db, prefix)
 
-	const claimPromotion = async (session?: ClientSession) => {
+	const claimPromotion = async (session: ClientSession) => {
 		const entry = await collection.findOne(
 			{ quarantineId, agentId },
-			session ? { session } : undefined,
+			{ session },
 		)
 		if (!entry) {
 			throw new QuarantineReviewError(
@@ -437,7 +445,7 @@ export async function promoteQuarantined(params: {
 					promoteLeaseExpiresAt: new Date(now.getTime() + PROMOTE_LEASE_MS),
 				},
 			},
-			session ? { session } : undefined,
+			{ session },
 		)
 		if (claim.matchedCount === 0) {
 			throw new QuarantineReviewError(
@@ -446,44 +454,43 @@ export async function promoteQuarantined(params: {
 			)
 		}
 
-		return { decision, plan, entry }
+		return { decision, plan, entry, claimedAt: now }
 	}
-	const { decision, plan, entry } = admission
-		? await withFencedWrite({
-				db,
-				prefix,
-				token: admission,
-				fn: claimPromotion,
-			})
-		: await claimPromotion()
+	const { decision, plan, entry, claimedAt } = await withFencedWrite({
+		db,
+		prefix,
+		token: admission,
+		fn: claimPromotion,
+	})
 	const classification = entry.classification
 	const matchedPatterns = entry.matchedPatterns
 
 	let writeResult: { upserted: boolean; id: string; historyOnly?: boolean }
 	const isDocument = entry.kind === "kb-document"
-	const requireClaim = async (session?: ClientSession) => {
+	// This approval's claim: a slow one can outlive its lease, and the row then
+	// belongs to the next reviewer.
+	const claimedRow = {
+		quarantineId,
+		agentId,
+		status: "promoting" as const,
+		promoteClaimedAt: claimedAt,
+	}
+	const requireClaim = async (session: ClientSession) => {
 		// A forget can take the claimed row before this write.
-		const claimed = await collection.findOne(
-			{ quarantineId, agentId, status: "promoting" },
-			session ? { session } : undefined,
-		)
+		const claimed = await collection.findOne(claimedRow, {
+			projection: { _id: 1 },
+			session,
+		})
 		if (!claimed)
 			throw new QuarantineReviewError(
 				"not-found",
 				`quarantine entry not found: ${quarantineId}`,
 			)
 	}
-	const write = async (session?: ClientSession) => {
-		const approval = { db, prefix, row: entry, embeddingMode }
-		if (isDocument)
-			return approveDocument({
-				...approval,
-				...(params.chunking ? { chunking: params.chunking } : {}),
-				...(admission ? { admission } : {}),
-				requireClaim,
-			})
+	const approval = { db, prefix, row: entry, embeddingMode }
+	const write = async (session: ClientSession) => {
 		if (entry.kind === "procedure")
-			return approveProcedure({ ...approval, ...(session ? { session } : {}) })
+			return approveProcedure({ ...approval, session })
 		if (!plan.fact)
 			throw new Error(`quarantine entry ${quarantineId} has an unknown kind`)
 		return writeStructuredMemory({
@@ -491,9 +498,8 @@ export async function promoteQuarantined(params: {
 			prefix,
 			entry: plan.fact,
 			embeddingMode,
-			...(session
-				? { session, transactionalSideEffects: "inline" as const }
-				: {}),
+			session,
+			transactionalSideEffects: "inline",
 			// C-008: the review IS the overrule. This write re-enters the
 			// write-structured path AFTER a human reviewed the flagged
 			// content (the row only reaches "promoting" through
@@ -505,27 +511,41 @@ export async function promoteQuarantined(params: {
 	}
 	try {
 		// A document opens its own fence and checks the claim inside it.
-		writeResult =
-			admission && !isDocument
-				? await withFencedWrite({
-						db,
-						prefix,
-						token: admission,
-						fn: async (session) => {
-							await requireClaim(session)
-							return write(session)
-						},
-					})
-				: await write()
+		writeResult = isDocument
+			? await approveDocument({
+					...approval,
+					...(params.chunking ? { chunking: params.chunking } : {}),
+					admission,
+					requireClaim,
+				})
+			: await withFencedWrite({
+					db,
+					prefix,
+					token: admission,
+					fn: async (session) => {
+						await requireClaim(session)
+						return write(session)
+					},
+				})
 	} catch (err) {
-		if (admission && isErasureGateConflictError(err)) throw err
+		if (isErasureGateConflictError(err)) throw err
 		// Compensating revert: the claim holds the row in "promoting", but no
 		// memory exists — put it back in the queue and surface the error.
 		// (A process that dies HERE leaves the leased claim, which the
 		// expired-lease recovery above handles — W12.)
-		const revertClaim = (session?: ClientSession) =>
-			collection.updateOne(
-				{ quarantineId, agentId, status: "promoting" },
+		const revertClaim = async (session: ClientSession) => {
+			const options = { session }
+			// Part of a document may be stored. The row stays claimed with its
+			// lease ended, so it can be approved again, and a rejection says that
+			// text may remain.
+			const kept = await collection.updateOne(
+				{ ...claimedRow, storageStarted: true },
+				{ $set: { promoteLeaseExpiresAt: new Date(0) } },
+				options,
+			)
+			if (kept.matchedCount > 0) return kept
+			return collection.updateOne(
+				claimedRow,
 				{
 					$set: {
 						status: "pending-review",
@@ -538,11 +558,10 @@ export async function promoteQuarantined(params: {
 						promoteLeaseExpiresAt: "",
 					},
 				},
-				session ? { session } : undefined,
+				options,
 			)
-		if (admission)
-			await withFencedWrite({ db, prefix, token: admission, fn: revertClaim })
-		else await revertClaim()
+		}
+		await withFencedWrite({ db, prefix, token: admission, fn: revertClaim })
 		if (isStaleApproval(err))
 			throw new QuarantineReviewError(
 				"conflict",
@@ -561,9 +580,9 @@ export async function promoteQuarantined(params: {
 	// claim keeps the row recoverable and the receipt surfaces the gap.
 	let finalizeError: string | undefined
 	try {
-		const finalizePromotion = (session?: ClientSession) =>
+		const finalizePromotion = (session: ClientSession) =>
 			collection.updateOne(
-				{ quarantineId, agentId, status: "promoting" },
+				claimedRow,
 				{
 					$set: {
 						...decision,
@@ -572,22 +591,20 @@ export async function promoteQuarantined(params: {
 					},
 					...(isDocument ? { $unset: DECIDED_DOCUMENT_UNSET } : {}),
 				},
-				session ? { session } : undefined,
+				{ session },
 			)
-		const finalized = admission
-			? await withFencedWrite({
-					db,
-					prefix,
-					token: admission,
-					fn: finalizePromotion,
-				})
-			: await finalizePromotion()
+		const finalized = await withFencedWrite({
+			db,
+			prefix,
+			token: admission,
+			fn: finalizePromotion,
+		})
 		if (finalized.matchedCount === 0) {
 			finalizeError =
 				"quarantine row left in promoting: row changed state during promotion"
 		}
 	} catch (err) {
-		if (admission && isErasureGateConflictError(err)) throw err
+		if (isErasureGateConflictError(err)) throw err
 		finalizeError = redactSensitiveText(
 			err instanceof Error ? err.message : String(err),
 		)
@@ -608,11 +625,11 @@ export async function promoteQuarantined(params: {
 		...(finalizeError ? { finalizeError } : {}),
 	}
 
-	const auditPromotion = (session?: ClientSession) =>
+	const auditPromotion = (session: ClientSession) =>
 		recordMutation({
 			db,
 			prefix,
-			...(session ? { session } : {}),
+			session,
 			mutation: {
 				collectionName: "memory_quarantine",
 				documentId: quarantineId,
@@ -620,6 +637,7 @@ export async function promoteQuarantined(params: {
 				agentId,
 				oldValue: null,
 				newValue: {
+					...ownerOf(entry),
 					status: finalizeError ? "promoting (finalize pending)" : "promoted",
 					memoryId: writeResult.id,
 					type: plan.match.type,
@@ -641,17 +659,15 @@ export async function promoteQuarantined(params: {
 			},
 		})
 	try {
-		const { mutationId } = admission
-			? await withFencedWrite({
-					db,
-					prefix,
-					token: admission,
-					fn: auditPromotion,
-				})
-			: await auditPromotion()
+		const { mutationId } = await withFencedWrite({
+			db,
+			prefix,
+			token: admission,
+			fn: auditPromotion,
+		})
 		receipt.mutationId = mutationId
 	} catch (err) {
-		if (admission && isErasureGateConflictError(err)) throw err
+		if (isErasureGateConflictError(err)) throw err
 		// The decision is durable on the row; the ledger copy failed. Surface
 		// the gap on the receipt instead of swallowing it.
 		receipt.auditError = redactSensitiveText(
@@ -677,19 +693,16 @@ export async function rejectQuarantined(params: {
 	quarantineId: string
 	reviewerId?: string
 	reviewNotes?: string
-	admission?: AdmissionToken
+	admission: AdmissionToken
 }): Promise<QuarantineReviewReceipt> {
 	const { db, prefix, agentId, quarantineId, admission } = params
-	if (
-		admission &&
-		(admission.kind !== "admission" || admission.agentId !== agentId)
-	)
+	if (admission.kind !== "admission" || admission.agentId !== agentId)
 		throw new ErasureGateConflictError(agentId)
 	const collection = memoryQuarantineCollection(db, prefix)
-	const rejectDecision = async (session?: ClientSession) => {
+	const rejectDecision = async (session: ClientSession) => {
 		const entry = await collection.findOne(
 			{ quarantineId, agentId },
-			session ? { session } : undefined,
+			{ session },
 		)
 		if (!entry) {
 			throw new QuarantineReviewError(
@@ -744,7 +757,7 @@ export async function rejectQuarantined(params: {
 						}
 					: {}),
 			},
-			session ? { session } : undefined,
+			{ session },
 		)
 		if (result.matchedCount === 0) {
 			throw new QuarantineReviewError(
@@ -757,16 +770,16 @@ export async function rejectQuarantined(params: {
 			decision,
 			recoveringPromotion,
 			classification: entry.classification,
+			owner: ownerOf(entry),
 		}
 	}
-	const { decision, recoveringPromotion, classification } = admission
-		? await withFencedWrite({
-				db,
-				prefix,
-				token: admission,
-				fn: rejectDecision,
-			})
-		: await rejectDecision()
+	const { decision, recoveringPromotion, classification, owner } =
+		await withFencedWrite({
+			db,
+			prefix,
+			token: admission,
+			fn: rejectDecision,
+		})
 
 	const receipt: QuarantineReviewReceipt = {
 		quarantineId,
@@ -779,18 +792,18 @@ export async function rejectQuarantined(params: {
 	}
 
 	try {
-		const audit = (session?: ClientSession) =>
+		const audit = (session: ClientSession) =>
 			recordMutation({
 				db,
 				prefix,
-				...(session ? { session } : {}),
+				session,
 				mutation: {
 					collectionName: "memory_quarantine",
 					documentId: quarantineId,
 					operation: "update",
 					agentId,
 					oldValue: null,
-					newValue: { status: "rejected" },
+					newValue: { status: "rejected", ...owner },
 					changedFields: ["status", "reviewedAt"],
 					severity: "warning",
 					meta: {
@@ -809,12 +822,15 @@ export async function rejectQuarantined(params: {
 					},
 				},
 			})
-		const { mutationId } = admission
-			? await withFencedWrite({ db, prefix, token: admission, fn: audit })
-			: await audit()
+		const { mutationId } = await withFencedWrite({
+			db,
+			prefix,
+			token: admission,
+			fn: audit,
+		})
 		receipt.mutationId = mutationId
 	} catch (err) {
-		if (admission && isErasureGateConflictError(err)) throw err
+		if (isErasureGateConflictError(err)) throw err
 		// The decision is durable on the row; the ledger copy failed. Surface
 		// the gap on the receipt instead of swallowing it.
 		receipt.auditError = redactSensitiveText(

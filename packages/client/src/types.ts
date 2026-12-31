@@ -263,6 +263,34 @@ export type MemongoProcedureLifecyclePatch = Partial<
 	>
 >
 
+export type MemongoListFactsInput = {
+	agentId?: string
+	userId?: MemongoUserId
+	scope?: MemongoScope
+	scopeRef?: string
+	/** 1 to 100; 50 when omitted. */
+	limit?: number
+	offset?: number
+}
+
+/**
+ * A fact read in one user message that nothing has repeated or confirmed. Pass
+ * it to `writeStructured` to keep it, with another value to correct it, or
+ * with `state: "invalidated"` to reject it.
+ */
+export type MemongoUnconfirmedFact = {
+	agentId: string
+	scope: MemongoScope
+	scopeRef: string
+	type: "fact"
+	key: string
+	value: string
+	validFrom: string
+	/** The instant the statement stops holding, when the message gave one. */
+	validTo?: string
+	sourceEventIds: string[]
+}
+
 export type MemongoLifecycleGetInput = {
 	handle: MemongoStableHandle
 	userId?: MemongoUserId
@@ -777,6 +805,25 @@ export type MemongoEraseAgentResponse = {
 	finalizeIndeterminate?: true
 	/** Echoes "takeover" when this request recovered a stuck erasure. */
 	recovery?: "takeover"
+	completedAt: string
+}
+
+export type MemongoEraseUserResponse = {
+	agentId: string
+	userId: string
+	/** "partial" means call it again; only "complete" is finished. */
+	status: "complete" | "partial"
+	receipts: Array<{
+		collection: string
+		deleted: number
+		error?: string
+	}>
+	/** Rows still there when they kept arriving through every pass. */
+	remaining?: Array<{ collection: string; count: number }>
+	/** The audit record; absent when the erase could not finish. */
+	mutationId?: string
+	/** What this erase cannot delete, in plain words. */
+	notReached: string[]
 	completedAt: string
 }
 

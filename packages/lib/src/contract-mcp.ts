@@ -116,6 +116,14 @@ export const MEMONGO_MCP_TOOL_FIELDS: Readonly<
 		"fusionMethod",
 	],
 	memongo_read_file: ["relPath", "agentId", "from", "lines"],
+	memongo_lifecycle_list: [
+		"agentId",
+		"scope",
+		"scopeRef",
+		"state",
+		"limit",
+		"offset",
+	],
 	memongo_lifecycle_get: ["handle"],
 	memongo_lifecycle_update: ["handle", "patch"],
 	memongo_lifecycle_delete: ["handle", "invalidatedBy"],
@@ -163,6 +171,7 @@ export const MEMONGO_MCP_TOOL_FIELDS: Readonly<
 	memongo_admin_list_traces: ["agentId", "limit"],
 	memongo_admin_get_trace: ["traceId", "agentId"],
 	memongo_erase_agent: ["confirm", "agentId", "recovery"],
+	memongo_erase_user: ["confirm", "agentId", "userId"],
 	memongo_quarantine_list: [
 		"scope",
 		"scopeRef",

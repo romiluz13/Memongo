@@ -1085,10 +1085,33 @@ async function runConsolidation(
 								session,
 							})
 							if (!present) return null
+							const stored = await structuredCol.findOne(
+								{
+									agentId,
+									scope: entry.scope,
+									scopeRef: entry.scopeRef,
+									type: entry.type,
+									key: entry.key,
+								},
+								{ session, projection: { value: 1, state: 1, validTo: 1 } },
+							)
+							// The key is a hash of the inferred text: a rejected or ended
+							// row, or another value under it, is an answer to this inference.
+							if (
+								stored &&
+								(stored.state === "invalidated" ||
+									(stored.validTo instanceof Date &&
+										stored.validTo <= new Date()) ||
+									String(stored.value).toLowerCase() !==
+										entry.value.toLowerCase())
+							)
+								return null
 							return writeStructuredMemory({
 								db,
 								prefix,
-								entry,
+								entry: stored
+									? { ...entry, value: String(stored.value) }
+									: entry,
 								embeddingMode: "automated",
 								session,
 								transactionalSideEffects: "inline",
@@ -1740,9 +1763,11 @@ async function runConsolidation(
 		// novelty-scan failure, a failed batch read or ack) left the run row
 		// "running". Record it failed, with the error, so the gate is reclaimable
 		// at once and the failure is durable; the error itself still propagates.
+		// A gate conflict is recorded too: an erase of another user stops the run,
+		// whose row stays. This write takes no gate token, and matches nothing
+		// when an erase removed the row.
 		if (
 			!runFinished &&
-			!isErasureGateConflictError(err) &&
 			!isMalformedGateError(err) &&
 			!(err instanceof ConsolidationLeaseLostError)
 		) {

@@ -228,6 +228,51 @@ export const adminPaths = {
 			},
 		},
 	},
+	"/v1/admin/erase-user": {
+		post: {
+			summary: "Irreversibly delete everything held for one user of an agent",
+			description:
+				"Deletes every row the agent holds under scopeRef user:<userId>; the agent's other users keep their data and keep working. The answer lists a receipt per collection, and notReached says what this erase cannot delete, such as rows written under a shared scope. status is \"partial\" when something is left: call again. A request of another user of the same agent that is in flight when the erase finishes can get one 409. A running import from a file is not stopped, so stop the user's writes and imports first. All three fields are required and no default agent is used. Requires the global admin token; scoped API keys are rejected.",
+			requestBody: {
+				required: true,
+				content: {
+					"application/json": {
+						schema: {
+							type: "object",
+							required: ["confirm", "agentId", "userId"],
+							properties: {
+								confirm: {
+									type: "string",
+									enum: ["erase-user"],
+									description: "Typed confirmation; anything else is a 400",
+								},
+								agentId: {
+									type: "string",
+									description: "The agent that holds the user's memory",
+								},
+								userId: {
+									oneOf: [{ type: "string" }, { type: "integer" }],
+									description: "The user to delete",
+								},
+							},
+						},
+					},
+				},
+			},
+			responses: {
+				"200": {
+					description:
+						"agentId, userId, status, receipts, remaining, mutationId, notReached and completedAt",
+				},
+				"400": { description: "Missing or invalid confirm, agentId or userId" },
+				"409": {
+					description:
+						"An erase of the whole agent holds the gate: ERASURE_GATE_CONFLICT with the agentId",
+				},
+				"500": { description: "ERASE_USER_FAILED: call again" },
+			},
+		},
+	},
 	"/v1/admin/quarantine": {
 		get: {
 			summary: "List quarantined memories awaiting review (oldest first)",

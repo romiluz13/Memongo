@@ -43,6 +43,8 @@ export type ForgetEntry = ForgetItem & {
 	cites: string[]
 	/** Every value a fact ever held, as written and trimmed. */
 	values: string[]
+	/** The messages those values cite; absent when one of them cites none. */
+	saidIn?: string[]
 	/** Every value it was ever inferred from. */
 	basis: string[]
 }
@@ -698,6 +700,13 @@ export async function planForget(params: {
 					),
 				),
 			]
+			// Read row by row: the stored fact keeps older citations under a new
+			// value, and only the row of that write shows it had none.
+			const cited = versions
+				.filter(({ value }) => typeof value === "string" && value.trim())
+				.map(citedEventIds)
+			if (cited.every((ids) => ids.length > 0))
+				entry.saidIn = [...new Set(cited.flat())]
 			entry.basis = [
 				...new Set(
 					versions.flatMap((row) => strings(row.provenance?.derivedFrom)),

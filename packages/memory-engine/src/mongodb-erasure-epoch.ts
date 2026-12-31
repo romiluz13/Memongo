@@ -459,23 +459,3 @@ export async function getTenantErasureEpoch(
 	}
 	return doc.epoch
 }
-
-export async function bumpTenantErasureEpoch(
-	db: Db,
-	prefix: string,
-	agentId: string,
-): Promise<number> {
-	const result = await metaCollection(db, prefix).findOneAndUpdate(
-		epochFilter(agentId),
-		{
-			$inc: { epoch: 1 },
-			$set: { agentId, updatedAt: new Date() },
-		},
-		{ upsert: true, returnDocument: "after" },
-	)
-	const doc = result as unknown as EpochDoc | null
-	if (!doc || typeof doc.epoch !== "number" || !Number.isFinite(doc.epoch)) {
-		throw new Error("tenant erasure epoch bump returned no usable epoch")
-	}
-	return doc.epoch
-}

@@ -107,10 +107,12 @@ export async function forgetMemories(params: {
 			ids: params.ids,
 		})
 		const report = await reportForget({ db, prefix, partition, plan })
+		const listed = capped(report.related.map(shown), report.moreRelated)
 		return {
 			kind: "preview",
 			items: [...plan.items.values()].map(shown).sort(byId),
-			...capped(report.related.map(shown), report.moreRelated),
+			related: [...listed.related, ...report.echoes],
+			moreRelated: listed.moreRelated,
 			unverified: report.unverified,
 			missing: plan.missing,
 			token: previewToken(partition, plan.items.values()),

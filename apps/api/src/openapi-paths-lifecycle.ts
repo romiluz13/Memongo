@@ -1,4 +1,10 @@
 import {
+	AGENT_ID_FIELD_DESCRIPTION,
+	SCOPE_FIELD_DESCRIPTION,
+	SCOPE_REF_FIELD_DESCRIPTION,
+} from "@memongo/lib"
+import {
+	memoryScopeEnum,
 	actorRoleSchema,
 	lifecycleStructuredHandleSchema,
 	lifecycleProcedureHandleSchema,
@@ -11,7 +17,103 @@ import {
 	lifecycleHistoryEntrySchema,
 } from "./openapi-schemas.js"
 
+const unconfirmedFactSchema = {
+	type: "object",
+	description:
+		"A fact read in one user message that nothing has repeated or confirmed. Send it to /v1/write-structured to keep it, with another value to correct it, or with state invalidated to reject it.",
+	required: [
+		"agentId",
+		"scope",
+		"scopeRef",
+		"type",
+		"key",
+		"value",
+		"validFrom",
+		"sourceEventIds",
+	],
+	properties: {
+		agentId: { type: "string" },
+		scope: { type: "string", enum: memoryScopeEnum },
+		scopeRef: { type: "string" },
+		type: { type: "string", enum: ["fact"] },
+		key: { type: "string" },
+		value: { type: "string" },
+		validFrom: { type: "string", format: "date-time" },
+		validTo: { type: "string", format: "date-time" },
+		sourceEventIds: { type: "array", items: { type: "string" } },
+	},
+}
+
 export const lifecyclePaths = {
+	"/v1/lifecycle/list": {
+		post: {
+			summary: "List stored facts, or those still unconfirmed",
+			requestBody: {
+				required: false,
+				content: {
+					"application/json": {
+						schema: {
+							type: "object",
+							properties: {
+								agentId: {
+									type: "string",
+									description: AGENT_ID_FIELD_DESCRIPTION,
+								},
+								scope: {
+									type: "string",
+									enum: memoryScopeEnum,
+									description: SCOPE_FIELD_DESCRIPTION,
+								},
+								scopeRef: {
+									type: "string",
+									description: SCOPE_REF_FIELD_DESCRIPTION,
+								},
+								state: {
+									type: "string",
+									enum: ["active", "unconfirmed"],
+									default: "active",
+								},
+								limit: {
+									type: "integer",
+									minimum: 1,
+									maximum: 100,
+									default: 50,
+								},
+								offset: { type: "integer", minimum: 0, default: 0 },
+							},
+						},
+					},
+				},
+			},
+			responses: {
+				"200": {
+					description:
+						"Newest first. Active: stored facts, each with its handle. Unconfirmed: proposals from the newest 1,000 messages that hold any.",
+					content: {
+						"application/json": {
+							schema: {
+								type: "object",
+								required: ["items"],
+								properties: {
+									items: {
+										type: "array",
+										items: {
+											oneOf: [
+												lifecycleStructuredItemSchema,
+												unconfirmedFactSchema,
+											],
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+				"400": { description: "Validation error" },
+				"500": { description: "Lifecycle list failed" },
+			},
+		},
+	},
 	"/v1/lifecycle/get": {
 		post: {
 			summary: "Fetch the current lifecycle item for a stable handle",

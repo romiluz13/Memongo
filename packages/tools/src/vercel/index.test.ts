@@ -611,15 +611,13 @@ describe("P1.4: after-turn capture + onError", () => {
 		}
 	}
 
-	it("captures each turn with derived idempotency keys, stable per logical turn and unique across turns", async () => {
+	it("captures every turn with its own idempotency keys, sent as the header too", async () => {
 		const mockFetch = mockFetchOk()
 		const model = createMockModel()
 		const wrapped = withMemongo(model, BASE_OPTIONS)
 
-		// Same logical turn twice (e.g. host-level retry): identical keys.
 		await wrapped.doGenerate(paramsWithText("Tell me about dogs"))
 		await wrapped.doGenerate(paramsWithText("Tell me about dogs"))
-		// A different turn: different keys.
 		await wrapped.doGenerate(paramsWithText("Tell me about cats"))
 
 		const userKeys = idempotencyKeysFor(mockFetch, "user")
@@ -631,12 +629,9 @@ describe("P1.4: after-turn capture + onError", () => {
 			expect(key).toMatch(/^memongo-turn:[0-9a-f]{64}:(user|assistant)$/)
 		}
 
-		// Retry of the same logical turn reuses the same keys (server dedups).
-		expect(userKeys[0]).toBe(userKeys[1])
-		expect(assistantKeys[0]).toBe(assistantKeys[1])
-		// A distinct turn derives distinct keys.
-		expect(userKeys[2]).not.toBe(userKeys[0])
-		expect(assistantKeys[2]).not.toBe(assistantKeys[0])
+		// No requestId: the repeated sentence is a new turn too.
+		expect(new Set(userKeys).size).toBe(3)
+		expect(new Set(assistantKeys).size).toBe(3)
 		// Roles never share a key within one turn.
 		expect(userKeys[0]).not.toBe(assistantKeys[0])
 	})
@@ -710,7 +705,7 @@ describe("P1.4: after-turn capture + onError", () => {
 		expect(writeEventCalls(mockFetch)).toHaveLength(0)
 	})
 
-	it("captures the assistant text after a stream ends, with a derived idempotency key", async () => {
+	it("captures the assistant text after a stream ends, with an idempotency key", async () => {
 		mockFetchOk()
 		const stream = new ReadableStream({
 			start(controller) {

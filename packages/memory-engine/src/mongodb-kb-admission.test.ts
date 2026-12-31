@@ -43,7 +43,6 @@ const h = vi.hoisted(() => {
 			conflictError: null as unknown,
 		},
 		spend: {
-			void: [] as unknown[][],
 			inSession: [] as Array<Record<string, unknown>>,
 			// Knobs.
 			holdLedger: false,
@@ -396,9 +395,6 @@ vi.mock("./internal.js", async (importOriginal) => {
 })
 
 vi.mock("./mongodb-cost-ledger.js", () => ({
-	recordEmbeddingSpend: (...args: unknown[]) => {
-		h.state.spend.void.push(args)
-	},
 	recordEmbeddingSpendInSession: async (params: Record<string, unknown>) => {
 		h.state.spend.inSession.push({ ...params, inFn: h.state.fence.inFn })
 		if (h.state.spend.rejectInSession) {
@@ -435,7 +431,6 @@ const resetState = () => {
 	h.state.fence.invokeCount = 1
 	h.state.fence.retryFirstOnly = true
 	h.state.fence.conflictError = null
-	h.state.spend.void.length = 0
 	h.state.spend.inSession.length = 0
 	h.state.spend.holdLedger = false
 	h.state.spend.ledgerReleased = null
@@ -494,7 +489,7 @@ const ingestFiles = (extra: Record<string, unknown> = {}) =>
 		...extra,
 	} as unknown as Parameters<typeof ingestFilesToKB>[0])
 
-describe("KB admission fence (plan e5ec10dc) — checkpoint 1: U5 + U6", () => {
+describe("KB admission fence (plan e5ec10dc) — checkpoint 1: U5", () => {
 	it("U5 (RED on current bytes): admission routes the ingest through TWO fences (document + cache) with revalidation, child guard, persist ops, and the AWAITED ledger all on the document fence session", async () => {
 		h.state.kbDocs.push({
 			_id: "old-parent-1",
@@ -559,9 +554,6 @@ describe("KB admission fence (plan e5ec10dc) — checkpoint 1: U5 + U6", () => {
 			}
 		}
 		try {
-			// RED-first: on unfixed bytes the legacy fire-and-forget void spend
-			// runs instead, the session ledger is never entered, and this is
-			// the meaningful refusal.
 			expect(ledgerEntered).toBe(true)
 			expect(h.state.spend.inSession[0]?.inFn).toBe(true)
 			// Hold-and-observe: a bounded window in which the ingest must NOT
@@ -628,7 +620,7 @@ describe("KB admission fence (plan e5ec10dc) — checkpoint 1: U5 + U6", () => {
 		expect(childGuard).toBeDefined()
 
 		// Every persist op on both collections ran on the DOCUMENT fence
-		// session — the reIngestAtomically/standalone branch is not reachable.
+		// session.
 		for (const entry of mutationsOf(h.state.kbCalls).concat(
 			mutationsOf(h.state.chunkCalls),
 		)) {
@@ -662,8 +654,7 @@ describe("KB admission fence (plan e5ec10dc) — checkpoint 1: U5 + U6", () => {
 			scope: "agent",
 		})
 
-		// Ledger: awaited, session-bound, INSIDE the document fence — and no
-		// fire-and-forget spend on the admission path.
+		// Ledger: awaited, session-bound, INSIDE the document fence.
 		expect(h.state.spend.inSession.length).toBe(1)
 		expect(h.state.spend.inSession[0]?.inFn).toBe(true)
 		expect(h.state.spend.inSession[0]?.session).toBe(docSession)
@@ -672,7 +663,6 @@ describe("KB admission fence (plan e5ec10dc) — checkpoint 1: U5 + U6", () => {
 		expect(h.state.spend.inSession[0]?.db).toBe(mockDb)
 		expect(h.state.spend.inSession[0]?.prefix).toBe("test_")
 		expect(h.state.spend.inSession[0]?.agentId).toBe("test-agent")
-		expect(h.state.spend.void.length).toBe(0)
 
 		// Cache fence: invalidateQueryCache runs INSIDE the second fence, on
 		// the cache fence's OWN session, with throwOnError.
@@ -684,162 +674,6 @@ describe("KB admission fence (plan e5ec10dc) — checkpoint 1: U5 + U6", () => {
 		// The ingest itself still succeeds end to end.
 		expect(result.documentsProcessed).toBe(1)
 		expect(result.chunksCreated).toBe(1)
-	})
-
-	it("U6 (passing control): absent admission preserves byte-exact legacy behavior — unfenced ops, fire-and-forget spend, unfenced invalidation, P1-2 swallow, standalone re-ingest, client-backed re-ingest, legacy shared-scope repair", async () => {
-		// A. Fresh ingest: unfenced, session-free ops, void spend, unfenced
-		// cache invalidation.
-		const fresh = await ingest([fileDoc("/docs/new.md", "# New\n\nnew body")])
-		expect(fresh.documentsProcessed).toBe(1)
-		expect(h.state.fence.calls.length).toBe(0)
-		for (const entry of mutationsOf(h.state.kbCalls).concat(
-			mutationsOf(h.state.chunkCalls),
-		)) {
-			expect(entry.session).toBeNull()
-		}
-		expect(h.state.spend.void.length).toBe(1)
-		expect(h.state.spend.void[0]?.[1]).toBe("test_")
-		expect(h.state.spend.void[0]?.[2]).toBe("test-agent")
-		expect(h.state.spend.void[0]?.[3]).toBe("indexing")
-		expect(h.state.spend.void[0]?.[4]).toBeGreaterThan(0)
-		expect(h.state.spend.inSession.length).toBe(0)
-		expect(h.state.invalidate.length).toBe(1)
-		expect(h.state.invalidate[0]?.inFn).toBe(false)
-		expect(h.state.invalidate[0]?.session).toBeUndefined()
-		expect(h.state.invalidate[0]?.agentId).toBe("test-agent")
-		expect(h.state.invalidate[0]?.scopeRef).toBe(SCOPE_REF)
-
-		resetState()
-
-		// B. P1-2: a concurrent winner of the unique-index race is a skip,
-		// not an error — and no chunk writes or invalidation follow.
-		h.state.knobs.kbInsertDuplicate = true
-		const dup = await ingest([fileDoc("/docs/dup.md", "# Dup\n\ndup body")])
-		expect(dup.skipped).toBe(1)
-		expect(dup.errors.length).toBe(0)
-		expect(dup.documentsProcessed).toBe(0)
-		expect(h.state.chunkCalls.length).toBe(0)
-		expect(h.state.invalidate.length).toBe(0)
-
-		resetState()
-
-		// C. Replacement with no client: sequential standalone fallback —
-		// delete-old + insert-new + chunk batch + completion, all unfenced.
-		h.state.kbDocs.push({
-			_id: "old-parent-2",
-			agentId: "test-agent",
-			scope: "agent",
-			scopeRef: SCOPE_REF,
-			hash: hashText("stale content 2"),
-			chunksComplete: true,
-			chunkScheme: 2,
-			source: { type: "file", path: "/docs/replace.md", importedBy: "agent" },
-		})
-		const replaced = await ingest([
-			fileDoc("/docs/replace.md", "# Replaced\n\nnew body"),
-		])
-		expect(replaced.documentsProcessed).toBe(1)
-		expect(h.state.fence.calls.length).toBe(0)
-		expect(h.state.kbCalls.some((entry) => entry.method === "deleteOne")).toBe(
-			true,
-		)
-		expect(h.state.kbCalls.some((entry) => entry.method === "insertOne")).toBe(
-			true,
-		)
-		for (const entry of mutationsOf(h.state.kbCalls).concat(
-			mutationsOf(h.state.chunkCalls),
-		)) {
-			expect(entry.session).toBeNull()
-		}
-
-		resetState()
-
-		// D. Foreign-authored parent in a shared scope: legacy repair — no
-		// ownership rejection, no owner-bound chunk predicate, no re-insert.
-		h.state.kbDocs.push({
-			_id: "foreign-parent-1",
-			agentId: "agent-b",
-			scope: "global",
-			scopeRef: "global",
-			hash: hashText("# Shared\n\nshared body"),
-			chunksComplete: false,
-			chunkScheme: 2,
-			source: { type: "file", path: "/shared/notes.md", importedBy: "agent" },
-		})
-		const shared = await ingest(
-			[fileDoc("/shared/notes.md", "# Shared\n\nshared body")],
-			{
-				scope: { agentId: "test-agent", scope: "global" },
-			},
-		)
-		expect(shared.documentsProcessed).toBe(1)
-		expect(shared.errors.length).toBe(0)
-		expect(
-			h.state.kbCalls.some(
-				(entry) => entry.method === "deleteOne" || entry.method === "insertOne",
-			),
-		).toBe(false)
-		const chunkClean = h.state.chunkCalls.find(
-			(entry) => entry.method === "deleteMany",
-		)
-		expect(chunkClean?.filter).toEqual({ docId: "foreign-parent-1" })
-		const bulk = h.state.chunkCalls.find(
-			(entry) => entry.method === "bulkWrite",
-		)
-		const ops = bulk?.args[0] as
-			| Array<{ updateOne: { filter: Record<string, unknown> } }>
-			| undefined
-		expect(ops?.[0]?.updateOne.filter).not.toHaveProperty("agentId")
-		expect(h.state.fence.calls.length).toBe(0)
-
-		resetState()
-
-		// E. Replacement WITH a client: byte-preserved client-transactional
-		// branch — the client session binds every persist op, the fence is
-		// unused, and the writes run sequentially inside withTransaction.
-		h.state.kbDocs.push({
-			_id: "old-parent-3",
-			agentId: "test-agent",
-			scope: "agent",
-			scopeRef: SCOPE_REF,
-			hash: hashText("stale content 3"),
-			chunksComplete: true,
-			chunkScheme: 2,
-			source: { type: "file", path: "/docs/client.md", importedBy: "agent" },
-		})
-		const clientSession: Record<string, unknown> = { __clientSession: true }
-		clientSession.withTransaction = async (
-			callback: (session: unknown) => Promise<unknown>,
-		) => callback(clientSession)
-		clientSession.endSession = async () => {}
-		const mockClient = { startSession: () => clientSession }
-		const clientBacked = await ingest(
-			[fileDoc("/docs/client.md", "# Client\n\nclient body")],
-			{ client: mockClient },
-		)
-		expect(clientBacked.documentsProcessed).toBe(1)
-		expect(h.state.fence.calls.length).toBe(0)
-		for (const entry of mutationsOf(h.state.kbCalls).concat(
-			mutationsOf(h.state.chunkCalls),
-		)) {
-			expect(entry.session).toBe(clientSession)
-		}
-		const deleteAt = h.state.kbCalls.findIndex(
-			(entry) => entry.method === "deleteOne",
-		)
-		const insertAt = h.state.kbCalls.findIndex(
-			(entry) => entry.method === "insertOne",
-		)
-		const bulkAt = h.state.chunkCalls.findIndex(
-			(entry) => entry.method === "bulkWrite",
-		)
-		const completeAt = h.state.kbCalls.findIndex(
-			(entry) => entry.method === "updateOne",
-		)
-		expect(deleteAt).toBeGreaterThanOrEqual(0)
-		expect(insertAt).toBeGreaterThan(deleteAt)
-		expect(bulkAt).toBeGreaterThanOrEqual(0)
-		expect(completeAt).toBeGreaterThan(bulkAt)
 	})
 })
 

@@ -52,6 +52,7 @@ import type {
 	StructuredMemoryLifecyclePatch,
 	StructuredMemoryEntry,
 	TenantErasureReceipt,
+	UserErasureReceipt,
 	QuarantinedEntry,
 	QuarantineReviewReceipt,
 	QuarantineStatus,
@@ -674,6 +675,25 @@ export async function memongoBridgeRetract(params: {
 	})
 }
 
+/** The stored facts of one owner, or those still unconfirmed. */
+export async function memongoBridgeListLifecycleItems(params: {
+	agentId?: string
+	scope?: MemoryScope
+	scopeRef?: string
+	state?: "active" | "unconfirmed"
+	limit?: number
+	offset?: number
+}) {
+	const m = await memongoBridgeGetManager(params.agentId)
+	return m.listLifecycleItems({
+		scope: params.scope,
+		scopeRef: params.scopeRef,
+		state: params.state,
+		limit: params.limit,
+		offset: params.offset,
+	})
+}
+
 export async function memongoBridgeGetLifecycleItem(params: {
 	handle: MemoryStableHandle
 }): Promise<MemoryLifecycleItem | null> {
@@ -909,6 +929,22 @@ export async function memongoBridgeDeleteAllForAgent(params: {
 	return m.deleteAllForAgent(
 		params.recovery !== undefined ? { recovery: params.recovery } : undefined,
 	)
+}
+
+/**
+ * Delete one user of an agent: every row under `user:<userId>`. The agent's
+ * other users keep their data. The agent is never defaulted.
+ */
+export async function memongoBridgeEraseUser(params: {
+	agentId: string
+	userId: string
+}): Promise<UserErasureReceipt> {
+	// A blank id resolves to the default agent, whose user would be erased.
+	if (!params.agentId?.trim()) {
+		throw new TypeError("memongoBridgeEraseUser needs an explicit agentId")
+	}
+	const m = await memongoBridgeGetManager(params.agentId)
+	return m.eraseUser(params.userId)
 }
 
 /**

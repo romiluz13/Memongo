@@ -72,7 +72,7 @@ with `400`. Omit `status` to list all stages; an empty `?status=` is invalid.
 
 With `MEMONGO_USER_ID=dana`, every call reads and writes scope `user`, ref `user:dana`. The tools offer the model no `agentId`, `scope` or `scopeRef`, and an argument naming another owner is refused. A value that is set but blank stops the server at startup. Tools that no scope can limit (self edit, erasure, jobs, traces) and conversation import, which reads a shared workspace file, are still listed and answer with a refusal. A handle of another agent is refused (a 3.x server does not check this). A pinned server changes only the memory of `user:dana`. It reads that memory, plus the agent's documents if its API key allows them: the admin key does, and a scoped key needs `agent:<agentId>` of the API server's default agent in `scopeRefs`, `agent` in `scopes` when it lists scopes, and no `agentIds`. It reads no other memory outside `user:dana`, even what was written before the pin.
 
-**The pin is per process, not per caller.** A shared HTTP server cannot tell its callers apart (its tokens only separate standard from admin), so every caller of a pinned server is that one user. Run one server per user. Without a pin, the model chooses `agentId`, `scope` and `scopeRef` itself, and a `userId` argument is refused.
+**The pin is per process, not per caller.** A shared HTTP server cannot tell its callers apart (its tokens only separate standard from admin), so every caller of a pinned server is that one user. Run one server per user. Without a pin, the model chooses `agentId`, `scope` and `scopeRef` itself, and a `userId` argument is refused, except by `memongo_erase_user`, which deletes that user.
 
 ## stdio transport (default)
 

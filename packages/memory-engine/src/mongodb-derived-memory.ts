@@ -38,7 +38,7 @@ import {
 	splitStatements,
 } from "./statement-text.js"
 
-import { UNFLAGGED_MESSAGE } from "./mongodb-write-screen.js"
+import { screenWrite, UNFLAGGED_MESSAGE } from "./mongodb-write-screen.js"
 
 const log = createSubsystemLogger("memory:mongodb:derived")
 
@@ -51,6 +51,7 @@ type PromotionDecision =
 	| "no-support"
 	| "context-derived"
 	| "existing-invalid"
+	| "existing-corrected"
 	| "evidence-missing"
 	| "claim-mismatch"
 	| "user-witness-missing"
@@ -58,6 +59,7 @@ type PromotionDecision =
 	| "started"
 	| "failed"
 	| "guard-invalid"
+	| "row-appeared"
 	| "receipt-exists"
 	| "write-upserted"
 	| "write-changed"
@@ -574,6 +576,8 @@ export async function resolveStructuredCandidatesForPromotion(params: {
 	 * When provided, the per-event provider call is skipped entirely.
 	 */
 	prefetchedLlmFacts?: string[]
+	/** Receives each candidate dropped because nothing repeats it. */
+	onUnsupported?: (candidate: DerivedStructuredCandidate) => void
 }): Promise<StructuredMemoryEntry[]> {
 	const {
 		db,
@@ -645,6 +649,7 @@ export async function resolveStructuredCandidatesForPromotion(params: {
 		})
 		if (supportingEventIds.length === 0) {
 			recordPromotionDecision(event, "admission", "no-support", candidate)
+			params.onUnsupported?.(candidate)
 			continue
 		}
 
@@ -671,8 +676,19 @@ export async function resolveStructuredCandidatesForPromotion(params: {
 	return promotable
 }
 
+/** A fact the model read in one user message that nothing has repeated. */
+export type UnconfirmedFact = {
+	key: string
+	value: string
+	validFrom: Date
+	validTo?: Date
+}
+
+const MAX_UNCONFIRMED_FACTS = 10
+
 export type PreparedDerivedMemoryPromotion = {
 	structuredCandidates: StructuredMemoryEntry[]
+	unconfirmedFacts?: UnconfirmedFact[]
 	promotionGuards: Record<
 		string,
 		| { kind: "immediate" }
@@ -721,8 +737,26 @@ export async function prepareDerivedMemoryPromotion(params: {
 async function prepareDerivedMemoryPromotionImpl(
 	params: Parameters<typeof prepareDerivedMemoryPromotion>[0],
 ): Promise<PreparedDerivedMemoryPromotion> {
+	const unconfirmedFacts: UnconfirmedFact[] = []
 	const structuredCandidates = (
-		await resolveStructuredCandidatesForPromotion(params)
+		await resolveStructuredCandidatesForPromotion({
+			...params,
+			onUnsupported: ({ key, value, validFrom, validTo }) => {
+				if (
+					params.event.role !== "user" ||
+					unconfirmedFacts.length >= MAX_UNCONFIRMED_FACTS ||
+					isDerivableFromContext(value) ||
+					screenWrite([value])
+				)
+					return
+				unconfirmedFacts.push({
+					key,
+					value,
+					validFrom: validFrom ?? params.event.timestamp,
+					...(validTo ? { validTo } : {}),
+				})
+			},
+		})
 	).filter((candidate) => {
 		if (!isDerivableFromContext(candidate.value)) return true
 		recordPromotionDecision(
@@ -772,6 +806,20 @@ async function prepareDerivedMemoryPromotionImpl(
 				)
 				continue
 			}
+			// The key is a hash of the proposed text, so another value under it
+			// was put there by a correction or an LLM dedup merge.
+			if (existing.value.toLowerCase() !== candidate.value.toLowerCase()) {
+				recordPromotionDecision(
+					params.event,
+					"prepare",
+					"existing-corrected",
+					candidate,
+				)
+				continue
+			}
+			// A repeat in another letter case is support, but the stored spelling
+			// stays: it may be the correction.
+			candidate.value = existing.value
 			promotionGuards[identity] = {
 				kind: "existing",
 				revision,
@@ -865,6 +913,7 @@ async function prepareDerivedMemoryPromotionImpl(
 			(candidate) =>
 				promotionGuards[structuredCandidateIdentity(candidate)] !== undefined,
 		),
+		...(unconfirmedFacts.length > 0 ? { unconfirmedFacts } : {}),
 		promotionGuards,
 	}
 }
@@ -966,6 +1015,8 @@ async function persistPreparedDerivedMemoryPromotionImpl(
 
 	let structuredFailed = false
 	for (const candidate of prepared.structuredCandidates) {
+		const guard =
+			prepared.promotionGuards[structuredCandidateIdentity(candidate)]
 		if (
 			!(await promotionGuardStillValid({
 				db,
@@ -973,7 +1024,7 @@ async function persistPreparedDerivedMemoryPromotionImpl(
 				session,
 				event,
 				candidate,
-				guard: prepared.promotionGuards[structuredCandidateIdentity(candidate)],
+				guard,
 			}))
 		) {
 			recordPromotionDecision(event, "persist", "guard-invalid", candidate)
@@ -996,6 +1047,25 @@ async function persistPreparedDerivedMemoryPromotionImpl(
 		if (receipt) {
 			recordPromotionDecision(event, "persist", "receipt-exists", candidate)
 			existingCandidateCount += 1
+			continue
+		}
+		// Evidence only creates a fact. A row under its key that appeared since
+		// prepare was written, corrected or rejected by someone else.
+		if (
+			guard?.kind === "evidence" &&
+			(await structuredCollection.findOne(
+				{
+					agentId: candidate.agentId,
+					scope: candidate.scope,
+					scopeRef: candidate.scopeRef,
+					type: candidate.type,
+					key: candidate.key,
+					...buildUnexpiredClause(),
+				},
+				{ projection: { _id: 1 }, ...(session ? { session } : {}) },
+			))
+		) {
+			recordPromotionDecision(event, "persist", "row-appeared", candidate)
 			continue
 		}
 		try {
@@ -1033,6 +1103,17 @@ async function persistPreparedDerivedMemoryPromotionImpl(
 			)
 		}
 	}
+	if (prepared.unconfirmedFacts)
+		await eventsCollection(db, prefix).updateOne(
+			{
+				agentId: event.agentId,
+				scope: event.scope,
+				scopeRef: event.scopeRef,
+				eventId: event.eventId,
+			},
+			{ $set: { unconfirmedFacts: prepared.unconfirmedFacts } },
+			session ? { session } : {},
+		)
 	if (prepared.structuredCandidates.length > 0) {
 		const run = {
 			agentId: event.agentId,

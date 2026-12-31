@@ -14,7 +14,6 @@ import {
 	MongoError,
 } from "mongodb"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { bumpTenantErasureEpoch } from "./mongodb-erasure-epoch.js"
 import {
 	beginErasure,
 	captureAdmissionToken,
@@ -644,12 +643,16 @@ describe("erasure gate + write fence (real replica set)", () => {
 	)
 
 	it(
-		"legacy bumpTenantErasureEpoch documents interoperate with the gate",
+		"an epoch-only gate document of an older release is read and fenced",
 		async () => {
 			const agent = agentId("legacy")
-			// The preserved W1 helper bumps an absent gate into a legacy
-			// epoch-only document; the new gate must read and fence it.
-			expect(await bumpTenantErasureEpoch(db, PREFIX, agent)).toBe(1)
+			// Older releases stored the epoch alone, with no state or serial.
+			await metaCollection(db, PREFIX).insertOne({
+				_id: `tenant-erasure-epoch:${agent}`,
+				agentId: agent,
+				epoch: 1,
+				updatedAt: new Date(),
+			} as Record<string, unknown>)
 			const g = await gate(agent)
 			expect(g).toMatchObject({ epoch: 1, state: "open", serial: 0 })
 			const token = await captureAdmissionToken({

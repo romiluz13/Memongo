@@ -46,10 +46,11 @@ function setup() {
 	}
 	const write = (part: Partial<ProcedureEntry> = {}) =>
 		writeProcedure({ ...common, entry: { ...PAYOUT, ...part } })
-	const review = (quarantineId: string) => ({
+	const review = async (quarantineId: string) => ({
 		...common,
 		agentId: AGENT,
 		quarantineId,
+		admission: await captureAdmissionToken({ ...common, agentId: AGENT }),
 	})
 	const list = () =>
 		listQuarantined({
@@ -105,7 +106,7 @@ describe("a procedure that matches the injection screen", () => {
 			sourceEventIds: ["e1"],
 			confidence: 0.4,
 		})
-		const receipt = await promoteQuarantined(review(held.id))
+		const receipt = await promoteQuarantined(await review(held.id))
 		expect(receipt).toMatchObject({ status: "promoted", memoryId: "payout" })
 		expect(stored()).toMatchObject({
 			name: "Payout",
@@ -116,28 +117,20 @@ describe("a procedure that matches the injection screen", () => {
 			provenance: { page: 3, quarantineId: held.id, promotedByReview: true },
 		})
 		expect(fake.all("structured_mem")).toEqual([])
-		await expect(promoteQuarantined(review(held.id))).rejects.toMatchObject({
+		await expect(
+			promoteQuarantined(await review(held.id)),
+		).rejects.toMatchObject({
 			reason: "conflict",
 		})
-	})
-
-	it("is approved inside the write fence too", async () => {
-		const { fake, write, review, stored } = setup()
-		const held = await write({ steps: [ATTACK] })
-		const admission = await captureAdmissionToken({
-			db: fake.db,
-			prefix: PREFIX,
-			agentId: AGENT,
-		})
-		await promoteQuarantined({ ...review(held.id), admission })
-		expect(stored()).toMatchObject({ steps: [ATTACK] })
 	})
 
 	it("stays out when a reviewer rejects it", async () => {
 		const { write, review, stored } = setup()
 		const held = await write({ steps: [ATTACK] })
-		await rejectQuarantined(review(held.id))
-		await expect(promoteQuarantined(review(held.id))).rejects.toMatchObject({
+		await rejectQuarantined(await review(held.id))
+		await expect(
+			promoteQuarantined(await review(held.id)),
+		).rejects.toMatchObject({
 			reason: "conflict",
 		})
 		expect(stored()).toBeNull()
@@ -163,7 +156,9 @@ describe("a procedure that matches the injection screen", () => {
 		await write()
 		const held = await write({ steps: [ATTACK] })
 		await write({ steps: ["Ask Dana first."] })
-		await expect(promoteQuarantined(review(held.id))).rejects.toMatchObject({
+		await expect(
+			promoteQuarantined(await review(held.id)),
+		).rejects.toMatchObject({
 			reason: "conflict",
 		})
 		expect(stored()).toMatchObject({ steps: ["Ask Dana first."] })
@@ -176,7 +171,9 @@ describe("a procedure that matches the injection screen", () => {
 		expect((await list())[0].content).toContain("0.1")
 		await write({ steps: [ATTACK], confidence: 1, state: "invalidated" })
 		expect((await list())[0].content).toContain("invalidated")
-		await expect(promoteQuarantined(review(held.id))).rejects.toMatchObject({
+		await expect(
+			promoteQuarantined(await review(held.id)),
+		).rejects.toMatchObject({
 			reason: "not-found",
 		})
 	})
@@ -185,7 +182,9 @@ describe("a procedure that matches the injection screen", () => {
 		const { write, review, stored } = setup()
 		const held = await write({ provenance: { note: ATTACK }, confidence: 0.1 })
 		await write({ provenance: { quarantineId: held.id }, confidence: 1 })
-		await expect(promoteQuarantined(review(held.id))).rejects.toMatchObject({
+		await expect(
+			promoteQuarantined(await review(held.id)),
+		).rejects.toMatchObject({
 			reason: "conflict",
 		})
 		expect(stored()).toMatchObject({ confidence: 1 })
@@ -194,13 +193,15 @@ describe("a procedure that matches the injection screen", () => {
 	it("finishes an approval that stopped after its write", async () => {
 		const { fake, write, review, stored } = setup()
 		const held = await write({ steps: [ATTACK] })
-		await promoteQuarantined(review(held.id))
+		await promoteQuarantined(await review(held.id))
 		// The process died before it could finish the row.
 		Object.assign(fake.collection("memory_quarantine").docs[0], {
 			status: "promoting",
 			promoteLeaseExpiresAt: new Date(0),
 		})
-		await expect(promoteQuarantined(review(held.id))).resolves.toMatchObject({
+		await expect(
+			promoteQuarantined(await review(held.id)),
+		).resolves.toMatchObject({
 			status: "promoted",
 			memoryId: "payout",
 		})
@@ -211,7 +212,6 @@ describe("a procedure that matches the injection screen", () => {
 		const { fake, common, write, review, stored } = setup()
 		await write({ intentTags: ["money"] })
 		const held = await write({ steps: [ATTACK] })
-		const admission = await captureAdmissionToken({ ...common, agentId: AGENT })
 		const rows = fake.collection("memory_quarantine")
 		const update = rows.updateOne.bind(rows)
 		const stop = vi
@@ -221,12 +221,12 @@ describe("a procedure that matches the injection screen", () => {
 					throw new Error("stopped")
 				return update(...args)
 			})
-		const first = await promoteQuarantined({ ...review(held.id), admission })
+		const first = await promoteQuarantined(await review(held.id))
 		expect(first.finalizeError).toBe("stopped")
 		stop.mockRestore()
 		Object.assign(rows.docs[0], { promoteLeaseExpiresAt: new Date(0) })
 		await expect(
-			promoteQuarantined({ ...review(held.id), admission }),
+			promoteQuarantined(await review(held.id)),
 		).resolves.toMatchObject({ status: "promoted", memoryId: "payout" })
 		expect(stored()).toMatchObject({ steps: [ATTACK], revision: 2 })
 	})
@@ -234,13 +234,13 @@ describe("a procedure that matches the injection screen", () => {
 	it("stores a newer held text after an approval whose answer was lost", async () => {
 		const { fake, write, review, stored } = setup()
 		const held = await write({ steps: [ATTACK] })
-		await promoteQuarantined(review(held.id))
+		await promoteQuarantined(await review(held.id))
 		// The write committed and its answer was lost: the claim was given back.
 		Object.assign(fake.collection("memory_quarantine").docs[0], {
 			status: "pending-review",
 		})
 		const newer = await write({ steps: [`${ATTACK} Now.`] })
-		await promoteQuarantined(review(newer.id))
+		await promoteQuarantined(await review(newer.id))
 		expect(stored()).toMatchObject({ steps: [`${ATTACK} Now.`] })
 	})
 

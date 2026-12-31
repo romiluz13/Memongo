@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto"
 import type {
 	LanguageModelV2,
 	LanguageModelV2StreamPart,
@@ -79,24 +78,15 @@ describe("middleware owner-coordinate serialization", () => {
 			),
 		)
 	})
-	it("qualifies turn identity by ref while retaining legacy tuples' exact keys", async () => {
+	it("qualifies turn identity by ref", async () => {
 		const core = createMemongoMiddlewareCore(options)
-		await core.captureTurn({}, { user: "same question" })
-		const legacyHash = createHash("sha256")
-			.update(
-				JSON.stringify([
-					options.apiUrl,
-					options.agentId,
-					"",
-					"",
-					"",
-					"same question",
-				]),
-			)
-			.digest("hex")
-		expect(requests[0]?.body.customId).toBe(`memongo-turn:${legacyHash}:user`)
+		const request = { requestId: "logical" }
+		await core.captureTurn(request, { user: "same question" })
+		expect(requests[0]?.body.customId).toBe(
+			"memongo-turn:5a2f16f69f86b17b051b8e795620a57613340d45aab0e008747f7a21d6d9a0e3:user",
+		)
 		for (const scopeRef of ["tenant-a", "tenant-b"]) {
-			const identity = { scope: "tenant" as const, scopeRef }
+			const identity = { ...request, scope: "tenant" as const, scopeRef }
 			await core.captureTurn(identity, { user: "same question" })
 		}
 		expect(requests[1]?.body.customId).not.toBe(requests[2]?.body.customId)
@@ -332,12 +322,12 @@ describe("middleware owner-coordinate serialization", () => {
 			])
 		},
 	)
-	it("keeps blank refs absent for legacy keys", async () => {
+	it("keeps blank refs absent from request keys", async () => {
 		const defaults = { ...options, scopeRef: " " }
 		const core = createMemongoMiddlewareCore(defaults)
-		await core.captureTurn({}, { user: "question" })
+		await core.captureTurn({ requestId: "logical" }, { user: "question" })
 		const reference = createMemongoMiddlewareCore(options)
-		await reference.captureTurn({}, { user: "question" })
+		await reference.captureTurn({ requestId: "logical" }, { user: "question" })
 		expect(requests[0]?.body).not.toHaveProperty("scopeRef")
 		expect(requests[0]?.body.customId).toBe(requests[1]?.body.customId)
 	})
@@ -377,6 +367,7 @@ describe("middleware owner-coordinate serialization", () => {
 					scope: "tenant",
 					scopeRef: "tenant-stream",
 					sessionId: "session1",
+					requestId: "stream",
 				},
 			},
 		})

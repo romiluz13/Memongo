@@ -483,7 +483,7 @@ async function ensureProcedureRevisionSnapshot(
 			throw err
 		}
 		throw new ProcedureRevisionConflictError(
-			`procedure revision snapshot raced on ${doc.procedureId} at revision ${doc.revision}`,
+			`procedure revision snapshot raced at revision ${doc.revision}`,
 		)
 	}
 }
@@ -891,14 +891,10 @@ export async function writeProcedure(params: {
 				if (!isDuplicateKeyError(err)) {
 					throw err
 				}
-				throw new ProcedureRevisionConflictError(
-					`procedure creation raced on ${entry.procedureId}`,
-				)
+				throw new ProcedureRevisionConflictError(`procedure creation raced`)
 			}
 			if (result.upsertedCount === 0) {
-				throw new ProcedureRevisionConflictError(
-					`procedure creation raced on ${entry.procedureId}`,
-				)
+				throw new ProcedureRevisionConflictError(`procedure creation raced`)
 			}
 			return {
 				upserted: true,
@@ -983,7 +979,7 @@ export async function writeProcedure(params: {
 		)
 		if (updateResult.matchedCount === 0) {
 			throw new ProcedureRevisionConflictError(
-				`procedure update raced on ${entry.procedureId} at revision ${currentRevision}`,
+				`procedure update raced at revision ${currentRevision}`,
 			)
 		}
 		return {
@@ -1265,7 +1261,7 @@ export async function invalidateProcedureByHandle(params: {
 		)
 		if (updateResult.matchedCount === 0) {
 			throw new ProcedureRevisionConflictError(
-				`procedure invalidation raced on ${params.handle.procedure.procedureId} at revision ${currentRevision}`,
+				`procedure invalidation raced at revision ${currentRevision}`,
 			)
 		}
 		newSnapshot = await collection.findOne(
@@ -1681,7 +1677,7 @@ export async function evolveProcedure(params: {
 			)
 			if (updateResult.matchedCount === 0) {
 				throw new ProcedureRevisionConflictError(
-					`procedure evolution raced on ${procedureId} at revision ${currentRevision}`,
+					`procedure evolution raced at revision ${currentRevision}`,
 				)
 			}
 			return currentVersion + 1

@@ -2,6 +2,7 @@ import { renderMemoryContextBlock } from "../memory-context.js"
 import {
 	createMemongoMiddlewareCore,
 	type MemongoCoreOptions,
+	newUserMessage,
 } from "../middleware-core.js"
 
 /* ------------------------------------------------------------------ */
@@ -31,22 +32,26 @@ interface ChatCompletion {
 /*  Helpers                                                            */
 /* ------------------------------------------------------------------ */
 
+function userText(message: ChatMessage | undefined): string | undefined {
+	const content = message?.content
+	if (typeof content === "string") return content || undefined
+	if (!Array.isArray(content)) return undefined
+	const text = content
+		.filter(
+			(part) =>
+				part.type === "text" &&
+				typeof part.text === "string" &&
+				part.text.length > 0,
+		)
+		.map((part) => part.text)
+		.join("\n")
+	return text || undefined
+}
+
 function extractUserQuery(messages: ChatMessage[]): string | undefined {
 	for (let i = messages.length - 1; i >= 0; i--) {
-		if (messages[i].role !== "user") continue
-		const content = messages[i].content
-		if (typeof content === "string" && content) return content
-		if (Array.isArray(content)) {
-			const text = content
-				.filter(
-					(part) =>
-						part.type === "text" &&
-						typeof part.text === "string" &&
-						part.text.length > 0,
-				)
-				.map((part) => part.text)
-				.join("\n")
-			return text || undefined
+		if (messages[i].role === "user" && messages[i].content) {
+			return userText(messages[i])
 		}
 	}
 	return undefined
@@ -76,6 +81,7 @@ export function createOpenAIMiddleware<
 			if (prop === "create") {
 				return async (params: ChatCreateParams, ...rest: unknown[]) => {
 					const userQuery = extractUserQuery(params.messages)
+					const newText = userText(newUserMessage(params.messages))
 					const rendered = await core.getContextBundle({}, userQuery)
 
 					const enrichedMessages = rendered
@@ -103,10 +109,10 @@ export function createOpenAIMiddleware<
 							completion?.choices?.[0]?.message?.content ?? ""
 						await core.captureTurn(
 							{},
-							{ user: userQuery, assistant: assistantText },
+							{ user: newText, assistant: assistantText },
 						)
-					} else if (userQuery) {
-						await core.captureTurn({}, { user: userQuery })
+					} else if (newText) {
+						await core.captureTurn({}, { user: newText })
 					}
 
 					return result

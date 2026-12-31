@@ -2,6 +2,7 @@
 
 This file lists what each release removed or changed. Read the upgrade section for your version first:
 
+- From 4.6 to 4.7: [4.7 changes](#47-changes). If your app repeats a whole model call by itself, give the call a `requestId`, or the turn is stored twice.
 - From 4.5 to 4.6: [4.6 changes](#46-changes). Near-copies of a long message move down in search results. If several processes share a small Atlas cluster, check its connection limit.
 - From 4.5.2 to 4.5.3: [4.5.3 changes](#453-changes). A conversation import with a wrong scope now answers `400`.
 - From 4.5.1 to 4.5.2: [4.5.2 changes](#452-changes). Some calls that were accepted now answer `400`.
@@ -9,6 +10,135 @@ This file lists what each release removed or changed. Read the upgrade section f
 - From 4.3 to 4.4: [4.4 changes](#44-changes). Nothing you must do.
 - From 3.0.2 to 4.0: [Upgrading to 4.0](#upgrading-to-40). The changes themselves start at [4.0 changes](#40-changes).
 - From 2.x: [Upgrading to M2](#upgrading-to-m2), then [Upgrading to 4.0](#upgrading-to-40).
+
+## 4.7 changes
+
+### Chat middleware (`withMemongo`, `createOpenAIMiddleware`)
+
+- **A repeated message is stored.** Before, a call without a `requestId` built its write key from the
+  last 200 characters of the message. A second "yes" in a session, or two long messages with
+  the same ending, looked like a retry and was not stored. Each call now has its own key.
+- **Risk: a call that your app repeats is stored twice.** If your app sends a whole model call
+  again, for example after an error, pass the same `requestId`. The keys of calls with a
+  `requestId` did not change. The keys of calls without one did, so a retry that spans the
+  upgrade is stored twice.
+- **A tool loop stores the user message once.** The model is called once for each step, and
+  every prompt repeats the user message. It is stored only when no tool result comes after it.
+  Without a `requestId`, the text of every step is now stored. A "continue" call that adds no
+  new message stores the last user message again, unless it has the same `requestId`.
+- **Two limits that did not change.** With one `requestId` for a whole tool loop, only the first
+  step that returns text is stored, and the final answer can be refused; `onError` tells you.
+  And when an OpenAI answer is streamed, only the user message is stored, not the answer.
+- **The Vercel middleware reads every text part of the user message.** Before, it searched with
+  and stored only the first.
+- **A sentence you forgot is stored again when the user says it again.** Before, it was refused
+  for 90 days.
+
+### Forget
+
+- **A forget preview also lists later replies that may repeat the text.** If the user said "My
+  door code is 4417", `related` can list the assistant's "Use 4417 at the side door". There can
+  be up to 20 of these, after the 100 rows that `related` could hold before. Nothing more is
+  deleted by itself: to delete such a reply, preview again with its id as well.
+- **It compares words, not meaning.** A reply is listed when it shares a word of three or
+  more characters with a digit in it, such as a code, or two words of six or more letters with
+  a forgotten user message or fact. It can list a reply that
+  only mentions the same year, and it misses a paraphrase or a single short password. Only the
+  newest 1,000 replies are read; `moreRelated` says when there are more.
+
+### Facts the model read once
+
+- **A fact said once can now be seen.** When an extraction model reads a fact in one user
+  message and nothing repeats it, Memongo used to drop it. It is now kept on that message as
+  unconfirmed. Search never returns it as a fact, and it never supports another fact.
+- **New: `POST /v1/lifecycle/list`** lists an owner's stored facts, or with
+  `state: "unconfirmed"` these ones. The client has `listFacts` and `listUnconfirmedFacts`, the
+  MCP server `memongo_lifecycle_list` among its admin tools.
+- **To answer one, send it to `POST /v1/write-structured` as the `entry`:** as it is to confirm
+  it, with another `value` to correct it, or with `state: "invalidated"` to reject it. A client
+  pinned to a user leaves out `agentId`; a pinned MCP server also leaves out `scope` and
+  `scopeRef`. Keep a rejected entry if you may want it back: neither list shows it, and sending
+  it again without `state` restores it.
+- **A stored fact does not prove that a person approved it.** Any caller that can write facts can
+  confirm one, an agent included. Text that a user pasted into a message can be listed too, so
+  show an entry to the user before you confirm it.
+- **A correction or a rejection stays.** Automatic extraction and consolidation no longer replace
+  a stored value with a different one under the same key, or bring back a rejected fact. Before,
+  the next message with the old statement could do that. The user can still do it by saying
+  "Remember that ...". The optional merge of similar facts by a model, off by default, can still
+  reword a corrected fact, and a newer fact that contradicts it, or says nearly the same, can end it.
+- **Risk: a fact that becomes true again is not updated by itself.** If a user corrected "lives in
+  Berlin" to "lives in Bern" and later moves back, the same old wording is neither stored nor
+  listed. Write the fact again, or let the user say "Remember that I live in Berlin".
+- **Limits.** Only messages extracted after the upgrade have unconfirmed facts, at most 10 each.
+  The list reads the newest 1,000 such messages, so it can be empty while older ones have
+  entries. Answered entries leave the list: after you answer a page, ask again from `offset` 0.
+  A paraphrase is a separate entry. A confirmed fact that starts in the future is in neither
+  list until then. When you forget the message, its entries go too; when you forget only the
+  fact, its message can list it again.
+- **One new index** on messages, `idx_events_unconfirmed_facts`, is built at startup.
+
+### Delete one user
+
+- **New: `POST /v1/admin/erase-user` deletes everything an agent holds for one user**, while
+  the agent's other users keep their data and keep working. It needs `agentId`, `userId` and
+  `confirm: "erase-user"`, and the admin token. The client has `eraseUser`, the MCP server
+  `memongo_erase_user` among its admin tools. A client or server pinned to a user refuses it.
+- **Stop the user's writes, retries and imports first.** An import that is still running from a
+  file is not stopped and can store more after the erase. An erase keeps no record of old keys,
+  so a call with a `requestId` that your app sends again is stored again, even if its message
+  was forgotten before.
+- **It deletes what is stored under `user:<id>`.** Text the person wrote in session, agent,
+  workspace, tenant or global memory does not say who wrote it, so it stays. So do files on
+  disk, backups, copies at model providers, search diagnostics until they expire,
+  documents that another agent holds for the same user, and errors stored on two kinds of
+  jobs: a consolidation without a user, which can name the user id, and a failed extraction
+  that a release before 4.7 retried without a scope, which can quote the user. The answer lists this in
+  `notReached`.
+- **`status: "partial"` or an error means: call it again.** Some rows can be deleted already. If
+  `access_events` is still an old time-series collection, every call answers `partial` until you
+  migrate it; the receipt says how.
+- **Risk for the agent's other users, at the moment the erase finishes:**
+  - A request in flight can get one 409 `ERASURE_GATE_CONFLICT`. If the chat middleware was
+    saving a turn, the turn or only its answer is lost, and only `onError` tells you.
+  - A running conversation import from a file can lose the batch it is storing, up to 500 turns.
+    It counts them as failed; import the file again.
+  - A running consolidation or document import has to be started again.
+  - An extraction job that is running loses one of its three attempts.
+  - An approval or rejection in flight can answer 409 after the decision was stored, without its
+    audit row, so read the entry's status first. An entry that stays `promoting` can be approved
+    again after two minutes.
+  - Access counts that other server processes have not saved yet are dropped.
+- **With several server processes,** the others continue waiting jobs at their next write.
+- **The audit row keeps a hash of the user id for 90 days.** Someone who can guess the id can
+  check it against the hash. Audit rows of reviewed entries that expired before the upgrade
+  also stay up to 90 days.
+- **An extract call for a finished job answers `scheduled: false`.** After an erase it could
+  answer 409.
+- **`bumpTenantErasureEpoch` is gone** from the engine's internal export. Nothing used it.
+
+### Very large documents
+
+- **A very large document is stored in steps when one transaction is too large for the
+  MongoDB cache.** Memongo still tries one transaction first. Steps are possible only when
+  the new or the stored version has more than 500 chunks, or an earlier import of the
+  document did not finish. Other documents are replaced all at once, as before.
+- **While the steps run, a search can return old and new chunks of the document together.**
+- **Risk: if an import in steps stops, the old version is gone.** Before, a re-import that
+  failed kept it. The document stays marked as incomplete, and the next import of it, with
+  the same text or another, makes it whole. Auto-refresh does this when it is on, for the
+  paths it is set to import. If nobody imports the document again, a search keeps returning the part that was
+  stored.
+- **After a crash, the next import can take a minute or more longer.** MongoDB holds the
+  transaction of the process that died for up to 60 seconds.
+- **An approval that stops part way can be approved again.** It stays in the review queue as
+  `promoting`; choose that status, or all statuses, to see it. If the process was killed,
+  wait two minutes before you approve it again. If you reject it instead, the answer says
+  that text may remain (`memoryMayRemain`), and a later import does not finish it. A
+  rejection while the steps still run stops the approval at its next step.
+- **Two imports of one document at the same time:** the one that finds the document changed
+  since it started now ends with an error and writes no more. This also holds when the path is
+  new and the document is small. Import again if you need its version.
 
 ## 4.6 changes
 
@@ -1079,7 +1209,7 @@ Two new operations, in the bridge, over HTTP (`POST /v1/forget`, `POST /v1/retra
 - **Ids.** Pass them as search results and context lines show them: `events/…`, `event:…`, `structured:type:key`, `procedure:…` (with or without `?scope=…`), and for forget also `quarantine:…` and `episode:…`. A write returns the bare event id: put `events/` in front of it. Documents (`kb:`), `conversation:` locators, graph ids (`relation:`, `entity:`), `session_chunks/`, `temporal-coverage/` and memory files are refused with a 400, and nothing in that call changes. At most 100 ids.
 - **Owner.** A call acts in one scope and ref. Without a scope it uses `MEMONGO_DEFAULT_SCOPE`, else `agent`, and derives the ref as a write that names none does. A named session or workspace scope needs `scopeRef`, and user and tenant scope always do: without it the call answers 400. An id of another scope is listed as `missing`. A pinned client, tool set or MCP server reaches only its user's memory.
 - **MCP** offers `memongo_retract` by default and `memongo_forget` only with `MEMONGO_MCP_ALLOW_FORGET=1`: one agent can make both calls, so a preview protects nobody from it. **Tools** have forget only with `allowForget: true`. MCP tools now carry annotations (read only, destructive, idempotent).
-- **The middleware can refuse a repeated sentence.** Without a `requestId`, `withMemongo` and `createOpenAIMiddleware` build the write key from the user, session, scope and the last 200 characters of the message. The forget receipt keeps a hash of that key for 90 days. In that time the same sentence in the same session gets 422 `IDEMPOTENCY_CONFLICT` and is not stored. Only `onError`, or one warning per middleware instance, tells you. The middleware still sends the reply, under the reply key of the first turn. The reply is therefore stored only if the first turn stored none. A different reply gets 422 while the first one exists, and any reply gets 422 if you forgot the first. To avoid this, give each model call its own `requestId`.
+- **The middleware can refuse a repeated sentence.** This applied from 4.0 to 4.6, for calls without a `requestId`. It no longer does: see [4.7 changes](#47-changes).
 - **Limits of forget.** A fact can come back while the message it came from stays, so forget the message too (see `related`). Documents and memory files are not checked; remove the text at its source. Backups and files on disk are not touched. Copies that could not be settled are listed in `unverified`. An inference stored by an earlier version can carry a citation that matches no fact, and then stays: such rows are in `structured_mem` with `provenance.origin: "llm-inference"`, their citations in `provenance.derivedFrom`. A value that revision retention and the audit TTL have both removed can no longer be matched, so an inference from it stays. An entity keeps its last 200 source messages, so an alias given by an older one can stay. `relevance_runs`, `relevance_artifacts` and `relevance_regressions` carry no scope and can hold query text in raw mode: forget does not cover them.
 
 ## A saved message commits in one transaction

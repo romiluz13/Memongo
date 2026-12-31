@@ -274,9 +274,18 @@ describe("owner separation", () => {
 			quarantineId: held.id,
 		}
 		await expect(
-			promoteQuarantined({ ...attempt, embeddingMode }),
+			promoteQuarantined({
+				...attempt,
+				embeddingMode,
+				admission: await captureAdmissionToken(attempt),
+			}),
 		).rejects.toMatchObject({ reason: "not-found" })
-		await expect(rejectQuarantined(attempt)).rejects.toMatchObject({
+		await expect(
+			rejectQuarantined({
+				...attempt,
+				admission: await captureAdmissionToken(attempt),
+			}),
+		).rejects.toMatchObject({
 			reason: "not-found",
 		})
 		await expect(
@@ -385,9 +394,16 @@ describe("write quarantine", () => {
 			agentId: ALICE.agentId,
 			quarantineId: held.id,
 		}
-		await rejectQuarantined(review)
+		await rejectQuarantined({
+			...review,
+			admission: await captureAdmissionToken(review),
+		})
 		await expect(
-			promoteQuarantined({ ...review, embeddingMode }),
+			promoteQuarantined({
+				...review,
+				embeddingMode,
+				admission: await captureAdmissionToken(review),
+			}),
 		).rejects.toMatchObject({ reason: "conflict" })
 		await expect(aliceStored("rejected")).resolves.toBeNull()
 	})

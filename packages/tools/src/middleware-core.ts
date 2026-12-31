@@ -15,8 +15,8 @@ import { sha256Hex } from "./cache-identity.js"
  *
  * P1.4: after-turn capture and failure observability.
  * - Capture: after a generation completes, the user prompt and assistant
- *   response are written back as conversation events with DERIVED
- *   idempotency keys (see `captureTurn`). The middlewares await capture so a
+ *   response are written back as conversation events with idempotency keys
+ *   (see `captureTurn`). The middlewares await capture so a
  *   serverless invocation cannot be frozen before the write lands; capture
  *   failures never reach the host LLM call.
  * - Observability: the client is created WITHOUT `silent` so the core sees
@@ -85,23 +85,34 @@ export interface MemongoMiddlewareCore {
 		userQuery?: string,
 	): Promise<string>
 	/**
-	 * Capture one conversation turn as write-events with derived idempotency
-	 * keys. Never throws and never blocks on Memongo availability: failures
-	 * are reported via `onError` (or the one-time default warning).
-	 *
-	 * `hashSource` overrides the text the turn hash is derived from; the
-	 * streaming path passes the user prompt so both roles of one logical turn
-	 * share one turn id even though the assistant text arrives later.
+	 * Capture one conversation turn as write-events with idempotency keys.
+	 * Every call is a new turn unless a `requestId` names it. Never throws and
+	 * never blocks on Memongo availability: failures are reported via `onError`
+	 * (or the one-time default warning).
 	 */
 	captureTurn(
 		identity: MemongoRequestIdentity,
 		parts: MemongoCaptureParts,
-		hashSource?: string,
 	): Promise<void>
 }
 
-/** Only the tail distinguishes turns — system prefixes are shared. */
-const TURN_HASH_TAIL_LENGTH = 200
+/**
+ * The last user message, unless this call is a later step of a tool loop, whose
+ * prompt repeats it. Only a tool result after it marks such a step: a trailing
+ * assistant message can be a prefill. "function" is OpenAI's older result role.
+ */
+export function newUserMessage<M extends { role: string }>(
+	messages: readonly M[],
+): M | undefined {
+	const last = messages.findLast(
+		({ role }) => role === "user" || role === "tool" || role === "function",
+	)
+	return last?.role === "user" ? last : undefined
+}
+
+function randomId(): string {
+	return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`
+}
 
 function usableUserId(userId: unknown): string | undefined {
 	try {
@@ -274,7 +285,6 @@ export function createMemongoMiddlewareCore(
 	async function captureTurn(
 		identity: MemongoRequestIdentity,
 		parts: MemongoCaptureParts,
-		hashSource?: string,
 	): Promise<void> {
 		if (options.capture === false) return
 		if (!parts.user && !parts.assistant) return
@@ -283,40 +293,24 @@ export function createMemongoMiddlewareCore(
 		if (!owner) return
 		const { agentId, partition, userId, scope, scopeRef, sessionId } = owner
 
-		// Preserve legacy keys when no caller-supplied logical ID is available.
-		const source = hashSource ?? parts.user ?? parts.assistant ?? ""
-		const tail = source.slice(-TURN_HASH_TAIL_LENGTH)
-		const turnIdentity = [
-			options.apiUrl,
-			agentId ?? "",
-			userId ?? "",
-			sessionId ?? "",
-			scope ?? "",
-			tail,
-		]
-		if (scopeRef !== undefined) turnIdentity.push(scopeRef)
+		// Only a caller's requestId may repeat a key: equal text is not a retry.
 		const requestId = identity.requestId?.trim()
 			? identity.requestId
 			: options.requestId?.trim()
 				? options.requestId
-				: undefined
-		const hashIdentity =
-			requestId === undefined
-				? turnIdentity
-				: [
-						"memongo-request-v1",
-						options.apiUrl,
-						agentId ?? null,
-						userId ?? null,
-						sessionId ?? null,
-						scope ?? null,
-						scopeRef ?? null,
-						requestId,
-					]
+				: randomId()
+		const hashIdentity = [
+			"memongo-request-v1",
+			options.apiUrl,
+			agentId ?? null,
+			userId ?? null,
+			sessionId ?? null,
+			scope ?? null,
+			scopeRef ?? null,
+			requestId,
+		]
 		const turnHash =
-			(await sha256Hex(JSON.stringify(hashIdentity))) ??
-			globalThis.crypto?.randomUUID?.() ??
-			`${Date.now()}-${Math.random()}`
+			(await sha256Hex(JSON.stringify(hashIdentity))) ?? randomId()
 
 		const writes: Array<{ role: "user" | "assistant"; body: string }> = []
 		if (parts.user) writes.push({ role: "user", body: parts.user })

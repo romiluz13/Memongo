@@ -3,7 +3,9 @@
  *
  * Starts the built API (apps/api/dist/server.js) on a database of its own,
  * drives it with the built @memongo/client, and drops the database afterwards.
- * Documents have no HTTP write route, so they are stored with ingestToKB.
+ * Documents have no HTTP write route, so they are stored with ingestToKB. An
+ * import writes to its agent's own scope only, so a user's documents are
+ * written directly.
  *
  * Gated on MEMONGO_TEST_MONGODB_URI and VOYAGE_API_KEY. The deployment must
  * serve autoEmbed indexes, so its search process needs a model key too. Every
@@ -24,7 +26,12 @@ import { fileURLToPath } from "node:url"
 import { MemongoClient, UserIdentityError } from "@memongo/client"
 import { MongoClient } from "mongodb"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
-import { ingestToKB } from "../packages/memory-engine/src/mongodb-kb.ts"
+import {
+	ingestToKB,
+	type KBDocument,
+} from "../packages/memory-engine/src/mongodb-kb.ts"
+import { captureAdmissionToken } from "../packages/memory-engine/src/mongodb-write-fence.ts"
+import { storeDocumentRows } from "../packages/memory-engine/src/test-helpers/stored-document.ts"
 import { scrubLogText } from "./ci/proof-pack-diagnostics.js"
 
 const URI = process.env.MEMONGO_TEST_MONGODB_URI?.trim() ?? ""
@@ -221,27 +228,36 @@ async function storeDocument(
 	tagged: boolean,
 ): Promise<void> {
 	if (!mongo) throw new Error("MongoDB is not connected")
+	const db = mongo.db(DB_NAME)
+	const document: KBDocument = {
+		title: file,
+		content,
+		source: { type: "manual", path: file, importedBy: "api" },
+		...(tagged ? { tags: ["handbook"], category: "policy" } : {}),
+		hash: createHash("sha256").update(content).digest("hex"),
+	}
+	if (owner.user) {
+		await storeDocumentRows({
+			db,
+			prefix: PREFIX,
+			agentId: owner.agentId,
+			scope: "user",
+			scopeRef: `user:${owner.user}`,
+			document,
+		})
+		return
+	}
 	const result = await ingestToKB({
-		db: mongo.db(DB_NAME),
+		db,
 		prefix: PREFIX,
-		client: mongo,
 		embeddingMode: "automated",
-		scope: owner.user
-			? {
-					agentId: owner.agentId,
-					scope: "user",
-					scopeRef: `user:${owner.user}`,
-				}
-			: { agentId: owner.agentId },
-		documents: [
-			{
-				title: file,
-				content,
-				source: { type: "manual", path: file, importedBy: "api" },
-				...(tagged ? { tags: ["handbook"], category: "policy" } : {}),
-				hash: createHash("sha256").update(content).digest("hex"),
-			},
-		],
+		scope: { agentId: owner.agentId },
+		documents: [document],
+		admission: await captureAdmissionToken({
+			db,
+			prefix: PREFIX,
+			agentId: owner.agentId,
+		}),
 	})
 	expect(result.errors).toEqual([])
 	expect(result.documentsProcessed).toBe(1)

@@ -38,6 +38,7 @@ export type {
 	MemoryLifecycleProcedureData,
 	MemoryLifecycleState,
 	MemoryLifecycleStructuredData,
+	MemoryUnconfirmedFact,
 	MemorySearchManager,
 	RejectedResultSummary,
 } from "./types.js"
@@ -132,6 +133,7 @@ export {
 } from "./mongodb-memory-jobs.js"
 export type { MemoryStats } from "./mongodb-analytics.js"
 export type { TenantErasureReceipt } from "./mongodb-erasure.js"
+export type { UserErasureReceipt } from "./mongodb-user-erasure.js"
 // C-004: quarantine review lifecycle — the review queue the bridge surfaces
 // to the API/MCP/console review surfaces.
 export type {
@@ -170,10 +172,7 @@ export {
 	type AccessRecordTarget,
 	type AccessTrackerConfig,
 } from "./mongodb-access-tracker.js"
-export {
-	bumpTenantErasureEpoch,
-	getTenantErasureEpoch,
-} from "./mongodb-erasure-epoch.js"
+export { getTenantErasureEpoch } from "./mongodb-erasure-epoch.js"
 export { importConversationDataset } from "./mongodb-conversation-import.js"
 export {
 	queryCacheCollection,

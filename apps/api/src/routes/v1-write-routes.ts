@@ -34,7 +34,6 @@ import {
 	readScopeRef,
 	readScopeInputError,
 	readIdempotencyKey,
-	isErasureGateConflictError,
 	isWriteQueueFullError,
 	isStructuredMemoryRevisionConflictError,
 	isIdempotencyConflictError,
@@ -110,14 +109,6 @@ export function registerWriteRoutes(v1: Hono<V1RouterEnv>): void {
 			const barrierReason = readSearchBarrierUnsupportedReason(err)
 			if (barrierReason) {
 				return searchBarrierUnsupported(c, barrierReason)
-			}
-			if (isErasureGateConflictError(err)) {
-				return jsonError(
-					c,
-					409,
-					"ERASURE_GATE_CONFLICT",
-					"write conflicts with active erasure",
-				)
 			}
 			if (isIdempotencyConflictError(err)) {
 				return jsonError(c, 422, "IDEMPOTENCY_CONFLICT", message)
@@ -235,14 +226,6 @@ export function registerWriteRoutes(v1: Hono<V1RouterEnv>): void {
 			const barrierReason = readSearchBarrierUnsupportedReason(err)
 			if (barrierReason) {
 				return searchBarrierUnsupported(c, barrierReason)
-			}
-			if (isErasureGateConflictError(err)) {
-				return jsonError(
-					c,
-					409,
-					"ERASURE_GATE_CONFLICT",
-					"write conflicts with active erasure",
-				)
 			}
 			if (isIdempotencyConflictError(err)) {
 				return jsonError(c, 422, "IDEMPOTENCY_CONFLICT", message)
@@ -484,14 +467,6 @@ export function registerWriteRoutes(v1: Hono<V1RouterEnv>): void {
 			}
 			return c.json({ ok: true, receipts })
 		} catch (err) {
-			if (isErasureGateConflictError(err)) {
-				return jsonError(
-					c,
-					409,
-					"ERASURE_GATE_CONFLICT",
-					"write conflicts with active erasure",
-				)
-			}
 			if (isWriteQueueFullError(err)) {
 				return jsonError(
 					c,

@@ -1,8 +1,10 @@
-import type { Hono } from "hono"
+import { normalizeUserId, UserIdentityError } from "@memongo/lib"
+import type { Context, Hono } from "hono"
 import {
 	memongoBridgeAccessSummaries,
 	memongoBridgeAccessTrends,
 	memongoBridgeDeleteAllForAgent,
+	memongoBridgeEraseUser,
 	memongoBridgeGetMemoryJob,
 	memongoBridgeGetRecallTrace,
 	memongoBridgeListMemoryJobs,
@@ -32,6 +34,23 @@ import {
 	isErasureGateConflictError,
 	type V1RouterEnv,
 } from "./v1-helpers.js"
+
+/**
+ * Typed 409 with no observed gate snapshot: a snapshot would claim something
+ * about a state the route only saw at throw time.
+ */
+function eraseConflict(c: Context, agentId: string) {
+	return c.json(
+		{
+			...apiErrorJson(
+				"ERASURE_GATE_CONFLICT",
+				"erase conflicts with the erasure gate state",
+			),
+			agentId,
+		},
+		409,
+	)
+}
 
 export function registerAdminRoutes(v1: Hono<V1RouterEnv>): void {
 	v1.post("/admin/relevance/explain", async (c) => {
@@ -243,23 +262,44 @@ export function registerAdminRoutes(v1: Hono<V1RouterEnv>): void {
 			})
 			return c.json(receipt)
 		} catch (err) {
-			// Typed 409 with NO observed gate snapshot (F7 deferred — a snapshot
-			// would imply a liveness claim on a state the route only saw at
-			// throw time). The body carries the typed conflict code and the
-			// agentId the request targeted, nothing else.
-			if (isErasureGateConflictError(err)) {
-				return c.json(
-					{
-						...apiErrorJson(
-							"ERASURE_GATE_CONFLICT",
-							"erase conflicts with the erasure gate state",
-						),
-						agentId,
-					},
-					409,
-				)
-			}
+			if (isErasureGateConflictError(err)) return eraseConflict(c, agentId)
 			return internalError(c, err, "ERASE_FAILED")
+		}
+	})
+
+	// One user of an agent. A separate route: an older server ignores a userId
+	// on the whole erase and would delete the agent.
+	v1.post("/admin/erase-user", async (c) => {
+		const body = (await readJsonBody(c)) as Record<string, unknown>
+		if (body.confirm !== "erase-user") {
+			return jsonError(
+				c,
+				400,
+				"VALIDATION_ERROR",
+				'confirm must be the literal string "erase-user"',
+			)
+		}
+		const agentId = await readAgentId(c)
+		if (!agentId) {
+			return jsonError(
+				c,
+				400,
+				"VALIDATION_ERROR",
+				"agentId must be explicitly provided for erasure",
+			)
+		}
+		let userId: string
+		try {
+			userId = normalizeUserId(body.userId)
+		} catch (err) {
+			if (!(err instanceof UserIdentityError)) throw err
+			return jsonError(c, 400, "VALIDATION_ERROR", err.message)
+		}
+		try {
+			return c.json(await memongoBridgeEraseUser({ agentId, userId }))
+		} catch (err) {
+			if (isErasureGateConflictError(err)) return eraseConflict(c, agentId)
+			return internalError(c, err, "ERASE_USER_FAILED")
 		}
 	})
 

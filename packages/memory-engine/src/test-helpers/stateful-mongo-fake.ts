@@ -968,6 +968,20 @@ class FakeCollection {
 		}
 	}
 
+	async replaceOne(
+		filter: Document,
+		replacement: Document,
+	): Promise<{ acknowledged: true; matchedCount: number }> {
+		this.gate("replaceOne")
+		const index = this.docs.findIndex((doc) => matchesFilter(doc, filter))
+		if (index === -1) return { acknowledged: true, matchedCount: 0 }
+		const current = this.docs[index]
+		const next = { ...(deepClone(replacement) as Document), _id: current._id }
+		this.enforceUnique(next, current)
+		this.docs[index] = next
+		return { acknowledged: true, matchedCount: 1 }
+	}
+
 	async updateMany(
 		filter: Document,
 		update: Document | Document[],
@@ -1073,15 +1087,8 @@ class FakeCollection {
 
 	find(filter: Document = {}, options?: { projection?: Document }): FakeCursor {
 		this.gate("find")
-		return new FakeCursor(() => {
-			let docs = this.matchingDocs(filter)
-			if (options?.projection) {
-				docs = docs.map((doc) =>
-					projectDocument(doc, options.projection as Document),
-				)
-			}
-			return docs
-		})
+		const cursor = new FakeCursor(() => this.matchingDocs(filter))
+		return options?.projection ? cursor.project(options.projection) : cursor
 	}
 
 	async findOneAndUpdate(

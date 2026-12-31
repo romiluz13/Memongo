@@ -16,6 +16,7 @@ import type {
 	MemongoDetailedStatusResponse,
 	MemongoDiscoveryProjectionInput,
 	MemongoEraseAgentResponse,
+	MemongoEraseUserResponse,
 	MemongoExtractInput,
 	MemongoExtractResponse,
 	MemongoQuarantinedMemory,
@@ -27,6 +28,8 @@ import type {
 	MemongoLifecycleHistoryEntry,
 	MemongoLifecycleHistoryInput,
 	MemongoLifecycleItem,
+	MemongoListFactsInput,
+	MemongoUnconfirmedFact,
 	MemongoLifecycleUpdateInput,
 	MemongoNoveltyResponse,
 	MemongoProbeEmbeddingResponse,
@@ -1175,6 +1178,44 @@ export class MemongoClient {
 		)
 	}
 
+	/** Stored facts, newest first, each with its lifecycle handle. */
+	async listFacts(input: MemongoListFactsInput = {}): Promise<{
+		items: Extract<MemongoLifecycleItem, { family: "structured" }>[]
+	}> {
+		return this._listFacts("active", input)
+	}
+
+	/**
+	 * Facts read in one message only. Nothing recalls them as facts. The list
+	 * reads the newest 1,000 messages that hold one.
+	 */
+	async listUnconfirmedFacts(
+		input: MemongoListFactsInput = {},
+	): Promise<{ items: MemongoUnconfirmedFact[] }> {
+		return this._listFacts("unconfirmed", input)
+	}
+
+	private async _listFacts<T>(
+		state: "active" | "unconfirmed",
+		input: MemongoListFactsInput,
+	): Promise<T> {
+		return apiPost(
+			this._opts,
+			"/v1/lifecycle/list",
+			{
+				agentId: input.agentId,
+				userId: input.userId,
+				scope: input.scope,
+				scopeRef: input.scopeRef,
+				state,
+				limit: input.limit,
+				offset: input.offset,
+			},
+			undefined,
+			true,
+		)
+	}
+
 	async getLifecycleItem(
 		input: MemongoLifecycleGetInput,
 	): Promise<MemongoLifecycleItem> {
@@ -1604,6 +1645,26 @@ export class MemongoClient {
 			agentId: input.agentId,
 			userId: passedUserId(input),
 			...(input.recovery !== undefined ? { recovery: input.recovery } : {}),
+		})
+	}
+
+	/**
+	 * Delete everything the server holds for one user of an agent.
+	 * IRREVERSIBLE; the agent's other users keep their data. `userId` names
+	 * the user to delete, not the caller, so a client pinned to a user refuses
+	 * the call. A "partial" answer is finished by calling again, and
+	 * `notReached` says what no erase deletes. Stop the user's writes and
+	 * imports first.
+	 */
+	async eraseUser(input: {
+		confirm: "erase-user"
+		agentId: string
+		userId: MemongoUserId
+	}): Promise<MemongoEraseUserResponse> {
+		return apiPost(this._opts, "/v1/admin/erase-user", {
+			confirm: input.confirm,
+			agentId: input.agentId,
+			userId: input.userId,
 		})
 	}
 

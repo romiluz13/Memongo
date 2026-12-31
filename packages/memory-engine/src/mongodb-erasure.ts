@@ -65,6 +65,7 @@ import { createSubsystemLogger } from "@memongo/lib"
 import {
 	beginErasure,
 	type ErasureToken,
+	type FenceToken,
 	isErasureGateConflictError,
 	takeoverErasure,
 } from "./mongodb-erasure-epoch.js"
@@ -137,9 +138,9 @@ export type TenantErasureReceipt = {
 	auditError?: string
 	/**
 	 * The erasure epoch this attempt fenced with — the gate epoch advanced
-	 * by beginErasure (or inherited by takeoverErasure). Same numeric
-	 * meaning as the legacy bump: every worker that claimed this tenant's
-	 * work at a lower epoch abandons at its next fence check; work claimed
+	 * by beginErasure (or inherited by takeoverErasure). Every worker that
+	 * claimed this tenant's work at a lower epoch abandons at its next fence
+	 * check; work claimed
 	 * at this epoch or later is legitimate post-erasure activity.
 	 */
 	epoch?: number
@@ -209,7 +210,7 @@ export type TenantErasureReceipt = {
  * The agentId-keyed collections erased for a tenant, in deterministic order.
  * `filter` is the deleteMany filter for the agent's documents.
  */
-function agentKeyedCollections(
+export function agentKeyedCollections(
 	agentId: string,
 ): Array<{ collection: string; filter: Document }> {
 	return [
@@ -247,7 +248,7 @@ function agentKeyedCollections(
 }
 
 /** Resolve the collection accessor for a suffix name (erasure-local map). */
-function accessorFor(
+export function accessorFor(
 	db: Db,
 	prefix: string,
 	suffix: string,
@@ -485,10 +486,10 @@ class FinalizeAuditWriteError extends Error {
  * transaction-illegal/time-series error is named with the fail-closed
  * migration reason (§3.6 backstop).
  */
-async function sweepCollectionFenced(params: {
+export async function sweepCollectionFenced(params: {
 	db: Db
 	prefix: string
-	token: ErasureToken
+	token: FenceToken
 	collection: string
 	filter: Document
 }): Promise<{

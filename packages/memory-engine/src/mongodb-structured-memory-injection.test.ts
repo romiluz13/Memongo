@@ -31,6 +31,7 @@ import {
 	insertQuarantinedForReview,
 	promoteQuarantined,
 } from "./mongodb-quarantine-review.js"
+import { captureAdmissionToken } from "./mongodb-write-fence.js"
 import {
 	buildMockManager,
 	captureManagerPrototype,
@@ -240,6 +241,11 @@ describe("writeStructuredMemory injection gate (C-008)", () => {
 			embeddingMode: "automated",
 			reviewerId: "reviewer-7",
 			reviewNotes: "false positive: legitimate preference",
+			admission: await captureAdmissionToken({
+				db: fake.db,
+				prefix: PREFIX,
+				agentId: AGENT,
+			}),
 		})
 
 		expect(receipt.status).toBe("promoted")

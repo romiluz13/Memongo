@@ -57,7 +57,7 @@ export const DECIDED_DOCUMENT_UNSET = {
 export async function holdDocument(params: {
 	db: Db
 	prefix: string
-	session?: ClientSession
+	session: ClientSession
 	agentId: string
 	scope: string
 	scopeRef: string
@@ -66,7 +66,7 @@ export async function holdDocument(params: {
 	match: ScreenMatch
 }): Promise<HeldDocument> {
 	const { db, prefix, agentId, scope, scopeRef, doc, match, session } = params
-	const options = session ? { session } : {}
+	const options = { session }
 	const path = doc.source.path ?? doc.title
 	const outcome = { title: doc.title, matchedPatterns: match.matchedPatterns }
 	const rejected = await memoryQuarantineCollection(db, prefix).findOne(

@@ -318,6 +318,31 @@ export const coreTools: readonly McpToolDefinition[] = [
 							description:
 								"Instant after which this entry expires (TTL). Must be in the future.",
 						},
+						agentId: {
+							type: "string",
+							description: "Agent of a listed entry; send it back unchanged.",
+						},
+						state: {
+							type: "string",
+							enum: ["active", "invalidated", "conflicted"],
+							description:
+								"Omit for a current value. invalidated stores the entry as not true.",
+						},
+						validFrom: {
+							type: "string",
+							format: "date-time",
+							description: "When the fact started to hold.",
+						},
+						validTo: {
+							type: "string",
+							format: "date-time",
+							description: "The instant the fact stops holding.",
+						},
+						sourceEventIds: {
+							type: "array",
+							items: { type: "string" },
+							description: "Messages the fact came from.",
+						},
 					},
 					required: ["type", "key", "value"],
 				},
@@ -649,7 +674,7 @@ export const coreTools: readonly McpToolDefinition[] = [
 	{
 		name: "memongo_forget",
 		description:
-			'Delete memories for good. Use only when the user asks to delete or erase ("delete that", "forget my address"); when something merely changed, use memongo_retract. Two calls: without token it deletes nothing and returns a preview (items, related, missing, token). Show it to the user, then call again with the ids to delete and the token. Name the scope and scopeRef you searched with, or the ids come back as missing. A fact can come back while its message stays, so check related for that message. Documents and memory files are not checked; remove the text at its source. Backups and files on disk are not touched.',
+			'Delete memories for good. Use only when the user asks to delete or erase ("delete that", "forget my address"); when something merely changed, use memongo_retract. Two calls: without token it deletes nothing and returns a preview (items, related, missing, token). Show it to the user, then call again with the ids to delete and the token. related can also list later replies that use words of a forgotten message or fact and may repeat it; to delete one, preview again with its id as well. Name the scope and scopeRef you searched with, or the ids come back as missing. A fact can come back while its message stays, so check related for that message. Documents and memory files are not checked; remove the text at its source. Backups and files on disk are not touched.',
 		inputSchema: {
 			type: "object",
 			properties: {

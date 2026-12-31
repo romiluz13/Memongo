@@ -158,11 +158,29 @@ export const MEMONGO_API_ROUTES: readonly ApiRouteContract[] = [
 			"limitTurnsPerConversation",
 			"userId",
 		],
-		errorStatuses: [400, 422, 500],
+		errorStatuses: [400, 409, 422, 500],
 		tools: [
 			"memongo_import_conversations",
 			"memongo_import_conversation_history",
 		],
+	},
+	{
+		path: "/v1/lifecycle/list",
+		method: "post",
+		operationId: "listLifecycleItems",
+		summary: "List stored facts, or those still unconfirmed",
+		requiredFields: [],
+		optionalFields: [
+			"agentId",
+			"scope",
+			"scopeRef",
+			"state",
+			"limit",
+			"offset",
+			"userId",
+		],
+		errorStatuses: [400, 500],
+		tools: ["memongo_lifecycle_list"],
 	},
 	{
 		path: "/v1/lifecycle/get",
@@ -231,7 +249,7 @@ export const MEMONGO_API_ROUTES: readonly ApiRouteContract[] = [
 		summary: "Report a procedure execution outcome",
 		requiredFields: ["handle", "success"],
 		optionalFields: ["note", "actorRole", "userId"],
-		errorStatuses: [400, 404, 500],
+		errorStatuses: [400, 404, 409, 500],
 		tools: ["memongo_procedure_outcome"],
 	},
 	{
@@ -393,7 +411,7 @@ export const MEMONGO_API_ROUTES: readonly ApiRouteContract[] = [
 		summary: "Schedule extraction for a conversation event",
 		requiredFields: ["eventId"],
 		optionalFields: ["agentId", "scope", "scopeRef", "userId"],
-		errorStatuses: [400, 500],
+		errorStatuses: [400, 409, 500],
 		tools: ["memongo_extract"],
 	},
 	{
@@ -413,7 +431,7 @@ export const MEMONGO_API_ROUTES: readonly ApiRouteContract[] = [
 		summary: "Write a procedure memory entry",
 		requiredFields: ["entry"],
 		optionalFields: ["agentId", "scope", "scopeRef", "searchBarrier", "userId"],
-		errorStatuses: [400, 500],
+		errorStatuses: [400, 409, 500],
 		tools: ["memongo_write_procedure"],
 	},
 	{
@@ -473,7 +491,7 @@ export const MEMONGO_API_ROUTES: readonly ApiRouteContract[] = [
 		summary: "Sync memory sources",
 		requiredFields: [],
 		optionalFields: ["agentId", "reason", "force"],
-		errorStatuses: [400, 500],
+		errorStatuses: [400, 409, 500],
 		tools: ["memongo_sync"],
 	},
 	{
@@ -591,6 +609,16 @@ export const MEMONGO_API_ROUTES: readonly ApiRouteContract[] = [
 		tools: ["memongo_erase_agent"],
 	},
 	{
+		path: "/v1/admin/erase-user",
+		method: "post",
+		operationId: "eraseUser",
+		summary: "Irreversibly delete everything held for one user of an agent",
+		requiredFields: ["confirm", "agentId", "userId"],
+		optionalFields: [],
+		errorStatuses: [400, 409, 500],
+		tools: ["memongo_erase_user"],
+	},
+	{
 		path: "/v1/admin/quarantine",
 		method: "get",
 		operationId: "listQuarantinedMemories",
@@ -677,7 +705,7 @@ export const MEMONGO_API_ROUTES: readonly ApiRouteContract[] = [
 			"scopeRef",
 			"userId",
 		],
-		errorStatuses: [400, 500],
+		errorStatuses: [400, 409, 500],
 		tools: ["memongo_consolidate"],
 	},
 	{
@@ -687,7 +715,7 @@ export const MEMONGO_API_ROUTES: readonly ApiRouteContract[] = [
 		summary: "Directly edit a core memory block (user/persona/instructions)",
 		requiredFields: ["block", "content"],
 		optionalFields: ["action", "agentId"],
-		errorStatuses: [400, 422, 500],
+		errorStatuses: [400, 409, 422, 500],
 		tools: ["memongo_self_edit"],
 	},
 ]

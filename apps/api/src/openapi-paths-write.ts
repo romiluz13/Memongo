@@ -306,7 +306,7 @@ export const writePaths = {
 			responses: {
 				"200": {
 					description:
-						"kind 'preview' (items, related, moreRelated, unverified, missing, token) or kind 'forgotten' (forgotten, missing, related, moreRelated, unverified). An id of another scope is listed as missing",
+						"kind 'preview' (items, related, moreRelated, unverified, missing, token) or kind 'forgotten' (forgotten, missing, related, moreRelated, unverified). An id of another scope is listed as missing. A preview's related can also list later replies that use words of a forgotten message or fact and may repeat it",
 					content: {
 						"application/json": {
 							schema: {
@@ -445,6 +445,12 @@ export const writePaths = {
 									description:
 										"Structured memory entry to upsert (type, key, value, plus optional fields such as context, confidence, tags, salience, temporalScope).",
 									properties: {
+										state: {
+											type: "string",
+											enum: ["active", "invalidated", "conflicted"],
+											description:
+												"Omit for a current value. invalidated stores the entry as not true, which also rejects an unconfirmed fact.",
+										},
 										validFrom: {
 											type: "string",
 											description:
