@@ -1890,8 +1890,11 @@ export class MongoDBManagerJobsOps {
 						agentId: this.host.agentId,
 						session,
 					})
+					// A finished job is never moved to a new epoch and is not run
+					// again, so its old one is no conflict.
 					if (
 						existing &&
+						existing.status !== "completed" &&
 						existing.admissionEpoch !== undefined &&
 						(typeof existing.admissionEpoch !== "number" ||
 							existing.admissionEpoch !== admission.epoch)

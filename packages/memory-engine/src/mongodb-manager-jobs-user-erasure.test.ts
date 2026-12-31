@@ -1,6 +1,5 @@
-// A user erase moves the gate's epoch while this process's worker may be busy.
-// The wake it sends afterwards carries no token, so the run that follows takes
-// the current one; a token queued before the erase must not replace it.
+// What a user erase leaves behind for the job ops: it moves the gate's epoch
+// while this process's worker may be busy, and finished jobs keep the old one.
 
 import { describe, expect, it, vi } from "vitest"
 import type { MongoDBManagerHost } from "./mongodb-manager-host.js"
@@ -16,6 +15,19 @@ vi.mock("./mongodb-write-fence.js", async (importOriginal) => ({
 		epoch: gate.epoch,
 	})),
 	readErasureGate: vi.fn(async () => ({ state: "open", epoch: gate.epoch })),
+	withFencedWrite: vi.fn(
+		async ({ fn }: { fn: (session: unknown) => unknown }) => fn(undefined),
+	),
+}))
+
+const existing = vi.hoisted(() => ({ job: {} as Record<string, unknown> }))
+
+vi.mock("./mongodb-memory-jobs.js", async (importOriginal) => ({
+	...(await importOriginal<typeof import("./mongodb-memory-jobs.js")>()),
+	createMemoryJob: vi.fn(async () => {
+		throw new Error("duplicate job")
+	}),
+	getMemoryJob: vi.fn(async () => existing.job),
 }))
 
 vi.mock("./mongodb-search-index-repair-loop.js", () => ({
@@ -62,5 +74,36 @@ describe("job worker wake after the gate's epoch moved", () => {
 
 		await vi.waitFor(() => expect(epochs).toEqual([0, 1]))
 		await jobs.stopMemoryJobWorker()
+	})
+})
+
+describe("extract calls after the gate's epoch moved", () => {
+	function scheduleAgainst(job: Record<string, unknown>) {
+		gate.epoch = 1
+		existing.job = job
+		const host = {
+			agentId: "agent-a",
+			db: {},
+			prefix: "test_",
+			closed: false,
+			memoryJobWorkerStopped: false,
+			memoryJobOperationContexts: new Map(),
+			isDuplicateKeyError: () => true,
+			wakeMemoryJobWorker: () => {},
+			startMemoryJobWorker: () => {},
+		} as unknown as MongoDBManagerHost
+		return new MongoDBManagerJobsOps(host).scheduleBackgroundExtraction("evt-1")
+	}
+
+	it("an extract call for a completed job of an older epoch answers scheduled:false", async () => {
+		await expect(
+			scheduleAgainst({ status: "completed", admissionEpoch: 0 }),
+		).resolves.toEqual({ jobId: "extraction-evt-1", scheduled: false })
+	})
+
+	it("an unfinished job of an older epoch still conflicts", async () => {
+		await expect(
+			scheduleAgainst({ status: "pending", admissionEpoch: 0 }),
+		).rejects.toMatchObject({ code: "ERASURE_GATE_CONFLICT" })
 	})
 })
