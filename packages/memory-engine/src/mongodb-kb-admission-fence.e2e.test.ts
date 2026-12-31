@@ -968,7 +968,6 @@ async function ingestDirect(
 		documents,
 		embeddingMode: "automated",
 		chunking: { tokens: 512, overlap: 64 },
-		client,
 		admission,
 	})
 }
