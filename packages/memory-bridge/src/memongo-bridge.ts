@@ -939,6 +939,10 @@ export async function memongoBridgeEraseUser(params: {
 	agentId: string
 	userId: string
 }): Promise<UserErasureReceipt> {
+	// A blank id resolves to the default agent, whose user would be erased.
+	if (!params.agentId?.trim()) {
+		throw new TypeError("memongoBridgeEraseUser needs an explicit agentId")
+	}
 	const m = await memongoBridgeGetManager(params.agentId)
 	return m.eraseUser(params.userId)
 }
