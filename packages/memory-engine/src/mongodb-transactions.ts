@@ -20,6 +20,10 @@ export async function runInTransaction<T>(
 			() => fn(session),
 			MAJORITY_TRANSACTION_OPTIONS,
 		)
+	} catch (error) {
+		// Typed here, after the driver's retries: they read the driver's own
+		// error.
+		throw typedTransactionError(error)
 	} finally {
 		await session.endSession()
 	}

@@ -1,6 +1,6 @@
 import type { ClientSession, Collection, Db } from "mongodb"
 import { describe, expect, it, vi } from "vitest"
-import { isTransactionUnsupported } from "./mongodb-transactions.js"
+import { TransactionUnsupportedError } from "./mongodb-transactions.js"
 import {
 	type AdmissionToken,
 	type ErasureToken,
@@ -253,8 +253,8 @@ describe("withFencedWrite gate update failures", () => {
 			token: ADMISSION,
 			fn: async () => {},
 		}).catch((err: unknown) => err)
-		expect(failure).toBe(unsupported)
-		expect(isTransactionUnsupported(failure)).toBe(true)
+		expect(failure).toBeInstanceOf(TransactionUnsupportedError)
+		expect((failure as Error).cause).toBe(unsupported)
 	})
 
 	it("passes retry-labeled errors through unchanged so withTransaction can retry", async () => {

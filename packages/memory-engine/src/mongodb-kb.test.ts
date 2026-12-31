@@ -873,7 +873,7 @@ describe("ingestToKB — transaction wrapping for re-ingestion", () => {
 
 		expect(result.documentsProcessed).toBe(0)
 		expect(result.errors).toHaveLength(1)
-		expect(result.errors[0]).toContain("Transaction numbers are only allowed")
+		expect(result.errors[0]).toContain("transactions are required")
 		expect(mockKBChunks.deleteMany).not.toHaveBeenCalled()
 		expect(mockKB.deleteOne).not.toHaveBeenCalled()
 		expect(mockKB.insertOne).not.toHaveBeenCalled()
