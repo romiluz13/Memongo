@@ -51,8 +51,8 @@ This file lists what each release removed or changed. Read the upgrade section f
 - **While the steps run, a search can return old and new chunks of the document together.**
 - **Risk: if an import in steps stops, the old version is gone.** Before, a re-import that
   failed kept it. The document stays marked as incomplete, and the next import of it, with
-  the same text or another, makes it whole. Auto-refresh does this for the paths it is set to
-  import. If nobody imports the document again, a search keeps returning the part that was
+  the same text or another, makes it whole. Auto-refresh does this when it is on, for the
+  paths it is set to import. If nobody imports the document again, a search keeps returning the part that was
   stored.
 - **After a crash, the next import can take a minute or more longer.** MongoDB holds the
   transaction of the process that died for up to 60 seconds.
