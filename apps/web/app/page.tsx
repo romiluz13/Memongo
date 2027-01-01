@@ -316,14 +316,14 @@ export default function LandingPage() {
 						500 LongMemEval-S questions
 					</span>
 					<strong>
-						456 correct with 4,650 prompt tokens. The whole chat history got 467
+						447 correct with 4,650 prompt tokens. The whole chat history got 460
 						with 104,949.
 					</strong>
 					<p>
-						Plain vector search also got 456, so our search is not more accurate
-						on this test. Measured on 4.5.3; embedding cost is not included.
-						DeepSeek V4.1 Flash answered and graded, so these are not official
-						scores.{" "}
+						Plain vector search got 450, no detected difference: our search is not
+						more accurate on this test. Graded by LongMemEval's official grader
+						on DeepSeek V4.1 Flash answers, Memongo 4.5.3; embedding cost is not
+						included.{" "}
 						<a href="https://github.com/romiluz13/memongo/blob/main/docs/benchmarks/BENCHMARKS.md">
 							Method and limits
 						</a>

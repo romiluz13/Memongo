@@ -3,7 +3,7 @@
 Status: one full LongMemEval-S answer run against two baselines, and scoped
 retrieval evidence, including a transparent non-reportable candidate run.
 
-Last reviewed: 2026-12-29.
+Last reviewed: 2027-01-01.
 
 Memongo benchmark claims are intentionally narrow. Retrieval recall and judged
 answer quality are different metrics and must not be presented as one
@@ -12,17 +12,22 @@ leaderboard.
 ## December 28 Answer Accuracy
 
 All 500 LongMemEval-S questions, Memongo 4.5.3 (`f0d3f9d6e9`) with default
-settings. The same model answered and graded every row.
+settings. The same model wrote every answer, and each answer was graded twice.
 
-| Memory given to the model |     Correct | 95% interval   | Prompt tokens (mean) |
-| ------------------------- | ----------: | -------------- | -------------------: |
-| Whole chat history        | 467 (93.4%) | 90.9% to 95.3% |              104,949 |
-| Memongo                   | 456 (91.2%) | 88.4% to 93.4% |                4,650 |
-| Plain vector search       | 456 (91.2%) | 88.4% to 93.4% |                4,043 |
+| Memory given to the model | Official grader | DeepSeek grader | Prompt tokens (mean) |
+| ------------------------- | --------------: | --------------: | -------------------: |
+| Whole chat history        |     460 (92.0%) |     467 (93.4%) |              104,949 |
+| Memongo                   |     447 (89.4%) |     456 (91.2%) |                4,650 |
+| Plain vector search       |     450 (90.0%) |     456 (91.2%) |                4,043 |
 
-- **Against plain vector search: a tie.** 14 questions better, 14 worse (exact
-  McNemar test, p = 1.00). A gap of about 2 points either way is not ruled out.
-- **Against the whole history: worse.** 4 better, 15 worse (p = 0.019).
+95% intervals, official grader: 89.3% to 94.1%, 86.4% to 91.8%, 87.1% to 92.3%.
+DeepSeek grader: 90.9% to 95.3%, 88.4% to 93.4%, 88.4% to 93.4%.
+
+- **Against plain vector search: a tie.** Official grader: 15 questions better,
+  18 worse (exact McNemar test, p = 0.73); difference -0.6 points (95%: -2.9 to
+  1.7). DeepSeek grader: 14 and 14, p = 1.00.
+- **Against the whole history: worse.** Official grader: 6 better, 19 worse
+  (p = 0.015). DeepSeek grader: 4 and 15 (p = 0.019).
 - **Evidence delivered,** no answer model involved: every marked turn arrived for
   460 of the 479 questions that have one, against 457 for plain search. Also a tie
   (p = 0.58).
@@ -30,19 +35,30 @@ settings. The same model answered and graded every row.
   model when writing, no reranker. Plain search is exact cosine search over the
   same turns with the same 4,000-token budget. The budget is an estimate, so
   Memongo got about 15% more real tokens.
-- **Grading.** DeepSeek V4.1 Flash answered, and graded with the official
-  LongMemEval prompt. The official grader is a different model, so these are **not
-  official LongMemEval scores**. Claude Opus regraded 217 answers without knowing
-  which method wrote them and agreed on 213; the verdicts did not change.
+- **Answer model.** DeepSeek V4.1 Flash. Numbers from a run with another answer
+  model or token budget are not comparable with these.
+- **Official grader.** `gpt-4o-2024-08-06` with LongMemEval's prompts
+  (`scripts/benchmark/longmemeval-official-qa.ts`), one user message,
+  temperature 0, 10 reply tokens, correct when the reply contains "yes", as in
+  upstream `evaluate_qa.py`. Graded on 1 January 2027; OpenAI shuts this model
+  down on 14 January 2027. An empty answer was graded as "I don't know"
+  (102 of 1,500). The first run sent those empty and gave 460, 445 and 447 for
+  history, Memongo and plain search; the verdicts were the same.
+- **DeepSeek grader.** The same model that answered, with the same prompts. It is
+  more lenient: on identical text, 23 verdicts are yes from DeepSeek and no from
+  the official grader, and 1 the other way. Claude Opus regraded 217 answers
+  without knowing which method wrote them and agreed on 213.
 - **Limits.** One run, one dataset, one answer model. 172 of the questions were
   used while building in December, and an August run touched all 500; on the other
-  328 the result is the same tie (299 and 299). The rules were written before any
+  328 the result is the same tie (official: Memongo 293, plain 294, history 302;
+  DeepSeek: 299, 299, 306). The rules were written before any
   result. Four changes came before any scored answer but after the evidence result
   was known; one of them dropped the rule that the answer model differs from the
   judge. Loading the data has an embedding cost that the token column does not show.
   The full test was not repeated on 4.6, which changes search.
 - **Data.** The delivered texts, answers and grades for every question are attached
   to the [4.6.0 release](https://github.com/romiluz13/Memongo/releases/tag/v4.6.0).
+  The arm `bundle` is Memongo, `vector` plain search, `history` the whole history.
 - **Code.** `scripts/answer-benchmark.ts` answers and grades the contexts that
   `scripts/run-benchmark.ts --bundle` saves.
 

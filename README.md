@@ -122,18 +122,18 @@ flowchart LR
 
 We gave the same model three kinds of memory and asked it all 500 LongMemEval-S questions, with Memongo 4.5.3 at its default settings:
 
-| Memory given to the model              | Correct answers | Prompt tokens per question |
-| -------------------------------------- | --------------: | -------------------------: |
-| The whole chat history                 |     467 (93.4%) |                    104,949 |
-| **Memongo**                            | **456 (91.2%)** |                  **4,650** |
-| Plain vector search over the same text |     456 (91.2%) |                      4,043 |
+| Memory given to the model              | Official grader | DeepSeek grader | Prompt tokens per question |
+| -------------------------------------- | --------------: | --------------: | -------------------------: |
+| The whole chat history                 |     460 (92.0%) |     467 (93.4%) |                    104,949 |
+| **Memongo**                            | **447 (89.4%)** | **456 (91.2%)** |                  **4,650** |
+| Plain vector search over the same text |     450 (90.0%) |     456 (91.2%) |                      4,043 |
 
-What that shows, and what it does not:
+The counts are correct answers out of 500. What that shows, and what it does not:
 
-- Memongo **loses to the whole history** (456 against 467, p = 0.019) and uses 4.4% of its prompt tokens. Embedding the history costs extra: with one question per history, as in this test, we estimate that Memongo costs more in total.
-- Its search is **not more accurate than plain vector search** here: it ties.
+- Memongo **loses to the whole history** (447 against 460 with the official grader, p = 0.015) and uses 4.4% of its prompt tokens. Embedding the history costs extra: with one question per history, as in this test, we estimate that Memongo costs more in total.
+- Its search is **not more accurate than plain vector search** here: no difference was detected (447 against 450, p = 0.73).
 - What Memongo adds to a vector index is the rest of a memory system: scopes, fact history, sources, forgetting, and typed errors, in one database.
-- DeepSeek V4.1 Flash wrote the answers and graded them, so these are not official LongMemEval scores. Do not compare them with the numbers other products publish.
+- DeepSeek V4.1 Flash wrote the answers. The official grader is LongMemEval's own, `gpt-4o-2024-08-06`, and it is stricter here than DeepSeek grading the same answers. Do not compare these numbers with another product's unless the answer model and token budget match.
 - No other memory framework was part of this test, so it shows no win over them.
 
 Method, limits and other results: [Benchmark evidence](docs/benchmarks/BENCHMARKS.md).
