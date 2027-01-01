@@ -8,6 +8,10 @@ set -euo pipefail
 
 : "${MEMONGO_IMAGE:?set MEMONGO_IMAGE to the image to test}"
 : "${VOYAGE_API_KEY:?set VOYAGE_API_KEY to an Atlas Model API key (al-...)}"
+if [[ "${VOYAGE_API_KEY}" != al-* ]]; then
+	echo "::error::VOYAGE_API_KEY is not an Atlas Model API key (expected the al- prefix)"
+	exit 1
+fi
 export MEMONGO_IMAGE VOYAGE_API_KEY
 export MEMONGO_API_PORT="${MEMONGO_API_PORT:-3847}"
 export MEMONGO_API_KEY="${MEMONGO_API_KEY:-local-dev-secret}"

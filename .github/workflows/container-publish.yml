@@ -47,9 +47,10 @@ jobs:
 
       - uses: docker/setup-buildx-action@v4
 
-      # Nothing is pushed until this image has saved a memory and found it. The
-      # push step below reuses these layers from the builder for linux/amd64;
-      # linux/arm64 is built but not run.
+      # The image is not pushed until it has saved a memory and found it. The
+      # push step below builds again and should take the linux/amd64 layers from
+      # this builder's cache; linux/arm64 is built but not run. publish.yml (npm)
+      # is a separate workflow and does not wait for this one.
       - name: Build the image for the smoke test
         uses: docker/build-push-action@v7
         with:
@@ -84,6 +85,7 @@ jobs:
             type=ref,event=branch
 
       - name: Build and push
+        id: push
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -93,3 +95,8 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Record the published digest
+        run: >
+          echo "Pushed ${{ steps.push.outputs.digest }}. The smoke test ran on this
+          job's linux/amd64 build; linux/arm64 was not run." >> "$GITHUB_STEP_SUMMARY"
