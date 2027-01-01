@@ -320,10 +320,10 @@ export default function LandingPage() {
 						with 104,949.
 					</strong>
 					<p>
-						Plain vector search got 450, no detected difference: our search is not
-						more accurate on this test. Graded by LongMemEval's official grader
-						on DeepSeek V4.1 Flash answers, Memongo 4.5.3; embedding cost is not
-						included.{" "}
+						Plain vector search got 450, no detected difference: our search is
+						not more accurate on this test. Graded by LongMemEval's official
+						grader on DeepSeek V4.1 Flash answers, Memongo 4.5.3; embedding cost
+						is not included.{" "}
 						<a href="https://github.com/romiluz13/memongo/blob/main/docs/benchmarks/BENCHMARKS.md">
 							Method and limits
 						</a>
