@@ -161,7 +161,7 @@ describe("buildEventLifecycleClause (RET-10)", () => {
 			matches({
 				validAt: new Date("2026-01-01T00:00:00.000Z"),
 				invalidAt: new Date("2026-01-15T00:00:00.000Z"),
-				expiresAt: new Date("2027-01-01T00:00:00.000Z"),
+				expiresAt: new Date(Date.now() + 86_400_000),
 			}),
 		).toBe(true)
 		// Expired after the question but before wall-now: retention does
