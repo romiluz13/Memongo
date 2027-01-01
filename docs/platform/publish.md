@@ -122,8 +122,11 @@ order so install smoke and downstream resolution stay clean:
 ## Docker
 
 Each `v*` tag publishes the API image `ghcr.io/romiluz13/memongo` from the root
-`Dockerfile`. There is no all-in-one image with MongoDB. Production deployments
-typically:
+`Dockerfile`. Before anything is pushed, the workflow runs
+`scripts/ci/smoke-image.sh` on the `linux/amd64` build: it starts
+`docker/quickstart.yml`, saves a memory and waits for a search to find it. This
+uses the `VOYAGE_API_KEY` repository secret. There is no all-in-one image with
+MongoDB. Production deployments typically:
 
 - Run MongoDB.
 - Run `apps/api` as a container or process behind a reverse proxy.
